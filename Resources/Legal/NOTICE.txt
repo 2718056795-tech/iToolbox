@@ -10,6 +10,11 @@ SystemInfoKit © 2020 Takuto Nakamura • Apache-2.0
 https://github.com/Kyome22/SystemInfoKit/tree/271bd3a558aee756d150fdc7a1bc21489c4560b7
 参考 getifaddrs 接口采样，独立实现流量差分。见 SystemInfoKit-LICENSE。
 
-Cloudflare speedtest © 2023 Cloudflare • MIT
-https://github.com/cloudflare/speedtest/tree/564a2c113a0e2c014dc6377c13375524c252c3ee
-参考并行测速与 HTTP 延迟测量方法，使用原生 URLSession 实现。见 Cloudflare-LICENSE。
+公网出口查询参考（独立实现，未引入代码或依赖）
+MyIP / IPCheck.ing • AGPL-3.0
+https://github.com/jason5ng32/MyIP/blob/faef1dd4590a065b0985cc26a382aafc099fd95e/frontend/utils/getips/index.js
+分别校验 IPv4、IPv6 并在必要时切换来源。
+
+MetaCubeX / metacubexd • MIT
+https://github.com/MetaCubeX/metacubexd/blob/0d01e16229004bb227aa83bb736ee93699818d02/packages/ui/composables/useIPInfo.ts
+参考请求超时、顺序重试和避免旧查询覆盖新结果的处理。

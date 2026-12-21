@@ -12,7 +12,7 @@ with zipfile.ZipFile(archive) as package:
     assert all(f.startswith(root) or f == "Payload/" for f in files)
     assert not any("_CodeSignature/" in f or f.endswith(".mobileprovision") for f in files)
     for item in ["iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt",
-                 "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt", "Cloudflare-LICENSE.txt",
+                 "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt",
                  "SystemInfoKit-LICENSE.txt"]:
         assert package.getinfo(root + item).file_size > 0, item
     app = plistlib.loads(package.read(root + "Info.plist"))

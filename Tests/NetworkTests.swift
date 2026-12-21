@@ -77,17 +77,4 @@ final class NetworkTests: XCTestCase {
         let data = try JSONEncoder().encode(history)
         XCTAssertEqual(try JSONDecoder().decode(NetworkExitHistory.self, from: data), history)
     }
-
-    func testProbeOverlapAndDisconnects() {
-        let load = NetworkInterval(start: 1, end: 6)
-        let probes: [NetworkInterval] = [.init(start: 0, end: 2), .init(start: 1, end: 3),
-                                         .init(start: 3, end: 4), .init(start: 5, end: 7)]
-        XCTAssertEqual(NetworkInterval.median(probes.filter(load.contains)), 1500)
-        XCTAssertNil(NetworkInterval.median([]))
-        var wifi = NetworkStability()
-        for flag in [true, false, false, true, false] {
-            wifi.pathChanged(available: flag)
-        }
-        XCTAssertEqual(wifi.disconnections, 2)
-    }
 }

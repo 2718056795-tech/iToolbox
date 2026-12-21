@@ -36,6 +36,18 @@ final class NavigationTests: XCTestCase {
             app.tabBars.buttons[title].firstMatch.tap()
             checkPage(title)
             if title == "充电" { adapter(from: title) }
+            if title == "网络" {
+                // 仅检查入口和可见性，不点击查询按钮或发起网络请求。
+                let query = app.buttons["query-exit"].firstMatch
+                XCTAssertTrue(query.waitForExistence(timeout: 6), "缺少公网出口查询入口")
+                if !query.isHittable { app.swipeUp() }
+                XCTAssertTrue(query.isHittable, "公网出口查询按钮不可见")
+                XCTAssertEqual(query.label, "查询公网出口")
+                for removed in ["负载延迟对比", "Wi-Fi 稳定性"] {
+                    XCTAssertFalse(app.descendants(matching: .any)[removed].firstMatch.exists,
+                                   "网络页仍显示" + removed)
+                }
+            }
         }
         for title in ["无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
             tap("tool-" + title)

@@ -4,128 +4,108 @@ struct NetworkToolsView: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var model = NetworkChecksModel()
     @State private var confirmClear = false
-    @State private var confirmSpeed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("按整机物理接口差分，忽略 VPN 隧道的重复计数。前台监测时，10 秒内双向流量达到 50 MB 会提醒，每分钟最多一次。")
-                .font(.footnote).foregroundStyle(.secondary)
-            exitPanel
-            speedPanel
-            wifiPanel
-        }
-        .onAppear { model.watchPath() }
-        .onDisappear { model.leave() }
-        .onChange(of: phase) { _, value in
-            if value != .active { model.stop() }
-        }
-    }
-
-    private var exitPanel: some View {
-        Panel {
-            Label("公网出口", systemImage: "globe.asia.australia").font(.headline)
-            note("点击后分别向 IPinfo 查询 IPv4 与 IPv6。地区和运营商按出口地址估算，可能对应代理。仅在本机保留最近 20 条首次查询或地址变化记录。")
-            forExits
-            action(.exit, "查询公网出口")
-            if !model.history.entries.isEmpty {
-                Divider()
-                DisclosureGroup("出口变化记录") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.history.entries) { entry in
-                            Divider()
-                            exitRow(entry)
+            note("按整机物理接口差分，忽略 VPN 隧道的重复计数。前台监测时，10 秒内双向流量达到 50 MB 会提醒，每分钟最多一次。")
+            Panel {
+                Label("公网出口", systemImage: "globe.asia.australia").font(.headline)
+                ForEach(NetworkFamily.allCases, id: \.self) { family in
+                    Divider()
+                    familyRow(family)
+                }
+                if model.running {
+                    Button("停止查询", role: .cancel) { model.stop() }.buttonStyle(.bordered)
+                } else {
+                    Button("查询公网出口") { model.start() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("query-exit")
+                }
+                note("点击后分别向 IPinfo 查询，失败时依次尝试 IPW.cn 和 ipify。服务会看到本次请求的出口地址。使用代理或分流时，不同服务看到的出口可能不同。")
+                if model.outcomes.values.contains(where: { !$0.attempts.isEmpty }) {
+                    DisclosureGroup("查询详情") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(NetworkFamily.allCases, id: \.self) { family in
+                                if let outcome = model.outcomes[family] {
+                                    ForEach(outcome.attempts, id: \.source) { attempt in
+                                        LabeledContent(family.rawValue + " · " + attempt.source.rawValue,
+                                                       value: attempt.error?.message ?? "成功")
+                                    }
+                                }
+                            }
+                        }.font(.footnote).padding(.top, 6)
+                    }.font(.subheadline)
+                }
+                if !model.history.entries.isEmpty {
+                    Divider()
+                    DisclosureGroup("出口变化记录") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(model.history.entries) { entry in
+                                Divider()
+                                exitRow(entry)
+                            }
                         }
                     }
+                    note("仅在本机保存最近 20 条首次查询或地址变化记录。")
+                }
+                if let warning = model.storageWarning { note(warning) }
+                if !model.history.entries.isEmpty || model.storageWarning != nil {
+                    Button("清除记录", role: .destructive) { confirmClear = true }
+                        .disabled(model.running)
+                        .confirmationDialog("清除本机的所有出口记录？", isPresented: $confirmClear, titleVisibility: .visible) {
+                            Button("全部清除", role: .destructive) { model.clearHistory() }
+                        }
                 }
             }
-            if let warning = model.storageWarning { note(warning) }
-            if !model.history.entries.isEmpty || model.storageWarning != nil {
-                Button("清除记录", role: .destructive) { confirmClear = true }
-                    .disabled(model.running == .exit)
-                    .confirmationDialog("清除本机的所有出口记录？", isPresented: $confirmClear, titleVisibility: .visible) {
-                        Button("全部清除", role: .destructive) { model.clearHistory() }
-                    }
-            }
+        }
+        .onDisappear { model.stop() }
+        .onChange(of: phase) { _, value in
+            if value == .background { model.stop() }
         }
     }
 
-    private var forExits: some View {
-        ForEach(NetworkFamily.allCases, id: \.self) { family in
-            if let result = model.exits[family] {
+    @ViewBuilder private func familyRow(_ family: NetworkFamily) -> some View {
+        if let outcome = model.outcomes[family] {
+            if let result = outcome.result {
                 exitRow(result)
             } else {
-                LabeledContent(family.rawValue, value: "—")
+                let reasons = Set(outcome.attempts.compactMap { $0.error?.message })
+                LabeledContent(family.rawValue, value: (reasons.count == 1 ? reasons.first : nil) ?? "未获取到地址")
+                if family == .v6 {
+                    note("当前网络或代理可能没有可用的 IPv6 出口。可展开查询详情查看各服务的结果。")
+                } else {
+                    note("请检查应用联网权限和代理分流设置，或稍后再试。")
+                }
+            }
+        } else {
+            HStack {
+                Text(family.rawValue)
+                Spacer()
+                if model.running {
+                    ProgressView().controlSize(.small)
+                    note("查询中…")
+                } else {
+                    note("—")
+                }
             }
         }
     }
 
     private func exitRow(_ entry: NetworkExit) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(entry.family.rawValue)   \(entry.date.formatted(date: .abbreviated, time: .shortened))")
+        VStack(alignment: .leading, spacing: 5) {
+            Text("\(entry.family.rawValue)   \(entry.date.formatted(date: .abbreviated, time: .standard))")
                 .font(.caption).foregroundStyle(.secondary)
-            Text(entry.ip).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
-            note("\(entry.place)\n\(entry.carrier)")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var speedPanel: some View {
-        Panel {
-            Label("负载延迟对比", systemImage: "speedometer").font(.headline)
-            note("使用 Cloudflare 测速，下载 8 MB，上传 4 MB 测试数据，另有协议开销。测量 HTTPS 小请求的耗时中位数，负载阶段只统计在传输请求期间完成的样本。")
-            ForEach(NetworkService.Phase.allCases, id: \.self) { phase in
-                let result = model.comparison[phase]
-                VStack(alignment: .leading, spacing: 3) {
-                    LabeledContent(phase.rawValue, value: milliseconds(result?.latency))
-                        .monospacedDigit()
-                    if let result {
-                        let speed = result.megabits.map { String(format: "  ·  %.2f Mbps", $0) } ?? ""
-                        note("\(result.samples) 个有效样本\(speed)")
-                    }
-                }
+            Text(verbatim: entry.ip).font(.body.monospaced()).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true).privacySensitive()
+            if entry.place != "—" || entry.carrier != "—" {
+                note([entry.place, entry.carrier].filter { $0 != "—" }.joined(separator: " · "))
+            } else {
+                note("本次仅获取到地址，暂无地区或运营商信息。")
             }
-            action(.speed, "开始测速（约 12 MB）")
-                .confirmationDialog("可能使用蜂窝流量，确认消耗约 12 MB 加协议开销？", isPresented: $confirmSpeed, titleVisibility: .visible) {
-                    Button("开始测速") { model.start(.speed) }
-                }
-        }
-    }
-
-    private var wifiPanel: some View {
-        Panel {
-            Label("Wi-Fi 稳定性", systemImage: "wifi").font(.headline)
-            note("共 20 轮，每轮结束后间隔 1 秒。通过 Wi-Fi 向 Cloudflare 发起 HTTPS 小请求，不使用蜂窝回退。断连按系统路径变化统计，请求失败不等于网络丢包。")
-            let stats = model.stability
-            if stats.checked > 0 || model.running == .wifi {
-                LabeledContent("延迟中位数", value: milliseconds(NetworkInterval.median(stats.successes)))
-                LabeledContent("请求失败", value: "\(stats.failures) / \(stats.successes.count + stats.failures)")
-                LabeledContent("断连", value: "\(stats.disconnections) 次")
-                if stats.skipped > 0 { note("Wi-Fi 不可用，已跳过 \(stats.skipped) 轮。") }
+            if let source = entry.provider {
+                Text("来源 · " + source).font(.caption).foregroundStyle(.secondary)
             }
-            action(.wifi, "开始检测")
-        }
-    }
-
-    @ViewBuilder
-    private func action(_ check: NetworkChecksModel.Check, _ title: String) -> some View {
-        if let status = model.progress[check] { note(status) }
-        if model.running == check {
-            HStack {
-                ProgressView()
-                Button("停止", role: .cancel) { model.stop() }.buttonStyle(.bordered)
-            }
-        } else {
-            Button(title) {
-                if check == .speed { confirmSpeed = true }
-                else { model.start(check) }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.running != nil)
-        }
-    }
-
-    private func milliseconds(_ value: Double?) -> String {
-        value.map { String(format: "%.1f ms", $0) } ?? "—"
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func note(_ title: String) -> some View {
