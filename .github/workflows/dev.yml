@@ -46,6 +46,9 @@ jobs:
           name: iToolbox-standalone
           path: dist/iToolbox-standalone.ipa
           if-no-files-found: error
+      - name: Test navigation on iPhone Simulator
+        timeout-minutes: 10
+        run: ./scripts/navigation.sh
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4

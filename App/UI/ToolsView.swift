@@ -36,5 +36,6 @@ struct ToolsView: View {
                 }
             }
         }.buttonStyle(.plain)
+        .accessibilityIdentifier("tool-" + name)
     }
 }

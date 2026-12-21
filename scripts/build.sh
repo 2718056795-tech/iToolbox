@@ -31,3 +31,4 @@ ditto "$app" "$stage/Payload/iToolbox.app"
 (cd "$stage" && /usr/bin/zip -qry package.ipa Payload)
 mv "$stage/package.ipa" "dist/iToolbox-$variant.ipa"
 shasum -a 256 "dist/iToolbox-$variant.ipa"
+python3 scripts/verify-ipa.py "dist/iToolbox-$variant.ipa" "$variant"

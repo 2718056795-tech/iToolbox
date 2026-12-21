@@ -24,7 +24,7 @@ struct ResponsiveRow<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10, content: content).fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 10, content: content)
             VStack(alignment: .leading, spacing: 8, content: content)
         }
     }
@@ -144,7 +144,7 @@ struct AdapterPanel: View {
         let on = monitor.connected == true
         let power = monitor.reading
         NavigationLink {
-            AdapterView(reading: monitor.reading, note: $history.note, connected: monitor.connected == true)
+            LiveAdapter(monitor: monitor, history: history)
         } label: {
             Panel {
                 HStack(spacing: 12) {
@@ -165,6 +165,16 @@ struct AdapterPanel: View {
                 }
             }
         }.buttonStyle(.plain)
+        .accessibilityIdentifier("open-adapter")
+    }
+}
+
+private struct LiveAdapter: View {
+    @ObservedObject var monitor: Monitor
+    @ObservedObject var history: ChargeHistory
+
+    var body: some View {
+        AdapterView(reading: monitor.reading, note: $history.note, connected: monitor.connected == true)
     }
 }
 

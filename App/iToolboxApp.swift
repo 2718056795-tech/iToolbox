@@ -22,6 +22,9 @@ struct ToolboxApp: App {
                         }
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+                    monitor.batteryStateChanged()
+                }
                 .alert("短时流量较大", isPresented: $monitor.burst) {
                     Button("知道了", role: .cancel) {}
                 } message: {
@@ -66,7 +69,7 @@ private struct ToolboxTabs: View {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button { settings = true } label: {
                                 Label("设置", systemImage: "gearshape")
-                            }
+                            }.accessibilityIdentifier("open-settings")
                         }
                     }
                 }

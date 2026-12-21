@@ -1,0 +1,23 @@
+include:
+  - project.yml
+targets:
+  NavigationTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).navigationtests"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        TEST_TARGET_NAME: iToolbox
+    dependencies:
+      - target: iToolbox
+schemes:
+  Navigation:
+    build:
+      targets:
+        iToolbox: all
+        NavigationTests: [test]
+    test:
+      targets: [NavigationTests]

@@ -8,6 +8,7 @@ private actor Sensors {
 
 @MainActor
 final class Monitor: ObservableObject {
+    private var generation = 0
     private let sensors = Sensors()
     private let interfaces = NetworkReader()
     let history = ChargeHistory()
@@ -46,8 +47,10 @@ final class Monitor: ObservableObject {
         interfaces.reset()
         while !Task.isCancelled {
             let start = ContinuousClock.now
+            let token = generation
             let next = await sensors.read()
             guard !Task.isCancelled else { return }
+            guard token == generation else { continue }
             if start.duration(to: .now) > .seconds(2) {
                 pause()
             } else {
@@ -84,7 +87,20 @@ final class Monitor: ObservableObject {
         hasSample = true
     }
 
+    // A quick unplug/replug can occur entirely between two timer reads.
+    // Invalidate any in-flight read before reacting to the next connection.
+    func batteryStateChanged() {
+        guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
+        generation += 1
+        connected = false
+        reading = PowerReading(externalConnected: false)
+        power.interrupt()
+        history.record(at: Date(), connected: false, percent: percent, watts: nil,
+                       temperature: nil, identity: nil, adapterKey: nil)
+    }
+
     func pause() {
+        generation += 1
         hasSample = false
         display.update(watts: connected == true ? reading.watts : nil, percent: percent, paused: true)
         history.pause()
