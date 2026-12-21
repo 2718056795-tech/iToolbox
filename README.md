@@ -14,7 +14,7 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [38e9acc 的兼容版开发构建](https://github.com/2718056795-tech/iToolbox/actions/runs/50813756339)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `7fd4e164b3ac8faa22ed9de086bc22b9de45b5bc47211f98d61fa4cd927eed3f`。
+这是 [0.2.2 兼容版开发构建（b0f6c44）](https://github.com/2718056795-tech/iToolbox/actions/runs/50819159404)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `e37ac8a1445b6e27a47b0eba0dda7856be9f44e12c1d3d58f5634635a0baf2eb`。
 
 ## 用 Windows 下载并侧载
 
