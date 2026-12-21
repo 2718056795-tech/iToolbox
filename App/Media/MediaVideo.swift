@@ -1,6 +1,14 @@
-@preconcurrency import AVFoundation
+import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
+
+// The only cross-task operation on an iOS 17 export is AVFoundation’s
+// cancellation request. Configuration remains local to the exporting task.
+private struct LegacyExportCancellation: @unchecked Sendable {
+    private let session: AVAssetExportSession
+    init(_ session: AVAssetExportSession) { self.session = session }
+    func request() { session.cancelExport() }
+}
 
 enum MediaVideo {
     static func compress(_ source: URL, to url: URL, limit: Int64) async throws {
@@ -65,10 +73,11 @@ enum MediaVideo {
         } else {
             session.outputURL = url
             session.outputFileType = type
+            let cancellation = LegacyExportCancellation(session)
             await withTaskCancellationHandler {
                 await session.export()
             } onCancel: {
-                session.cancelExport()
+                cancellation.request()
             }
             try Task.checkCancellation()
             guard session.status == .completed else {
