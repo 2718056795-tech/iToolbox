@@ -85,7 +85,9 @@ final class PowerTests: XCTestCase {
     func testNegotiatingAnotherProfileDoesNotChangeAdapterKey() {
         let a = PowerReading(details: ["UsbHvcMenu": menu, "UsbHvcHvcIndex": 1])
         let b = PowerReading(details: ["UsbHvcMenu": Array(menu.reversed()), "UsbHvcHvcIndex": 2])
-        XCTAssertNotEqual(a.negotiatedWatts, b.negotiatedWatts)
+        XCTAssertNotEqual(a.selected, b.selected)
+        XCTAssertNil(a.negotiatedWatts)
+        XCTAssertNil(b.negotiatedWatts)
         XCTAssertEqual(a.adapterKey, b.adapterKey)
     }
 
@@ -104,5 +106,39 @@ final class PowerTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(result.watts), 22.5, accuracy: 1e-8)
         XCTAssertEqual(result.temperatures, ["电池": 34, "芯片": 38])
         XCTAssertEqual(result.batteryCelsius, 34)
+    }
+
+    func testRequestCanBeLowerThanSelectedProfile() {
+        let r = PowerReading(details: ["UsbHvcMenu": menu, "UsbHvcHvcIndex": 2,
+                                      "Voltage": 9000, "Current": 2000])
+        XCTAssertEqual(r.negotiatedWatts, 18)
+        XCTAssertEqual(r.selected?.watts, 27)
+        XCTAssertEqual(r.advertisedWatts, 30)
+        XCTAssertNil(r.watts)
+    }
+
+    func testUnknownIdentityAndAlternativeVoltage() {
+        for missing in ["65535", "0xFFFF", "0x0000", "-1", " (null) "] {
+            let r = PowerReading(details: ["Manufacturer": "Fixture", "Model": missing,
+                                          "Voltage": 65535, "AdapterVoltage": 6800, "Current": 661])
+            XCTAssertNil(r.identity)
+            XCTAssertEqual(r.negotiatedWatts ?? 0, 4.4948, accuracy: 1e-8)
+        }
+    }
+
+    func testConflictingEvidenceIsNotAnInputMeasurement() {
+        let coil = PowerSensor(key: "VQ1u", name: "", kind: .voltage, value: 6.8)
+        let conflict = PowerReading(details: ["IsWireless": false], sensors: [coil])
+        XCTAssertNil(conflict.connection)
+        XCTAssertNil(conflict.watts)
+        let excessive = PowerReading(sensors: [
+            .init(key: "VQ0u", name: "", kind: .voltage, value: 48),
+            .init(key: "IQ0u", name: "", kind: .current, value: 10)
+        ])
+        XCTAssertNil(excessive.watts)
+        let duplicate = PowerReading(sensors: cable + [
+            .init(key: "", name: "rail IQ0u", kind: .current, value: 0)
+        ])
+        XCTAssertEqual(duplicate.amps, 2.6)
     }
 }

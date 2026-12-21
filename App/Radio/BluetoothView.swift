@@ -27,7 +27,7 @@ struct BluetoothView: View {
                         DeviceSignalView(device: device)
                     }
                 } header: {
-                    Text("本次发现 (scanner.devices.count) 台")
+                    Text("本次发现 \(scanner.devices.count) 台")
                 } footer: {
                     Text("曲线按秒保留最后一次有效广播的信号强度（RSSI）。数值越大通常信号越强，受遮挡和发射功率等影响，无法准确换算距离。")
                 }
@@ -49,7 +49,7 @@ private struct DeviceSignalView: View {
             Label {
                 Text(verbatim: device.name).font(.headline)
             } icon: {
-                Text("#(device.number)").font(.caption).foregroundStyle(.secondary)
+                Text("#\(device.number)").font(.caption).foregroundStyle(.secondary)
             }
             if let latest = device.samples.last {
                 ViewThatFits(in: .horizontal) {

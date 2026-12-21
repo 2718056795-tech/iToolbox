@@ -36,6 +36,7 @@ struct PowerReading: Sendable {
     let model: String?
     let profiles: [PowerProfile]
     let selected: PowerProfile?
+    let contract: PowerProfile?
     let source: String?
     let hasAdapterAPI: Bool
     let hidServices: Int?
@@ -43,9 +44,10 @@ struct PowerReading: Sendable {
     var batteryCelsius: Double? { temperatures["电池"] }
     var watts: Double? {
         guard let volts, let amps else { return nil }
-        return volts * amps
+        let input = volts * amps
+        return (0...240).contains(input) ? input : nil
     }
-    var negotiatedWatts: Double? { selected?.watts }
+    var negotiatedWatts: Double? { contract?.watts }
     var advertisedWatts: Double? { profiles.map(\.watts).max() }
     var identity: String? {
         guard let manufacturer, let model else { return nil }
@@ -85,15 +87,13 @@ struct PowerReading: Sendable {
         self.profiles = profiles
         let active = Self.index(supply?["UsbHvcHvcIndex"])
         let matches = profiles.filter { active != nil && $0.index == active }
-        if matches.count == 1 {
-            selected = matches.first
-        } else {
-            // Old/wireless adapters may only expose the negotiated figures.
-            // Keep the index absent to avoid presenting a guessed selection.
-            selected = PowerProfile(index: nil,
-                                    millivolts: Self.integer(supply?["Voltage"]) ?? Self.integer(supply?["AdapterVoltage"]),
-                                    milliamps: Self.integer(supply?["Current"]))
-        }
+        selected = matches.count == 1 ? matches.first : nil
+        // A selected PDO advertises maxima. A request can negotiate less.
+        let current = Self.integer(supply?["Current"])
+        let primary = Self.integer(supply?["Voltage"])
+        let alternate = Self.integer(supply?["AdapterVoltage"])
+        contract = PowerProfile(index: nil, millivolts: primary, milliamps: current)
+            ?? PowerProfile(index: nil, millivolts: alternate, milliamps: current)
 
         let live = PowerSensor.merged(sensors)
         temperatures = PowerSensor.zones(live)
@@ -108,7 +108,7 @@ struct PowerReading: Sendable {
             connection = "无线"
             volts = coil
             amps = PowerSensor.rail("IQ1u", .current, live)
-        } else if wireless == false || (usb != nil && coil == nil) {
+        } else if (wireless == false && !(coil != nil && usb == nil)) || (usb != nil && coil == nil) {
             connection = "有线"
             volts = usb
             amps = PowerSensor.rail("IQ0u", .current, live)
@@ -123,7 +123,8 @@ struct PowerReading: Sendable {
     private static func label(_ value: Any?) -> String? {
         guard let raw = value as? String else { return nil }
         let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let invalid = ["", "0", "-", "—", "unknown", "n/a", "none", "null", "未知"]
+        let invalid = ["", "0", "-", "—", "unknown", "n/a", "none", "null", "未知",
+                       "65535", "0xffff", "0x0000", "0xffffffff", "4294967295", "-1", "(null)"]
         guard clean.count <= 100, !invalid.contains(clean.lowercased()),
               clean.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
         return clean
@@ -175,10 +176,11 @@ struct PowerSensor: Sendable {
     }
 
     static func rail(_ key: String, _ kind: Kind, _ readings: [Self]) -> Double? {
-        let matches = readings.filter {
-            $0.kind == kind && ($0.key == key ||
-                ($0.key.isEmpty && $0.name.split(separator: " ").last == Substring(key)))
-        }
+        let exact = readings.filter { $0.kind == kind && $0.key == key }
+        let matches = exact.isEmpty ? readings.filter {
+            $0.kind == kind && $0.key.isEmpty &&
+                $0.name.split(separator: " ").last?.lowercased() == key.lowercased()
+        } : exact
         guard !matches.isEmpty else { return nil }
         return matches.reduce(0.0) { $0 + $1.value } / Double(matches.count)
     }

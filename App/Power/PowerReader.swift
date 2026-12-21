@@ -20,9 +20,9 @@ final class PowerReader {
         hid = PowerSensors()
     }
 
-    func read() -> PowerReading {
+    func read(fallbackConnected: Bool?) -> PowerReading {
         let values = registry?.read()
-        let connected = (values?["ExternalConnected"] as? NSNumber)?.boolValue
+        let connected = (values?["ExternalConnected"] as? NSNumber)?.boolValue ?? fallbackConnected
         if readsSinceScan == 0 || connected != previousConnection {
             hid?.scan()
             readsSinceScan = 0

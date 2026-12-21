@@ -97,6 +97,17 @@ struct PowerPanel: View {
     var link: Bool = false
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 46
 
+    private var batteryIcon: String {
+        guard let percent = monitor.percent else { return "battery.0percent" }
+        switch percent {
+        case 88...: return "battery.100percent"
+        case 63...: return "battery.75percent"
+        case 38...: return "battery.50percent"
+        case 13...: return "battery.25percent"
+        default: return "battery.0percent"
+        }
+    }
+
     var body: some View {
         let on = monitor.connected == true
         let power = monitor.reading
@@ -104,7 +115,7 @@ struct PowerPanel: View {
             ResponsiveRow {
                 CardTitle(title: "充电功率", icon: "bolt.fill", color: .green, link: link)
                 Spacer()
-                Label(monitor.percent.map { "\($0)%" } ?? "—", systemImage: "battery.75percent")
+                Label(monitor.percent.map { "\($0)%" } ?? "—", systemImage: batteryIcon)
                     .font(.subheadline.bold()).monospacedDigit().foregroundStyle(.green)
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(.green.opacity(0.11), in: Capsule())

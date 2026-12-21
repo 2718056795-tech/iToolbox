@@ -3,7 +3,7 @@ import UIKit
 
 private actor Sensors {
     private lazy var reader = PowerReader()
-    func read() -> PowerReading { reader.read() }
+    func read(connected: Bool?) -> PowerReading { reader.read(fallbackConnected: connected) }
 }
 
 @MainActor
@@ -48,7 +48,8 @@ final class Monitor: ObservableObject {
         while !Task.isCancelled {
             let start = ContinuousClock.now
             let token = generation
-            let next = await sensors.read()
+            let state = UIDevice.current.batteryState
+            let next = await sensors.read(connected: state == .unknown ? nil : state != .unplugged)
             guard !Task.isCancelled else { return }
             guard token == generation else { continue }
             if start.duration(to: .now) > .seconds(2) {
@@ -65,8 +66,7 @@ final class Monitor: ObservableObject {
         let device = UIDevice.current
         let charge = device.batteryLevel
         percent = charge < 0 ? nil : Int((charge * 100).rounded())
-        let state = device.batteryState
-        let live = next.externalConnected ?? (state == .unknown ? nil : state != .unplugged)
+        let live = next.externalConnected
         let date = Date()
         if connected != live || (reading.adapterKey != nil && next.adapterKey != reading.adapterKey) {
             power.interrupt()
@@ -90,8 +90,8 @@ final class Monitor: ObservableObject {
     // A quick unplug/replug can occur entirely between two timer reads.
     // Invalidate any in-flight read before reacting to the next connection.
     func batteryStateChanged() {
-        guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
         generation += 1
+        guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
         connected = false
         reading = PowerReading(externalConnected: false)
         power.interrupt()

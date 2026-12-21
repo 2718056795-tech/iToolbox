@@ -107,9 +107,9 @@ struct AdapterView: View {
             }
         }
         Divider()
-        field("协商电压与电流", reading.selected.map { pair($0) })
+        field("协商电压与电流", reading.contract.map { pair($0) })
         field("选中档位索引", reading.selected?.index.map { String($0) })
-        Text("档位来自 UsbHvcMenu，选中项按 UsbHvcHvcIndex 匹配。无法匹配时仅用系统返回的协商电压和电流计算上限，不推测档位。")
+        Text("档位来自 UsbHvcMenu，选中项按 UsbHvcHvcIndex 匹配。协商上限仅由系统返回的 Voltage 或 AdapterVoltage 与 Current 计算，可能低于选中档位。缺少协商字段时显示“—”。")
             .font(.footnote).foregroundStyle(.secondary)
     }
 
