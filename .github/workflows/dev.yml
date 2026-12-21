@@ -11,7 +11,7 @@ concurrency:
 jobs:
   test-build:
     if: github.ref == 'refs/heads/dev'
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -29,23 +29,18 @@ jobs:
           fi
           (xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version && swift test) 2>&1 | tee dist/test.log
       - name: Install XcodeGen
-        if: hashFiles('project.yml') != ''
         run: command -v xcodegen || brew install xcodegen
       - name: Build compatibility IPA
-        if: hashFiles('project.yml') != ''
         run: ./scripts/build.sh compatible
       - name: Upload LiveContainer build
-        if: hashFiles('project.yml') != ''
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-compatible
           path: dist/iToolbox-compatible.ipa
           if-no-files-found: error
       - name: Build standalone IPA
-        if: hashFiles('project.yml') != ''
         run: ./scripts/build.sh standalone
       - name: Upload standalone build
-        if: hashFiles('project.yml') != ''
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-standalone

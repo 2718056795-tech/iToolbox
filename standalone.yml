@@ -1,0 +1,25 @@
+include:
+  - project.yml
+targets:
+  iToolbox:
+    dependencies:
+      - target: ToolboxWidget
+        embed: true
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Config/Standalone.entitlements
+        INFOPLIST_FILE: Config/Standalone.plist
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) STANDALONE"
+  ToolboxWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Shared
+      - Widget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).widget"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        INFOPLIST_FILE: Config/Widget.plist
+        CODE_SIGN_ENTITLEMENTS: Config/Widget.entitlements
