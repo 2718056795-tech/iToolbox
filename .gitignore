@@ -60,3 +60,12 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+/build/
+/dist/
+*.xcodeproj/
+*.mobileprovision
+*.p12
+*.cer
+*.p8
+.DS_Store

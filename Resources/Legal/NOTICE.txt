@@ -1,0 +1,14 @@
+iToolbox (Apache-2.0) • 开源致谢
+
+MiniWatts © 2026 ZhaoHe Studio • Apache-2.0
+https://github.com/ResistanceTo/MiniWatts/tree/f39623f3bc4c7dc6ea436c2392499ee51a4d657e
+裁剪及改写电源注册表与 HID 温度读取，独立解析读数及显示档位。
+原项目 NOTICE 包含 Greg Wilson 的 MIT 授权。见 MiniWatts-NOTICE、MiniWatts-LICENSE。
+
+SystemInfoKit © 2020 Takuto Nakamura • Apache-2.0
+https://github.com/Kyome22/SystemInfoKit/tree/271bd3a558aee756d150fdc7a1bc21489c4560b7
+参考 getifaddrs 接口采样，独立实现流量差分。见 SystemInfoKit-LICENSE。
+
+Cloudflare speedtest © 2023 Cloudflare • MIT
+https://github.com/cloudflare/speedtest/tree/564a2c113a0e2c014dc6377c13375524c252c3ee
+参考并行测速与 HTTP 延迟测量方法，使用原生 URLSession 实现。见 Cloudflare-LICENSE。
