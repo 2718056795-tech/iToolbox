@@ -10,15 +10,15 @@ private actor Sensors {
 @MainActor
 final class Monitor: ObservableObject {
     private(set) var path = PathResistanceMeter()
-    private static let partialRailModel: Bool = {
+    static let deviceIdentifier: String = {
         var info = utsname()
-        guard uname(&info) == 0 else { return false }
+        guard uname(&info) == 0 else { return "" }
         return withUnsafeBytes(of: &info.machine) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self).hasPrefix("iPhone19,")
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
         }
     }()
     var limitedRail: Bool {
-        Self.partialRailModel && reading.connection == "有线" &&
+        Self.deviceIdentifier.hasPrefix("iPhone19,") && reading.connection == "有线" &&
             max(reading.selected?.watts ?? 0, reading.negotiatedWatts ?? 0) > 30
     }
     private var generation = 0

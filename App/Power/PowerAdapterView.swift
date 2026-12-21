@@ -11,7 +11,6 @@ struct AdapterView: View {
     let limitedRail: Bool
     let percent: Int?
     @State private var diagnosticOpen = false
-    @State private var showSerial = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -42,8 +41,6 @@ struct AdapterView: View {
             }
             .padding()
         }
-        .onChange(of: reading.serial) { _, _ in showSerial = false }
-        .onChange(of: phase) { _, _ in showSerial = false }
         .scrollDismissesKeyboard(.interactively)
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("充电头")
@@ -89,23 +86,14 @@ struct AdapterView: View {
     @ViewBuilder private var handshake: some View {
         Text("握手信息").font(.headline)
         if reading.identity == nil { Text("未识别品牌与型号").font(.subheadline).foregroundStyle(.secondary) }
-        field("设备名称", reading.deviceName)
-        field("厂商", reading.manufacturer)
+        field("名称", reading.deviceName)
+        field("制造商", reading.manufacturer)
         field("型号", reading.model)
-        if let serial = reading.serial {
-            HStack {
-                Text("充电头序列号")
-                Spacer()
-                Button(showSerial ? "隐藏" : "查看") { showSerial.toggle() }
-            }
-            if showSerial { Text(verbatim: serial).monospaced().privacySensitive() }
-        } else {
-            field("充电头序列号", nil)
-        }
+        field("序列号", phase == .active ? reading.serial : nil).privacySensitive()
         field("来源", reading.adapterSource)
         field("功率等级", reading.powerTier.map { String($0) })
-        field("协商电压与电流", reading.contract.map(pair))
-        field("连接方式", reading.connection)
+        field("协商档位", reading.contractLabel)
+        field("连接方式", reading.transport(deviceIdentifier: Monitor.deviceIdentifier))
         hint("信息来自本次握手。系统没有返回的字段以“—”表示。充电头序列号仅供本页临时查看，不保存到历史或报告。")
     }
 
@@ -193,12 +181,12 @@ struct AdapterView: View {
     private func field(_ title: String, _ value: String?) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).fixedSize()
+                Text(title).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 10)
                 Text(value ?? "—").fontWeight(.semibold).fixedSize()
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(title)
+                Text(title).foregroundStyle(.secondary)
                 Text(value ?? "—").fontWeight(.semibold)
             }
         }

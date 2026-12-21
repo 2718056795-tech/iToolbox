@@ -30,18 +30,14 @@ struct HardwareView: View {
     }
 }
 
-private enum PhoneChip {
+@MainActor private enum PhoneChip {
     // Only known identifiers. An identifier prefix alone cannot distinguish
     // generations or Pro models. Never show the host chip on the simulator.
     static let name: String? = {
         #if targetEnvironment(simulator)
         return nil
         #else
-        var info = utsname()
-        guard uname(&info) == 0 else { return nil }
-        let id = withUnsafeBytes(of: &info.machine) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
+        let id = Monitor.deviceIdentifier
         switch id {
         case "iPhone11,2", "iPhone11,4", "iPhone11,6", "iPhone11,8": return "A12 仿生"
         case "iPhone12,1", "iPhone12,3", "iPhone12,5", "iPhone12,8": return "A13 仿生"
