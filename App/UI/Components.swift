@@ -186,37 +186,3 @@ private struct LiveAdapter: View {
                     estimate: monitor.path.estimate, limitedRail: monitor.limitedRail, percent: monitor.percent)
     }
 }
-
-struct NetworkPanel: View {
-    @ObservedObject var monitor: Monitor
-    var link = false
-    @Environment(\.dynamicTypeSize) private var size
-    var body: some View {
-        Panel {
-            HStack {
-                CardTitle(title: "实时网速", icon: "waveform.path.ecg", color: .blue, link: link)
-                Spacer()
-                Text("近 60 秒").font(.caption).foregroundStyle(.secondary)
-            }
-            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 18))
-            layout {
-                column(true, color: .blue)
-                column(false, color: .purple)
-            }
-        }
-    }
-
-    private func column(_ down: Bool, color: Color) -> some View {
-        let speed = monitor.rate.map { (down ? $0.download : $0.upload) / 1e6 }
-        return VStack(alignment: .leading, spacing: 6) {
-            Label(down ? "下载" : "上传", systemImage: down ? "arrow.down" : "arrow.up")
-                .font(.subheadline).foregroundStyle(color)
-            ResponsiveRow {
-                Text(decimal(speed, digits: 2)).font(.title2.bold()).monospacedDigit()
-                Text("MB/s").font(.caption).foregroundStyle(.secondary)
-            }
-            Trend(trace: down ? monitor.down : monitor.up, end: monitor.now,
-                  color: color, seconds: 60, height: 46)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}

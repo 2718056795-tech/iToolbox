@@ -23,19 +23,14 @@ final class Monitor: ObservableObject {
     }
     private var generation = 0
     private let sensors = Sensors()
-    private let interfaces = NetworkReader()
     let history = ChargeHistory()
     let display = DisplayBridge()
     @Published private(set) var reading = PowerReading()
-    @Published private(set) var rate: NetworkRate?
     @Published private(set) var percent: Int?
     @Published private(set) var connected: Bool?
     @Published private(set) var now = Date()
-    @Published var burst = false
     private(set) var hasSample = false
     private(set) var power = Trace()
-    private(set) var down = Trace()
-    private(set) var up = Trace()
     private(set) var temperature = Trace()
 
     var thermal: String {
@@ -57,7 +52,6 @@ final class Monitor: ObservableObject {
 
     func run() async {
         UIDevice.current.isBatteryMonitoringEnabled = true
-        interfaces.reset()
         while !Task.isCancelled {
             let start = ContinuousClock.now
             let token = generation
@@ -96,11 +90,7 @@ final class Monitor: ObservableObject {
         if limitedRail { path.reset() }
         else { path.record(next, at: date) }
         let watts = live == true ? next.watts : nil
-        rate = interfaces.sample()
-        if rate?.alert == true { burst = true }
         power.append(watts, at: date)
-        down.append(rate.map { $0.download / 1e6 }, at: date)
-        up.append(rate.map { $0.upload / 1e6 }, at: date)
         temperature.append(next.batteryCelsius, at: date)
         history.record(at: date, connected: live, percent: percent, watts: watts,
                        temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey)
@@ -128,13 +118,9 @@ final class Monitor: ObservableObject {
         hasSample = false
         display.update(watts: connected == true ? reading.watts : nil, percent: percent, paused: true)
         history.pause()
-        interfaces.reset()
         power.interrupt()
-        down.interrupt()
-        up.interrupt()
         temperature.interrupt()
         reading = PowerReading()
-        rate = nil
         connected = nil
         percent = nil
     }

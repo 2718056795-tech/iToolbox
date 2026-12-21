@@ -165,8 +165,6 @@ private struct HardwareTimeline: View {
                 .font(.footnote).foregroundStyle(.secondary)
             track("电池温度", "°C", monitor.temperature, .orange)
             track("输入功率", "W", monitor.power, .green)
-            track("下载", "MB/s", monitor.down, .blue)
-            track("上传", "MB/s", monitor.up, .purple)
             Slider(value: Binding(get: { cursor.timeIntervalSince(start) }, set: { offset in
                 selection = offset >= duration ? nil : start.addingTimeInterval(offset)
             }), in: 0...duration)
@@ -195,7 +193,7 @@ private struct HardwareTimeline: View {
             HStack {
                 Text(label).fontWeight(.medium)
                 Spacer()
-                Text(decimal(value, digits: unit == "MB/s" ? 2 : 1) + " " + unit).monospacedDigit()
+                Text(decimal(value) + " " + unit).monospacedDigit()
             }.font(.subheadline)
             Trend(trace: trace, end: monitor.now, color: color, seconds: duration, height: 56)
                 .overlay {

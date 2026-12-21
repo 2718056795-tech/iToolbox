@@ -25,23 +25,17 @@ struct ToolboxApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
                     monitor.batteryStateChanged()
                 }
-                .alert("短时流量较大", isPresented: $monitor.burst) {
-                    Button("知道了", role: .cancel) {}
-                } message: {
-                    Text("过去 10 秒，整机网络接口的上下行合计已达到 50 MB。")
-                }
         }
     }
 }
 
 private enum Page: String, CaseIterable, Identifiable {
-    case home = "总览", charge = "充电", network = "网络", hardware = "硬件", tools = "工具"
+    case home = "总览", charge = "充电", hardware = "硬件", tools = "工具"
     var id: Self { self }
     var icon: String {
         switch self {
         case .home: "square.grid.2x2"
         case .charge: "bolt.fill"
-        case .network: "waveform.path.ecg"
         case .hardware: "thermometer.medium"
         case .tools: "briefcase.fill"
         }
@@ -108,10 +102,6 @@ private struct ToolboxTabs: View {
                     }.buttonStyle(.plain)
                 case .adapter:
                     AdapterPanel(monitor: monitor, history: monitor.history)
-                case .network:
-                    Button { selection = .network } label: {
-                        NetworkPanel(monitor: monitor, link: true)
-                    }.buttonStyle(.plain)
                 case .heat:
                     Button { selection = .hardware } label: {
                         Panel {
@@ -129,9 +119,6 @@ private struct ToolboxTabs: View {
             PowerPanel(monitor: monitor)
             AdapterPanel(monitor: monitor, history: monitor.history)
             HistorySection(history: monitor.history)
-        case .network:
-            NetworkPanel(monitor: monitor)
-            NetworkToolsView()
         case .hardware:
             HardwareView(monitor: monitor)
         case .tools:

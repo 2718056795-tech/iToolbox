@@ -1,13 +1,12 @@
 import Foundation
 
 enum DashboardCard: String, CaseIterable, Identifiable, Codable {
-    case power, adapter, network, heat
+    case power, adapter, heat
     var id: Self { self }
     var title: String {
         switch self {
         case .power: "充电功率"
         case .adapter: "充电头识别"
-        case .network: "实时网速"
         case .heat: "硬件温度"
         }
     }
@@ -18,10 +17,23 @@ struct Layout: Codable, Equatable {
     var hidden = Set<DashboardCard>()
     init() {}
     init(stored: String) {
-        guard let saved = try? JSONDecoder().decode(Self.self, from: Data(stored.utf8)),
-              saved.order.count == DashboardCard.allCases.count,
-              Set(saved.order) == Set(DashboardCard.allCases) else { return }
-        self = saved
+        self = (try? JSONDecoder().decode(Self.self, from: Data(stored.utf8))) ?? Layout()
+    }
+
+    init(from decoder: Decoder) throws {
+        // Validate the complete old or current layout before discarding the retired card.
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let names = try fields.decode([String].self, forKey: .order)
+        let concealed = try fields.decode(Set<String>.self, forKey: .hidden)
+        let keys = Set(names)
+        let current = Set(DashboardCard.allCases.map(\.rawValue))
+        guard names.count == keys.count, concealed.isSubset(of: keys),
+              keys == current || keys == current.union(["network"]) else {
+            throw DecodingError.dataCorruptedError(forKey: .order, in: fields,
+                                                    debugDescription: "Invalid dashboard layout")
+        }
+        order = names.compactMap(DashboardCard.init(rawValue:))
+        hidden = Set(concealed.compactMap(DashboardCard.init(rawValue:)))
     }
     var stored: String {
         String(decoding: (try? JSONEncoder().encode(self)) ?? Data(), as: UTF8.self)
