@@ -1,0 +1,104 @@
+import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
+
+enum MediaVideo {
+    static func compress(_ source: URL, to url: URL, limit: Int64) async throws {
+        let asset = AVURLAsset(url: source)
+        let duration = try await asset.load(.duration).seconds
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard duration.isFinite, duration > 0, !tracks.isEmpty else {
+            throw MediaFailure("无法读取视频时长或画面。")
+        }
+
+        // AVFoundation treats fileLengthLimit as a request; validate both size and duration.
+        let presets = [AVAssetExportPreset1920x1080, AVAssetExportPreset1280x720,
+                       AVAssetExportPreset960x540, AVAssetExportPreset640x480, AVAssetExportPresetLowQuality]
+        var lastError: Error?
+        var smallest: Int64?
+        for preset in presets {
+            try Task.checkCancellation()
+            guard let session = AVAssetExportSession(asset: asset, presetName: preset),
+                  session.supportedFileTypes.contains(.mp4) else { continue }
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            session.fileLengthLimit = limit
+            do {
+                try await export(session, to: url, type: .mp4)
+                let result = AVURLAsset(url: url)
+                let actualDuration = try await result.load(.duration).seconds
+                let outputTracks = try await result.loadTracks(withMediaType: .video)
+                guard !outputTracks.isEmpty, actualDuration.isFinite,
+                      actualDuration >= duration - min(0.15, duration * 0.01) else {
+                    throw MediaFailure("压缩结果不完整。")
+                }
+                let output = try MediaFile(url)
+                if output.bytes <= limit { return }
+                smallest = min(smallest ?? output.bytes, output.bytes)
+            } catch {
+                try Task.checkCancellation()
+                lastError = error
+            }
+        }
+        if let smallest {
+            let size = ByteCountFormatter.string(fromByteCount: smallest, countStyle: .decimal)
+            throw MediaFailure("最小完整视频为 \(size)，仍超过上限。请增大目标大小。")
+        }
+        let detail = lastError?.localizedDescription ?? "此编码不支持 MP4 导出。"
+        throw MediaFailure("未能在目标大小内导出完整视频。\(detail) 请尝试增大目标或更换原件。")
+    }
+
+    static func audio(_ source: URL, to url: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard !tracks.isEmpty else { throw MediaFailure("所选视频没有音轨。") }
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw MediaFailure("此音轨不支持 M4A 导出。")
+        }
+        try await export(session, to: url, type: .m4a)
+    }
+
+    private static func export(_ session: AVAssetExportSession, to url: URL, type: AVFileType) async throws {
+        if #available(iOS 18.0, *) {
+            try await session.export(to: url, as: type)
+        } else {
+            session.outputURL = url
+            session.outputFileType = type
+            await withTaskCancellationHandler {
+                await session.export()
+            } onCancel: {
+                session.cancelExport()
+            }
+            try Task.checkCancellation()
+            guard session.status == .completed else {
+                throw session.error ?? MediaFailure("系统编码器无法完成转换。")
+            }
+        }
+    }
+
+    static func gif(_ source: URL, to url: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else { throw MediaFailure("无法读取实况照片的时长。") }
+        let count = Int(max(1, min(80, ceil(duration * 10))))
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.maximumSize = CGSize(width: 720, height: 720)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 20)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 20)
+        guard let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, count, nil) else {
+            throw MediaFailure("无法创建 GIF。")
+        }
+        let loop: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]]
+        let frame: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: duration / Double(count)]]
+        CGImageDestinationSetProperties(gif, loop as CFDictionary)
+        for index in 0..<count {
+            try Task.checkCancellation()
+            let time = CMTime(seconds: duration * Double(index) / Double(count), preferredTimescale: 600)
+            let (image, _) = try await generator.image(at: time)
+            CGImageDestinationAddImage(gif, image, frame as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(gif) else { throw MediaFailure("GIF 写入失败，请检查可用空间。") }
+    }
+}

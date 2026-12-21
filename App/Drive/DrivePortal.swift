@@ -1,0 +1,117 @@
+// Served only to the peer browser. PIN and files never enter URLs, cookies or localStorage.
+let drivePortal = #"""
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>无线 U 盘 · iToolbox</title>
+<style>
+:root { color-scheme: light dark; font: 16px system-ui,sans-serif; background:#eef2f9; color:#182435 }
+body { max-width:34rem; margin:6vh auto; padding:1.2rem }
+section,form { border-radius:1.2rem; padding:1.2rem; margin:1rem 0; background:#fff }
+h1,h2,p { margin:.4rem 0 .8rem }
+h2 { font-size:1.15rem }
+p,small { opacity:.8; line-height:1.6; overflow-wrap:anywhere }
+button,input { box-sizing:border-box; font:inherit; width:100%; margin:.4rem 0; border-radius:.8rem; padding:.8rem }
+input { border:1px solid #8591a4; background:transparent }
+button { border:0; cursor:pointer; background:#1461d4; color:#fff; overflow-wrap:anywhere }
+button:disabled { opacity:.6 }
+#files button { text-align:left; background:#e3edff; color:#11458f }
+@media(prefers-color-scheme:dark) {
+ :root { background:#101826; color:#edf4ff } section,form { background:#1b283c } #files button { background:#203e68; color:#d5e6ff }
+}
+</style>
+<main>
+<small>iToolbox</small>
+<h1>无线 U 盘</h1>
+<p>保持手机上的传输页面打开。HTTP 传输未加密，请仅在可信的局域网内使用。</p>
+<form id="login" autocomplete="off">
+<label>手机上的 8 位访问码
+<input required id="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off">
+</label>
+<button>连接 iPhone</button>
+</form>
+<div id="transfer" hidden>
+<section>
+<h2>从 iPhone 下载</h2>
+<div id="files"></div>
+</section>
+<section>
+<h2>发送到 iPhone</h2>
+<small>单个文件最多 64 MiB，每次会话最多 32 个、共 256 MiB。发送后，请在手机端手动保存。</small>
+<input type="file" multiple id="picker" aria-label="选择文件">
+<button id="upload">发送所选文件</button>
+</section>
+<button id="leave">断开连接</button>
+</div>
+<p role="status" id="result"></p>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+let code = '';
+function say(text) { el('result').textContent = text; }
+function logout() {
+ code = ''; el('pin').value = ''; el('picker').value = '';
+ el('files').replaceChildren(); el('login').hidden = false; el('transfer').hidden = true;
+}
+async function request(path, options = {}) {
+ const headers = new Headers(options.headers);
+ headers.set('X-Drive-Pin', code);
+ const response = await fetch(path, { ...options, headers, credentials:'omit', cache:'no-store', redirect:'error' });
+ if (response.status === 403) {
+   logout(); throw Error('访问码有误，请核对手机页面。多次输错将停止会话。');
+ }
+ if (response.status === 413) throw Error('超出文件大小或会话限额，请缩小文件或重新开启会话。');
+ if (!response.ok) throw Error('请求失败，请检查文件名、文件大小及手机剩余空间。');
+ return response;
+}
+async function run(action) {
+ document.querySelectorAll('button,input').forEach(node => node.disabled = true);
+ say('正在传输…');
+ try { await action(); }
+ catch (error) { say(error instanceof TypeError ? '无法连接，请检查网络和手机会话。' : error.message); }
+ finally { document.querySelectorAll('button,input').forEach(node => node.disabled = false); }
+}
+async function download(file) {
+ const response = await request('/files/' + file.id);
+ const link = document.createElement('a');
+ link.href = URL.createObjectURL(await response.blob());
+ link.download = file.name; document.body.append(link); link.click(); link.remove();
+ setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+ say('文件已传至浏览器，请查看下载列表。');
+}
+el('login').onsubmit = event => {
+ event.preventDefault();
+ run(async () => {
+   code = el('pin').value;
+   const list = await (await request('/files')).json();
+   el('files').replaceChildren();
+   if (!list.length) el('files').textContent = '手机没有选定可下载的文件。';
+   for (const file of list) {
+     const button = document.createElement('button');
+     button.textContent = '↓ ' + file.name + ' · ' + file.size.toLocaleString() + ' 字节';
+     button.onclick = () => run(() => download(file));
+     el('files').append(button);
+   }
+   el('pin').value = ''; el('login').hidden = true; el('transfer').hidden = false;
+   say('已连接');
+ });
+};
+el('upload').onclick = () => run(async () => {
+ const files = Array.from(el('picker').files);
+ if (!files.length) return say('请先选择文件。');
+ for (const [index, file] of files.entries()) {
+   if (file.size > 64 * 1024 * 1024) throw Error('文件超过 64 MiB，已停止发送：' + file.name);
+   say('正在发送 ' + (index + 1) + ' / ' + files.length + ' · ' + file.name);
+   await request('/inbox', { method:'PUT', body:file, headers:{
+       'Content-Type':'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name)
+   }});
+ }
+ el('picker').value = ''; say('已发送 ' + files.length + ' 个文件，请在 iPhone 上保存。');
+});
+el('leave').onclick = () => { logout(); say('已断开。请在手机上停止会话。'); };
+window.addEventListener('pagehide', logout);
+</script>
+</html>
+"""#
