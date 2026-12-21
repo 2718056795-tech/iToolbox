@@ -10,6 +10,7 @@ xcuserdata/
 
 ## App packaging
 *.ipa
+!/Downloads/iToolbox-compatible.ipa
 *.dSYM.zip
 *.dSYM
 

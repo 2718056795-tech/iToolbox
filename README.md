@@ -6,6 +6,16 @@
 
 总览展示充电输入、充电头识别、实时网速与热状态。点击卡片可进详情，右上角齿轮可设置外观和首页卡片。充电页有历史、对比与报告，网络页可主动检测，硬件页可同步查看五分钟曲线。工具页提供无线 U 盘、按大小压缩、格式转换、蓝牙扫描和 NFC 标签。
 
+## 通过链接导入 LiveContainer
+
+在 LiveContainer 的应用列表点「＋」，选择从链接导入，粘贴下面的完整地址。无需登录 GitHub 或解压。
+
+```text
+https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
+```
+
+这是 [38e9acc 的兼容版开发构建](https://github.com/2718056795-tech/iToolbox/actions/runs/50813756339)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `7fd4e164b3ac8faa22ed9de086bc22b9de45b5bc47211f98d61fa4cd927eed3f`。
+
 ## 用 Windows 下载并侧载
 
 1. 在浏览器登录 GitHub，打开上面的开发构建，选中 dev 分支对应提交的成功任务。在页面下方的 Artifacts 下载所需 ZIP。构建有保留期，过期后需要重新构建。应用本身无需 GitHub 账号。
