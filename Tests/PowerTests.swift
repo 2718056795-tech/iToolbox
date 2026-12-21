@@ -26,6 +26,70 @@ final class PowerTests: XCTestCase {
         XCTAssertEqual(result.selected?.amps, 3)
         XCTAssertEqual(result.negotiatedWatts, 27)
         XCTAssertEqual(result.advertisedWatts, 30)
+        XCTAssertEqual(result.reportedWatts, 88)
+    }
+
+    func testRawFieldsHaveNoFallbackAndSerialIsNotAnIdentifier() {
+        var details: [String: Any] = ["Source": 2, "AdapterPowerTier": 3, "SerialString": "test-only",
+                                      "Voltage": 9000, "Current": 3000, "UsbHvcMenu": menu]
+        let a = PowerReading(details: details, source: "test fixture")
+        XCTAssertEqual(a.adapterSource, "2")
+        XCTAssertEqual(a.source, "test fixture")
+        XCTAssertEqual(a.powerTier, 3)
+        XCTAssertEqual(a.serial, "test-only")
+        XCTAssertNil(a.reportedWatts)
+        XCTAssertNil(a.identity)
+        XCTAssertEqual(a.negotiatedWatts, 27)
+        XCTAssertEqual(a.advertisedWatts, 30)
+        details["Source"] = "USB"
+        details["Watts"] = 32.5
+        details["SerialString"] = "different-test-only"
+        let b = PowerReading(details: details)
+        XCTAssertEqual(b.adapterSource, "USB")
+        XCTAssertEqual(b.reportedWatts, 32.5)
+        XCTAssertEqual(b.adapterKey, a.adapterKey)
+        XCTAssertNil(b.watts)
+        let unplugged = PowerReading(externalConnected: false, details: details, sensors: cable)
+        XCTAssertNil(unplugged.serial)
+        XCTAssertNil(unplugged.adapterSource)
+        XCTAssertNil(unplugged.powerTier)
+        XCTAssertNil(unplugged.reportedWatts)
+        XCTAssertNil(unplugged.usbVolts)
+        XCTAssertNil(unplugged.usbAmps)
+    }
+
+    func testAdapterMetadataRejectsInvalidNumbersAndFlags() {
+        for bad in [true, 65535, -1, Double.nan, Double.infinity] as [Any] {
+            let result = PowerReading(details: ["Watts": bad, "Source": bad, "AdapterPowerTier": bad])
+            XCTAssertNil(result.reportedWatts)
+            XCTAssertNil(result.adapterSource)
+            XCTAssertNil(result.powerTier)
+        }
+        XCTAssertNil(PowerReading(details: ["IsWireless": 2]).connection)
+        XCTAssertNil(PowerReading(details: ["IsWireless": 1], sensors: cable).watts)
+        XCTAssertNil(PowerReading(details: ["IsWireless": 1], sensors: cable).connection)
+        XCTAssertEqual(PowerReading(details: ["IsWireless": 0], sensors: cable).connection, "有线")
+    }
+
+    func testBothInputRailsRemainDistinct() {
+        let sensors = cable + [
+            PowerSensor(key: "VQ1u", name: "", kind: .voltage, value: 6.5),
+            PowerSensor(key: "IQ1u", name: "", kind: .current, value: 0.5)
+        ]
+        let mixed = PowerReading(sensors: sensors)
+        XCTAssertNil(mixed.connection)
+        XCTAssertNil(mixed.watts)
+        XCTAssertEqual(mixed.usbVolts, 9)
+        XCTAssertEqual(mixed.usbAmps, 2.6)
+        XCTAssertEqual(mixed.wirelessVolts, 6.5)
+        XCTAssertEqual(mixed.wirelessAmps, 0.5)
+        let coil = PowerReading(details: ["IsWireless": true], sensors: sensors)
+        XCTAssertEqual(coil.watts, 3.25)
+        XCTAssertNil(coil.adapterSource)
+        let unplugged = PowerReading(externalConnected: false, details: ["IsWireless": true], sensors: sensors)
+        XCTAssertNil(unplugged.wirelessVolts)
+        XCTAssertNil(unplugged.wirelessAmps)
+        XCTAssertNil(unplugged.watts)
     }
 
     func testNoSubstitutionWhenCurrentMissing() {

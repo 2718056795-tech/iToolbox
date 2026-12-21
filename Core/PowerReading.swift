@@ -1,7 +1,7 @@
 // Adapted from MiniWatts (PowerSnapshot.swift, SensorCatalog.swift),
 // Copyright 2026 ZhaoHe Studio, Apache-2.0.
 // iToolbox changes: explicit units, strict input/contract separation,
-// no nameplate inference or serial fields, validated menus and thermal zones.
+// no nameplate inference, transient serial, validated menus and thermal zones.
 import Foundation
 import CoreFoundation
 
@@ -29,11 +29,21 @@ struct PowerReading: Sendable {
     let externalConnected: Bool?
     let volts: Double?
     let amps: Double?
+    let usbVolts: Double?
+    let usbAmps: Double?
+    let wirelessVolts: Double?
+    let wirelessAmps: Double?
     let temperatures: [String: Double]
     let connection: String?
     let deviceName: String?
     let manufacturer: String?
     let model: String?
+    // Local diagnostics only. Never include the serial in a key, history or report.
+    let serial: String?
+    let adapterSource: String?
+    let powerTier: Int?
+    // Raw Watts field only. This cannot establish the charger's total rating.
+    let reportedWatts: Double?
     let profiles: [PowerProfile]
     let selected: PowerProfile?
     let contract: PowerProfile?
@@ -76,6 +86,15 @@ struct PowerReading: Sendable {
         model = Self.label(supply?["Model"]) ?? Self.integer(supply?["Model"]).flatMap {
             $0 > 0 && $0 != 65535 ? String($0) : nil
         }
+        serial = Self.label(supply?["SerialString"])
+        adapterSource = Self.label(supply?["Source"]) ?? Self.code(supply?["Source"]).map { String($0) }
+        powerTier = Self.code(supply?["AdapterPowerTier"])
+        if let value = supply?["Watts"] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+           value.doubleValue > 0, value.doubleValue < 65535 {
+            reportedWatts = value.doubleValue
+        } else {
+            reportedWatts = nil
+        }
 
         let menu = supply?["UsbHvcMenu"] as? [Any] ?? []
         let profiles = menu.compactMap { item -> PowerProfile? in
@@ -97,23 +116,27 @@ struct PowerReading: Sendable {
 
         let live = PowerSensor.merged(sensors)
         temperatures = PowerSensor.zones(live)
-        let usb = PowerSensor.rail("VQ0u", .voltage, live)
-        let coil = PowerSensor.rail("VQ1u", .voltage, live)
-        let wireless = (supply?["IsWireless"] as? NSNumber)?.boolValue
-        if externalConnected == false {
-            connection = nil
-            volts = nil
-            amps = nil
-        } else if wireless == true || (wireless == nil && coil != nil && usb == nil) {
+        let inputs = externalConnected == false ? [] : live
+        usbVolts = PowerSensor.rail("VQ0u", .voltage, inputs)
+        usbAmps = PowerSensor.rail("IQ0u", .current, inputs)
+        wirelessVolts = PowerSensor.rail("VQ1u", .voltage, inputs)
+        wirelessAmps = PowerSensor.rail("IQ1u", .current, inputs)
+        let flag = Self.transportFlag(supply?["IsWireless"])
+        let wiredLive = usbVolts != nil
+        let coilLive = wirelessVolts != nil
+        let observed: Bool? = wiredLive == coilLive ? nil : coilLive
+        let conflict = flag != nil && observed != nil && flag != observed
+        switch conflict ? nil : (flag ?? observed) {
+        case true:
             connection = "无线"
-            volts = coil
-            amps = PowerSensor.rail("IQ1u", .current, live)
-        } else if (wireless == false && !(coil != nil && usb == nil)) || (usb != nil && coil == nil) {
+            volts = wirelessVolts
+            amps = wirelessAmps
+        case false:
             connection = "有线"
-            volts = usb
-            amps = PowerSensor.rail("IQ0u", .current, live)
-        } else {
-            // Both rails live without a transport flag, or neither known.
+            volts = usbVolts
+            amps = usbAmps
+        case nil:
+            // Conflicting or ambiguous rails remain visible for diagnostics only.
             connection = nil
             volts = nil
             amps = nil
@@ -133,6 +156,20 @@ struct PowerReading: Sendable {
     private static func integer(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return Int(exactly: number.doubleValue)
+    }
+
+    private static func code(_ value: Any?) -> Int? {
+        guard let code = integer(value), (0..<65535).contains(code) else { return nil }
+        return code
+    }
+
+    private static func transportFlag(_ value: Any?) -> Bool? {
+        guard let flag = value as? NSNumber else { return nil }
+        switch flag.doubleValue {
+        case 0: return false
+        case 1: return true
+        default: return nil
+        }
     }
 
     private static func index(_ value: Any?) -> Int? {

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Darwin
 
 private actor Sensors {
     private lazy var reader = PowerReader()
@@ -8,6 +9,18 @@ private actor Sensors {
 
 @MainActor
 final class Monitor: ObservableObject {
+    private(set) var path = PathResistanceMeter()
+    private static let partialRailModel: Bool = {
+        var info = utsname()
+        guard uname(&info) == 0 else { return false }
+        return withUnsafeBytes(of: &info.machine) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self).hasPrefix("iPhone19,")
+        }
+    }()
+    var limitedRail: Bool {
+        Self.partialRailModel && reading.connection == "有线" &&
+            max(reading.selected?.watts ?? 0, reading.negotiatedWatts ?? 0) > 30
+    }
     private var generation = 0
     private let sensors = Sensors()
     private let interfaces = NetworkReader()
@@ -68,11 +81,20 @@ final class Monitor: ObservableObject {
         percent = charge < 0 ? nil : Int((charge * 100).rounded())
         let live = next.externalConnected
         let date = Date()
+        // Compare in memory only. A same-model replacement may advertise
+        // an identical menu, even if the disconnect event was missed.
+        if reading.serial != nil && reading.serial != next.serial && live == true {
+            history.pause()
+            path.reset()
+            power.interrupt()
+        }
         if connected != live || (reading.adapterKey != nil && next.adapterKey != reading.adapterKey) {
             power.interrupt()
         }
         reading = next
         connected = live
+        if limitedRail { path.reset() }
+        else { path.record(next, at: date) }
         let watts = live == true ? next.watts : nil
         rate = interfaces.sample()
         if rate?.alert == true { burst = true }
@@ -92,6 +114,7 @@ final class Monitor: ObservableObject {
     func batteryStateChanged() {
         generation += 1
         guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
+        path.reset()
         connected = false
         reading = PowerReading(externalConnected: false)
         power.interrupt()
@@ -101,6 +124,7 @@ final class Monitor: ObservableObject {
 
     func pause() {
         generation += 1
+        path.reset()
         hasSample = false
         display.update(watts: connected == true ? reading.watts : nil, percent: percent, paused: true)
         history.pause()

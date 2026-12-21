@@ -1,150 +1,192 @@
+// Adapted from MiniWatts AdapterView, Copyright 2026 ZhaoHe Studio (Apache-2.0).
+// Chinese, text-first presentation with separate contract, menu and reported
+// power, redacted serial, no cell power or inference of brand from a profile.
 import SwiftUI
 
 struct AdapterView: View {
     let reading: PowerReading
     @Binding var note: String
     let connected: Bool
-
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .title) private var iconSize = 40.0
+    let estimate: PathEstimate?
+    let limitedRail: Bool
+    let percent: Int?
     @State private var diagnosticOpen = false
+    @State private var showSerial = false
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
                 if connected {
-                    card { summary }
-                    card { profiles }
-                    card { identity }
+                    Panel { summary }
+                    Panel { handshake }
+                    Panel { profiles }
                 } else {
-                    ContentUnavailableView("未检测到外部供电", systemImage: "powerplug",
-                                           description: Text("接入充电器后，会自动检查这次连接可读取的功率和档位。"))
+                    Panel {
+                        Text("未检测到外部供电").font(.headline)
+                        hint("接入充电器后，可以查看握手信息、端口公布的档位和手机实际输入。")
+                    }
                 }
-                card { diagnostics }
+                Panel { rails }
+                if connected {
+                    Panel { connection }
+                    Panel {
+                        Text("本次充电 · 手动备注").font(.headline)
+                        TextField("输入便于区分的名称", text: $note)
+                            .textFieldStyle(.roundedBorder).submitLabel(.done)
+                            .autocorrectionDisabled()
+                        hint("随本次记录保存在本机，不会更改识别结果。")
+                    }
+                }
+                Panel { diagnostics }
             }
             .padding()
         }
+        .onChange(of: reading.serial) { _, _ in showSerial = false }
+        .onChange(of: phase) { _, _ in showSerial = false }
         .scrollDismissesKeyboard(.interactively)
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("充电头")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14, content: content)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
-    }
-
     @ViewBuilder private var summary: some View {
-        HStack(spacing: 14) {
-            if !typeSize.isAccessibilitySize {
-                Image(systemName: reading.connection == "无线" ? "dot.radiowaves.left.and.right" : "powerplug.fill")
-                    .font(.system(size: iconSize))
-                    .foregroundStyle(.teal.gradient)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Text(reading.connection.map { $0 + "连接" } ?? "连接方式 —")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                Text(reading.identity ?? "未识别品牌与型号")
-                    .font(.title3.bold())
-                if reading.identity == nil && !reading.profiles.isEmpty {
-                    Text("已读取功率档位").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
+        Text("实际输入与上限").font(.headline)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(number(reading.watts)).font(.largeTitle.bold()).monospacedDigit()
+                .foregroundStyle(reading.watts == nil ? Color.secondary : Color.green)
+            Text("W").font(.headline).foregroundStyle(.secondary)
+            Spacer()
+            Text("手机端输入").font(.subheadline).foregroundStyle(.secondary)
         }
-        Divider()
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                metrics
-            }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 12) { metrics }
+        field("本次协商上限", unit(reading.negotiatedWatts, "W"))
+        field("端口最高公布档", unit(reading.advertisedWatts, "W"))
+        field("适配器上报功率", unit(reading.reportedWatts, "W"))
+        if !limitedRail, let input = reading.watts,
+           let ceiling = reading.reportedWatts ?? reading.negotiatedWatts, ceiling > 0 {
+            let ratio = input / ceiling
+            let label = reading.reportedWatts == nil ? "占协商上限" : "占上报功率"
+            field(label, unit(ratio * 100, "%", 0))
+            ProgressView(value: min(1, ratio)).tint(.green)
+            if ratio < 0.75 { hint(headroom) }
+        } else if limitedRail {
+            hint("该机型大功率充电时可能只读到部分输入。暂停估算利用率和线路电阻。")
+        } else if reading.watts == nil {
+            hint(reading.connection == "无线" ? "无线充电常缺少输入电流，无法计算实测功率。"
+                 : "缺少可靠的输入电压或电流，无法计算实测功率。")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        Text("最高档仅指本次连接中可读的端口档位，无法据此推算充电器的整机额定功率。")
-            .font(.footnote).foregroundStyle(.secondary)
+        hint("上报功率只取系统的 Watts 字段。当前端口档位和协商上限均不能代表充电器整机额定总功率。")
     }
 
-    @ViewBuilder private var metrics: some View {
-        metric("实时输入", reading.watts, live: true)
-        metric("协商上限", reading.negotiatedWatts)
-        metric("最高公布档", reading.advertisedWatts)
+    private var headroom: String {
+        let state = ProcessInfo.processInfo.thermalState
+        if state == .serious || state == .critical { return "当前系统热压力较高，iOS 可能正在限制充电电流。" }
+        if (percent ?? 0) > 80 { return "较高电量时手机通常会降低充电电流。" }
+        if reading.connection == "无线" { return "无线输入还受线圈位置和温度影响。" }
+        return "充电策略、端口共享和连接状态都可能影响实际输入。"
     }
 
-    private func metric(_ title: String, _ value: Double?, live: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(number(value))
-                    .font(.title2.bold()).monospacedDigit()
-                    .foregroundStyle(live ? Color.green : Color.primary)
-                Text("W").font(.subheadline).foregroundStyle(.secondary)
+    @ViewBuilder private var handshake: some View {
+        Text("握手信息").font(.headline)
+        if reading.identity == nil { Text("未识别品牌与型号").font(.subheadline).foregroundStyle(.secondary) }
+        field("设备名称", reading.deviceName)
+        field("厂商", reading.manufacturer)
+        field("型号", reading.model)
+        if let serial = reading.serial {
+            HStack {
+                Text("充电头序列号")
+                Spacer()
+                Button(showSerial ? "隐藏" : "查看") { showSerial.toggle() }
             }
+            if showSerial { Text(verbatim: serial).monospaced().privacySensitive() }
+        } else {
+            field("充电头序列号", nil)
         }
-        .accessibilityElement(children: .combine)
+        field("来源", reading.adapterSource)
+        field("功率等级", reading.powerTier.map { String($0) })
+        field("协商电压与电流", reading.contract.map(pair))
+        field("连接方式", reading.connection)
+        hint("信息来自本次握手。系统没有返回的字段以“—”表示。充电头序列号仅供本页临时查看，不保存到历史或报告。")
     }
 
     @ViewBuilder private var profiles: some View {
-        Label("端口公布的档位", systemImage: "bolt.fill").font(.headline)
+        HStack {
+            Text("端口公布的档位").font(.headline)
+            Spacer()
+            Text("\(reading.profiles.count) 档").font(.subheadline).foregroundStyle(.secondary)
+        }
         if reading.profiles.isEmpty {
-            Text("—  没有读取到 USB PD 档位。无线或旧式充电器可能只提供协商上限。")
-                .font(.subheadline).foregroundStyle(.secondary)
+            hint("没有读取到 USB PD 档位。无线或旧式充电器可能只提供协商上限。")
         } else {
             ForEach(Array(reading.profiles.enumerated()), id: \.offset) { entry in
                 let profile = entry.element
                 let active = profile.index != nil && profile == reading.selected
                 VStack(alignment: .leading, spacing: 4) {
-                    if active {
-                        Label("当前选中", systemImage: "checkmark.circle.fill")
-                            .font(.caption.bold()).foregroundStyle(.green)
-                    }
-                    field(pair(profile), number(profile.watts) + " W")
+                    if active { Text("当前选中").font(.caption.bold()).foregroundStyle(.green) }
+                    field(pair(profile), unit(profile.watts, "W"))
                 }
                 .padding(10)
                 .background(Color.green.opacity(active ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        Divider()
-        field("协商电压与电流", reading.contract.map { pair($0) })
         field("选中档位索引", reading.selected?.index.map { String($0) })
-        Text("档位来自 UsbHvcMenu，选中项按 UsbHvcHvcIndex 匹配。协商上限仅由系统返回的 Voltage 或 AdapterVoltage 与 Current 计算，可能低于选中档位。缺少协商字段时显示“—”。")
-            .font(.footnote).foregroundStyle(.secondary)
+        hint("选中档位表示可提供的上限，手机实际协商的电流可能更低。")
     }
 
-    @ViewBuilder private var identity: some View {
-        Label("设备信息", systemImage: "info.circle").font(.headline)
-        field("设备名称", reading.deviceName)
-        field("厂商", reading.manufacturer)
-        field("型号", reading.model)
-        Text("以上信息来自系统返回的充电头字段。缺少厂商或型号时，无法通过功率档位确认身份。")
-            .font(.footnote).foregroundStyle(.secondary)
+    @ViewBuilder private var rails: some View {
+        Text("实时输入电源轨").font(.headline)
+        rail("USB 有线输入", reading.usbVolts, reading.usbAmps)
         Divider()
-        Text("本次充电 · 手动备注").font(.headline)
-        TextField("输入便于区分的名称", text: $note)
-            .textFieldStyle(.roundedBorder).submitLabel(.done)
-            .autocorrectionDisabled()
-        Text("备注会随本次记录保存在本机，不会更改识别结果。")
-            .font(.footnote).foregroundStyle(.secondary)
+        rail("无线输入", reading.wirelessVolts, reading.wirelessAmps)
+        hint("同一路径的电压 × 电流。两路不会相加，缺失电流时不以协商值替代。")
+    }
+
+    private func rail(_ name: String, _ voltage: Double?, _ current: Double?) -> some View {
+        let watts = voltage.flatMap { v in current.map { v * $0 } }.flatMap { (0...240).contains($0) ? $0 : nil }
+        return VStack(alignment: .leading, spacing: 4) {
+            field(name, unit(watts, "W"))
+            Text("\(number(voltage, 2)) V × \(number(current, 2)) A")
+                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
+
+    @ViewBuilder private var connection: some View {
+        Text("线材与连接").font(.headline)
+        if reading.connection == "无线" {
+            hint("无线供电无法通过手机输入端测量线材压降。")
+        } else if !limitedRail, reading.connection == "有线", reading.watts != nil,
+                  let contract = reading.contract, let volts = reading.volts,
+                  let amps = reading.amps, amps >= 0.15 {
+            let drop = contract.volts - volts
+            let single = drop / amps * 1000
+            let resistance = estimate?.milliohms ?? ((1...5000).contains(single) ? single : nil)
+            field("路径电阻估算", unit(resistance, "mΩ", 0))
+            field("相对协商电压的压降", unit(drop, "V", 2))
+            field("路径损耗估算", unit(resistance.map { $0 * amps * amps / 1000 }, "W", 2))
+            field("占协商电流", unit(100 * amps / contract.amps, "%", 0))
+            if let estimate {
+                hint("根据 \(estimate.sampleCount) 个样本拟合，电流跨度 \(number(estimate.currentSpread, 2)) A，拟合优度 \(number(estimate.fitQuality, 2))。")
+            } else {
+                hint("电流变化不足或样本较少时，按单次压降 ÷ 电流粗估。参考电压来自协商，压降过小或异常时无法可靠估算。")
+            }
+            if drop / contract.volts >= 0.05 && amps / contract.amps < 0.6 {
+                hint("端口电压偏低，电流也明显低于协商值。可以在同一充电头、相近电量和温度下更换线材对比。")
+            }
+            hint("估算包含电源调节、两端接点和线材的共同影响。不能据此判断线材真伪。")
+        } else {
+            hint("需要可靠的有线输入读数、协商数据及至少 0.15 A 的电流。")
+        }
     }
 
     private var diagnostics: some View {
-        DisclosureGroup(isExpanded: $diagnosticOpen) {
-            VStack(alignment: .leading, spacing: 14) {
-                field("充电头数据来源", connected ? reading.source : nil)
+        DisclosureGroup("来源与诊断", isExpanded: $diagnosticOpen) {
+            VStack(alignment: .leading, spacing: 12) {
+                field("握手数据接口", connected ? reading.source : nil)
                 field("适配器接口", reading.hasAdapterAPI ? "已加载" : "不可用")
                 field("输入与温度传感器", reading.hidServices.map { "发现 \($0) 个服务" })
-                if connected {
-                    field("实测输入电压", reading.volts.map { number($0, digits: 3) + " V" })
-                    field("实测输入电流", reading.amps.map { number($0, digits: 3) + " A" })
-                }
-                Text("输入读数来自 IOHID。有线使用 VQ0u 与 IQ0u，无线使用 VQ1u 与 IQ1u。连接方式依据 IsWireless 或独立供电路径的电压判断。")
-                Text("“—”表示数据缺失或无效。沙盒可能限制私有接口，无线充电常缺少输入电流。不同机型可能只暴露部分输入路径，读数仅供参考。")
-            }
-            .font(.footnote).foregroundStyle(.secondary).padding(.top, 10)
-        } label: {
-            Label("来源与诊断", systemImage: "waveform.path.ecg").font(.headline)
+                hint("Source 和 AdapterPowerTier 为系统上报的来源和等级。档位来自 UsbHvcMenu，选中项按 UsbHvcHvcIndex 匹配。协商上限仅用 Voltage 或 AdapterVoltage 与 Current 计算。")
+                hint("IOHID 有线读取 VQ0u 与 IQ0u，无线读取 VQ1u 与 IQ1u。连接方式依据 IsWireless 或独立电源轨判断。沙盒可能限制这些私有接口。")
+            }.padding(.top, 10)
         }
     }
 
@@ -164,11 +206,19 @@ struct AdapterView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func number(_ value: Double?, digits: Int = 1) -> String {
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func number(_ value: Double?, _ digits: Int = 1) -> String {
         value?.formatted(.number.precision(.fractionLength(0...digits))) ?? "—"
     }
 
+    private func unit(_ value: Double?, _ name: String, _ digits: Int = 1) -> String? {
+        value.map { number($0, digits) + " " + name }
+    }
+
     private func pair(_ profile: PowerProfile) -> String {
-        "\(number(profile.volts, digits: 3)) V × \(number(profile.amps, digits: 3)) A"
+        "\(number(profile.volts, 3)) V × \(number(profile.amps, 3)) A"
     }
 }

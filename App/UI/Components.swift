@@ -159,9 +159,6 @@ struct AdapterPanel: View {
         } label: {
             Panel {
                 HStack(spacing: 12) {
-                    Image(systemName: "powerplug.fill").font(.title2)
-                        .foregroundStyle(.teal).frame(width: 44, height: 48)
-                        .background(.teal.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("充电头识别").font(.headline)
                         Text(on ? (power.identity ?? "未识别品牌与型号") : monitor.supply)
@@ -185,7 +182,8 @@ private struct LiveAdapter: View {
     @ObservedObject var history: ChargeHistory
 
     var body: some View {
-        AdapterView(reading: monitor.reading, note: $history.note, connected: monitor.connected == true)
+        AdapterView(reading: monitor.reading, note: $history.note, connected: monitor.connected == true,
+                    estimate: monitor.path.estimate, limitedRail: monitor.limitedRail, percent: monitor.percent)
     }
 }
 

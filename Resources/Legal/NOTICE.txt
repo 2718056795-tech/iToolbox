@@ -2,7 +2,8 @@ iToolbox (Apache-2.0) • 开源致谢
 
 MiniWatts © 2026 ZhaoHe Studio • Apache-2.0
 https://github.com/ResistanceTo/MiniWatts/tree/f39623f3bc4c7dc6ea436c2392499ee51a4d657e
-裁剪及改写电源注册表与 HID 温度读取，独立解析读数及显示档位。
+裁剪及改写电源注册表与 HID 传感器读取，适配 PowerSnapshot、AdapterView、PathResistance。
+新增中文文本布局、序列号隐藏、协商与公布档位分离、流式拟合及失效检查。
 原项目 NOTICE 包含 Greg Wilson 的 MIT 授权。见 MiniWatts-NOTICE、MiniWatts-LICENSE。
 
 SystemInfoKit © 2020 Takuto Nakamura • Apache-2.0
