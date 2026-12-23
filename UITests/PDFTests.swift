@@ -1,6 +1,33 @@
 #if targetEnvironment(simulator)
 import XCTest
 
+extension XCTestCase {
+    /// SwiftUI menus can expose the same action as a Button or a PopUpButton.
+    /// Wait for the popup animation instead of swiping the menu away.
+    @MainActor
+    func choosePDFExport(in app: XCUIApplication, identifier: String, label: String) {
+        let item = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", identifier, label)).firstMatch
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true"),
+            object: item)
+        if XCTWaiter.wait(for: [ready], timeout: 8) == .completed {
+            item.tap()
+            return
+        }
+        // Some iOS 26 popup rows report no hit point. Use only the center
+        // of the identified, enabled row if its bounds are still on screen.
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "iToolbox-PDF-Menu-" + identifier
+        shot.lifetime = .keepAlways
+        add(shot)
+        guard item.exists, item.isEnabled, !item.frame.isEmpty, app.frame.contains(item.frame) else {
+            return XCTFail("导出菜单中没有可用的「\(label)」")
+        }
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+}
+
 final class PDFTests: XCTestCase {
     @MainActor
     func testRotateAndExportSecondPage() {
@@ -47,11 +74,11 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue(find("pdf-share").isEnabled)
         capture("iToolbox-PDF-Export")
         tap(find("pdf-output-close"))
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                              object: app.descendants(matching: .any)["pdf-output-detail"].firstMatch)
+        wait(for: [closed], timeout: 10)
         tap(find("pdf-export-options"))
-        let png = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "pdf-export-images", "PDF 转图片")).firstMatch
-        XCTAssertTrue(png.waitForExistence(timeout: 8))
-        tap(png)
+        choosePDFExport(in: app, identifier: "pdf-export-images", label: "PDF 转图片")
         let detail = find("pdf-output-detail")
         XCTAssertTrue(detail.label.hasSuffix(".png"), "选中一页应只导出一张图片")
         XCTAssertTrue(find("pdf-share").isEnabled)
@@ -64,6 +91,7 @@ final class PDFTests: XCTestCase {
         tap(find("pdf-output-close"))
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         XCTAssertTrue((second.value as? String)?.contains("90") == true, "导出不得重置旋转与选页")
+        XCTAssertEqual(find("pdf-export").label, "导出所选")
     }
 }
 #endif

@@ -126,6 +126,10 @@ enum PDFProcessor {
         var foundText = false
         var failedRecognition = false
         var searchSamples: [String?] = []
+        // PDFPage draws lazily. Keep temporary OCR source documents alive
+        // through the combined write, including pages from an autoreleasepool.
+        var layers: [PDFDocument] = []
+        defer { withExtendedLifetime(layers) {} }
         progress.totalUnitCount = Int64(pages.count + 1)
         progress.completedUnitCount = 0
         for (position, leaf) in pages.enumerated() {
@@ -161,10 +165,11 @@ enum PDFProcessor {
                     failedRecognition = true
                 }
             } else if mode == .searchable {
-                let (page, sample) = try autoreleasepool {
+                let (page, sample, layer) = try autoreleasepool {
                     try PDFSearch.page(source, rotation: leaf.rotation, position: position + 1,
                                        in: folder, progress: progress)
                 }
+                if let layer { layers.append(layer) }
                 combined.insert(page, at: combined.pageCount)
                 searchSamples.append(sample)
             } else {
@@ -199,7 +204,12 @@ enum PDFProcessor {
         case .searchable:
             guard searchSamples.contains(where: { $0 != nil }) else { throw Failure.noText }
             let file = folder.appendingPathComponent("可搜索.pdf")
-            guard try write(combined, to: file, progress: progress) else { throw Failure.write }
+            // A default PDFKit re-write may strip the native OCR layer.
+            // Check the persisted search terms on their exact pages after it.
+            guard combined.write(to: file, withOptions: [.saveTextFromOCROption: true]) else {
+                throw Failure.write
+            }
+            try check(progress)
             try PDFSearch.verify(file, samples: searchSamples, progress: progress)
             return [file]
         case .compressed:

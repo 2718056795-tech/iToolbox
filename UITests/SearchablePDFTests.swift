@@ -43,9 +43,7 @@ final class SearchablePDFTests: XCTestCase {
         XCTAssertFalse(elements["pdf-page-2"].firstMatch.exists)
 
         tap(elements["pdf-export-options"].firstMatch, named: "下方更多导出方式")
-        let searchable = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "pdf-export-searchable", "可搜索 PDF")).firstMatch
-        tap(searchable, named: "可搜索 PDF")
+        choosePDFExport(in: app, identifier: "pdf-export-searchable", label: "可搜索 PDF")
 
         // A simulator OCR failure is a failed export. Keep the app's actual
         // diagnostic alongside the screenshot instead of skipping the test.

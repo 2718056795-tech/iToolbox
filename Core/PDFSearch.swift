@@ -27,14 +27,25 @@ enum PDFSearch {
     #if canImport(PDFKit)
     typealias Failure = PDFProcessor.Failure
 
+    // Prefer a Unicode face for stable PDF text extraction. Keep the font
+    // choice per process instead of enumerating installed fonts on every page.
+    private static let overlayFont: CTFont = {
+        let names = ["ArialUnicodeMS", "HiraginoSansGB-W3", "STHeitiSC-Light", "PingFangSC-Regular"]
+        for name in names {
+            let face = CTFontCreateWithName(name as CFString, 32, nil)
+            if CTFontCopyPostScriptName(face) as String == name { return face }
+        }
+        return CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+    }()
+
     /// Sources have passed PDFProcessor's edit and copy permission checks.
     /// Run OCR on one page at a time, never on the already searchable pages.
     static func page(_ source: PDFPage, rotation: Int, position: Int,
-                     in folder: URL, progress: Progress) throws -> (PDFPage, String?) {
+                     in folder: URL, progress: Progress) throws -> (PDFPage, String?, PDFDocument?) {
         guard let copy = source.copy() as? PDFPage else { throw Failure.missingPage(position) }
         let angle = (source.rotation + rotation + 360) % 360
         copy.rotation = angle
-        if let word = sample(source.string) { return (copy, word) }
+        if let word = sample(source.string) { return (copy, word, nil) }
 
         // The native writer preserves the original PDF operators and annotations.
         // Some systems finish writing but add no text, especially for tiled scans.
@@ -45,9 +56,8 @@ enum PDFSearch {
         try PDFProcessor.check(progress)
         if written, let document = PDFDocument(url: file), let recognized = document.page(at: 0),
            recognized.rotation == angle, let word = sample(recognized.string),
-           document.findString(word, fromSelection: nil, withOptions: []) != nil,
-           let result = recognized.copy() as? PDFPage {
-            return (result, word)
+           document.findString(word, fromSelection: nil, withOptions: []) != nil {
+            return (recognized, word, document)
         }
         try? FileManager.default.removeItem(at: file)
 
@@ -65,20 +75,22 @@ enum PDFSearch {
         guard let lines else { throw Failure.recognition }
         guard let word = lines.lazy.compactMap({ sample($0.text) }).first else {
             // Blank pages keep their position, but do not count as a successful OCR.
-            single.removePage(at: 0)
-            return (copy, nil)
+            guard let blank = source.copy() as? PDFPage else { throw Failure.missingPage(position) }
+            blank.rotation = angle
+            return (blank, nil, nil)
         }
         let output = folder.appendingPathComponent("layer-\(position).pdf")
-        let page = try overlay(lines, on: source, rotation: applied, to: output,
-                               position: position, progress: progress)
+        let document = try overlay(lines, on: source, rotation: applied, to: output,
+                                   position: position, progress: progress)
+        guard let page = document.page(at: 0) else { throw Failure.textLayer(position) }
         page.rotation = angle
-        return (page, word)
+        return (page, word, document)
     }
 
     /// Draw the original PDF graphics, not the downsampled image used by Vision.
     /// Store text in PDF rendering mode 3 (invisible) at the recognized locations.
     static func overlay(_ lines: [PDFPageText.Line], on source: PDFPage, rotation: Int, to file: URL,
-                        position: Int, progress: Progress) throws -> PDFPage {
+                        position: Int, progress: Progress) throws -> PDFDocument {
         guard let ref = source.pageRef else { throw Failure.render(position) }
         var media = ref.getBoxRect(.mediaBox)
         let original = Int(ref.rotationAngle)
@@ -93,7 +105,10 @@ enum PDFSearch {
         context.clip(to: crop)
         context.translateBy(x: crop.midX, y: crop.midY)
         context.rotate(by: CGFloat(degrees) * .pi / 180)
-        let font = CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+        // Some fallback CJK fonts map unified characters to lookalike
+        // radicals on PDF extraction. Prefer a Unicode face and tag the
+        // original string so copy and search retain its actual characters.
+        let font = overlayFont
         for line in lines {
             if progress.isCancelled || Task.isCancelled { break }
             guard let box = lineBox(line.bounds, crop: crop, raster: raster, degrees: degrees) else { continue }
@@ -111,13 +126,15 @@ enum PDFSearch {
             context.textMatrix = .identity
             context.textPosition = CGPoint(x: 0, y: descent)
             context.setTextDrawingMode(.invisible)
+            CGPDFContextBeginTag(context, .span, [CGPDFTagProperty.actualText: line.text] as CFDictionary)
             CTLineDraw(run, context)
+            CGPDFContextEndTag(context)
             context.restoreGState()
         }
         context.endPDFPage()
         context.closePDF()
         try PDFProcessor.check(progress)
-        guard let document = PDFDocument(url: file), let page = document.page(at: 0)?.copy() as? PDFPage else {
+        guard let document = PDFDocument(url: file), let page = document.page(at: 0) else {
             throw Failure.textLayer(position)
         }
         for box in [PDFDisplayBox.cropBox, .bleedBox, .trimBox, .artBox] {
@@ -127,7 +144,7 @@ enum PDFSearch {
             guard let copy = annotation.copy() as? PDFAnnotation else { throw Failure.write }
             page.addAnnotation(copy)
         }
-        return page
+        return document
     }
 
     static func verify(_ file: URL, samples: [String?], progress: Progress) throws {

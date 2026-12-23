@@ -14,7 +14,7 @@ final class FileImportTests: XCTestCase {
 
     @MainActor
     func testNotesFromTextThroughFiles() {
-        checkImport("04-Windows", expectedText: ["中文文档导入成功。"])
+        checkImport("04-Windows", expectedText: ["中文文档导入成功。", "海岸记录第 4 页。"])
     }
 
     @MainActor
@@ -134,22 +134,25 @@ final class FileImportTests: XCTestCase {
             return ready(file, timeout: 20)
         }
 
-        tap(importer)
-        var retried = false
-        if !showFile() {
-            // A stalled remote extension can present an empty sheet with no
-            // controls. Dismiss and reopen the same picker at most once.
-            guard !error.exists, !(importer.exists && importer.isHittable) else { return fail("系统选取器未载入文件") }
-            capture("ColdStart")
-            if !choose(["取消", "Cancel"], in: app.navigationBars.buttons) {
+        func reopenPicker() -> Bool {
+            // Only restart a pending system sheet. Never clear an app error
+            // or substitute a folder grant, paste or a pre-authorized URL.
+            guard !error.exists, !result.exists, !(importer.exists && importer.isHittable) else { return false }
+            if !choose(["取消", "Cancel", "关闭", "Close"], in: app.navigationBars.buttons) {
                 let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
                 let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
                 top.press(forDuration: 0.1, thenDragTo: bottom)
             }
-            guard ready(importer, timeout: 10), !error.exists else { return fail("系统选取器无法重新打开") }
-            retried = true
+            guard ready(importer, timeout: 15), !file.exists, !error.exists, !result.exists else { return false }
             importer.tap()
-            guard showFile() else { return fail("重试后系统选取器仍未显示 \(filename)") }
+            return showFile()
+        }
+
+        tap(importer)
+        if !showFile() {
+            // A cold launch can leave an empty sheet before any file was tapped.
+            capture("ColdStart")
+            guard reopenPicker() else { return fail("重试后系统选取器仍未显示 \(filename)") }
         }
         capture("Picker")
         if selectDirectory {
@@ -196,17 +199,21 @@ final class FileImportTests: XCTestCase {
         // Retry the actual user action only if that sheet is still active.
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
-            guard !retried, file.exists, file.isHittable else {
+            guard file.exists, file.isHittable else {
                 return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
             }
             capture("Retry")
             if ready(open, timeout: 5) {
                 open.tap()
-            } else if notes && !file.isSelected {
-                // When Files is in icon view, the cell's accessibility hit
-                // point can be over the filename. Retry on the thumbnail.
+            } else if notes {
+                // In single-select Files a stalled icon can ignore both a
+                // cell tap and a thumbnail tap. Start one fresh picker and
+                // locate the same named document again before retrying.
+                guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
+                capture("Reopened")
                 let location = file.frame.height > 75 ? 0.28 : 0.5
                 file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: location)).tap()
+                if ready(open, timeout: 5) { open.tap() }
             } else {
                 return fail("系统未保留选中状态或「打开」按钮不可用")
             }

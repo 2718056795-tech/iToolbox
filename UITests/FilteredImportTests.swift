@@ -57,16 +57,31 @@ final class FilteredImportTests: XCTestCase {
     @MainActor
     func testConvertImagesFromFileTabToPDF() {
         let app = openFolder(in: "多图转 PDF")
-        let image = row("ITBPickerWrong.png", in: app)
-        XCTAssertTrue(image.waitForExistence(timeout: 12))
+        let name = "ITBPickerWrong.png"
+        let image = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS[c] %@ OR identifier == %@", name, name)).firstMatch
+        // This is the first folder open on a fresh simulator, including
+        // fixture creation. The initial folder sheet may still be loading.
+        guard image.waitForExistence(timeout: 30) else {
+            capture("ImagesToPDF-MissingPNG")
+            if row("没有符合格式的文件", in: app).exists { return XCTFail("图片筛选漏掉了 \(name)") }
+            if row("无法读取文件夹", in: app).exists { return XCTFail("读取图片文件夹失败") }
+            if !app.navigationBars["图片"].firstMatch.exists { return XCTFail("没有打开图片筛选列表") }
+            return XCTFail("图片筛选列表未加载 \(name)")
+        }
         XCTAssertFalse(row("ITBPickerPages.pdf", in: app).exists)
         XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
+        XCTAssertTrue(image.isEnabled && image.isHittable, "无法选择 \(name)")
         image.tap()
         let confirm = app.buttons["导入已选的 1 项"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10) && confirm.isEnabled)
+        capture("ImagesToPDF-Selected")
         confirm.tap()
         generateCopy(in: app)
-        XCTAssertTrue(row("图片合集.pdf", in: app).waitForExistence(timeout: 25))
+        let file = row("图片合集.pdf", in: app)
+        if !file.waitForExistence(timeout: 8) { app.swipeUp() }
+        XCTAssertTrue(file.waitForExistence(timeout: 20), "没有生成图片合集.pdf")
+        XCTAssertTrue(row("已生成 1 个文件", in: app).exists)
         XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
         capture("ImagesToPDF")
     }
@@ -237,7 +252,19 @@ final class FilteredImportTests: XCTestCase {
             let button = app.descendants(matching: .any)[id].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 8), "找不到 \(id)")
             if !button.isHittable { app.swipeUp() }
-            button.tap()
+            if id == "import-folder", tool == "多图转 PDF" {
+                let files = app.descendants(matching: .any)["media-files"].firstMatch
+                XCTAssertTrue(files.waitForExistence(timeout: 10))
+                XCTAssertEqual(files.value as? String, "图片")
+                // The button shares a Form row with Paste. Tap its leading
+                // label once the navigation transition has completed.
+                let ready = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "isEnabled == true AND isHittable == true"), object: button)
+                wait(for: [ready], timeout: 10)
+                button.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+            } else {
+                button.tap()
+            }
         }
         return app
     }

@@ -149,14 +149,21 @@ final class PDFProcessorTests: XCTestCase {
         let output = try PDFSearch.overlay(lines, on: source, rotation: 0,
                                            to: folder.appendingPathComponent("layer.pdf"), position: 1,
                                            progress: Progress(totalUnitCount: 1))
+        let layer = try XCTUnwrap(output.page(at: 0))
+        for line in lines {
+            XCTAssertFalse(output.findString(line.text, withOptions: []).isEmpty,
+                           "Initial layer missing \(line.text), got \(layer.string ?? "")")
+        }
         let assembled = PDFDocument()
-        assembled.insert(output, at: 0)
+        assembled.insert(layer, at: 0)
         let file = folder.appendingPathComponent("final.pdf")
-        XCTAssertTrue(assembled.write(to: file))
+        XCTAssertTrue(assembled.write(to: file, withOptions: [.saveTextFromOCROption: true]))
+        withExtendedLifetime(output) {}
         let reopened = try XCTUnwrap(PDFDocument(url: file))
         let page = try XCTUnwrap(reopened.page(at: 0))
         for line in lines {
-            let found = try XCTUnwrap(reopened.findString(line.text, withOptions: []).first)
+            let found = try XCTUnwrap(reopened.findString(line.text, withOptions: []).first,
+                                      "Final layer missing \(line.text), got \(page.string ?? "")")
             let bounds = found.bounds(for: page)
             XCTAssertEqual(bounds.midX, line.bounds.midX * 240, accuracy: 8)
             XCTAssertEqual(bounds.midY, line.bounds.midY * 300, accuracy: 8)
