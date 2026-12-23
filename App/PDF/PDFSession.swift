@@ -13,19 +13,35 @@ struct PDFExport: Identifiable {
 
 // All document reads and writes run off the main actor. Only page references cross back.
 private actor DocumentWorker {
-    func load(_ urls: [URL], directory: URL, remaining: Int) async throws -> [PDFLeaf] {
-        guard urls.count <= remaining else { throw MediaFailure("剩余可添加 \(remaining) 页。") }
-        let copies = try await MediaSources.documents(urls, in: directory)
+    func load(_ items: [ImportItem], directory: URL, remaining: Int,
+              progress: Progress) async throws -> (pages: [PDFLeaf], notice: String?) {
         var pages: [PDFLeaf] = []
-        for (original, file) in zip(urls, copies) {
+        var issues = [String]()
+        for item in items {
             try Task.checkCancellation()
-            let incoming = try PDFProcessor.inspect(file, name: original.lastPathComponent)
-            guard incoming.count <= remaining - pages.count else {
-                throw MediaFailure("一次最多整理 \(PDFBook.limit) 页。当前还可以添加 \(remaining) 页。")
+            defer { progress.completedUnitCount += 1 }
+            do {
+                let space = remaining - pages.count
+                guard space > 0 else { throw MediaFailure("工作区已达到 \(PDFBook.limit) 页上限。") }
+                let copy = try await item.copy(into: directory)
+                var accepted = false
+                defer { if !accepted { try? FileManager.default.removeItem(at: copy.url) } }
+                let incoming = try PDFProcessor.inspect(copy.url, name: copy.name)
+                guard incoming.count <= space else {
+                    throw MediaFailure("共 \(incoming.count) 页，当前还可以添加 \(space) 页。")
+                }
+                pages.append(contentsOf: incoming)
+                accepted = true
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                issues.append(item.describe(error))
             }
-            pages.append(contentsOf: incoming)
         }
-        return pages
+        guard !issues.isEmpty else { return (pages, nil) }
+        let result = pages.isEmpty ? "" : "已导入 \(pages.count) 页，跳过 \(issues.count) 份文件。\n"
+        let extra = issues.count > 2 ? "\n另有 \(issues.count - 2) 份未导入。" : ""
+        return (pages, result + issues.prefix(2).joined(separator: "\n") + extra)
     }
 
     func write(_ pages: [PDFLeaf], mode: PDFOutput, directory: URL, progress: Progress) throws -> [MediaFile] {
@@ -39,6 +55,7 @@ private actor DocumentWorker {
 final class PDFSession: ObservableObject {
     @Published var book = PDFBook()
     @Published var failure: String?
+    @Published var importIssue: String?
     @Published var output: PDFExport?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
@@ -56,18 +73,28 @@ final class PDFSession: ObservableObject {
         counts.removeAll()
         output = nil
         failure = nil
+        importIssue = nil
     }
 
-    func add(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        run("正在读取 PDF…") { [self] in
+    func add(_ items: [ImportItem]) {
+        guard !busy else { return }
+        guard !items.isEmpty else {
+            importIssue = "没有收到文件，请重新选择或从「文件」拷贝后粘贴。"
+            return
+        }
+        importIssue = nil
+        run("正在读取 PDF…", importing: true) { [self] in
             let folder = try MediaFolder()
-            let leaves = try await worker.load(urls, directory: folder.url,
-                                               remaining: PDFBook.limit - book.pages.count)
+            let tracker = Progress(totalUnitCount: Int64(items.count))
+            if items.count > 1 { progress = tracker }
+            let result = try await worker.load(items, directory: folder.url,
+                                               remaining: PDFBook.limit - book.pages.count, progress: tracker)
             try Task.checkCancellation()
-            try book.append(leaves)
+            importIssue = result.notice
+            guard !result.pages.isEmpty else { return }
+            try book.append(result.pages)
             inputs.append(folder)
-            for page in leaves { counts[page.file, default: 0] += 1 }
+            for page in result.pages { counts[page.file, default: 0] += 1 }
         }
     }
 
@@ -100,7 +127,7 @@ final class PDFSession: ObservableObject {
         catch { failure = error.localizedDescription }
     }
 
-    private func run(_ title: String, action: @escaping @MainActor () async throws -> Void) {
+    private func run(_ title: String, importing: Bool = false, action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         status = title
         failure = nil
@@ -110,7 +137,9 @@ final class PDFSession: ObservableObject {
                 try Task.checkCancellation()
                 try await action()
             } catch {
-                if !Task.isCancelled { failure = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                if importing { importIssue = error.localizedDescription }
+                else { failure = error.localizedDescription }
             }
         }
     }

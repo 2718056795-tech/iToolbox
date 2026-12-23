@@ -1,5 +1,6 @@
 """Check the packaged app rather than just the build products."""
 import plistlib
+import re
 import sys
 import zipfile
 
@@ -15,6 +16,12 @@ with zipfile.ZipFile(archive) as package:
                  "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt"]:
         assert package.getinfo(root + item).file_size > 0, item
     app = plistlib.loads(package.read(root + "Info.plist"))
+    assert not app["CFBundleIdentifier"].endswith(".picker")
+    for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"]:
+        assert key not in app, f"Simulator-only setting found in IPA: {key}"
+    executable = package.read(root + app["CFBundleExecutable"])
+    assert not re.search(rb"-itb-[a-z0-9-]+-fixture", executable), "Simulator test switch found in IPA"
+    assert b"ITBPicker" not in executable and not any("ITBPicker" in f for f in files), "Test sample found in IPA"
     assert app["UIDeviceFamily"] == [1], app["UIDeviceFamily"]
     assert app["MinimumOSVersion"] == "17.0"
     assert bool(app.get("NSSupportsLiveActivities")) == standalone

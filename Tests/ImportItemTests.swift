@@ -1,0 +1,159 @@
+import Foundation
+import XCTest
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
+@testable import ToolboxCore
+
+final class ImportItemTests: XCTestCase {
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    func testPickerFileCanDisappearBeforeWorkerAndStillConvert() async throws {
+        let folder = try temporaryFolder()
+        let url = folder.appendingPathComponent("中文 纪要 01.TXT")
+        try Data("第一行\n第二行".utf8).write(to: url)
+        let item = ImportItem.picked(url, format: .documents)
+        try FileManager.default.removeItem(at: url)
+        try Data("已被替换".utf8).write(to: url)
+        let copy = try await item.copy(into: folder)
+        XCTAssertEqual(copy.name, "中文 纪要 01.TXT")
+        XCTAssertEqual(copy.url.pathExtension, "txt")
+        XCTAssertEqual(try DocumentMarkdown.convert(copy.url, title: "标题"), "# 标题\n\n第一行\n第二行")
+        XCTAssertEqual(try Data(contentsOf: url), Data("已被替换".utf8))
+    }
+
+    func testProviderTypeAndNameAreRetainedWithoutUsingExternalPath() throws {
+        let folder = try temporaryFolder()
+        let url = folder.appendingPathComponent("provider.tmp")
+        try Data("# 新笔记".utf8).write(to: url)
+        let opened = try OpenedImport(url, format: .documents, suggestedName: "../../标题.MD")
+        let copy = try opened.copy(into: folder)
+        XCTAssertEqual(opened.name, "标题.MD")
+        XCTAssertEqual(copy.deletingLastPathComponent().standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertEqual(try DocumentMarkdown.convert(copy, title: "标题"), "# 新笔记")
+    }
+
+    func testMultipleChunksAndSameNameNeverOverwrite() async throws {
+        let folder = try temporaryFolder()
+        let source = folder.appendingPathComponent("书.pdf")
+        let bytes = Data(repeating: 0x41, count: 1_048_579)
+        try bytes.write(to: source)
+        let first = try await ImportItem.picked(source, format: .pdf).copy(into: folder)
+        let second = try await ImportItem.picked(source, format: .pdf, captureNow: false).copy(into: folder)
+        XCTAssertEqual(try Data(contentsOf: first.url), bytes)
+        XCTAssertEqual(try Data(contentsOf: second.url), bytes)
+        XCTAssertNotEqual(first.url, second.url)
+        XCTAssertNotEqual(first.url, source)
+    }
+
+    func testRejectWrongTypesFoldersEmptyMissingAndSymlink() throws {
+        let folder = try temporaryFolder()
+        let raw = folder.appendingPathComponent("raw.txt")
+        let shortcut = folder.appendingPathComponent("shortcut.pdf")
+        let empty = folder.appendingPathComponent("empty.pdf")
+        try Data([1]).write(to: raw)
+        try Data().write(to: empty)
+        try FileManager.default.createSymbolicLink(at: shortcut, withDestinationURL: raw)
+        for url in [raw, shortcut, empty, folder, folder.appendingPathComponent("missing.pdf"),
+                    try XCTUnwrap(URL(string: "https://example.invalid/private.pdf"))] {
+            XCTAssertThrowsError(try OpenedImport(url, format: .pdf))
+        }
+        XCTAssertThrowsError(try ImportFormat.documents.validate(folder.appendingPathComponent("旧文件.DOC"))) {
+            XCTAssertTrue($0.localizedDescription.contains("另存为 DOCX"))
+        }
+        XCTAssertThrowsError(try ImportFormat.subtitles.validate(raw))
+        XCTAssertThrowsError(try ImportFormat.documents.validate(folder.appendingPathComponent("speaker.mp3")))
+        XCTAssertTrue(ImportFormat.subtitles.accepts(folder.appendingPathComponent("中文.VTT")))
+        for ext in ["txt", "csv", "tsv", "docx", "markdown", "json", "pdf", "md"] {
+            XCTAssertTrue(ImportFormat.documents.accepts(folder.appendingPathComponent("资料." + ext)))
+        }
+    }
+
+    func testRejectLargeTextBeforeCopyingAndCleanTruncatedCopy() throws {
+        let folder = try temporaryFolder()
+        let file = folder.appendingPathComponent("大文件.txt")
+        try Data(repeating: 97, count: 4 * 1_048_576 + 1).write(to: file)
+        XCTAssertThrowsError(try OpenedImport(file, format: .documents)) {
+            XCTAssertTrue($0.localizedDescription.contains("4 MB"))
+        }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 100)
+        let input = try OpenedImport(file, format: .documents)
+        try handle.truncate(atOffset: 10)
+        XCTAssertThrowsError(try input.copy(into: folder))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["大文件.txt"])
+    }
+
+    func testCancelBeforeTransferLeavesNoOutput() async throws {
+        let folder = try temporaryFolder()
+        let source = folder.appendingPathComponent("test.pdf")
+        try Data([1]).write(to: source)
+        let input = ImportItem.picked(source, format: .pdf)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await input.copy(into: folder)
+        }
+        do {
+            _ = try await task.value
+            XCTFail("取消后不应写入")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["test.pdf"])
+    }
+
+    #if canImport(UniformTypeIdentifiers)
+    func testSystemPickerFormatsAndFolderTransfer() async throws {
+        XCTAssertEqual(ImportFormat.pdf.contentTypes, [.pdf])
+        XCTAssertFalse(ImportFormat.documents.contentTypes.contains(.data))
+        XCTAssertFalse(ImportFormat.documents.contentTypes.contains(.item))
+        XCTAssertTrue(ImportFormat.documents.contentTypes.contains(try XCTUnwrap(UTType(filenameExtension: "docx"))))
+        let folder = try temporaryFolder()
+        let url = folder.appendingPathComponent("本机.txt")
+        try Data("一段正文".utf8).write(to: url)
+        let item = ImportItem.selected(url, in: FilteredFolder(url: folder), format: .documents)
+        let copy = try await item.copy(into: temporaryFolder())
+        XCTAssertEqual(copy.name, "本机.txt")
+        XCTAssertEqual(try Data(contentsOf: copy.url), Data("一段正文".utf8))
+    }
+
+    func testProviderRequestsFileAndKeepsCorrectRepresentation() async throws {
+        let folder = try temporaryFolder()
+        let url = folder.appendingPathComponent("临时.pdf")
+        let file = Data("PDF representation".utf8)
+        try file.write(to: url)
+        let provider = NSItemProvider()
+        provider.suggestedName = "我的笔记.pdf"
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { put in
+            put(Data("plain text".utf8), nil)
+            return nil
+        }
+        provider.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [],
+                                            visibility: .all) { put in
+            put(url, false, nil)
+            return nil
+        }
+        let item = ImportItem.pasted(provider, format: .documents)
+        let result = try await item.copy(into: temporaryFolder())
+        XCTAssertEqual(result.name, "我的笔记.pdf")
+        XCTAssertEqual(try Data(contentsOf: result.url), file)
+    }
+
+    func testPastedURLIsNotUsedAsAFilePath() async throws {
+        let folder = try temporaryFolder()
+        let source = folder.appendingPathComponent("private.pdf")
+        try Data([1]).write(to: source)
+        let provider = NSItemProvider(object: source as NSURL)
+        let item = ImportItem.pasted(provider, format: .pdf)
+        do {
+            _ = try await item.copy(into: folder)
+            XCTFail("不应根据粘贴的路径读取文件")
+        } catch { XCTAssertTrue(error is ImportFailure) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["private.pdf"])
+    }
+    #endif
+}

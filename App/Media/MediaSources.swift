@@ -31,26 +31,13 @@ struct MediaPicker: UIViewControllerRepresentable {
 }
 
 enum MediaSources {
-    static func documents(_ urls: [URL], in folder: URL) async throws -> [URL] {
-        try urls.enumerated().map { index, source in
-            try Task.checkCancellation()
-            let access = source.startAccessingSecurityScopedResource()
-            defer { if access { source.stopAccessingSecurityScopedResource() } }
-            let target = folder.appendingPathComponent(String(index)).appendingPathExtension(source.pathExtension)
-            var failure: NSError?
-            var copyFailure: Error?
-            NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &failure) { local in
-                do {
-                    guard try local.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                        throw MediaFailure("请选择普通文件。")
-                    }
-                    try FileManager.default.copyItem(at: local, to: target)
-                } catch { copyFailure = error }
-            }
-            if let failure { throw failure }
-            if let copyFailure { throw copyFailure }
-            return target
+    static func documents(_ items: [ImportItem], in folder: URL) async throws -> [URL] {
+        var paths = [URL]()
+        for item in items {
+            do { paths.append(try await item.copy(into: folder).url) }
+            catch { throw MediaFailure(item.describe(error)) }
         }
+        return paths
     }
 
     static func photos(_ results: [PHPickerResult], job: MediaJob, in folder: URL) async throws -> [URL] {

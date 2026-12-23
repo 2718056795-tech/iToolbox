@@ -23,7 +23,7 @@ enum PDFSample {
                      sky: 0xD8DFFB, far: 0x9DABEC, near: 0x657CCA, ink: 0x293775, sunX: 230)
             }
             source = folder
-            session.add([url])
+            session.add([.picked(url, format: .pdf)])
         } catch {
             session.failure = error.localizedDescription
         }

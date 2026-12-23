@@ -5,6 +5,12 @@ settings:
     Debug:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
 targets:
+  iToolbox:
+    settings:
+      configs:
+        Debug:
+          "INFOPLIST_FILE[sdk=iphonesimulator*]": build/PickerSim.plist
+          "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
   NavigationTests:
     type: bundle.ui-testing
     platform: iOS

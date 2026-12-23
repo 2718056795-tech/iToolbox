@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct MarkdownTools: View {
     private enum Mode: String, CaseIterable {
@@ -10,21 +9,21 @@ struct MarkdownTools: View {
     @State private var mode = Mode.documents
     @State private var link = ""
     @State private var reference = ""
-    @State private var language = "zh-CN"
-    @State private var picking = false
+    @StateObject private var resources = NoteResources()
+    @State private var showResources = false
+    @Environment(\.scenePhase) private var phase
+    @State private var picking: ImportRoute?
     @State private var photos = false
     @State private var clearing = false
     @State private var undoSummary = false
     @FocusState private var editing: Bool
 
-    private var locale: Locale { Locale(identifier: language) }
-    private var types: [UTType] {
+    private var locale: Locale { resources.locale }
+    private var format: ImportFormat {
         switch mode {
-        case .documents:
-            return [.pdf, .plainText, .commaSeparatedText, .json] +
-                ["tsv", "docx", "md", "markdown"].compactMap { UTType(filenameExtension: $0) }
-        case .subtitles: return ["srt", "vtt"].compactMap { UTType(filenameExtension: $0) }
-        default: return [.movie, .audio]
+        case .documents: return .documents
+        case .subtitles: return .subtitles
+        case .video, .link: return .audiovisual
         }
     }
 
@@ -32,6 +31,7 @@ struct MarkdownTools: View {
         ScrollView {
             VStack(spacing: 14) {
                 if session.title.isEmpty {
+                    ImportNotice(message: $session.importIssue)
                     inputs.disabled(session.busy)
                 } else {
                     editor.disabled(session.busy)
@@ -55,7 +55,15 @@ struct MarkdownTools: View {
         .navigationTitle("Markdown 笔记")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    editing = false
+                    showResources = true
+                } label: {
+                    Label("本机 AI 与语音包", systemImage: "cpu")
+                }
+                .disabled(session.busy)
+                .accessibilityIdentifier("notes-resources")
                 if !session.title.isEmpty {
                     Button("新建") { clearing = true }.disabled(session.busy)
                 }
@@ -65,19 +73,11 @@ struct MarkdownTools: View {
                 Button("收起") { editing = false }
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: types) { result in
-            do {
-                let file = try result.get()
-                let ext = file.pathExtension.lowercased()
-                if mode == .documents, !["docx","pdf","txt","csv","tsv","md","markdown","json"].contains(ext) {
-                    throw MediaFailure("请选择 PDF、DOCX、TXT、CSV、TSV、JSON 或 Markdown 文件。")
-                }
-                if mode == .subtitles && !["srt","vtt"].contains(ext) {
-                    throw MediaFailure("请选择 SRT 或 WebVTT 字幕。")
-                }
-                let source = mode == .documents ? nil : try originalURL()
-                session.importFile(file, reference: source, locale: locale)
-            } catch { session.message = error.localizedDescription }
+        .modifier(DocumentImport(route: $picking, format: format, multiple: false,
+                                 issue: $session.importIssue, receive: receive))
+        .sheet(isPresented: $showResources) { NoteResourcesView(resources: resources) }
+        .onChange(of: phase) { _, newPhase in
+            if newPhase == .active { resources.summary = .current }
         }
         .sheet(isPresented: $photos) {
             MediaPicker(mode: .audio) { results in
@@ -104,6 +104,7 @@ struct MarkdownTools: View {
         }
         .onDisappear { session.cancel() }
         .onAppear {
+            resources.summary = .current
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-itb-notes-fixture") && session.title.isEmpty {
                 if let body = try? TimelineNotes.markdown([NoteCue(start: 2, text: "沿海岸步道向北。"),
@@ -114,6 +115,17 @@ struct MarkdownTools: View {
             }
             #endif
         }
+    }
+
+    private func receive(_ items: [ImportItem]) {
+        guard let file = items.first, items.count == 1 else {
+            session.importIssue = items.isEmpty ? "未收到文件，请重新选择。" : "笔记一次只支持一份文件。"
+            return
+        }
+        do {
+            let source = mode == .documents ? nil : try originalURL()
+            session.importFile(file, reference: source, locale: locale)
+        } catch { session.importIssue = error.localizedDescription }
     }
 
     private func originalURL() throws -> URL? {
@@ -133,7 +145,10 @@ struct MarkdownTools: View {
             ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
-        .onChange(of: mode) { _, _ in editing = false }
+        .onChange(of: mode) { _, _ in
+            editing = false
+            session.importIssue = nil
+        }
 
         Panel {
             switch mode {
@@ -141,24 +156,24 @@ struct MarkdownTools: View {
                 Label("文档转 Markdown", systemImage: "doc.text").font(.headline)
                 Text("从 PDF 和 Word 文档提取正文，把 CSV 或 TSV 变成表格。也能打开 TXT、JSON 和 Markdown。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                primary("选择文档", "folder") { picking = true }
+                primary("选择文档", "folder") { picking = .files }
                     .accessibilityIdentifier("notes-import")
-                hint("Word 支持 DOCX。PDF 需要文字层，复杂排版和图片可能丢失。")
+                hint("Word 支持 DOCX，旧版 DOC 请先另存为 DOCX。PDF 需要文字层。")
             case .subtitles:
                 Label("字幕转时间轴", systemImage: "captions.bubble").font(.headline)
                 Text("选择 SRT 或 WebVTT 字幕，按播放顺序整理笔记。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 referenceField
-                primary("选择字幕", "folder") { picking = true }
+                primary("选择字幕", "folder") { picking = .files }
             case .video:
                 Label("本机转写", systemImage: "waveform").font(.headline)
                 languagePicker
                 referenceField
                 primary("从相册选视频", "photo.on.rectangle") { photos = true }
-                Button { picking = true } label: {
+                Button { picking = .files } label: {
                     Label("从文件选音频或视频", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
                 }
-                hint("选择后会请求语音识别权限。限 30 分钟以内，需系统支持该语言的离线识别。")
+                hint("限 30 分钟以内。使用系统听写时会按需申请语音识别权限。")
             case .link:
                 HStack {
                     Label("视频链接", systemImage: "link").font(.headline)
@@ -182,25 +197,32 @@ struct MarkdownTools: View {
                 .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 hint("哔哩哔哩只读公开字幕。其他支持的分享链接会下载首段视频到本机转写，可能消耗较多流量。X 帖子通过 FxTwitter 解析。仅处理你有权使用的内容。")
             }
+            if mode != .link {
+                Divider()
+                ImportAlternatives(format: format, route: $picking, receive: receive)
+            }
         }
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: "lock").accessibilityHidden(true)
-            Text("文档和录音留在本机。仅链接解析、下载来源文件时需要网络。笔记可编辑，支持导出 .md 文件。")
+            Text("本机文档和字幕可离线转换，无需 AI。链接解析、下载云端原件和安装模型时需要网络。")
         }
         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
     }
 
     private var languagePicker: some View {
-        HStack {
-            Text("语音或字幕语言").font(.subheadline)
-            Spacer()
-            Picker("识别语言", selection: $language) {
-                Text("普通话").tag("zh-CN")
-                Text("粤语").tag("zh-HK")
-                Text("英语").tag("en-US")
-                Text("日语").tag("ja-JP")
-            }.labelsHidden()
+        VStack(spacing: 4) {
+            NoteLanguagePicker(resources: resources)
+            Button { editing = false; showResources = true } label: {
+                HStack {
+                    Label("离线语音包", systemImage: "waveform")
+                    Spacer()
+                    Text(resources.speechTitle).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                }
+                .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+            }
         }
+        .task(id: resources.language) { await resources.refresh() }
     }
 
     private var referenceField: some View {
@@ -233,12 +255,20 @@ struct MarkdownTools: View {
             if session.beforeSummary != nil {
                 Button("恢复生成前的原文") { undoSummary = true }
                 hint("摘要由设备端模型生成，可能有误。请与原文核对。")
-            } else if session.modelReady {
+            } else if resources.summary == .ready {
                 Button { editing = false; session.summarize() } label: {
                     Label("生成本机摘要", systemImage: "sparkles").frame(minHeight: 44)
                 }.disabled(session.draft.isEmpty)
             } else {
-                hint("本机摘要需要 iOS 26 和可用的 Apple 智能设备端模型。")
+                Button { editing = false; showResources = true } label: {
+                    HStack {
+                        Label("本机摘要", systemImage: "sparkles")
+                        Spacer()
+                        Text(resources.summary.title).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    }
+                    .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                }
             }
             primary("导出 Markdown", "square.and.arrow.up") { session.export() }
                 .disabled(session.draft.isEmpty)

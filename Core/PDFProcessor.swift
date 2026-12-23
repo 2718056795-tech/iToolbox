@@ -13,12 +13,17 @@ import PDFKit
 /// Called by the serial document worker. Only local file URLs and page descriptions leave it.
 enum PDFProcessor {
     private enum Failure: LocalizedError {
-        case invalid, protectedDocument, empty, limit, missingPage(Int), noText, write
+        case invalid, locked, copyRestricted, encrypted, assemblyRestricted, changesRestricted
+        case empty, limit, missingPage(Int), noText, write
 
         var errorDescription: String? {
             switch self {
             case .invalid: return "无法读取 PDF，请检查文件是否完整且可访问。"
-            case .protectedDocument: return "此 PDF 已加密或限制复制与编辑，请使用有权处理的未受保护文件。"
+            case .locked: return "此 PDF 已锁定，需要密码才能打开。当前不支持输入 PDF 密码。"
+            case .copyRestricted: return "此 PDF 不允许复制内容，无法提取文字或复制页面。"
+            case .encrypted: return "此 PDF 已加密，可以阅读，但不能在这里编辑。若只需文字，可使用「Markdown 笔记」。"
+            case .assemblyRestricted: return "此 PDF 不允许插入、删除或旋转页面，无法整理。"
+            case .changesRestricted: return "此 PDF 不允许修改文档内容，无法编辑。"
             case .empty: return "请至少选择一页 PDF。"
             case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
             case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
@@ -28,17 +33,37 @@ enum PDFProcessor {
         }
     }
 
-    private static func open(_ file: URL) throws -> PDFDocument {
+    private static func openForCopying(_ file: URL) throws -> PDFDocument {
+        try Task.checkCancellation()
         guard file.isFileURL, let document = PDFDocument(url: file) else { throw Failure.invalid }
-        guard !document.isEncrypted, !document.isLocked, document.allowsCopying,
-              document.allowsDocumentAssembly, document.allowsDocumentChanges else { throw Failure.protectedDocument }
+        guard !document.isLocked else { throw Failure.locked }
+        guard document.allowsCopying else { throw Failure.copyRestricted }
         guard document.pageCount > 0 else { throw Failure.invalid }
         return document
     }
 
+    private static func openForEditing(_ file: URL) throws -> PDFDocument {
+        let document = try openForCopying(file)
+        guard !document.isEncrypted else { throw Failure.encrypted }
+        guard document.allowsDocumentAssembly else { throw Failure.assemblyRestricted }
+        guard document.allowsDocumentChanges else { throw Failure.changesRestricted }
+        return document
+    }
+
+    // PDFKit can open some protected documents for reading. Check copy permission on the
+    // same document used for extraction, without granting access to the editor or writer.
+    static func forEachTextPage(_ file: URL, _ visit: (Int, PDFPage) throws -> Void) throws {
+        let document = try openForCopying(file)
+        guard document.pageCount <= PDFBook.limit else { throw Failure.limit }
+        for index in 0..<document.pageCount {
+            try Task.checkCancellation()
+            guard let page = document.page(at: index) else { throw Failure.missingPage(index + 1) }
+            try visit(index, page)
+        }
+    }
+
     static func inspect(_ file: URL, name: String) throws -> [PDFLeaf] {
-        try Task.checkCancellation()
-        let document = try open(file)
+        let document = try openForEditing(file)
         guard document.pageCount <= PDFBook.limit else { throw Failure.limit }
         return try (0..<document.pageCount).map { index in
             try Task.checkCancellation()
@@ -92,7 +117,7 @@ enum PDFProcessor {
         progress.completedUnitCount = 0
         for (position, leaf) in pages.enumerated() {
             try check(progress)
-            let document = try sources[leaf.file] ?? open(leaf.file)
+            let document = try sources[leaf.file] ?? openForEditing(leaf.file)
             sources[leaf.file] = document
             guard (0..<document.pageCount).contains(leaf.index), let source = document.page(at: leaf.index) else {
                 throw Failure.missingPage(position + 1)

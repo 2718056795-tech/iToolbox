@@ -1,0 +1,225 @@
+import SwiftUI
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
+enum SummaryAvailability: Equatable {
+    case ready, system, device, disabled, preparing, language, unavailable
+
+    static var current: Self {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            let model = SystemLanguageModel.default
+            switch model.availability {
+            case .available: return model.supportsLocale(Locale(identifier: "zh-Hans")) ? .ready : .language
+            case .unavailable(.deviceNotEligible): return .device
+            case .unavailable(.appleIntelligenceNotEnabled): return .disabled
+            case .unavailable(.modelNotReady): return .preparing
+            default: return .unavailable
+            }
+        }
+        #endif
+        return .system
+    }
+
+    var title: String {
+        switch self {
+        case .ready: return "已就绪"
+        case .system: return "需要 iOS 26 或更高版本"
+        case .device: return "当前设备不支持"
+        case .disabled: return "Apple 智能未开启"
+        case .preparing: return "模型尚未就绪"
+        case .language: return "暂不支持简体中文摘要"
+        case .unavailable: return "当前不可用"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .ready: return "打开一份笔记，点「生成本机摘要」。模型在设备上运行，摘要会添加在原文上方。"
+        case .system: return "本机摘要需要 iOS 26 或更高版本，以及支持 Apple 智能的 iPhone。"
+        case .device: return "系统未向此设备提供 Apple 智能。你仍可以离线转换、编辑和导出 Markdown。"
+        case .disabled: return "前往「设置 → Apple 智能与 Siri」开启 Apple 智能。能否开启取决于机型、语言和地区。"
+        case .preparing: return "请连接电源和 Wi-Fi，在「设置 → Apple 智能与 Siri」查看模型状态。系统准备好后再检查。"
+        case .language: return "请检查系统版本和 Apple 智能支持的语言。原文仍可编辑和导出。"
+        case .unavailable: return "请在「设置 → Apple 智能与 Siri」中检查可用性，随后重新检查。"
+        }
+    }
+}
+
+@MainActor
+final class NoteResources: ObservableObject {
+    @Published var language = "zh-CN" {
+        didSet {
+            if oldValue != language {
+                speech = nil
+                failure = nil
+            }
+        }
+    }
+    @Published var summary = SummaryAvailability.current
+    @Published private(set) var speech: ModernSpeech.Status?
+    @Published private(set) var installing = false
+    @Published private(set) var progress: Progress?
+    @Published private(set) var failure: String?
+    var locale: Locale { Locale(identifier: language) }
+
+    var speechTitle: String {
+        if installing { return "正在安装" }
+        switch speech {
+        case .installed: return "已安装"
+        case .supported: return "可下载"
+        case .downloading: return "系统正在下载"
+        case .unavailable: return "未提供下载"
+        case nil: return "正在检查"
+        }
+    }
+
+    var speechHelp: String {
+        if installing || speech == .downloading {
+            return "请保持网络连接，下载和安装由系统管理。"
+        }
+        switch speech {
+        case .installed: return "可离线转写本机音视频。语音包由系统管理，可与其他应用共享。"
+        case .supported: return "下载语音包需要网络，建议使用 Wi-Fi。安装后可离线转写，无需开启 Apple 智能。"
+        case .unavailable:
+            return "系统未提供可在此下载的语音包。请在「设置 → 通用 → 键盘」开启听写并选择相应语言。转写时会检查离线识别权限和语言支持。"
+        default: return "正在查询所选语言的本机资源。"
+        }
+    }
+
+    func refresh() async {
+        summary = .current
+        guard !installing else { return }
+        let requested = language
+        let result = await ModernSpeech.status(locale: locale)
+        guard requested == language, !Task.isCancelled, !installing else { return }
+        speech = result
+        if result == .installed { failure = nil }
+    }
+
+    func install() {
+        guard !installing, speech == .supported else { return }
+        let requested = locale
+        failure = nil
+        installing = true
+        // The system owns the download. Closing this sheet does not start a
+        // second request or change the selected language during installation.
+        Task {
+            do {
+                try await ModernSpeech.install(locale: requested) { [weak self] tracker in
+                    self?.progress = tracker
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+            installing = false
+            progress = nil
+            await refresh()
+        }
+    }
+}
+
+struct NoteLanguagePicker: View {
+    @ObservedObject var resources: NoteResources
+
+    var body: some View {
+        HStack {
+            Text("识别语言").font(.subheadline)
+            Spacer()
+            Picker("识别语言", selection: $resources.language) {
+                Text("普通话").tag("zh-CN")
+                Text("粤语").tag("zh-HK")
+                Text("英语").tag("en-US")
+                Text("日语").tag("ja-JP")
+            }
+            .labelsHidden()
+            .disabled(resources.installing)
+            .accessibilityIdentifier("notes-speech-language")
+        }
+    }
+}
+
+struct NoteResourcesView: View {
+    @ObservedObject var resources: NoteResources
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var check = 0
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Panel {
+                        status("本机 AI 摘要", "sparkles", resources.summary.title,
+                               ready: resources.summary == .ready, id: "notes-ai-status")
+                        Text(resources.summary.help)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Panel {
+                        status("离线语音包", "waveform", resources.speechTitle,
+                               ready: resources.speech == .installed, id: "notes-speech-status")
+                        NoteLanguagePicker(resources: resources)
+                        Text(resources.speechHelp).font(.subheadline).foregroundStyle(.secondary)
+                        if resources.installing {
+                            Group {
+                                if let progress = resources.progress {
+                                    ProgressView(progress).labelsHidden()
+                                } else { ProgressView().frame(maxWidth: .infinity) }
+                            }
+                            .accessibilityIdentifier("notes-speech-downloading")
+                        } else if resources.speech == .downloading {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else if resources.speech == .supported {
+                            Button { resources.install() } label: {
+                                Label("下载语音包", systemImage: "arrow.down.circle")
+                                    .foregroundStyle(Color.black.opacity(0.85))
+                                    .font(.body.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 24)
+                            }
+                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .tint(Color.toolboxGlow).controlSize(.large)
+                            .accessibilityIdentifier("notes-speech-download")
+                        }
+                        if let failure = resources.failure {
+                            Label(failure, systemImage: "exclamationmark.circle")
+                                .font(.subheadline).foregroundStyle(.orange)
+                        }
+                    }
+                    Label("整理 PDF、文档转 Markdown 和导入字幕都可以离线完成，无需 AI 或语音包。", systemImage: "lock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                    Button { check += 1 } label: {
+                        Label("重新检查", systemImage: "arrow.clockwise").frame(minHeight: 44)
+                    }
+                    .disabled(resources.installing)
+                    .accessibilityIdentifier("notes-resources-refresh")
+                }
+                .padding(16)
+            }
+            .background(ToolboxBackdrop())
+            .navigationTitle("本机 AI 与语音包")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }.accessibilityIdentifier("notes-resources-close")
+                }
+            }
+        }
+        .tint(Color.toolboxTint)
+        .task(id: "\(resources.language)-\(check)") { await resources.refresh() }
+        .onChange(of: phase) { _, phase in if phase == .active { check += 1 } }
+    }
+
+    private func status(_ title: String, _ icon: String, _ state: String, ready: Bool, id: String) -> some View {
+        ResponsiveRow {
+            Label(title, systemImage: icon).font(.headline).fixedSize()
+            Spacer(minLength: 0)
+            Text(state)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(ready ? Color.toolboxTint : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(id)
+        }
+    }
+}

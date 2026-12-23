@@ -1,0 +1,102 @@
+import Foundation
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
+
+/// Hosts can widen a system picker's allowed types. Keep the same rules for
+/// the in-app list, file picker, drop and paste, before invoking any decoder.
+enum ImportFormat: Sendable, Equatable {
+    case pdf, documents, subtitles, audiovisual, images, movies
+
+    var label: String {
+        switch self {
+        case .pdf: return "PDF"
+        case .documents: return "文档"
+        case .subtitles: return "字幕"
+        case .audiovisual: return "音视频"
+        case .images: return "图片"
+        case .movies: return "视频"
+        }
+    }
+
+    private var extensions: [String] {
+        switch self {
+        case .pdf: return ["pdf"]
+        case .documents: return ["pdf", "docx", "txt", "md", "markdown", "csv", "tsv", "json"]
+        case .subtitles: return ["srt", "vtt"]
+        default: return []
+        }
+    }
+
+    #if canImport(UniformTypeIdentifiers)
+    var contentTypes: [UTType] {
+        switch self {
+        case .pdf: return [.pdf]
+        case .documents, .subtitles:
+            var seen: Set<String> = []
+            return extensions.compactMap { UTType(filenameExtension: $0) }
+                .filter { seen.insert($0.identifier).inserted }
+        case .audiovisual: return [.audio, .movie]
+        case .images: return [.image]
+        case .movies: return [.movie]
+        }
+    }
+    #endif
+
+    func accepts(_ url: URL) -> Bool {
+        guard url.isFileURL, !url.hasDirectoryPath else { return false }
+        let ext = url.pathExtension.lowercased()
+        guard !ext.isEmpty else { return false }
+        if !extensions.isEmpty { return extensions.contains(ext) }
+        #if canImport(UniformTypeIdentifiers)
+        guard let type = UTType(filenameExtension: ext) else { return false }
+        return contentTypes.contains { type.conforms(to: $0) }
+        #else
+        return false
+        #endif
+    }
+
+    func validate(_ url: URL) throws {
+        guard !url.hasDirectoryPath else { throw ImportFailure.directory }
+        guard !accepts(url) else { return }
+        switch self {
+        case .documents where url.pathExtension.lowercased() == "doc":
+            throw ImportFailure.message("旧版 Word 文件请先在 Word 中另存为 DOCX。")
+        case .documents:
+            throw ImportFailure.message("请选择 PDF、DOCX、TXT、Markdown、JSON、CSV 或 TSV 文件。")
+        case .subtitles:
+            throw ImportFailure.message("请选择 SRT 或 WebVTT 字幕。")
+        default:
+            throw ImportFailure.message("这里只能导入\(label)文件。")
+        }
+    }
+
+    /// Limit the temporary copy as well as the subsequent parser. PDF editing
+    /// and media processing have their own page / duration limits.
+    func megabyteLimit(for file: URL) -> Int? {
+        switch self {
+        case .subtitles: return 4
+        case .documents:
+            switch file.pathExtension.lowercased() {
+            case "pdf": return 128
+            case "docx": return 32
+            default: return 4
+            }
+        default: return nil
+        }
+    }
+}
+
+enum ImportFailure: LocalizedError {
+    case directory, unavailable, empty, writing, message(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .directory: return "请选择普通文件。要筛选文件夹内的内容，请用「按文件夹筛选」。"
+        case .unavailable: return "无法读取文件。请在「文件」中下载原件，再重新选择或拷贝后粘贴。"
+        case .empty: return "文件为空，请确认原件已下载完整。"
+        case .writing: return "无法保存临时副本，请检查 iPhone 的可用空间。"
+        case .message(let reason): return reason
+        }
+    }
+}

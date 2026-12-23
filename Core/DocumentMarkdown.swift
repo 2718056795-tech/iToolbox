@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 #if canImport(PDFKit)
 import PDFKit
@@ -43,7 +44,7 @@ enum DocumentMarkdown {
             try writer.append("# \(escape(name))\n\n")
         }
         if ext == "pdf" {
-            try pdf(url, title: name, into: &writer)
+            try pdf(url, into: &writer)
         } else {
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == size else {
                 throw Failure("读取文件失败，请重新选择文件。")
@@ -51,7 +52,7 @@ enum DocumentMarkdown {
             if ext == "docx" {
                 try OfficeText.convert(data, into: &writer)
             } else {
-                let source = try decode(data)
+                let source = try decode(data, allowWindowsChinese: ["txt", "csv", "tsv"].contains(ext))
                 switch ext {
                 case "md", "markdown":
                     // Preserve YAML front matter, headings and the author's existing formatting.
@@ -74,31 +75,55 @@ enum DocumentMarkdown {
         return writer.text
     }
 
-    private static func decode(_ data: Data) throws -> String {
+    private static func decode(_ data: Data, allowWindowsChinese: Bool) throws -> String {
         let encoding: String.Encoding
         let skip: Int
         if data.starts(with: [0xFF, 0xFE]) { encoding = .utf16LittleEndian; skip = 2 }
         else if data.starts(with: [0xFE, 0xFF]) { encoding = .utf16BigEndian; skip = 2 }
         else { encoding = .utf8; skip = data.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0 }
-        guard let text = String(data: data.dropFirst(skip), encoding: encoding),
-              !text.utf8.contains(0) else { throw Failure("请使用 UTF-8 或带 BOM 的 UTF-16 文本文件。") }
+        let payload = data.dropFirst(skip)
+        guard encoding == .utf8 || payload.count.isMultiple(of: 2) else { throw Failure("UTF-16 文本不完整，请重新导出。") }
+        var decoded = String(data: payload, encoding: encoding)
+        // An explicit BOM is authoritative. Never reinterpret broken Unicode as another encoding.
+        if decoded == nil && skip == 0 && allowWindowsChinese {
+            try Task.checkCancellation()
+            decoded = windowsChinese(data)
+        }
+        guard let text = decoded, !text.utf8.contains(0) else {
+            throw Failure(allowWindowsChinese
+                          ? "无法识别文本。请使用 UTF-8、带 BOM 的 UTF-16 或 GB18030／GBK 中文文本。"
+                          : "请使用 UTF-8 或带 BOM 的 UTF-16 文本文件。")
+        }
         guard text.utf8.count <= outputLimit else { throw tooLarge }
         guard text.contains(where: { !$0.isWhitespace }) else { throw Failure("文件中没有可转换的文字。") }
         return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
-    private static func pdf(_ url: URL, title: String, into writer: inout Writer) throws {
-        #if canImport(PDFKit)
-        let pages = try PDFProcessor.inspect(url, name: title)
-        guard let document = PDFDocument(url: url), document.pageCount == pages.count else {
-            throw Failure("无法重新读取 PDF。")
+    private static func windowsChinese(_ data: Data) -> String? {
+        // GB18030 includes GBK. Reject binary-looking input and any lossy or ambiguous mapping.
+        let code = CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+        guard CFStringIsEncodingAvailable(code) else { return nil }
+        let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(code))
+        guard let text = String(data: data, encoding: encoding),
+              text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
+        for scalar in text.unicodeScalars {
+            if scalar == "\n" || scalar == "\r" || scalar == "\t" { continue }
+            if scalar == "\u{FFFD}" { return nil }
+            switch scalar.properties.generalCategory {
+            case .control, .privateUse, .unassigned: return nil
+            default: break
+            }
         }
+        guard text.data(using: encoding, allowLossyConversion: false) == data else { return nil }
+        return text
+    }
+
+    private static func pdf(_ url: URL, into writer: inout Writer) throws {
+        #if canImport(PDFKit)
         var hasText = false
-        for item in pages {
-            try Task.checkCancellation()
-            guard let page = document.page(at: item.index) else { throw Failure("无法读取 PDF 第 \(item.index + 1) 页。") }
+        try PDFProcessor.forEachTextPage(url) { index, page in
             guard page.numberOfCharacters <= outputLimit else { throw tooLarge }
-            try writer.append("## 第 \(item.index + 1) 页\n\n")
+            try writer.append("## 第 \(index + 1) 页\n\n")
             if let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                 try writer.append(escape(text))
                 hasText = true

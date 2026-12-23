@@ -52,6 +52,35 @@ final class DocumentMarkdownTests: XCTestCase {
         XCTAssertThrowsError(try DocumentMarkdown.convert(URL(string: "https://example.invalid/sample.txt")!, title: ""))
     }
 
+    func testWindowsChineseTextAndTables() throws {
+        // Fixed byte sequences independent of the system encoder.
+        let chinese = Data([0xD6, 0xD0, 0xCE, 0xC4])   // 中文 (GBK)
+        let rare = Data([0x95, 0x32, 0x82, 0x36])      // U+20000 (GB18030)
+        XCTAssertEqual(try convert(chinese, "TXT"), "# 示例\n\n中文")
+        XCTAssertEqual(try convert(chinese + rare, "txt"), "# 示例\n\n中文𠀀")
+        for (ext, separator) in [("csv", ","), ("tsv", "\t")] {
+            let heading = Data([0xD0, 0xD5, 0xC3, 0xFB]) // 姓名
+            let input = heading + Data("\(separator)ID\r\n".utf8) + chinese + Data("\(separator)001".utf8)
+            let result = try convert(input, ext)
+            XCTAssertTrue(result.contains("| 姓名 | ID |\n| --- | --- |\n| 中文 | 001 |"))
+        }
+    }
+
+    func testWindowsChineseCannotOverrideUnicodeOrAcceptCorruptData() throws {
+        let chinese = Data([0xD6, 0xD0, 0xCE, 0xC4])
+        XCTAssertThrowsError(try convert(chinese, "md"))
+        XCTAssertThrowsError(try convert(chinese, "markdown"))
+        XCTAssertThrowsError(try convert(Data([34]) + chinese + Data([34]), "json"))
+        XCTAssertThrowsError(try convert(Data([0xEF, 0xBB, 0xBF]) + chinese, "txt"))
+        XCTAssertThrowsError(try convert(Data([0xFF, 0xFE, 0x41]), "txt"))
+        for suffix: [UInt8] in [[0xCE], [0x95, 0x32, 0x82], [0x00], [0x1B], [0x7F], [0xFF]] {
+            XCTAssertThrowsError(try convert(chinese + Data(suffix), "txt"))
+        }
+        // Valid GB18030 full-width punctuation alone is insufficient to infer Chinese text.
+        XCTAssertThrowsError(try convert(Data([0xA3, 0xAC]), "csv"))
+        XCTAssertEqual(try convert(Data("中文".utf8), "txt"), "# 示例\n\n中文")
+    }
+
     func testJSONKeepsLiteralNumbersAndRejectsInvalidInput() throws {
         let json = #"{"b":12345678901234567890, "a":"测试"}"#
         let output = try convert(Data(json.utf8), "json")

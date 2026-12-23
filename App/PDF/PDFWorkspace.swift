@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct PDFWorkspace: View {
     @StateObject private var session = PDFSession()
-    @State private var importing = false
+    @State private var importing: ImportRoute?
     @State private var confirmingReset = false
     @State private var choosingRange = false
     @State private var range = ""
@@ -25,6 +25,10 @@ struct PDFWorkspace: View {
                 } else {
                     pageControls
                     pages
+                    if book.pages.count < PDFBook.limit {
+                        ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                            .padding(.horizontal, 4)
+                    }
                 }
                 Label("文件仅在本机处理。导出会创建副本，原文件保持不变。", systemImage: "lock")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -33,6 +37,13 @@ struct PDFWorkspace: View {
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 20)
             .disabled(session.busy)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if session.importIssue != nil {
+                ImportNotice(message: $session.importIssue)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.regularMaterial)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if session.busy || !empty {
@@ -54,7 +65,9 @@ struct PDFWorkspace: View {
                     .disabled(!book.canUndo || session.busy)
                     .accessibilityIdentifier("pdf-undo")
                     Menu {
-                        Button { importing = true } label: { Label("添加 PDF", systemImage: "doc.badge.plus") }
+                        Button { importing = .files } label: { Label("添加 PDF", systemImage: "doc.badge.plus") }
+                            .disabled(book.pages.count >= PDFBook.limit)
+                        Button { importing = .folder } label: { Label("按文件夹筛选", systemImage: "folder") }
                             .disabled(book.pages.count >= PDFBook.limit)
                         Button { session.edit { $0.reverse() } } label: {
                             Label("全部倒序", systemImage: "arrow.up.arrow.down")
@@ -68,12 +81,8 @@ struct PDFWorkspace: View {
                 }
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): session.add(urls)
-            case .failure(let error): session.failure = error.localizedDescription
-            }
-        }
+        .modifier(DocumentImport(route: $importing, format: .pdf, multiple: true,
+                                 issue: $session.importIssue, receive: session.add))
         .confirmationDialog("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset,
                             titleVisibility: .visible) {
             Button("清空工作区", role: .destructive) { session.reset() }
@@ -112,7 +121,7 @@ struct PDFWorkspace: View {
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 5)
-                Button { importing = true } label: {
+                Button { importing = .files } label: {
                     Label("选择 PDF", systemImage: "folder")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Color.black.opacity(0.85))
@@ -121,6 +130,8 @@ struct PDFWorkspace: View {
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .tint(Color.toolboxGlow).controlSize(.large)
                 .accessibilityIdentifier("pdf-import")
+                ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                Divider()
                 Text("最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件")
                     .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -183,7 +194,7 @@ struct PDFWorkspace: View {
                 tile(leaf, number: offset + 1)
             }
             if book.pages.count < PDFBook.limit {
-                Button { importing = true } label: {
+                Button { importing = .files } label: {
                     VStack(spacing: 8) {
                         Image(systemName: "plus").font(.title2)
                         Text("添加 PDF").font(.subheadline.weight(.medium))

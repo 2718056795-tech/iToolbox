@@ -15,12 +15,9 @@ final class PDFProcessorTests: XCTestCase {
     }
 
     /// Generate local vector pages with actual selectable text, or just a rectangle for a scan.
-    private func makePDF(in folder: URL, labels: [String], protected: Bool = false) throws -> URL {
+    private func makePDF(in folder: URL, labels: [String], options: [String: Any] = [:]) throws -> URL {
         let url = folder.appendingPathComponent(UUID().uuidString + ".pdf")
         var box = CGRect(x: 0, y: 0, width: 240, height: 300)
-        let options: [String: Any] = protected ? [
-            kCGPDFContextOwnerPassword as String: "owner", kCGPDFContextUserPassword as String: "reader"
-        ] : [:]
         let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, options as CFDictionary))
         let font = CTFontCreateWithName("Helvetica" as CFString, 16, nil)
         for label in labels {
@@ -96,12 +93,61 @@ final class PDFProcessorTests: XCTestCase {
         let invalid = folder.appendingPathComponent("invalid.pdf")
         try Data("invalid".utf8).write(to: invalid)
         XCTAssertThrowsError(try PDFProcessor.inspect(invalid, name: "损坏"))
-        let locked = try makePDF(in: folder, labels: ["A"], protected: true)
-        XCTAssertThrowsError(try PDFProcessor.inspect(locked, name: "加密"))
+        let locked = try makePDF(in: folder, labels: ["A"], options: [
+            kCGPDFContextOwnerPassword as String: "owner", kCGPDFContextUserPassword as String: "reader"
+        ])
+        XCTAssertThrowsError(try PDFProcessor.inspect(locked, name: "加密")) {
+            XCTAssertTrue($0.localizedDescription.contains("已锁定"))
+        }
+        XCTAssertThrowsError(try DocumentMarkdown.convert(locked, title: "加密")) {
+            XCTAssertTrue($0.localizedDescription.contains("已锁定"))
+        }
         let scan = try makePDF(in: folder, labels: [""])
         let pages = try PDFProcessor.inspect(scan, name: "扫描")
         XCTAssertThrowsError(try PDFProcessor.export(pages, as: .text, to: folder, progress: Progress(totalUnitCount: 1))) {
             XCTAssertTrue($0.localizedDescription.contains("文字层"))
+        }
+    }
+
+    func testReadableProtectedPDFAllowsMarkdownButCannotBeRewritten() throws {
+        let folder = try workspace()
+        let source = try makePDF(in: folder, labels: ["READABLE"], options: [
+            kCGPDFContextOwnerPassword as String: "owner",
+            kCGPDFContextAccessPermissions as String: CGPDFAccessPermissions.allowsContentCopying.rawValue
+        ])
+        let original = try Data(contentsOf: source)
+        let document = try XCTUnwrap(PDFDocument(url: source))
+        XCTAssertTrue(document.isEncrypted)
+        XCTAssertFalse(document.isLocked)
+        XCTAssertTrue(document.allowsCopying)
+        let markdown = try DocumentMarkdown.convert(source, title: "示例")
+        XCTAssertTrue(markdown.contains("## 第 1 页\n\nREADABLE"))
+        XCTAssertThrowsError(try PDFProcessor.inspect(source, name: "示例")) {
+            XCTAssertTrue($0.localizedDescription.contains("已加密"))
+        }
+        // Even direct requests that did not go through inspection must recheck the source.
+        let leaf = PDFLeaf(file: source, name: "示例", index: 0)
+        for mode in PDFOutput.allCases {
+            XCTAssertThrowsError(try PDFProcessor.export([leaf], as: mode, to: folder, progress: Progress(totalUnitCount: 1))) {
+                XCTAssertTrue($0.localizedDescription.contains("已加密"))
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [source.lastPathComponent])
+    }
+
+    func testReadablePDFForbiddingCopyCannotBeExtracted() throws {
+        let source = try makePDF(in: workspace(), labels: ["SAMPLE"], options: [
+            kCGPDFContextOwnerPassword as String: "owner", kCGPDFContextAllowsCopying as String: false
+        ])
+        let document = try XCTUnwrap(PDFDocument(url: source))
+        XCTAssertFalse(document.isLocked)
+        XCTAssertFalse(document.allowsCopying)
+        XCTAssertThrowsError(try DocumentMarkdown.convert(source, title: "示例")) {
+            XCTAssertTrue($0.localizedDescription.contains("不允许复制"))
+        }
+        XCTAssertThrowsError(try PDFProcessor.inspect(source, name: "示例")) {
+            XCTAssertTrue($0.localizedDescription.contains("不允许复制"))
         }
     }
 

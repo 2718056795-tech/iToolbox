@@ -1,0 +1,209 @@
+import SwiftUI
+
+struct FilteredFileList: View {
+    let folder: FilteredFolder
+    let format: ImportFormat
+    let multiple: Bool
+    let onSelection: ([URL]) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var files: [URL]?
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var query = ""
+    @State private var descending = false
+    @State private var selection = [URL]()
+    @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 26
+    private static let limit = 500
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                ToolboxBackdrop()
+                if failed {
+                    unavailable(error: true)
+                } else if let files {
+                    if files.isEmpty {
+                        unavailable(error: false)
+                    } else {
+                        listing(files)
+                            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                                        prompt: "搜索文件名")
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                if multiple { actions }
+                            }
+                    }
+                } else {
+                    ProgressView("正在读取文件夹…")
+                }
+            }
+            .navigationTitle(format.label)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                if let files, !files.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Picker("按名称排序", selection: $descending) {
+                                Text("名称升序").tag(false)
+                                Text("名称降序").tag(true)
+                            }
+                        } label: {
+                            Label("排序", systemImage: "arrow.up.arrow.down")
+                        }
+                    }
+                }
+            }
+            .task(id: attempt) { await load() }
+        }
+        .tint(Color.toolboxTint)
+    }
+
+    private func listing(_ files: [URL]) -> some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = term.isEmpty ? files : files.filter { $0.lastPathComponent.localizedStandardContains(term) }
+        let rows = descending ? Array(matches.reversed()) : matches
+        return List {
+            Section {
+                ForEach(rows, id: \.self) { url in
+                    row(url, position: selection.firstIndex(of: url))
+                        .listRowBackground(Color.toolboxSurface)
+                }
+            } header: {
+                HStack {
+                    Label {
+                        Text(verbatim: folder.url.lastPathComponent)
+                            .lineLimit(1).truncationMode(.middle).privacySensitive()
+                    } icon: {
+                        Image(systemName: "folder")
+                    }
+                    Spacer()
+                    Text("\(rows.count) 项").monospacedDigit().fixedSize()
+                }
+                .textCase(nil)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
+        .overlay {
+            if rows.isEmpty { ContentUnavailableView.search(text: term) }
+        }
+    }
+
+    private func row(_ url: URL, position: Int?) -> some View {
+        let blocked = position == nil && selection.count >= Self.limit
+        return Button {
+            if !multiple {
+                finish([url])
+            } else if let index = selection.firstIndex(of: url) {
+                selection.remove(at: index)
+            } else if selection.count < Self.limit {
+                selection.append(url)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.title2).foregroundStyle(Color.toolboxTint)
+                    .frame(width: 28).accessibilityHidden(true)
+                Text(verbatim: url.lastPathComponent)
+                    .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                    .truncationMode(.middle).privacySensitive()
+                Spacer(minLength: 0)
+                if multiple {
+                    if let position {
+                        Text(verbatim: String(position + 1))
+                            .font(.footnote.bold().monospacedDigit())
+                            .foregroundStyle(Color.black.opacity(0.85))
+                            .padding(.horizontal, 5).frame(minWidth: badgeSize, minHeight: badgeSize)
+                            .background(Color.toolboxGlow, in: Capsule())
+                            .fixedSize().accessibilityHidden(true)
+                    } else {
+                        Circle().strokeBorder(Color.secondary.opacity(0.55), lineWidth: 1.5)
+                            .frame(width: badgeSize, height: badgeSize).accessibilityHidden(true)
+                    }
+                }
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(blocked)
+        .accessibilityValue(position.map { "已选，第 \($0 + 1) 项" } ?? (multiple ? "未选" : ""))
+    }
+
+    private var icon: String {
+        switch format {
+        case .pdf: return "doc.richtext.fill"
+        case .documents: return "doc.text.fill"
+        case .subtitles: return "captions.bubble.fill"
+        case .audiovisual: return "play.square.stack.fill"
+        case .images: return "photo.fill"
+        case .movies: return "film.fill"
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(selection.count >= Self.limit ? "已达上限，最多选 500 项" : "按勾选顺序导入")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("清空") { selection.removeAll() }
+                    .fixedSize().frame(minHeight: 44).disabled(selection.isEmpty)
+            }
+            .font(.subheadline)
+            Button { finish(selection) } label: {
+                Text(selection.isEmpty ? "导入" : "导入已选的 \(selection.count) 项")
+                    .font(.body.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(Color.black.opacity(0.85))
+                    .frame(maxWidth: .infinity, minHeight: 24)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            .controlSize(.large).tint(Color.toolboxGlow)
+            .disabled(selection.isEmpty)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .background(.regularMaterial)
+    }
+
+    private func unavailable(error: Bool) -> some View {
+        ContentUnavailableView {
+            Label(error ? "无法读取文件夹" : "没有符合格式的文件",
+                  systemImage: error ? "exclamationmark.triangle" : "folder")
+        } description: {
+            Text(error ? "请检查文件夹的访问权限和云盘连接，或取消后重新选择。"
+                       : "只显示当前文件夹中的\(format.label)文件，不包含子文件夹。")
+        } actions: {
+            Button("重新读取") { attempt += 1 }.buttonStyle(.bordered)
+        }
+    }
+
+    private func finish(_ urls: [URL]) {
+        onSelection(urls)
+        dismiss()
+    }
+
+    private func load() async {
+        failed = false
+        files = nil
+        let work = Task.detached(priority: .userInitiated) { [folder, format] in
+            try folder.files(matching: format)
+        }
+        do {
+            let results = try await withTaskCancellationHandler {
+                try await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            files = results
+        } catch {
+            if !Task.isCancelled { failed = true }
+        }
+    }
+}

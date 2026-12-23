@@ -78,13 +78,14 @@ enum MediaJob: String {
     var isLive: Bool { self == .liveMovie || self == .liveGIF }
     var multi: Bool { self == .toPDF || self == .rename }
     var compresses: Bool { self == .imageSize || self == .movieSize }
-    var inputType: UTType {
+    var fileFormat: ImportFormat {
         switch self {
-        case .audio, .movieSize: return .movie
+        case .audio, .movieSize: return .movies
         case .fromPDF: return .pdf
-        default: return .image
+        default: return .images
         }
     }
+    var inputType: UTType { fileFormat.contentTypes[0] }
 }
 
 struct MediaFailure: LocalizedError {
@@ -172,7 +173,7 @@ struct MediaWorkbench<Header: View>: View {
     @ViewBuilder var header: () -> Header
     @StateObject private var session = MediaSession()
     @State private var photos = false
-    @State private var documents = false
+    @State private var documents: ImportRoute?
     @State private var share = false
     @State private var size = ""
     @State private var multiplier = 1_000_000
@@ -201,7 +202,8 @@ struct MediaWorkbench<Header: View>: View {
                     Button { photos = true } label: { Label("从相册选择", systemImage: "photo.on.rectangle") }
                 }
                 if !mode.isLive {
-                    Button { documents = true } label: { Label("从文件选择", systemImage: "folder") }
+                    Button { documents = .files } label: { Label("从文件选择", systemImage: "folder") }
+                    ImportAlternatives(format: mode.fileFormat, route: $documents, receive: receive)
                 }
                 if !session.inputs.isEmpty {
                     LabeledContent("已选 \(session.inputs.count) 个文件",
@@ -274,19 +276,20 @@ struct MediaWorkbench<Header: View>: View {
                 }
             }.ignoresSafeArea()
         }
-        .fileImporter(isPresented: $documents, allowedContentTypes: [mode.inputType],
-                      allowsMultipleSelection: mode.multi) { result in
-            switch result {
-            case .failure(let error): session.failure = error.localizedDescription
-            case .success(let urls):
-                guard !urls.isEmpty else { return }
-                session.perform(importing: true) { folder in
-                    try await MediaSources.documents(urls, in: folder)
-                }
-            }
-        }
+        .modifier(DocumentImport(route: $documents, format: mode.fileFormat, multiple: mode.multi,
+                                 issue: $session.failure, receive: receive))
         .sheet(isPresented: $share) { MediaShare(files: session.outputs.map(\.url)) }
         .onDisappear { session.cancel() }
+    }
+
+    private func receive(_ items: [ImportItem]) {
+        guard !items.isEmpty, mode.multi || items.count == 1 else {
+            session.failure = items.isEmpty ? "没有收到文件，请重新选择。" : "请一次选择一份文件。"
+            return
+        }
+        session.perform(importing: true) { folder in
+            try await MediaSources.documents(items, in: folder)
+        }
     }
 
     @ViewBuilder private var options: some View {
