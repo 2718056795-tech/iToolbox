@@ -57,10 +57,10 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     # Finish an active simulator test without delaying a newer IPA build.
     concurrency:
-      group: itoolbox-navigation-${{ github.ref }}
+      group: itoolbox-navigation-arm64-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: macos-15-intel
-    timeout-minutes: 30
+    runs-on: macos-26
+    timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
