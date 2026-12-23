@@ -154,6 +154,20 @@ final class FilteredImportTests: XCTestCase {
         let note = editor.value as? String ?? ""
         XCTAssertTrue(note.contains("海边的灯塔") && note.contains("01:26"))
         capture("Notes-Subtitles")
+        let format = app.segmentedControls.buttons["字幕 SRT"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout: 8))
+        if !format.isHittable { app.swipeUp() }
+        format.tap()
+        let export = app.descendants(matching: .any)["notes-export"].firstMatch
+        XCTAssertEqual(export.label, "导出 SRT")
+        if !export.isHittable { app.swipeUp() }
+        capture("Notes-SRT")
+        export.tap()
+        let sheet = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
+            "ITBPickerCues.srt", "存储到", "Save to Files"))
+        XCTAssertTrue(sheet.firstMatch.waitForExistence(timeout: 25), "未能打开 SRT 分享页")
+        capture("Notes-SRT-Export")
     }
 
     @MainActor

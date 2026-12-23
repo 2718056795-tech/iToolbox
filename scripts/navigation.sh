@@ -18,6 +18,7 @@ cp Config/App.plist build/FilesSource.plist
 plutil -replace CFBundleDisplayName -string ITBFiles build/FilesSource.plist
 plutil -insert UIFileSharingEnabled -bool true build/FilesSource.plist
 plutil -insert LSSupportsOpeningDocumentsInPlace -bool true build/FilesSource.plist
+bash scripts/build-whisper.sh iphonesimulator
 xcodegen generate --spec ui-tests.yml
 
 # A dedicated phone avoids stale Files locations, existing documents and other
@@ -91,6 +92,16 @@ if [[ "$suite" == imports ]]; then
     filter_args=(-only-testing:NavigationTests/FileImportTests -only-testing:NavigationTests/DeviceSummaryTests)
 elif [[ "$suite" == navigation ]]; then
     filter_args=(-skip-testing:NavigationTests/FileImportTests -skip-testing:NavigationTests/DeviceSummaryTests)
+fi
+if [[ "$suite" != imports ]]; then
+    whisper_sample=0
+    bash scripts/seed-whisper-test.sh "$phone" "$bid" || whisper_sample=$?
+    if [[ $whisper_sample -eq 77 ]]; then
+        echo "::warning::Whisper model host unavailable. On-device Whisper test skipped."
+        filter_args+=(-skip-testing:NavigationTests/WhisperTests)
+    elif [[ $whisper_sample -ne 0 ]]; then
+        exit "$whisper_sample"
+    fi
 fi
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0

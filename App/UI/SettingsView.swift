@@ -23,7 +23,8 @@ struct SettingsView: View {
                     Text("部分传感器依赖非公开接口。系统未提供或无法可靠判断时显示“—”。进入后台会结束本段监测。")
                     NavigationLink("开源许可与致谢") {
                         List {
-                            ForEach(["NOTICE", "MiniWatts-LICENSE", "MiniWatts-NOTICE"], id: \.self) { name in
+                            ForEach(["NOTICE", "MiniWatts-LICENSE", "MiniWatts-NOTICE",
+                                     "WhisperCpp-LICENSE", "Whisper-LICENSE", "ggml-LICENSE"], id: \.self) { name in
                                 if let url = Bundle.main.url(forResource: name, withExtension: "txt"),
                                    let text = try? String(contentsOf: url, encoding: .utf8) {
                                     NavigationLink(name) {

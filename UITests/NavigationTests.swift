@@ -128,12 +128,23 @@ final class NavigationTests: XCTestCase {
                     XCTAssertFalse(app.descendants(matching: .any)["media-" + job].firstMatch.exists)
                 }
                 capture("MediaConversions")
-                for job in ["图片转 JPG", "图片转 PNG", "批量重命名图片", "实况照片转视频", "实况照片转 GIF", "视频提取音频"] {
+                for job in ["主体抠图", "图片转 JPG", "图片转 PNG", "批量重命名图片", "实况照片转视频", "实况照片转 GIF", "视频提取音频"] {
                     tap("media-" + job)
                     checkPage(job)
                     XCTAssertTrue(app.descendants(matching: .any)["media-photos"].firstMatch.waitForExistence(timeout: 5))
                     let files = app.descendants(matching: .any)["media-files"].firstMatch
                     XCTAssertEqual(files.exists, !job.hasPrefix("实况照片"))
+                    if job == "主体抠图" {
+                        for color in ["透明", "白色", "蓝色", "红色"] {
+                            let swatch = app.descendants(matching: .any)["cutout-background-" + color].firstMatch
+                            XCTAssertTrue(swatch.waitForExistence(timeout: 6))
+                            if !swatch.isHittable { app.swipeUp() }
+                            swatch.tap()
+                            XCTAssertTrue(swatch.isSelected)
+                        }
+                        XCTAssertFalse(app.descendants(matching: .any)["media-generate"].firstMatch.isEnabled)
+                        capture("Cutout")
+                    }
                     goBack(job)
                     checkPage(title)
                 }
@@ -189,6 +200,31 @@ final class NavigationTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor
+    func testBatteryUsesPreciseValueOrExplainsFivePointBands() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for coarse in [false, true] {
+            app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-level-fixture"]
+            if coarse { app.launchArguments.append("-itb-coarse-fixture") }
+            app.launch()
+            let badge = app.buttons["battery-source"].firstMatch
+            XCTAssertTrue(badge.waitForExistence(timeout: 15))
+            let expected = coarse ? "电量 约 70%" : "电量 68%"
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected),
+                                                 object: badge)], timeout: 10)
+            badge.tap()
+            let hint = coarse ? "5% 一档" : "内置电池"
+            let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", hint))
+            XCTAssertTrue(text.firstMatch.waitForExistence(timeout: 10))
+            let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            image.name = coarse ? "iToolbox-BatteryApproximate" : "iToolbox-BatterySource"
+            image.lifetime = .keepAlways
+            add(image)
+            app.terminate()
+        }
+    }
+
     @MainActor
     func testAdapterExpandsInlineAndRetainsStateAcrossTabs() {
         continueAfterFailure = false

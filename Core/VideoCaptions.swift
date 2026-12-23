@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// Public Bilibili captions only. Do not send credentials or retain signed subtitle URLs.
 enum VideoCaptions {
@@ -9,12 +10,13 @@ enum VideoCaptions {
     }
 
     enum Failure: LocalizedError {
-        case link, unavailable, language
+        case link, unavailable, language, timing
         var errorDescription: String? {
             switch self {
             case .link: return "请使用哔哩哔哩视频页的 BV、av 或 b23.tv 分享链接。"
             case .unavailable: return "暂时读不到公开字幕。部分视频需要登录或没有字幕，可以改用字幕文件或本机音视频。"
             case .language: return "没有可读的字幕内容，请换一份字幕文件。"
+            case .timing: return "公开字幕中的时间戳无效，请换一份字幕文件。"
             }
         }
     }
@@ -79,11 +81,25 @@ enum VideoCaptions {
         guard let subtitle = URL(string: location) else { throw Failure.unavailable }
         let captions = try await json(subtitle, fetch: fetch)
         guard let body = captions["body"] as? [Object], body.count <= TimelineNotes.cueLimit else { throw Failure.language }
-        let cues = body.compactMap { row -> NoteCue? in
-            guard let start = row["from"] as? Double, start.isFinite, (0...864_000).contains(start),
-                  let content = (row["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        func timestamp(_ raw: Any?) throws -> Double {
+            // JSON booleans also bridge to NSNumber, but are not timestamps.
+            guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  (0...TimelineNotes.maxTime).contains(value.doubleValue) else { throw Failure.timing }
+            return value.doubleValue
+        }
+        let cues = try body.compactMap { row -> NoteCue? in
+            try Task.checkCancellation()
+            guard let content = (row["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !content.isEmpty else { return nil }
-            return NoteCue(start: start, text: content)
+            let start = try timestamp(row["from"])
+            guard start < TimelineNotes.maxTime else { throw Failure.timing }
+            var end: Double?
+            if let raw = row["to"], !(raw is NSNull) {
+                let time = try timestamp(raw)
+                guard time > start else { throw Failure.timing }
+                end = time
+            }
+            return NoteCue(start: start, end: end, text: content)
         }
         guard !cues.isEmpty else { throw Failure.language }
         var title = data["title"] as? String ?? "视频笔记"

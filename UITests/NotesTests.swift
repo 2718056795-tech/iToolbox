@@ -34,6 +34,7 @@ final class NotesTests: XCTestCase {
         let expected = "## 原文要点\n\n- " + original + "\n\n---\n\n" + original
         let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: editor)
         wait(for: [result], timeout: 15)
+        XCTAssertFalse(app.segmentedControls.buttons["字幕 SRT"].firstMatch.exists)
         let format = app.segmentedControls.buttons["纯文本 TXT"].firstMatch
         XCTAssertTrue(format.waitForExistence(timeout: 8))
         if !format.isHittable { app.swipeUp() }

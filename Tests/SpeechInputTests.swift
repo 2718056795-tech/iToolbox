@@ -36,6 +36,16 @@ final class SpeechInputTests: XCTestCase {
         XCTAssertThrowsError(try SpeechInput.cue("正文", start: 1, duration: .infinity, audioOffset: 0))
     }
 
+    func testModernSpeechUsesEndRelativeToPartAndClipsAudioPadding() throws {
+        let cue = try SpeechInput.cue("原文", start: 1.25, end: 1.75, duration: 3, audioOffset: 59)
+        XCTAssertEqual(cue, NoteCue(start: 60.25, end: 60.75, text: "原文"))
+        let padded = try SpeechInput.cue("原文", start: 2, end: 3.2, duration: 3, audioOffset: 59)
+        XCTAssertEqual(padded?.end, 62)
+        for end in [Double.nan, .infinity, 0.4, 1] {
+            XCTAssertThrowsError(try SpeechInput.cue("正文", start: 1, end: end, duration: 4, audioOffset: 0))
+        }
+    }
+
     func testLegacySegmentsPreservePunctuationAndChunkOffset() throws {
         let text = "早安，🌊海岸。 Hello world! 再见。"
         func segment(_ word: String, _ timestamp: Double, _ duration: Double) -> SpeechInput.Segment {
@@ -47,9 +57,21 @@ final class SpeechInputTests: XCTestCase {
         ]
         let cues = try SpeechInput.cues(text, segments: words, duration: 13, audioOffset: 45)
         XCTAssertEqual(cues, [
-            NoteCue(start: 46.5, text: "早安，🌊海岸。"),
-            NoteCue(start: 49.5, text: "Hello world!"),
-            NoteCue(start: 56.5, text: "再见。")
+            NoteCue(start: 46.5, end: 47.7, text: "早安，🌊海岸。"),
+            NoteCue(start: 49.5, end: 56.2, text: "Hello world!"),
+            NoteCue(start: 56.5, end: 57, text: "再见。")
+        ])
+    }
+
+    func testZeroDurationSpeechEndsBeforeNextPhraseOrUnfinishedChunk() throws {
+        let segments: [SpeechInput.Segment] = [1.0, 2.5, 44.9].enumerated().map { index, time in
+            .init(timestamp: time, duration: 0, substringRange: NSRange(location: index, length: 1))
+        }
+        let cues = try SpeechInput.cues("甲乙丙", segments: segments, duration: 45, audioOffset: 45)
+        XCTAssertEqual(cues, [
+            NoteCue(start: 46, end: 47.5, text: "甲"),
+            NoteCue(start: 47.5, end: 50.5, text: "乙"),
+            NoteCue(start: 89.9, end: 90, text: "丙")
         ])
     }
 
@@ -72,7 +94,7 @@ final class SpeechInputTests: XCTestCase {
             }
         }
         XCTAssertEqual(try SpeechInput.cues("甲🌊乙", segments: [word(1, 1, length: 2)], duration: 10,
-                                            audioOffset: 0), [NoteCue(start: 1, text: "甲🌊乙")])
+                                            audioOffset: 0), [NoteCue(start: 1, end: 1.5, text: "甲🌊乙")])
         XCTAssertThrowsError(try SpeechInput.cues("Cafe\u{301}", segments: [word(1, 0, length: 4)],
                                                  duration: 10, audioOffset: 0))
     }

@@ -2,13 +2,21 @@ import Foundation
 
 struct NoteCue: Hashable, Sendable {
     let start: TimeInterval
+    let end: TimeInterval?
     let text: String
+
+    init(start: TimeInterval, end: TimeInterval? = nil, text: String) {
+        self.start = start
+        self.end = end
+        self.text = text
+    }
 }
 
 enum TimelineNotes {
     static let byteLimit = 4 * 1024 * 1024
     static let cueLimit = 20_000
-    private static let maxTime: TimeInterval = 864_000
+    static let maxTime: TimeInterval = 864_000
+    static let lineLimit = 160_000
 
     private enum Failure: LocalizedError {
         case size, count, lines, encoding, empty, timing, source
@@ -40,12 +48,13 @@ enum TimelineNotes {
         if text.first == "\u{FEFF}" { text.removeFirst() }
 
         // Bound the number of substrings even for a file made up of blank lines.
-        let lines = text.split(maxSplits: 160_000, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard lines.count <= 160_000 else { throw Failure.lines }
+        let lines = text.split(maxSplits: lineLimit, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard lines.count <= lineLimit else { throw Failure.lines }
         var captions: [Caption] = []
         var active = false
         var skipping = false
         for raw in lines {
+            try Task.checkCancellation()
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty {
                 active = false
@@ -72,18 +81,11 @@ enum TimelineNotes {
             }
         }
 
-        // Rolling WebVTT captions repeat previous lines. Suppress only the part
-        // that remains on screen, retaining other speakers and later repetitions.
-        var ends: [String: TimeInterval] = [:]
-        var cues: [NoteCue] = []
-        for caption in captions.sorted(by: { $0.start < $1.start }) {
-            var fresh: [String] = []
-            for line in caption.lines {
-                let last = ends[line] ?? -1
-                if caption.start > last { fresh.append(line) }
-                ends[line] = max(last, caption.end)
-            }
-            if !fresh.isEmpty { cues.append(NoteCue(start: caption.start, text: fresh.joined(separator: " "))) }
+        // Keep every original interval, including rolling captions. De-duplicate
+        // the reading copy only, so exporting SRT never loses a timed line.
+        let cues = captions.sorted(by: { $0.start < $1.start }).compactMap { caption -> NoteCue? in
+            guard !caption.lines.isEmpty else { return nil }
+            return NoteCue(start: caption.start, end: caption.end, text: caption.lines.joined(separator: "\n"))
         }
         guard !cues.isEmpty else { throw Failure.empty }
         return cues
@@ -108,14 +110,14 @@ enum TimelineNotes {
     private static func clean(_ line: String) -> String {
         let tags = #"(?i)</?(?:b|i|u|c|v|lang|ruby|rt|font)(?:[.\s][^<>]*)?>|<[0-9:]+[.,][0-9]{3}>|\{\\[^{}]*\}"#
         var text = line.replacingOccurrences(of: tags, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
         if text.contains("&") {
             for (entity, literal) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""),
                                       ("&apos;", "'"), ("&#39;", "'"), ("&amp;", "&")] {
                 text = text.replacingOccurrences(of: entity, with: literal)
             }
         }
-        return singleLine(text)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func singleLine(_ value: String) -> String {
@@ -126,12 +128,19 @@ enum TimelineNotes {
         _ = try Video(url)
     }
 
-    static func markdown(_ cues: [NoteCue], title: String, source: URL?) throws -> String {
+    static func subtitleTitle(_ title: String, partial: Bool) -> String {
+        // File names are shortened at the end. Keep the warning at the front.
+        partial ? "部分字幕_" + title : title
+    }
+
+    static func markdown(_ cues: [NoteCue], title: String, source: URL?,
+                         deduplicateRolling: Bool = true) throws -> String {
         guard cues.count <= cueLimit else { throw Failure.count }
         guard title.utf8.count <= byteLimit else { throw Failure.size }
         var remaining = byteLimit
         for cue in cues {
             guard (0...maxTime).contains(cue.start) else { throw Failure.timing }
+            if let end = cue.end, !(end > cue.start && end <= maxTime) { throw Failure.timing }
             guard cue.text.utf8.count <= remaining else { throw Failure.size }
             remaining -= cue.text.utf8.count
         }
@@ -142,9 +151,24 @@ enum TimelineNotes {
         output += "## 时间轴\n"
         var minute: Int?
         var seen: Set<NoteCue> = []
+        var ends: [String: TimeInterval] = [:]
         for cue in cues.sorted(by: { $0.start < $1.start }) {
-            let text = singleLine(cue.text)
-            guard !text.isEmpty, seen.insert(NoteCue(start: cue.start, text: text)).inserted else { continue }
+            try Task.checkCancellation()
+            let text: String
+            if deduplicateRolling, let end = cue.end {
+                // Retain simultaneous speakers and later repetitions while
+                // suppressing text that a rolling caption keeps on screen.
+                text = cue.text.split(whereSeparator: \.isNewline).compactMap { raw -> String? in
+                    let line = singleLine(String(raw))
+                    let last = ends[line] ?? -1
+                    ends[line] = max(last, end)
+                    return !line.isEmpty && cue.start > last ? line : nil
+                }.joined(separator: " ")
+            } else {
+                text = singleLine(cue.text)
+            }
+            guard !text.isEmpty,
+                  !deduplicateRolling || seen.insert(NoteCue(start: cue.start, text: text)).inserted else { continue }
             let second = Int(cue.start)
             if minute != second / 60 {
                 minute = second / 60

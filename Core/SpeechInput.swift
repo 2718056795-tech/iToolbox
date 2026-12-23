@@ -16,13 +16,22 @@ enum SpeechInput {
 
     /// The extracted audio starts at zero. Timestamp against the original
     /// video, which can contain a silent lead-in before its first audio track.
-    static func cue(_ text: String, start: TimeInterval, duration: TimeInterval,
+    static func cue(_ text: String, start: TimeInterval, end: TimeInterval? = nil, duration: TimeInterval,
                     audioOffset: TimeInterval) throws -> NoteCue? {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return nil }
         guard duration.isFinite, start.isFinite, start >= 0, start < duration,
               audioOffset >= 0, (audioOffset + start).isFinite else { throw InvalidTime() }
-        return NoteCue(start: audioOffset + start, text: body)
+        // Some recognizers include trailing padding. Never let a phrase run
+        // beyond the audio chunk when converting both times to video time.
+        var finish: TimeInterval?
+        if let end {
+            guard end.isFinite, end > start else { throw InvalidTime() }
+            let value = audioOffset + min(end, duration)
+            guard value.isFinite, value > audioOffset + start else { throw InvalidTime() }
+            finish = value
+        }
+        return NoteCue(start: audioOffset + start, end: finish, text: body)
     }
 
     struct Segment {
@@ -50,11 +59,16 @@ enum SpeechInput {
         var start = first.timestamp
         var previousStart = start
         var previousEnd = start
+        var phraseEnd = start
         var previousLimit = 0
         var offset = 0
-        func emit(until end: Int) throws {
+        func emit(until end: Int, before boundary: TimeInterval) throws {
             let part = formatted.substring(with: NSRange(location: offset, length: end - offset))
-            if let item = try cue(part, start: start, duration: duration, audioOffset: audioOffset) {
+            // A word with no duration can occur at the end of a chunk. Keep
+            // the estimate out of the next phrase or an untranscribed chunk.
+            let finish = phraseEnd > start ? phraseEnd : min(start + 3, boundary)
+            if let item = try cue(part, start: start, end: finish,
+                                  duration: duration, audioOffset: audioOffset) {
                 output.append(item)
             }
         }
@@ -71,15 +85,17 @@ enum SpeechInput {
                   boundaries.contains(next), boundaries.contains(next + range.length)
             else { throw InvalidTime() }
             if next > offset, segment.timestamp - start >= 7 || segment.timestamp - previousEnd >= 1.2 {
-                try emit(until: next)
+                try emit(until: next, before: segment.timestamp)
                 offset = next
                 start = segment.timestamp
+                phraseEnd = start
             }
             previousLimit = next + range.length
             previousStart = segment.timestamp
             previousEnd = segment.timestamp + segment.duration
+            phraseEnd = max(phraseEnd, previousEnd)
         }
-        try emit(until: formatted.length)
+        try emit(until: formatted.length, before: duration)
         return output
     }
 

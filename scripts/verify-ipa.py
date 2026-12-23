@@ -12,7 +12,10 @@ with zipfile.ZipFile(archive) as package:
     files = package.namelist()
     assert all(f.startswith(root) or f == "Payload/" for f in files)
     assert not any("_CodeSignature/" in f or f.endswith(".mobileprovision") for f in files)
-    for item in ["iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt",
+    assert not any(f.lower().endswith((".bin", ".gguf", ".ggml", ".a", ".m4a", ".mp4")) for f in files)
+    assert not any("whisper.framework" in f.lower() or "whisper.dylib" in f.lower() for f in files)
+    for item in ["Whisper-LICENSE.txt", "WhisperCpp-LICENSE.txt", "ggml-LICENSE.txt",
+                 "iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt",
                  "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt"]:
         assert package.getinfo(root + item).file_size > 0, item
     app = plistlib.loads(package.read(root + "Info.plist"))
@@ -24,6 +27,8 @@ with zipfile.ZipFile(archive) as package:
                 "NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription"]:
         assert app.get(key, "").strip(), f"Missing permission description: {key}"
     executable = package.read(root + app["CFBundleExecutable"])
+    for symbol in [b"WhisperEngine", b"ggml-small-q5_1.bin", b"WhisperAssets"]:
+        assert symbol in executable, f"Missing local speech support: {symbol}"
     for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF"):
         assert marker not in executable, f"Simulator marker in IPA: {marker}"
     assert not re.search(rb"-itb-[a-z0-9-]+-fixture", executable), "Simulator test switch found in IPA"

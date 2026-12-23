@@ -22,7 +22,8 @@ final class TimelineNotesTests: XCTestCase {
         00:00:00,015 --> 00:00:10,000
         <font color="red">你好</font><br />世界
         """
-        let expected = [NoteCue(start: 0.015, text: "你好 世界"), NoteCue(start: 3601.25, text: "晚安 & goodbye 晚安")]
+        let expected = [NoteCue(start: 0.015, end: 10, text: "你好\n世界"),
+                        NoteCue(start: 3601.25, end: 3602.9, text: "晚安 & goodbye\n晚安")]
         XCTAssertEqual(try parse("\u{FEFF}" + input.replacingOccurrences(of: "\n", with: "\r\n")), expected)
         XCTAssertEqual(try TimelineNotes.parse(XCTUnwrap(input.data(using: .utf16))), expected)
     }
@@ -70,12 +71,20 @@ final class TimelineNotesTests: XCTestCase {
         00:10.000 --> 00:11.000
         <b> </b>&nbsp;
         """
-        XCTAssertEqual(try parse(input), [
-            NoteCue(start: 0.25, text: "开场 第一行"),
-            NoteCue(start: 1, text: "另一位"),
-            NoteCue(start: 1, text: "第三位"),
-            NoteCue(start: 2, text: "第二行"),
-            NoteCue(start: 8, text: "第二行")
+        let cues = try parse(input)
+        XCTAssertEqual(cues, [
+            NoteCue(start: 0.25, end: 4, text: "开场\n第一行"),
+            NoteCue(start: 1, end: 3, text: "另一位"),
+            NoteCue(start: 1, end: 4, text: "第三位"),
+            NoteCue(start: 2, end: 5, text: "第一行\n第二行"),
+            NoteCue(start: 4, end: 6, text: "开场\n第二行"),
+            NoteCue(start: 6, end: 7, text: "第二行"),
+            NoteCue(start: 8, end: 9, text: "第二行")
+        ])
+        let note = try TimelineNotes.markdown(cues, title: "测试", source: nil)
+        XCTAssertEqual(note.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }, [
+            "- **00:00** 开场 第一行", "- **00:01** 另一位", "- **00:01** 第三位",
+            "- **00:02** 第二行", "- **00:08** 第二行"
         ])
     }
 
@@ -90,6 +99,42 @@ final class TimelineNotesTests: XCTestCase {
         let tooMany = String(repeating: "00:00.000 --> 00:01.000\n\n", count: TimelineNotes.cueLimit + 1)
         XCTAssertThrowsError(try parse(tooMany)) { error in
             XCTAssertTrue(error.localizedDescription.contains("2 万"))
+        }
+    }
+
+    func testNonRollingCaptionsRetainRepeatedSpeechAndSimultaneousLines() throws {
+        let cues = try parse("""
+        1
+        00:00:01,000 --> 00:00:02,000
+        再见。
+
+        2
+        00:00:02,000 --> 00:00:03,000
+        再见。
+
+        3
+        00:00:02,000 --> 00:00:04,000
+        再见。
+        """)
+        let note = try TimelineNotes.markdown(cues, title: "口语", source: nil, deduplicateRolling: false)
+        XCTAssertEqual(note.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }, [
+            "- **00:01** 再见。", "- **00:02** 再见。", "- **00:02** 再见。"
+        ])
+        let rolling = try TimelineNotes.markdown(cues, title: "滚动字幕", source: nil)
+        XCTAssertEqual(rolling.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }, ["- **00:01** 再见。"])
+    }
+
+    func testPartialMarkerSurvivesFilenameLengthLimit() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let title = String(repeating: "长标题", count: 30)
+        let cue = NoteCue(start: 2, end: 3, text: "已确认")
+        for partial in [true, false] {
+            let name = TimelineNotes.subtitleTitle(title, partial: partial)
+            let file = try await SRTExport.write([cue], title: name, into: folder)
+            XCTAssertEqual(file.lastPathComponent.hasPrefix("部分字幕_"), partial)
+            XCTAssertEqual(try TimelineNotes.parse(Data(contentsOf: file)), [cue])
         }
     }
 

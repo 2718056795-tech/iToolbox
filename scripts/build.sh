@@ -11,6 +11,7 @@ exec > >(tee "dist/$variant.log") 2>&1
 xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 xcodegen --version
+bash scripts/build-whisper.sh iphoneos
 xcodegen generate --spec "$spec"
 root="$PWD/build/$variant"
 xcodebuild -project iToolbox.xcodeproj -scheme iToolbox -configuration Release \

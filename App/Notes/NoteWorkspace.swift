@@ -7,7 +7,10 @@ struct NoteWorkspace: View {
 
     @StateObject private var session = NotesSession()
     @State private var mode = Mode.documents
-    @State private var exportFormat = MarkdownExport.Format.markdown
+    private enum ExportKind { case markdown, plainText, subtitles }
+    @State private var exportFormat = ExportKind.markdown
+    @State private var focusWhisper = false
+    @ObservedObject private var assets = WhisperAssets.shared
     @State private var link = ""
     @State private var reference = ""
     @StateObject private var resources = NoteResources()
@@ -86,9 +89,11 @@ struct NoteWorkspace: View {
         }
         .modifier(DocumentImport(route: $picking, format: format, multiple: false,
                                  issue: $session.importIssue, receive: receive))
-        .sheet(isPresented: $showResources) {
-            NoteResourcesView(resources: resources, extract: offlineExtraction, resuming: session.unfinished != nil)
+        .sheet(isPresented: $showResources, onDismiss: { focusWhisper = false }) {
+            NoteResourcesView(resources: resources, extract: offlineExtraction, resuming: session.unfinished != nil,
+                              focusWhisper: focusWhisper, assets: assets)
         }
+        .task { await assets.checkIfNeeded() }
         .onChange(of: phase) { _, newPhase in
             if newPhase == .active { resources.summary = .current }
         }
@@ -135,6 +140,7 @@ struct NoteWorkspace: View {
         editing = false
         reference = ""
         link = ""
+        exportFormat = .markdown
         session.clear()
     }
 
@@ -216,7 +222,7 @@ struct NoteWorkspace: View {
                 Button { picking = .files } label: {
                     Label("从文件选音频或视频", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
                 }
-                hint("支持 30 分钟以内的音视频。分段在本机转写，必要时会请求离线听写权限。")
+                hint("支持 30 分钟以内的音视频，全程本机处理。可导出字幕、TXT 或 Markdown。")
             case .link:
                 HStack {
                     Label("链接转笔记", systemImage: "link").font(.headline)
@@ -288,8 +294,31 @@ struct NoteWorkspace: View {
                 }
                 .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
             }
+            if resources.language != "zh-HK" { whisperSettings }
         }
         .task(id: resources.language) { await resources.refresh() }
+    }
+
+    private var whisperSettings: some View {
+        Button {
+            editing = false
+            focusWhisper = true
+            showResources = true
+        } label: {
+            ResponsiveRow {
+                Label(assets.ready ? "转写方式" : "Whisper 离线转写", systemImage: "cpu")
+                Spacer(minLength: 4)
+                HStack(spacing: 8) {
+                    Text(assets.ready ? (assets.mode == .automatic ? "自动 · Whisper 备用" : assets.mode.rawValue) : assets.badge)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                }
+            }
+            .font(.subheadline)
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("whisper-options")
     }
 
     private var referenceField: some View {
@@ -321,6 +350,7 @@ struct NoteWorkspace: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("notes-missing-times")
                 if let issue = batch.lastIssue { hint(issue) }
+                if resources.language != "zh-HK" { whisperSettings }
                 primary("重试未完成片段", "arrow.clockwise") {
                     session.retryUnfinished()
                 }
@@ -396,22 +426,48 @@ struct NoteWorkspace: View {
                     hint("离线提取最多 5 条原文要点，无需 Apple 智能或语音包。")
                 }
             }
+            exportControls
+        }
+        switch exportFormat {
+        case .markdown:
+            hint("保留编辑框中的标记和排版。返回文件列表前请先保存。")
+        case .plainText:
+            hint("保留正文和时间戳，移除常用排版标记。返回文件列表前请先保存。")
+        case .subtitles:
+            hint(session.partialCaptions
+                 ? "仅导出已识别的片段，缺失时段会留空。字幕不含摘要和笔记修改。"
+                 : "使用导入或识别时的字幕，不含摘要和笔记修改。自动转写的时间可能有偏差，请按原片核对。")
+        }
+    }
+
+    private var exportControls: some View {
+        VStack(spacing: 12) {
             Picker("导出格式", selection: $exportFormat) {
-                Text("Markdown").tag(MarkdownExport.Format.markdown)
-                Text("纯文本 TXT").tag(MarkdownExport.Format.plainText)
+                Text("Markdown").tag(ExportKind.markdown)
+                Text("纯文本 TXT").tag(ExportKind.plainText)
+                if !session.captions.isEmpty { Text("字幕 SRT").tag(ExportKind.subtitles) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("notes-export-format")
-            primary(exportFormat == .markdown ? "导出 Markdown" : "导出 TXT", "square.and.arrow.up") {
+            primary(exportTitle, "square.and.arrow.up") {
                 editing = false
-                session.export(as: exportFormat)
+                switch exportFormat {
+                case .markdown: session.export(as: .markdown)
+                case .plainText: session.export(as: .plainText)
+                case .subtitles: session.exportSubtitles()
+                }
             }
-                .disabled(session.draft.isEmpty)
-                .accessibilityIdentifier("notes-export")
+            .disabled(exportFormat == .subtitles ? session.captions.isEmpty : session.draft.isEmpty)
+            .accessibilityIdentifier("notes-export")
         }
-        hint(exportFormat == .markdown
-             ? "导出会保留编辑框中的标记和排版。返回文件列表前请先保存。"
-             : "导出为纯文本，保留正文和时间戳，移除常用排版标记。返回文件列表前请先保存。")
+    }
+
+    private var exportTitle: String {
+        switch exportFormat {
+        case .markdown: return "导出 Markdown"
+        case .plainText: return "导出 TXT"
+        case .subtitles: return "导出 SRT"
+        }
     }
 
     private func primary(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {

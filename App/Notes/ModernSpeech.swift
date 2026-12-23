@@ -124,10 +124,13 @@ enum ModernSpeech {
                     guard result.isFinal else { continue }
                     let end = result.range.end.seconds
                     if end.isFinite, end > 0 {
-                        progress.completedUnitCount = max(progress.completedUnitCount, Int64(min(end, duration) * 1000))
+                        // The final result can precede a stream error. Complete the child
+                        // only after the analyzer has finished without an error.
+                        let elapsed = min(progress.totalUnitCount - 1, Int64(min(end, duration) * 1000))
+                        progress.completedUnitCount = max(progress.completedUnitCount, elapsed)
                     }
                     if let cue = try SpeechInput.cue(String(result.text.characters),
-                                                     start: result.range.start.seconds, duration: duration,
+                                                     start: result.range.start.seconds, end: end, duration: duration,
                                                      audioOffset: part.start) {
                         cues.append(cue)
                     }
@@ -152,9 +155,8 @@ enum ModernSpeech {
         guard ContinuousClock.now < deadline else {
             throw SpeechPartFailure("本段语音识别超时。", recovered: cues)
         }
-        progress.completedUnitCount = progress.totalUnitCount
-        // A clip may legitimately contain silence. Only the complete set
-        // of clips can establish that the entire media file has no speech.
+        // A silent result can trigger a second local engine. Leave final
+        // progress accounting to SpeechBatch until no more work is needed.
         return cues
     }
 }

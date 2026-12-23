@@ -14,6 +14,17 @@ enum MarkdownExport {
         guard content.contains(where: { !$0.isWhitespace }) else {
             throw DocumentMarkdown.Failure("笔记内容为空，请先输入文字。")
         }
+        return try NoteExportFile.write(content, title: title, into: folder, format: format == .markdown ? .md : .txt)
+    }
+}
+
+/// Share the same private, verified write and no-overwrite policy for notes
+/// and their original timed captions.
+enum NoteExportFile {
+    enum Format: String { case md, txt, srt }
+
+    static func write(_ content: String, title: String, into folder: URL, format: Format) throws -> URL {
+        guard folder.isFileURL else { throw ImportFailure.writing }
         let output = folder.appendingPathComponent(filename(title, format: format), isDirectory: false)
         guard !FileManager.default.fileExists(atPath: output.path) else {
             throw DocumentMarkdown.Failure("已存在同名文件，原件已保留。")
@@ -37,7 +48,7 @@ enum MarkdownExport {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            let kind = format == .markdown ? "Markdown" : "TXT"
+            let kind = format == .md ? "Markdown" : format.rawValue.uppercased()
             throw DocumentMarkdown.Failure("无法生成完整的 \(kind) 文件，请检查本机可用空间后重试。")
         }
     }
@@ -46,7 +57,8 @@ enum MarkdownExport {
         let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
         var source = title.components(separatedBy: forbidden).joined().trimmingCharacters(in: trim)
-        if let dot = source.lastIndex(of: "."), ["md", "markdown", "txt"].contains(source[source.index(after: dot)...].lowercased()) {
+        let extensions = format == .srt ? ["srt", "vtt"] : ["md", "markdown", "txt"]
+        if let dot = source.lastIndex(of: "."), extensions.contains(source[source.index(after: dot)...].lowercased()) {
             source.removeSubrange(dot...)
         }
         // One visible character can include many scalars. Bound both the
@@ -57,6 +69,7 @@ enum MarkdownExport {
             stem.append(character)
         }
         stem = stem.trimmingCharacters(in: trim)
-        return (stem.isEmpty ? "笔记" : stem) + "." + format.rawValue
+        if stem.isEmpty { stem = format == .srt ? "字幕" : "笔记" }
+        return stem + "." + format.rawValue
     }
 }

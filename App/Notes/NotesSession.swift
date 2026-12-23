@@ -13,16 +13,18 @@ struct NoteExport: Identifiable {
 
 private enum NoteBuilder {
     static func document(_ file: URL, title: String, source: URL?,
-                         progress: Progress) async throws -> String? {
+                         progress: Progress) async throws -> (text: String, cues: [NoteCue])? {
         let ext = file.pathExtension.lowercased()
         if ["srt", "vtt"].contains(ext) {
             guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= TimelineNotes.byteLimit else { throw MediaFailure("字幕文件不能超过 4 MB。") }
             let cues = try TimelineNotes.parse(Data(contentsOf: file))
-            return try TimelineNotes.markdown(cues, title: title, source: source)
+            let text = try TimelineNotes.markdown(cues, title: title, source: source,
+                                                  deduplicateRolling: ext == "vtt")
+            return (text, cues)
         }
         if ["txt", "md", "markdown", "csv", "tsv", "json", "docx", "pdf"].contains(ext) {
-            return try DocumentMarkdown.convert(file, title: title, progress: progress)
+            return (try DocumentMarkdown.convert(file, title: title, progress: progress), [])
         }
         return nil
     }
@@ -62,6 +64,8 @@ final class NotesSession: ObservableObject {
     // Only keep the local original while a failed batch can still be resumed.
     private var voiceSource: VoiceSource?
     @Published private(set) var unfinished: SpeechBatch?
+    @Published private(set) var captions: [NoteCue] = []
+    @Published private(set) var partialCaptions = false
     @Published var draft = ""
     @Published var title = ""
     @Published var message: String?
@@ -78,6 +82,8 @@ final class NotesSession: ObservableObject {
         voiceSource = nil
         unfinished = nil
         title = ""
+        captions = []
+        partialCaptions = false
         draft = ""
         importIssue = nil
         beforeSummary = nil
@@ -142,9 +148,11 @@ final class NotesSession: ObservableObject {
                 catch LinkError.http(let code) {
                     throw MediaFailure("哔哩哔哩未返回公开字幕（HTTP \(code)）。可导入字幕文件或转写本机视频。")
                 }
-                let note = try TimelineNotes.markdown(result.cues, title: result.title, source: result.source)
+                let note = try TimelineNotes.markdown(result.cues, title: result.title, source: result.source,
+                                                      deduplicateRolling: false)
                 try Task.checkCancellation()
                 title = result.title
+                captions = result.cues
                 draft = note
             } else {
                 let links = try await MediaResolver.resolve(link)
@@ -174,7 +182,8 @@ final class NotesSession: ObservableObject {
         if let note = try await NoteBuilder.document(file, title: name, source: reference, progress: tracker) {
             try Task.checkCancellation()
             title = name
-            draft = note
+            captions = note.cues
+            draft = note.text
             return
         }
         let source = VoiceSource(file: file, folder: folder, title: name, reference: reference, locale: locale)
@@ -183,17 +192,22 @@ final class NotesSession: ObservableObject {
 
     private func transcribe(_ source: VoiceSource, tracker: Progress, previous: SpeechBatch? = nil) async throws {
         status = previous == nil ? "正在本机分段转写…" : "正在重试未完成片段…"
+        let route = WhisperAssets.shared.route(for: source.locale.identifier)
+        if route.mode == .whisper { status = "正在用 Whisper 转写…" }
         let batch = try await LocalTranscription.transcribe(source.file, locale: source.locale,
-                                                            progress: tracker, resuming: previous)
+                                                            progress: tracker, resuming: previous, route: route)
         try Task.checkCancellation()
         let cues = batch.cues
         let complete = batch.pending.isEmpty
         guard !cues.isEmpty || !complete else {
             throw MediaFailure("没有识别出人声，请检查所选语言和音轨，或改用字幕。")
         }
-        let note = cues.isEmpty ? "" : try TimelineNotes.markdown(cues, title: source.title, source: source.reference)
+        let note = cues.isEmpty ? "" : try TimelineNotes.markdown(cues, title: source.title, source: source.reference,
+                                                                 deduplicateRolling: false)
         try Task.checkCancellation()
         title = source.title
+        captions = cues
+        partialCaptions = !complete
         draft = note
         voiceSource = complete ? nil : source
         unfinished = complete ? nil : batch
@@ -230,6 +244,18 @@ final class NotesSession: ObservableObject {
     func restore() {
         if let beforeSummary { draft = beforeSummary.original }
         beforeSummary = nil
+    }
+
+    func exportSubtitles() {
+        guard unfinished == nil, !captions.isEmpty else { return }
+        let originalCues = captions
+        let name = TimelineNotes.subtitleTitle(title, partial: partialCaptions)
+        run("正在导出字幕…") { [self] _ in
+            let folder = try MediaFolder()
+            let url = try await SRTExport.write(originalCues, title: name, into: folder.url)
+            try Task.checkCancellation()
+            share = NoteExport(folder: folder, url: url)
+        }
     }
 
     func export(as format: MarkdownExport.Format) {

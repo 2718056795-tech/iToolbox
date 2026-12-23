@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Hosts can widen a system picker's allowed types. Keep the same rules for
 /// the in-app list, file picker, drop and paste, before invoking any decoder.
 enum ImportFormat: Sendable, Equatable {
-    case pdf, documents, subtitles, audiovisual, images, movies, drive
+    case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel
 
     // Ask Files to materialize documents before handing off to us. The app
     // never edits the source. Large media/drive transfers keep in-place access
@@ -14,7 +14,7 @@ enum ImportFormat: Sendable, Equatable {
     var requestDocumentCopy: Bool {
         switch self {
         case .pdf, .documents, .subtitles: return true
-        case .audiovisual, .images, .movies, .drive: return false
+        case .audiovisual, .images, .movies, .drive, .whisperModel: return false
         }
     }
 
@@ -27,6 +27,7 @@ enum ImportFormat: Sendable, Equatable {
         case .images: return "图片"
         case .movies: return "视频"
         case .drive: return "可共享文件"
+        case .whisperModel: return "Whisper 模型（.bin）"
         }
     }
 
@@ -35,6 +36,7 @@ enum ImportFormat: Sendable, Equatable {
         case .pdf: return ["pdf"]
         case .documents: return ["pdf", "docx", "txt", "md", "markdown", "csv", "tsv", "json"]
         case .subtitles: return ["srt", "vtt"]
+        case .whisperModel: return ["bin"]
         default: return []
         }
     }
@@ -43,7 +45,7 @@ enum ImportFormat: Sendable, Equatable {
     var contentTypes: [UTType] {
         switch self {
         case .pdf: return [.pdf]
-        case .documents, .subtitles:
+        case .documents, .subtitles, .whisperModel:
             var seen: Set<String> = []
             return extensions.compactMap { UTType(filenameExtension: $0) }
                 .filter { seen.insert($0.identifier).inserted }
@@ -109,6 +111,7 @@ enum ImportFormat: Sendable, Equatable {
     func megabyteLimit(for file: URL) -> Int? {
         switch self {
         case .subtitles: return 4
+        case .whisperModel: return 182
         case .drive: return DriveRequest.fileLimit / 1_048_576
         case .documents:
             switch file.pathExtension.lowercased() {

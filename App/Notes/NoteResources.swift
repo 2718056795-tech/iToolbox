@@ -179,6 +179,8 @@ struct NoteResourcesView: View {
     @ObservedObject var resources: NoteResources
     let extract: (() -> Void)?
     let resuming: Bool
+    let focusWhisper: Bool
+    @ObservedObject var assets: WhisperAssets
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var check = 0
@@ -187,6 +189,9 @@ struct NoteResourcesView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if focusWhisper {
+                        WhisperOptions(assets: assets, cantonese: resources.language == "zh-HK")
+                    }
                     Panel {
                         status("离线摘要", "text.quote", "可用", ready: true, id: "notes-offline-status")
                         Text("从原文中选出最多 5 条重点，保留时间戳。无需 Apple 智能或语音包。")
@@ -245,6 +250,9 @@ struct NoteResourcesView: View {
                                 .font(.subheadline).foregroundStyle(.orange)
                         }
                     }
+                    if !focusWhisper {
+                        WhisperOptions(assets: assets, cantonese: resources.language == "zh-HK")
+                    }
                     Label("摘要和转写均在设备上处理，原文不会上传。", systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
@@ -267,6 +275,7 @@ struct NoteResourcesView: View {
         }
         .tint(Color.toolboxTint)
         .task(id: "\(resources.language)-\(check)") { await resources.refresh() }
+        .task(id: check) { await assets.checkIfNeeded(force: check > 0) }
         .onChange(of: phase) { _, phase in if phase == .active { check += 1 } }
     }
 

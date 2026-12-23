@@ -3,6 +3,15 @@ import XCTest
 @testable import ToolboxCore
 
 final class SpeechBatchTests: XCTestCase {
+    func testFallbackKeepsTheMoreCompleteAttemptWithoutDuplicatingSpeech() {
+        let first = [NoteCue(start: 0, text: "开始"), NoteCue(start: 4.3, text: "第二段已经完成")]
+        let short = [NoteCue(start: 0.1, text: "开头")]
+        XCTAssertEqual(SpeechBatch.bestPartial(first, short), first)
+        XCTAssertEqual(SpeechBatch.bestPartial(short, first), first)
+        XCTAssertEqual(SpeechBatch.bestPartial(first, []), first)
+        XCTAssertEqual(SpeechBatch.bestPartial(first, first), first)
+    }
+
     func testLongRecordingIsBalancedAndRetainsAudioStart() throws {
         let batch = try SpeechBatch(start: 0.332, duration: 501.668)
         XCTAssertEqual(batch.parts.count, 12)

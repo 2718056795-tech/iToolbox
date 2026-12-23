@@ -67,6 +67,15 @@ struct SpeechBatch: Sendable {
         return ranges.joined(separator: "、")
     }
 
+    /// A fallback engine may split the same words at different times.
+    /// Keep a single, more complete transcription for this part.
+    static func bestPartial(_ original: [NoteCue], _ retry: [NoteCue]) -> [NoteCue] {
+        func score(_ items: [NoteCue]) -> (Int, Int) {
+            (items.reduce(0) { $0 + $1.text.count }, items.count)
+        }
+        return score(retry) > score(original) ? retry : original
+    }
+
     func processing(progress: Progress,
                     recognize: (Part, Progress) async throws -> [NoteCue]) async throws -> SpeechBatch {
         func checkCancellation(_ child: Progress? = nil) throws {
@@ -106,14 +115,7 @@ struct SpeechBatch: Sendable {
                 next.lastIssue = error.localizedDescription
                 failures += 1
                 if let failure = error as? SpeechPartFailure {
-                    // The recognizer may segment the same words differently on retry.
-                    // Keep the more complete attempt instead of concatenating duplicates.
-                    func score(_ items: [NoteCue]) -> (Int, Int) {
-                        (items.reduce(0) { $0 + $1.text.count }, items.count)
-                    }
-                    if score(failure.recovered) > score(next.transcripts[part.index] ?? []) {
-                        next.transcripts[part.index] = failure.recovered
-                    }
+                    next.transcripts[part.index] = Self.bestPartial(next.transcripts[part.index] ?? [], failure.recovered)
                     stop = failure.stop
                 }
             }

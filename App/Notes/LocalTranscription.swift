@@ -5,7 +5,7 @@ enum LocalTranscription {
     /// An unfinished run keeps its own temporary source in NotesSession.
     /// Retry reads just the affected time ranges from that same local file.
     static func transcribe(_ url: URL, locale: Locale, progress: Progress,
-                           resuming previous: SpeechBatch? = nil) async throws -> SpeechBatch {
+                           resuming previous: SpeechBatch? = nil, route: SpeechRoute = .system) async throws -> SpeechBatch {
         try Task.checkCancellation()
         guard url.isFileURL, !["m3u", "m3u8"].contains(url.pathExtension.lowercased()) else {
             throw MediaFailure("请选择已下载到本机的音频或视频文件。")
@@ -20,6 +20,7 @@ enum LocalTranscription {
             let interval = try await audioInterval(asset)
             batch = try SpeechBatch(start: interval.start.seconds, duration: interval.duration.seconds)
         }
+        let whisper = try await route.context()
         let folder = try MediaFolder()
         defer { withExtendedLifetime(folder) {} }
         return try await batch.processing(progress: progress) { part, child in
@@ -65,16 +66,22 @@ enum LocalTranscription {
                 return [NoteCue(start: 47, text: "第二段已补齐。")]
             }
             #endif
-            return try await transcribePart(file, part: part, range: range, locale: locale, progress: child)
+            if route.mode == .whisper {
+                guard let whisper else { throw SpeechPartFailure("请先安装 Whisper 模型。", stop: true) }
+                return try await whisper.transcribe(file, part: part, locale: locale, progress: child)
+            }
+            return try await transcribePart(file, part: part, range: range, locale: locale, progress: child,
+                                            backup: whisper)
         }
     }
 
     private static func transcribePart(_ file: URL, part: SpeechBatch.Part, range: CMTimeRange,
-                                       locale: Locale, progress: Progress) async throws -> [NoteCue] {
+                                       locale: Locale, progress: Progress, backup: WhisperEngine?) async throws -> [NoteCue] {
         var primary: SpeechPartFailure?
         do {
             if let cues = try await ModernSpeech.transcribeIfInstalled(file, part: part, locale: locale,
-                                                                       progress: progress) {
+                                                                       progress: progress),
+               !cues.isEmpty || backup == nil {
                 return cues
             }
         } catch {
@@ -82,6 +89,23 @@ enum LocalTranscription {
             primary = (error as? SpeechPartFailure) ?? SpeechPartFailure("系统无法读取本段音频。")
         }
         try Task.checkCancellation()
+        if let backup {
+            // Once the user has installed the optional model, an interrupted
+            // system analysis can recover locally without dictation permission.
+            do {
+                let result = try await backup.transcribe(file, part: part, locale: locale, progress: progress)
+                if let primary, !primary.recovered.isEmpty, result.isEmpty { throw primary }
+                return result
+            } catch {
+                try Task.checkCancellation()
+                let failure = error as? SpeechPartFailure
+                let original = primary?.recovered ?? []
+                let recovered = failure?.recovered ?? []
+                throw SpeechPartFailure(failure?.errorDescription ?? "Whisper 未完成识别，请重试当前片段。",
+                                        recovered: SpeechBatch.bestPartial(original, recovered),
+                                        stop: failure?.stop ?? false)
+            }
+        }
         #if DEBUG && targetEnvironment(simulator)
         // Isolated tests must not prompt for new permissions.
         if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture"),
@@ -208,7 +232,7 @@ enum LocalTranscription {
                     sink.yield([]) // Silent clip. Continue with the next one.
                     sink.finish()
                 case ("kLSRErrorDomain", 102):
-                    sink.finish(throwing: MediaFailure("本机缺少所选语言的语音包，请先在系统中安装或改用字幕。"))
+                    sink.finish(throwing: MediaFailure("备用离线听写缺少该语言资源，可安装 Whisper 或改用字幕。"))
                 case ("kLSRErrorDomain", 201):
                     sink.finish(throwing: MediaFailure("系统听写已关闭，请在“设置 → 通用 → 键盘”中启用听写。"))
                 case ("kAFAssistantErrorDomain", 1700):
