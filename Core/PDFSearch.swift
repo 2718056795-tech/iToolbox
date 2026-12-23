@@ -5,10 +5,65 @@ import PDFKit
 #endif
 
 enum PDFSearch {
-    // Keep just one bounded search term per page for the final, on-disk check.
+    // Existing digital pages only need a bounded search probe. For scans we
+    // have an independent transcript and can check the entire generated layer.
     static func sample(_ text: String?) -> String? {
         guard let text, let start = text.firstIndex(where: { $0.isLetter || $0.isNumber }) else { return nil }
         return String(text[start...].prefix(16).prefix { $0.isLetter || $0.isNumber })
+    }
+
+    struct Probe {
+        let terms: [String]
+        private let expectedLines: [String: Int]
+
+        init?(source: String) {
+            guard let word = sample(source) else { return nil }
+            terms = [word]
+            expectedLines = [:]
+        }
+
+        init?(recognized lines: [String]) {
+            guard let first = lines.lazy.compactMap({ sample($0) }).first else { return nil }
+            var terms = [first]
+            // Probe both ends of a long unspaced line, too. PDFKit search
+            // must find these words in the persisted page, not just extract text.
+            for line in lines.reversed() {
+                guard let end = line.lastIndex(where: { $0.isLetter || $0.isNumber }) else { continue }
+                let last = String(line[...end].suffix(16).reversed()
+                    .prefix { $0.isLetter || $0.isNumber }.reversed())
+                if last != first { terms.append(last) }
+                break
+            }
+            self.terms = terms
+            var counts: [String: Int] = [:]
+            for line in lines {
+                let key = Self.key(line)
+                if !key.isEmpty { counts[key, default: 0] += 1 }
+            }
+            expectedLines = counts
+        }
+
+        // A PDF may infer different runs of whitespace or use a ligature.
+        // Compare each recognized line independently of layout order. Repeated
+        // lines must have at least as many occurrences after the final write.
+        private static func key(_ text: String) -> String {
+            text.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace && $0 != "\u{ad}" }
+        }
+
+        func containsLines(in text: String?) -> Bool {
+            if expectedLines.isEmpty { return true }
+            guard let text else { return false }
+            let body = Self.key(text)
+            for (line, count) in expectedLines {
+                var start = body.startIndex
+                for _ in 0..<count {
+                    guard let found = body.range(of: line, options: .literal, range: start..<body.endIndex)
+                    else { return false }
+                    start = found.upperBound
+                }
+            }
+            return true
+        }
     }
 
     /// Invert PDFRaster's uniform scale and centering, including sub-pixel padding.
@@ -41,26 +96,14 @@ enum PDFSearch {
     /// Sources have passed PDFProcessor's edit and copy permission checks.
     /// Run OCR on one page at a time, never on the already searchable pages.
     static func page(_ source: PDFPage, rotation: Int, position: Int,
-                     in folder: URL, progress: Progress) throws -> (PDFPage, String?, PDFDocument?) {
+                     in folder: URL, progress: Progress) throws -> (PDFPage, Probe?, PDFDocument?) {
         guard let copy = source.copy() as? PDFPage else { throw Failure.missingPage(position) }
         let angle = (source.rotation + rotation + 360) % 360
         copy.rotation = angle
-        if let word = sample(source.string) { return (copy, word, nil) }
+        if let existing = source.string, let probe = Probe(source: existing) { return (copy, probe, nil) }
 
-        // The native writer preserves the original PDF operators and annotations.
-        // Some systems finish writing but add no text, especially for tiled scans.
-        let file = folder.appendingPathComponent("ocr-\(position).pdf")
-        let single = PDFDocument()
-        single.insert(copy, at: 0)
-        let written = single.write(to: file, withOptions: [.saveTextFromOCROption: true])
-        try PDFProcessor.check(progress)
-        if written, let document = PDFDocument(url: file), let recognized = document.page(at: 0),
-           recognized.rotation == angle, let word = sample(recognized.string),
-           document.findString(word, fromSelection: nil, withOptions: []) != nil {
-            return (recognized, word, document)
-        }
-        try? FileManager.default.removeItem(at: file)
-
+        // Use the same Vision transcript as text and Markdown export. Accepting
+        // a PDFKit OCR result based on its own first word missed truncated lines.
         guard let ref = source.pageRef else { throw Failure.render(position) }
         // Respect user corrections. If a user rotated a readable scan sideways,
         // try the original orientation before treating it as a blank page.
@@ -73,18 +116,16 @@ enum PDFSearch {
             try PDFProcessor.check(progress)
         }
         guard let lines else { throw Failure.recognition }
-        guard let word = lines.lazy.compactMap({ sample($0.text) }).first else {
+        guard let probe = Probe(recognized: lines.map(\.text)) else {
             // Blank pages keep their position, but do not count as a successful OCR.
-            guard let blank = source.copy() as? PDFPage else { throw Failure.missingPage(position) }
-            blank.rotation = angle
-            return (blank, nil, nil)
+            return (copy, nil, nil)
         }
         let output = folder.appendingPathComponent("layer-\(position).pdf")
         let document = try overlay(lines, on: source, rotation: applied, to: output,
                                    position: position, progress: progress)
         guard let page = document.page(at: 0) else { throw Failure.textLayer(position) }
         page.rotation = angle
-        return (page, word, document)
+        return (page, probe, document)
     }
 
     /// Draw the original PDF graphics, not the downsampled image used by Vision.
@@ -147,7 +188,7 @@ enum PDFSearch {
         return document
     }
 
-    static func verify(_ file: URL, samples: [String?], progress: Progress) throws {
+    static func verify(_ file: URL, samples: [Probe?], progress: Progress) throws {
         guard let document = PDFDocument(url: file), document.pageCount == samples.count else { throw Failure.write }
         // Start after the previous page. A matching term on some other page
         // must never mask a missing layer, even for duplicates of the same scan.
@@ -156,10 +197,15 @@ enum PDFSearch {
             guard let sample else { continue }
             try PDFProcessor.check(progress)
             guard let page = document.page(at: index), page.numberOfCharacters > 0,
-                  let hit = document.findString(sample, fromSelection: previous, withOptions: []),
-                  let matched = hit.pages.first, document.index(for: matched) == index, hit.string?.isEmpty == false,
+                  sample.containsLines(in: page.string),
                   let selection = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) else {
                 throw Failure.textLayer(index + 1)
+            }
+            for term in sample.terms {
+                try PDFProcessor.check(progress)
+                guard let hit = document.findString(term, fromSelection: previous, withOptions: []),
+                      let matched = hit.pages.first, document.index(for: matched) == index, hit.string?.isEmpty == false
+                else { throw Failure.textLayer(index + 1) }
             }
             previous = selection
         }

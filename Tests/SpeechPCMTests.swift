@@ -92,6 +92,96 @@ final class SpeechPCMTests: XCTestCase {
         try verify(.pcmFormatFloat32, interleaved: false, compressed: true)
     }
 
+    private func verifyWhisper(_ url: URL, duration: TimeInterval) throws {
+        let buffer = try SpeechPCM.whisperAudio(url, duration: duration)
+        XCTAssertEqual(buffer.format.sampleRate, 16_000)
+        XCTAssertEqual(buffer.format.channelCount, 1)
+        XCTAssertEqual(buffer.format.commonFormat, .pcmFormatFloat32)
+        XCTAssertFalse(buffer.format.isInterleaved)
+        XCTAssertEqual(Double(buffer.frameLength) / 16_000, duration, accuracy: 0.12)
+        let samples = UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData)[0],
+                                          count: Int(buffer.frameLength))
+        defer { withExtendedLifetime(buffer) {} }
+        XCTAssertTrue(samples.allSatisfy { $0.isFinite })
+        let rms = (samples.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(samples.count)).squareRoot()
+        XCTAssertGreaterThan(rms, 0.06)
+        XCTAssertLessThan(rms, 0.55)
+        XCTAssertTrue(samples.suffix(16_000).contains { abs($0) > 0.05 }, "末段音频未完整读入")
+    }
+
+    #if os(macOS)
+    // Read the exact UI test recording from the checkout. It stays out of the
+    // package's resources and out of every production bundle.
+    private func recording() throws -> URL {
+        let original = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("UITests/Audio/ITBSpeech.m4a")
+        let copy = folder.appendingPathComponent(original.lastPathComponent)
+        try FileManager.default.copyItem(at: original, to: copy)
+        return copy
+    }
+
+    func testWhisperReadsMonoAACRecording() throws {
+        let url = try recording()
+        let input = try AVAudioFile(forReading: url)
+        XCTAssertEqual(input.processingFormat.sampleRate, 16_000)
+        XCTAssertEqual(input.processingFormat.channelCount, 1)
+        try verifyWhisper(url, duration: 4.02)
+        XCTAssertThrowsError(try SpeechPCM.whisperAudio(url, duration: 3))
+        XCTAssertThrowsError(try SpeechPCM.whisperAudio(url, duration: 5))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [url.lastPathComponent])
+    }
+
+    func testWhisperReadsRecordingAfterSegmentExport() async throws {
+        let url = try recording()
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+        ])
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let track = try XCTUnwrap(tracks.first)
+        let audio = try await track.load(.timeRange)
+        let duration = try await asset.load(.duration)
+        let range = CMTimeRangeGetIntersection(CMTimeRange(start: .zero, duration: duration), otherRange: audio)
+        let exporter = try XCTUnwrap(AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A))
+        exporter.timeRange = range
+        let part = folder.appendingPathComponent("0.m4a")
+        if #available(macOS 15, *) {
+            try await exporter.export(to: part, as: .m4a)
+        } else {
+            exporter.outputURL = part
+            exporter.outputFileType = .m4a
+            await exporter.export()
+            guard exporter.status == .completed else { return XCTFail("样音分段导出失败") }
+        }
+        XCTAssertEqual(range.duration.seconds, 4.02, accuracy: 0.1)
+        try verifyWhisper(part, duration: range.duration.seconds)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(),
+                       [part.lastPathComponent, url.lastPathComponent])
+    }
+    #endif
+
+    func testWhisperResamplesStereoAndCleansUpAfterFailure() throws {
+        let source = try stereoFile(compressed: true).url
+        try verifyWhisper(source, duration: 2.016)
+        XCTAssertThrowsError(try SpeechPCM.whisperAudio(source, duration: 4))
+        for invalid in [0.0, -.infinity, .nan, 46] {
+            XCTAssertThrowsError(try SpeechPCM.whisperAudio(source, duration: invalid))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [source.lastPathComponent])
+    }
+
+    func testCancelledWhisperReadLeavesOnlySource() async throws {
+        let source = try stereoFile().url
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try SpeechPCM.whisperAudio(source, duration: 2.016)
+        }
+        do {
+            try await task.value
+            XCTFail("取消后不应返回音频")
+        } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [source.lastPathComponent])
+    }
+
     func testRejectsInvalidDestinationAndNeverOverwrites() throws {
         let input = try stereoFile(compressed: true)
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))

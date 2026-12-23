@@ -349,7 +349,9 @@ struct NoteWorkspace: View {
                     .font(.subheadline).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("notes-missing-times")
-                if let issue = batch.lastIssue { hint(issue) }
+                if let issue = batch.lastIssue {
+                    hint(issue).accessibilityIdentifier("notes-last-issue")
+                }
                 if resources.language != "zh-HK" { whisperSettings }
                 primary("重试未完成片段", "arrow.clockwise") {
                     session.retryUnfinished()

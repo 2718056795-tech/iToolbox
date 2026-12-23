@@ -52,7 +52,10 @@ int32_t itb_whisper_run(whisper_context *context, const float *samples, int32_t 
             options.progress_callback_user_data = &callbacks;
         }
         if (callbacks.cancelled && callbacks.cancelled(callbacks.userData)) return -1;
-        if (whisper_full(context, options, samples, count) != 0) return -1;
+        // Preserve the library's numeric failure stage without logging any
+        // file paths, model content, user audio or recognized text.
+        const int result = whisper_full(context, options, samples, count);
+        if (result != 0) return result < 0 ? result : -1;
         return whisper_full_n_segments(context);
     } catch (...) {
         return -1;

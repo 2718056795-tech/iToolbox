@@ -125,7 +125,7 @@ enum PDFProcessor {
         var text = ""
         var foundText = false
         var failedRecognition = false
-        var searchSamples: [String?] = []
+        var searchSamples: [PDFSearch.Probe?] = []
         // PDFPage draws lazily. Keep temporary OCR source documents alive
         // through the combined write, including pages from an autoreleasepool.
         var layers: [PDFDocument] = []

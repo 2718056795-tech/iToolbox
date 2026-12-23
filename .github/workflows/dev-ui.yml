@@ -26,8 +26,8 @@ jobs:
             screens: import-screens
             log: import-log
           - suite: media
-            runner: macos-26
-            fallback: macos-15
+            runner: macos-15
+            fallback: macos-26
             screens: media-screens
             log: media-log
     concurrency:

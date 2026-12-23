@@ -9,12 +9,14 @@ targets:
     sources:
       - path: UITests/Audio/ITBSpeech.m4a
         buildPhase: resources
+      - path: UITests/Audio/ITBSpeechVideo.mp4
+        buildPhase: resources
     settings:
       base:
-        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": ITBSpeech.m4a
+        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": "ITBSpeech.m4a ITBSpeechVideo.mp4"
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: ITBSpeech.m4a
+          EXCLUDED_SOURCE_FILE_NAMES: "ITBSpeech.m4a ITBSpeechVideo.mp4"
         Debug:
           "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
   ITBFiles:

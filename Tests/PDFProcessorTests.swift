@@ -122,18 +122,78 @@ final class PDFProcessorTests: XCTestCase {
         XCTAssertEqual(document.pageCount, 4)
         XCTAssertEqual(document.page(at: 3)?.rotation, 90)
         XCTAssertEqual(document.findString("ALPHA", withOptions: []).count, 4)
-        let matches = document.findString("GARDEN", withOptions: .caseInsensitive)
-        XCTAssertEqual(matches.count, 1)
-        let match = try XCTUnwrap(matches.first?.pages.first)
-        XCTAssertEqual(document.index(for: match), 1)
+        let scanned = try XCTUnwrap(document.page(at: 1))
+        for word in ["OCEAN", "GARDEN"] {
+            let matches = document.findString(word, withOptions: .caseInsensitive)
+            XCTAssertEqual(matches.count, 1, "合成扫描页读取为「\(scanned.string ?? "")」，" +
+                           "区分大小写时 \(word) 命中 \(document.findString(word, withOptions: []).count) 次")
+            let match = try XCTUnwrap(matches.first?.pages.first)
+            XCTAssertEqual(document.index(for: match), 1)
+        }
         XCTAssertNil(PDFSearch.sample(document.page(at: 2)?.string))
         XCTAssertEqual(try Data(contentsOf: image), original)
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)),
                        Set([image.lastPathComponent, input.lastPathComponent, "可搜索.pdf"]))
         // A hit on the following page cannot stand in for the missing layer on page 3.
-        XCTAssertThrowsError(try PDFSearch.verify(files[0], samples: ["ALPHA", "GARDEN", "ALPHA", nil],
-                                                 progress: progress)) {
+        let alpha = try XCTUnwrap(PDFSearch.Probe(source: "ALPHA ALPHA"))
+        let garden = try XCTUnwrap(PDFSearch.Probe(source: "GARDEN"))
+        XCTAssertThrowsError(try PDFSearch.verify(files[0], samples: [alpha, garden, alpha, nil], progress: progress)) {
             XCTAssertTrue($0.localizedDescription.contains("第 3 页"))
+        }
+    }
+
+    func testRepeatedScanKeepsBothWordsOnEachExportedPage() throws {
+        let folder = try workspace()
+        let image = try scan(in: folder)
+        let first = try XCTUnwrap(PDFProcessor.inspect(image, name: "扫描").first)
+        let second = PDFLeaf(file: first.file, name: first.name, index: first.index)
+        let files = try PDFProcessor.export([first, second], as: .searchable, to: folder,
+                                            progress: Progress(totalUnitCount: 0))
+        let output = try XCTUnwrap(files.first)
+        let result = try XCTUnwrap(PDFDocument(url: output))
+        XCTAssertEqual(result.pageCount, 2)
+        for word in ["OCEAN", "GARDEN"] {
+            let matches = result.findString(word, withOptions: .caseInsensitive)
+            let pages = try matches.map { result.index(for: try XCTUnwrap($0.pages.first)) }
+            XCTAssertEqual(pages.sorted(), [0, 1], "合成扫描页的 \(word) 命中次数或位置错误，实际文本为 \(labels(result))")
+        }
+    }
+
+    func testScanLayerRejectsMissingWordsAndLinesEvenIfTheFirstWordIsSearchable() throws {
+        let folder = try workspace()
+        let image = try scan(in: folder)
+        let input = try XCTUnwrap(PDFDocument(url: image))
+        let source = try XCTUnwrap(input.page(at: 0))
+        let progress = Progress(totalUnitCount: 1)
+        let full = try XCTUnwrap(PDFSearch.Probe(recognized: ["OCEAN GARDEN"]))
+        let first = try XCTUnwrap(PDFSearch.Probe(source: "OCEAN GARDEN"))
+        XCTAssertEqual(full.terms, ["OCEAN", "GARDEN"])
+        XCTAssertEqual(first.terms, ["OCEAN"])
+
+        // Keep the exact same image under both layers. Only the invisible text differs.
+        func layer(_ text: String, name: String) throws -> URL {
+            let file = folder.appendingPathComponent(name)
+            let line = PDFPageText.Line(text: text, bounds: CGRect(x: 0.067, y: 0.43, width: 0.63, height: 0.13))
+            let output = try PDFSearch.overlay([line], on: source, rotation: 0, to: file,
+                                               position: 1, progress: progress)
+            XCTAssertEqual(output.findString("OCEAN", withOptions: []).count, 1,
+                           "合成文件 \(name) 首词异常，实际文本为 \(labels(output))")
+            XCTAssertEqual(output.findString("GARDEN", withOptions: []).count, text.contains("GARDEN") ? 1 : 0,
+                           "合成文件 \(name) 末词异常，实际文本为 \(labels(output))")
+            return file
+        }
+        let partial = try layer("OCEAN", name: "partial.pdf")
+        try PDFSearch.verify(partial, samples: [first], progress: progress)
+        XCTAssertThrowsError(try PDFSearch.verify(partial, samples: [full], progress: progress)) {
+            XCTAssertTrue($0.localizedDescription.contains("第 1 页"))
+        }
+        let complete = try layer("OCEAN GARDEN", name: "complete.pdf")
+        try PDFSearch.verify(complete, samples: [full], progress: progress)
+        // Both end terms remain searchable. A missing middle line must still fail.
+        let missingLine = try XCTUnwrap(PDFSearch.Probe(recognized: ["OCEAN", "LIGHTHOUSE", "GARDEN"]))
+        XCTAssertEqual(missingLine.terms, full.terms)
+        XCTAssertThrowsError(try PDFSearch.verify(complete, samples: [missingLine], progress: progress)) {
+            XCTAssertTrue($0.localizedDescription.contains("第 1 页"))
         }
     }
 

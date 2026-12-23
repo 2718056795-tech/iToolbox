@@ -7,7 +7,8 @@ final class WhisperTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
-                               "-itb-picker-fixture", "-itb-folder-fixture", "-itb-speech-fixture"]
+                               "-itb-picker-fixture", "-itb-folder-fixture", "-itb-speech-fixture",
+                               "-itb-movie-speech-fixture"]
         app.launch()
         let elements = app.descendants(matching: .any)
         func capture(_ name: String) {
@@ -56,22 +57,36 @@ final class WhisperTests: XCTestCase {
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: whisper)
         wait(for: [selected], timeout: 8)
         tap(elements["notes-resources-close"].firstMatch)
-        tap(elements["import-folder"].firstMatch)
-        chooseFile("ITBSpeech.m4a")
-
-        let outcome = elements.matching(NSPredicate(
-            format: "identifier IN %@", ["notes-editor", "import-error", "notes-missing-times"] as NSArray
-        )).firstMatch
-        XCTAssertTrue(outcome.waitForExistence(timeout: 105), "Whisper 未完成样音转写")
-        XCTAssertEqual(outcome.identifier, "notes-editor", outcome.label)
-        let text = try XCTUnwrap(outcome.value as? String)
-        XCTAssertTrue(text.contains("## 时间轴"))
-        XCTAssertNotNil(text.range(of: #"- \*\*00:0[0-4]\*\* "#, options: .regularExpression))
-        let words = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
-        XCTAssertGreaterThanOrEqual(words.intersection(["sky", "blue", "grass", "green", "sun", "shining", "today"]).count, 4)
-        XCTAssertFalse(app.alerts.firstMatch.exists)
-        XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists)
-        capture("Recording")
+        func checkTranscript(_ name: String, _ screenshot: String) throws -> String {
+            tap(elements["import-folder"].firstMatch)
+            chooseFile(name)
+            let outcome = elements.matching(NSPredicate(
+                format: "identifier IN %@", ["notes-editor", "import-error", "notes-missing-times"] as NSArray
+            )).firstMatch
+            guard outcome.waitForExistence(timeout: 105), outcome.identifier == "notes-editor" else {
+                capture(screenshot + "Failure")
+                let issue = elements["notes-last-issue"].firstMatch
+                let detail = issue.exists ? issue.label : (outcome.exists ? outcome.label : "等待超时")
+                XCTFail("Whisper 未完成 \(name) 转写，\(detail)")
+                return ""
+            }
+            capture(screenshot)
+            let text = try XCTUnwrap(outcome.value as? String)
+            XCTAssertTrue(text.contains("## 时间轴"))
+            XCTAssertNotNil(text.range(of: #"- \*\*00:0[0-4]\*\* "#, options: .regularExpression))
+            let words = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+            let expected = ["sky", "blue", "grass", "green", "sun", "shining", "today"]
+            XCTAssertGreaterThanOrEqual(words.intersection(expected).count, 4)
+            XCTAssertFalse(app.alerts.firstMatch.exists)
+            XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists)
+            return text
+        }
+        _ = try checkTranscript("ITBSpeech.m4a", "Recording")
+        tap(app.buttons["新建"].firstMatch)
+        tap(app.buttons["清除并新建"].firstMatch)
+        // Also require real video extraction, resampling and downmix. The
+        // 44.1 kHz stereo test movie carries speech in the right channel only.
+        let text = try checkTranscript("ITBSpeechVideo.mp4", "Movie")
         tap(elements["notes-resources"].firstMatch)
         let remove = elements["whisper-delete"].firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 12))

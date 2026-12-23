@@ -23,7 +23,27 @@ enum LocalTranscription {
         let whisper = try await route.context()
         let folder = try MediaFolder()
         defer { withExtendedLifetime(folder) {} }
+        // A short voice memo already is the complete segment. Skip another
+        // lossy AAC export. Keep timed movie extraction and multi-track mixes
+        // on AVAssetExportSession, and retry it for unsupported file decoders.
+        var wholeRecording = false
+        if route.mode == .whisper, batch.parts.count == 1, batch.parts.first?.start == 0,
+           ["m4a", "aac", "mp3", "wav", "aiff", "caf", "flac"].contains(url.pathExtension.lowercased()),
+           let tracks = try? await asset.loadTracks(withMediaType: .audio), tracks.count == 1,
+           let video = try? await asset.loadTracks(withMediaType: .video), video.isEmpty {
+            wholeRecording = true
+        }
+        try Task.checkCancellation()
         return try await batch.processing(progress: progress) { part, child in
+            if wholeRecording, let whisper {
+                do {
+                    ImportTrace.mark("whisper-original")
+                    return try await whisper.transcribe(url, part: part, locale: locale,
+                                                        progress: child, readingOriginal: true)
+                } catch WhisperEngine.OriginalAudioError.needsExport {
+                    try Task.checkCancellation()
+                }
+            }
             let file = folder.url.appendingPathComponent("\(part.index).m4a")
             defer { try? FileManager.default.removeItem(at: file) }
             let range = CMTimeRange(
@@ -32,8 +52,10 @@ enum LocalTranscription {
             )
             do {
                 try await MediaVideo.audio(asset, to: file, range: range)
+                ImportTrace.mark("audio-exported")
             } catch {
                 try Task.checkCancellation()
+                ImportTrace.mark("audio-export-failed")
                 throw SpeechPartFailure("无法提取第 \(part.index + 1) 段音频，请检查文件格式和可用空间。")
             }
             try Task.checkCancellation()

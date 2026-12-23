@@ -5,6 +5,67 @@ import Foundation
 enum SpeechPCM {
     enum Failure: Error { case invalidFormat, conversion, empty }
 
+    /// Whisper needs contiguous mono Float32. A SpeechBatch part is at most
+    /// 45 seconds, so even the longest decoded buffer stays below 3 MB.
+    static func whisperAudio(_ url: URL, duration: TimeInterval) throws -> AVAudioPCMBuffer {
+        try Task.checkCancellation()
+        guard url.isFileURL, duration.isFinite, duration > 0, duration <= 45 else { throw Failure.invalidFormat }
+        let source = try AVAudioFile(forReading: url)
+        let format = source.processingFormat
+        guard format.sampleRate.isFinite, format.sampleRate > 0, source.length > 0,
+              Double(source.length) / format.sampleRate <= 46 else { throw Failure.conversion }
+        let rate = SpeechInput.whisperRate
+        // AVAudioFile already decodes AAC into Float32. In particular, a
+        // 16 kHz voice memo needs neither an identity converter nor a CAF.
+        if format.sampleRate == rate, format.channelCount == 1, format.commonFormat == .pcmFormatFloat32,
+           !format.isInterleaved {
+            return try readWhisper(source, duration: duration)
+        }
+        guard let target = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1) else {
+            throw Failure.invalidFormat
+        }
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".caf")
+        let converted = try convert(source, to: target, at: temporary)
+        defer {
+            if #available(iOS 18, macOS 15, *) { converted.close() }
+            try? FileManager.default.removeItem(at: temporary)
+        }
+        return try readWhisper(converted, duration: duration)
+    }
+
+    private static func readWhisper(_ input: AVAudioFile, duration: TimeInterval) throws -> AVAudioPCMBuffer {
+        try Task.checkCancellation()
+        // AAC padding and container edits can make the reported length differ
+        // from the decoded length. Bound the allocation by the requested span.
+        let tolerance = 0.25
+        let rate = SpeechInput.whisperRate
+        let limit = Int(ceil((duration + tolerance) * rate))
+        let format = input.processingFormat
+        guard let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(limit)),
+              let output = result.floatChannelData?[0],
+              let block = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
+            throw Failure.invalidFormat
+        }
+        var written = 0
+        while true {
+            try Task.checkCancellation()
+            block.frameLength = 0
+            try input.read(into: block)
+            let count = Int(block.frameLength)
+            if count == 0 { break }
+            guard count <= limit - written, let samples = block.floatChannelData?[0] else {
+                throw Failure.conversion
+            }
+            output.advanced(by: written).update(from: samples, count: count)
+            written += count
+        }
+        try Task.checkCancellation()
+        guard written > 0 else { throw Failure.empty }
+        guard abs(Double(written) / rate - duration) < tolerance else { throw Failure.conversion }
+        result.frameLength = AVAudioFrameCount(written)
+        return result
+    }
+
     /// Convert the entire file, including any buffered tail in the resampler.
     /// The caller owns the input exclusively until this function returns.
     static func convert(_ input: AVAudioFile, to target: AVAudioFormat, at output: URL) throws -> AVAudioFile {

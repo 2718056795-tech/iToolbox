@@ -19,14 +19,14 @@ actor WhisperEngine {
 
     private let modelURL: URL
     private var model: Model?
-    private static let rate = SpeechInput.whisperRate
+    enum OriginalAudioError: Error { case needsExport }
 
     init(modelURL: URL) {
         self.modelURL = modelURL
     }
 
     func transcribe(_ url: URL, part: SpeechBatch.Part, locale: Locale,
-                    progress: Progress) async throws -> [NoteCue] {
+                    progress: Progress, readingOriginal: Bool = false) async throws -> [NoteCue] {
         try await withTaskCancellationHandler {
             try checkCancellation(progress)
             guard let language = locale.language.languageCode?.identifier,
@@ -40,9 +40,12 @@ actor WhisperEngine {
             progress.totalUnitCount = 100
             let buffer: AVAudioPCMBuffer
             do {
-                buffer = try audio(url, duration: part.duration)
+                buffer = try SpeechPCM.whisperAudio(url, duration: part.duration)
+                ImportTrace.mark("whisper-pcm-ready")
             } catch {
                 try checkCancellation(progress)
+                ImportTrace.mark("whisper-pcm-failed")
+                if readingOriginal { throw OriginalAudioError.needsExport }
                 throw SpeechPartFailure("音频未能完整转换为 Whisper 需要的单声道格式。")
             }
             try checkCancellation(progress)
@@ -66,23 +69,6 @@ actor WhisperEngine {
         if progress.isCancelled { throw CancellationError() }
     }
 
-    private func audio(_ url: URL, duration: TimeInterval) throws -> AVAudioPCMBuffer {
-        guard url.isFileURL, let format = AVAudioFormat(standardFormatWithSampleRate: Self.rate, channels: 1)
-        else { throw SpeechPCM.Failure.invalidFormat }
-        let pcm = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".caf")
-        defer { try? FileManager.default.removeItem(at: pcm) }
-        let input = try SpeechPCM.convert(AVAudioFile(forReading: url), to: format, at: pcm)
-        // SpeechBatch limits clips to 45 s. Allow a little AAC rounding, but
-        // don't treat an unexpectedly truncated decode as a finished segment.
-        guard input.length > 0, input.length <= 46 * 16_000,
-              abs(Double(input.length) / Self.rate - duration) < 0.25,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(input.length))
-        else { throw SpeechPCM.Failure.conversion }
-        try input.read(into: buffer)
-        guard Int64(buffer.frameLength) == input.length else { throw SpeechPCM.Failure.conversion }
-        return buffer
-    }
-
     private func recognize(_ samples: UnsafeBufferPointer<Float>, part: SpeechBatch.Part,
                            language: String, progress: Progress) throws -> [NoteCue] {
         // Don't let the model decode digital silence, including silent spans
@@ -92,8 +78,10 @@ actor WhisperEngine {
         if model == nil { model = Model(url: modelURL) }
         try checkCancellation(progress)
         guard let model else {
+            ImportTrace.mark("whisper-load-failed")
             throw SpeechPartFailure("无法载入 Whisper 模型，请检查模型文件和可用内存。", stop: true)
         }
+        ImportTrace.mark("whisper-loaded")
 
         let callbacks = ITBWhisperCallbacks(
             userData: Unmanaged.passUnretained(progress).toOpaque(),
@@ -109,7 +97,19 @@ actor WhisperEngine {
         )
         let count = itb_whisper_run(model.handle, samples.baseAddress, Int32(samples.count), language, callbacks)
         try checkCancellation(progress)
-        guard count >= 0 else { throw SpeechPartFailure("Whisper 识别中断，请重试本段。") }
+        guard count >= 0 else {
+            // Never reuse interrupted decoder state for the next segment.
+            self.model = nil
+            switch count {
+            case -2: ImportTrace.mark("whisper-features-failed")
+            case -6: ImportTrace.mark("whisper-encoder-failed")
+            case -7: ImportTrace.mark("whisper-cache-failed")
+            case -8, -9: ImportTrace.mark("whisper-decoder-failed")
+            default: ImportTrace.mark("whisper-run-failed")
+            }
+            throw SpeechPartFailure("Whisper 识别中断，请重试本段。")
+        }
+        ImportTrace.mark("whisper-decoded")
         var cues = [NoteCue]()
         for index in 0..<count {
             var start = 0.0, end = 0.0

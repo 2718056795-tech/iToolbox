@@ -101,6 +101,15 @@ enum FileImportSample {
                     if !FileManager.default.fileExists(atPath: audio.path) {
                         try FileManager.default.copyItem(at: source, to: audio)
                     }
+                    if ProcessInfo.processInfo.arguments.contains("-itb-movie-speech-fixture") {
+                        guard let movie = Bundle.main.url(forResource: "ITBSpeechVideo", withExtension: "mp4") else {
+                            throw CocoaError(.fileNoSuchFile)
+                        }
+                        let destination = directory.appendingPathComponent(movie.lastPathComponent)
+                        if !FileManager.default.fileExists(atPath: destination.path) {
+                            try FileManager.default.copyItem(at: movie, to: destination)
+                        }
+                    }
                 }
             }
             return directory

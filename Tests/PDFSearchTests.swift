@@ -2,6 +2,31 @@ import XCTest
 @testable import ToolboxCore
 
 final class PDFSearchTests: XCTestCase {
+    func testScanNeedsAllRecognizedLinesIncludingRepeatedLines() throws {
+        let probe = try XCTUnwrap(PDFSearch.Probe(recognized: [
+            "OCEAN GARDEN", "海岸 记录", "重复", "重复", "office END."
+        ]))
+        XCTAssertEqual(probe.terms, ["OCEAN", "END"])
+        XCTAssertTrue(probe.containsLines(in: "OCEAN\nGARDEN  重复\n海岸记录 重复 of\u{FB01}ce END."))
+        XCTAssertFalse(probe.containsLines(in: nil))
+        XCTAssertFalse(probe.containsLines(in: "OCEAN 海岸记录 重复 重复 office END."))
+        XCTAssertFalse(probe.containsLines(in: "OCEAN GARDEN 重复 重复 office END."))
+        XCTAssertFalse(probe.containsLines(in: "OCEAN GARDEN 海岸记录 重复 office END."))
+        XCTAssertFalse(probe.containsLines(in: "OCEAN GARDEN 海岸记录 重复 重复 office"))
+    }
+
+    func testScanChecksBoundedSearchTermsAtBothEndsOfThePage() throws {
+        XCTAssertNil(PDFSearch.Probe(recognized: []))
+        XCTAssertNil(PDFSearch.Probe(recognized: ["  ", "…"]))
+        XCTAssertNil(PDFSearch.Probe(source: "    "))
+        XCTAssertEqual(PDFSearch.Probe(source: "OCEAN GARDEN")?.terms, ["OCEAN"])
+        XCTAssertEqual(PDFSearch.Probe(recognized: ["OCEAN GARDEN"])?.terms, ["OCEAN", "GARDEN"])
+        XCTAssertEqual(PDFSearch.Probe(recognized: ["水面", "水面"])?.terms, ["水面"])
+        let long = "开始" + String(repeating: "字", count: 24) + "终点"
+        XCTAssertEqual(PDFSearch.Probe(recognized: ["《" + long + "》。", "…"])?.terms,
+                       [String(long.prefix(16)), String(long.suffix(16))])
+    }
+
     func testSearchTermsIgnoreNoiseAndKeepShortMultilingualText() {
         XCTAssertNil(PDFSearch.sample(nil))
         XCTAssertNil(PDFSearch.sample(" \n\t… — � "))

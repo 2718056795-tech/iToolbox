@@ -2,9 +2,23 @@ import XCTest
 
 final class NavigationTests: XCTestCase {
     @MainActor
-    private func assertCollapsed(_ link: XCUIElement) {
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: link)
-        wait(for: [closed], timeout: 5)
+    private func assertCollapsed(_ toggle: XCUIElement, _ link: XCUIElement,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        // The dashboard updates every second. On a cold simulator a query
+        // for an absent element alone can spend several seconds waiting.
+        let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已收起"), object: toggle)
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: link)
+        guard XCTWaiter.wait(for: [state, hidden], timeout: 15) == .completed else {
+            #if targetEnvironment(simulator)
+            let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screen.name = "iToolbox-AdapterCollapseFailure"
+            screen.lifetime = .keepAlways
+            add(screen)
+            #endif
+            XCTFail("收起失败，按钮状态 \(toggle.value as? String ?? "未知")，详情入口可见 \(link.exists)",
+                    file: file, line: line)
+            return
+        }
     }
 
     @MainActor
@@ -54,7 +68,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         capture("AdapterExpanded")
         tap("toggle-adapter")
-        assertCollapsed(details)
+        assertCollapsed(adapter, details)
         tap("toggle-adapter")
         tap("open-adapter")
         checkPage("充电头")
@@ -63,7 +77,7 @@ final class NavigationTests: XCTestCase {
         checkPage("充电")
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         tap("toggle-adapter")
-        assertCollapsed(details)
+        assertCollapsed(adapter, details)
         tap("open-settings")
         checkPage("设置")
         XCTAssertFalse(app.staticTexts["首页卡片"].firstMatch.exists)
@@ -274,7 +288,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 6))
         if !toggle.isHittable { app.swipeDown() }
         toggle.tap()
-        assertCollapsed(link)
+        assertCollapsed(toggle, link)
     }
     #endif
 }
