@@ -24,7 +24,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.5（9）兼容版开发构建（28a5f43）](https://github.com/2718056795-tech/iToolbox/actions/runs/51319809007)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `e70326d47682fac8ad288a78d40d42f0e78e96b1e63cf3243a7d4f7621a1b282`。
 
-本次开发包通过 172 项 Mac 核心测试。模拟器已验证三栏切换、选图、相册写入、PDF 整理、文件夹列表过滤和笔记导出。系统直接选取文件的跨应用流程还在复测。遇到问题可用「按文件夹筛选」或拷贝原件后点「粘贴」。[查看导入说明](#导入文件与筛选格式) · [回退到 0.3.4](https://raw.githubusercontent.com/2718056795-tech/iToolbox/5e1e425e380390340c48a2f808ec4584f74fa6e1/Downloads/iToolbox-compatible.ipa)
+本次开发包通过 172 项 Mac 核心测试。模拟器已验证三栏切换、选图、相册写入、PDF 整理、文件夹列表过滤和笔记导出。系统直接选取双页 PDF、Word 和 GBK 中文文本已在模拟器上打开并核对内容。首次选文件时如果「最近项目」为空，请点右下角「浏览」进入文件夹。[查看导入说明](#导入文件与筛选格式) · [回退到 0.3.4](https://raw.githubusercontent.com/2718056795-tech/iToolbox/5e1e425e380390340c48a2f808ec4584f74fa6e1/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
@@ -69,6 +69,12 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音图集的预览与首张原图、抖音视频、X 动图和 X 视频。也已合并本地样本的 3 个 fMP4 分片。公开 HLS 测试清单的 64 个分片已合并为含 H.264 和 AAC 的 TS 文件。自动化测试使用构造的页面和响应，不保存真实分享链接。样本结果只覆盖测试当时的网页，iPhone 端下载与相册保存仍待真机验证。
 
 ## 导入文件与筛选格式
+
+在 iPhone 15 Pro Max 模拟器上，从另一个应用的文档目录打开了以下样本。这里显示的是应用读到的内容。实际云盘和 LiveContainer 仍以设备授权为准。
+
+| 按文件夹只显示 PDF | PDF 工具直接打开两页 | Markdown 打开 Word | Markdown 打开 GBK 文本 |
+|:---:|:---:|:---:|:---:|
+| [![只显示 PDF](Docs/Screens/PDFFilter.png)](Docs/Screens/PDFFilter.png) | [![两页 PDF](Docs/Screens/ImportedPDF.png)](Docs/Screens/ImportedPDF.png) | [![Word 正文](Docs/Screens/ImportedWord.png)](Docs/Screens/ImportedWord.png) | [![中文文本](Docs/Screens/ImportedText.png)](Docs/Screens/ImportedText.png) |
 
 可以用这份[离线导入测试包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Docs/ImportCheck.zip)检查安装环境，无需提供自己的文件。在 iPhone「文件」里点一下 ZIP 解压，再到 iToolbox 的「文件」标签点相应工具，选择「按文件夹筛选」并选中解压后的文件夹。测试文件不在 IPA 里。
 

@@ -80,15 +80,18 @@ final class FileImportTests: XCTestCase {
         }
 
         @discardableResult
-        func choose(_ labels: [String], in query: XCUIElementQuery) -> Bool {
-            let item = query.matching(NSPredicate(format: "label IN %@", labels as NSArray)).firstMatch
-            guard ready(item, timeout: 2) else { return false }
+        func choose(_ labels: [String], in query: XCUIElementQuery, timeout: TimeInterval = 3) -> Bool {
+            let titles = labels as NSArray
+            let item = query.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", titles, titles)).firstMatch
+            // A remote accessibility snapshot can take longer than the old
+            // two-second predicate timeout, even when Browse is on screen.
+            guard item.waitForExistence(timeout: timeout) else { return false }
+            guard (item.isEnabled && item.isHittable) || ready(item, timeout: timeout) else { return false }
             item.tap()
             return true
         }
 
         func showFile() -> Bool {
-            let deadline = Date(timeIntervalSinceNow: 60)
             let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
             let currentFolder = app.navigationBars.descendants(matching: .any).matching(folderPredicate).firstMatch
             if selectDirectory && currentFolder.waitForExistence(timeout: 4) { return true }
@@ -100,23 +103,35 @@ final class FileImportTests: XCTestCase {
                 if ready(file, timeout: 3) { return true }
             }
             let folder = app.cells.matching(folderPredicate).firstMatch
-            if !file.exists && !currentFolder.exists {
-                // The samples belong to another app. Do not provide a path,
-                // pre-authorize the directory or bypass the remote picker.
-                let browse = ["浏览", "Browse"]
-                let local = ["我的iPhone", "我的 iPhone", "On My iPhone"]
-                if !ready(folder, timeout: 1) { choose(browse, in: app.tabBars.buttons) }
-                if !file.exists && !currentFolder.exists && !ready(folder, timeout: 3) {
+            // Recents is empty on a new phone. Follow real Files controls to
+            // the other app's directory. Re-evaluate after each transition,
+            // not just once during the extension's first snapshot.
+            let browse = ["浏览", "Browse"]
+            let local = ["我的iPhone", "我的 iPhone", "On My iPhone"]
+            for _ in 0..<3 {
+                if currentFolder.exists || file.exists { break }
+                if folder.exists && ready(folder, timeout: 6) {
+                    folder.tap()
+                    break
+                }
+                if !choose(browse, in: app.tabBars.buttons, timeout: 10) {
+                    choose(browse, in: app.buttons, timeout: 5)
+                }
+                if currentFolder.exists || file.exists { break }
+                if !folder.waitForExistence(timeout: 4) {
                     let items = app.descendants(matching: .any)
-                    if !choose(local, in: items) {
+                    if !choose(local, in: items, timeout: 6) {
                         choose(browse, in: app.navigationBars.buttons)
-                        choose(local, in: items)
+                        choose(local, in: items, timeout: 6)
                     }
                 }
-                if !file.exists && ready(folder, timeout: 8) { folder.tap() }
+                if ready(folder, timeout: 10) {
+                    folder.tap()
+                    break
+                }
             }
             if selectDirectory && currentFolder.waitForExistence(timeout: 8) { return true }
-            return ready(file, timeout: max(1, deadline.timeIntervalSinceNow))
+            return ready(file, timeout: 20)
         }
 
         tap(importer)
