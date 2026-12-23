@@ -5,11 +5,18 @@ mkdir -p dist
 exec > >(tee dist/navigation.log) 2>&1
 xcodegen generate --spec ui-tests.yml
 phone=$(xcrun simctl list devices available -j | python3 -c '
-import json,sys
+import json,subprocess,sys
 devices=json.load(sys.stdin)["devices"]
-candidates=[d for r in sorted(devices,reverse=True) if ".iOS-" in r for d in devices[r] if d["name"].startswith("iPhone")]
+runtimes=[r for r in sorted(devices, reverse=True) if ".iOS-" in r and any(d["name"].startswith("iPhone") for d in devices[r])]
+candidates=[d for r in runtimes for d in devices[r] if d["name"].startswith("iPhone")]
 if not candidates: sys.exit("No available iPhone simulator")
-print(next((d for d in candidates if d["name"]=="iPhone 15 Pro Max"), candidates[0])["udid"])
+target="iPhone 15 Pro Max"
+phone=next((d["udid"] for d in candidates if d["name"]==target), None)
+if not phone:
+    created=subprocess.run(["xcrun","simctl","create",target,"com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max",runtimes[0]],
+                           stdout=subprocess.PIPE, text=True)
+    if created.returncode==0: phone=created.stdout.strip()
+print(phone or candidates[0]["udid"])
 ')
 xcrun simctl list devices | grep "$phone"
 xcrun simctl boot "$phone" || xcrun simctl bootstatus "$phone" -b

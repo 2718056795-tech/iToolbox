@@ -55,8 +55,8 @@ jobs:
 
   navigation:
     if: github.ref == 'refs/heads/dev'
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -70,7 +70,7 @@ jobs:
           fi
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
-        timeout-minutes: 11
+        timeout-minutes: 22
         run: ./scripts/navigation.sh
       - name: Export simulator screenshots
         if: success()
