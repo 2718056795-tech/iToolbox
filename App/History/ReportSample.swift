@@ -10,7 +10,7 @@ enum ReportSample {
     private static func entry(privateFields: Bool, watts: Double) -> ChargeEntry {
         let start = Date(timeIntervalSinceReferenceDate: privateFields ? 600_000_000 : 200_000_000)
         var sample = ChargeEntry(id: UUID(), start: start, end: start.addingTimeInterval(120),
-                                 initialLevel: 50, finalLevel: 51, initialTemperature: nil, finalTemperature: nil,
+                                 initialTemperature: nil, finalTemperature: nil,
                                  identity: privateFields ? "ITBReportPrivateAdapter" : nil)
         if privateFields {
             sample.note = "ITBReportPrivateNote"

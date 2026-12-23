@@ -12,6 +12,14 @@ struct MediaOperationSample: View {
         try MediaChecks.unpack(MediaChecks.movie)
     }
 
+    /// Four seconds of synthetic video. The calling UI test owns the temporary folder.
+    nonisolated static func gifVideo(in folder: URL) async throws -> URL {
+        try Task.checkCancellation()
+        let output = folder.appendingPathComponent("环形轨迹.mov")
+        try MediaChecks.unpack(MediaChecks.orbit).write(to: output, options: .withoutOverwriting)
+        return output
+    }
+
     @State private var started = false
     @State private var report: String?
 
@@ -155,6 +163,7 @@ private struct MediaChecks {
         let dimensions = try await verifyMovie(paired.url)
         let animation = try await one(.liveGIF, audioTail)
         let count = try verifyGIF(animation.url)
+        let gifReport = try await verifyVideoGIF(clip: clip, audioTail: audioTail, portrait: silent)
         let audio = try await one(.audio, clip)
         let samples = try verifyTone(audio.url)
         try await reject(.audio, silent, reason: "没有音轨")
@@ -168,6 +177,7 @@ private struct MediaChecks {
         try check(Data(contentsOf: clone.url) == original && Data(contentsOf: clip) == original, "视频原件或等额副本变化")
         return """
         MOV \(dimensions)，GIF \(count) 帧，已排除多余音频尾段
+        \(gifReport)
         M4A 解码 \(samples) 帧，包含有效声音
         MP4 \(original.count) → \(compressed.bytes) / \(budget) 字节
         已拒绝损坏图片、过小限额和无音轨视频
@@ -212,7 +222,8 @@ private struct MediaChecks {
                   bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 
-    private func pixel(_ image: CGImage, corner: Bool = false) throws -> (red: Bool, blue: Bool, white: Bool, alpha: UInt8) {
+    private func pixel(_ image: CGImage, corner: Bool = false) throws
+        -> (red: Bool, blue: Bool, white: Bool, alpha: UInt8, r: Int, b: Int) {
         let x = corner ? 2 : image.width / 2
         let y = corner ? 2 : image.height / 2
         guard let point = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
@@ -222,7 +233,7 @@ private struct MediaChecks {
         canvas.draw(point, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let rgb = raw.assumingMemoryBound(to: UInt8.self)
         return (rgb[0] > 170 && rgb[2] < 80, rgb[2] > 170 && rgb[0] < 80,
-                min(rgb[0], rgb[1], rgb[2]) > 230, rgb[3])
+                min(rgb[0], rgb[1], rgb[2]) > 230, rgb[3], Int(rgb[0]), Int(rgb[2]))
     }
 
     private func verifyMovie(_ url: URL) async throws -> String {
@@ -259,11 +270,62 @@ private struct MediaChecks {
         return buffer.frameLength
     }
 
-    private func verifyGIF(_ url: URL) throws -> Int {
+    private func verifyVideoGIF(clip: URL, audioTail: URL, portrait: URL) async throws -> String {
+        let visible = try await MediaVideo.gifDuration(audioTail)
+        try check(abs(visible - 2) < 0.01, "GIF 选区包含了画面结束后的音频")
+        let preview = try await MediaVideo.gifPreview(portrait, at: 0.75)
+        try check(preview.width * 4 == preview.height * 3, "GIF 预览方向错误")
+        try checkGradient(preview, frame: 0)
+        let trimmed = root.appendingPathComponent("trimmed.gif")
+        let progress = Progress(totalUnitCount: -1)
+        try await MediaVideo.gif(portrait, to: trimmed, start: 0.75, duration: 1, fps: 6, progress: progress)
+        let frames = try verifyGIF(trimmed, trimmed: true)
+        try check(progress.isFinished, "视频转 GIF 进度未完成")
+
+        // Read the emitted GIF delays independently. A writer clamping each
+        // frame to 100 ms would stretch this one-second clip to 1.5 seconds.
+        let fast = root.appendingPathComponent("fast.gif")
+        try await MediaVideo.gif(clip, to: fast, start: 0.25, duration: 1, fps: 15)
+        guard let source = CGImageSourceCreateWithURL(fast as CFURL, nil),
+              CGImageSourceGetCount(source) == 15 else { throw MediaFailure("15 帧动图不完整") }
+        var ticks = 0
+        for frame in 0..<15 {
+            guard let info = CGImageSourceCopyPropertiesAtIndex(source, frame, nil) as? [String: Any],
+                  let gif = info[kCGImagePropertyGIFDictionary as String] as? [String: Any],
+                  let delay = gif[kCGImagePropertyGIFUnclampedDelayTime as String] as? NSNumber else {
+                throw MediaFailure("GIF 缺少原始帧间隔")
+            }
+            let tick = Int((delay.doubleValue * 100).rounded())
+            try check(tick == 6 || tick == 7, "15 帧动图的帧间隔发生变化")
+            ticks += tick
+        }
+        try check(ticks == 100, "15 帧动图时长错误")
+
+        // LinkSession.makeGIF uses the original full-length overload with progress.
+        let full = root.appendingPathComponent("animated.gif")
+        let fullProgress = Progress(totalUnitCount: -1)
+        try await MediaVideo.gif(clip, to: full, progress: fullProgress)
+        let fullFrames = try verifyGIF(full)
+        try check(fullProgress.isFinished, "X 动图转换进度未完成")
+        return "视频转 GIF \(frames) 帧，1 秒，240×320\n15 帧动图 \(ticks * 10) ms\nX 动图 \(fullFrames) 帧"
+    }
+
+    private func checkGradient(_ image: CGImage, frame: Int) throws {
+        // Independently decoded 10 fps source frames 7, 9, 10, 12, 14, 15
+        // at 0.75 + n/6 seconds. Allow for YUV and GIF palette rounding.
+        let red = [152, 127, 113, 88, 62, 50][frame]
+        let color = try pixel(image)
+        try check(abs(color.r - red) < 30 && abs(color.b - (252 - red)) < 30,
+                  "GIF 选区第 \(frame + 1) 帧颜色错误（R \(color.r)，B \(color.b)）")
+    }
+
+    private func verifyGIF(_ url: URL, trimmed: Bool = false) throws -> Int {
         guard let gif = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(gif),
               type as String == UTType.gif.identifier else { throw MediaFailure("无法解码 GIF") }
         let count = CGImageSourceGetCount(gif)
-        try check(count == 20, "两秒画面转 GIF 得到 \(count) 帧")
+        let expected = trimmed ? 6 : 20
+        let duration = trimmed ? 1.0 : 2.0
+        try check(count == expected, "GIF 应有 \(expected) 帧，实际 \(count) 帧")
         var seconds = 0.0
         for index in 0..<count {
             guard let frame = CGImageSourceCreateImageAtIndex(gif, index, nil),
@@ -273,16 +335,22 @@ private struct MediaChecks {
                 throw MediaFailure("GIF 缺帧或时间信息")
             }
             seconds += delay.doubleValue
-            if index == 0 { try check(pixel(frame).red, "GIF 首帧错误") }
-            if index == count - 1 { try check(pixel(frame).blue, "GIF 末帧错误") }
+            let target = duration * Double(index + 1) / Double(count)
+            try check(abs(seconds - target) < 0.011, "GIF 第 \(index + 1) 帧累计时间错误")
+            if trimmed {
+                try check(frame.width == 240 && frame.height == 320, "GIF 尺寸或旋转方向错误")
+                try checkGradient(frame, frame: index)
+            } else {
+                if index == 0 { try check(pixel(frame).red, "GIF 首帧错误") }
+                if index == count - 1 { try check(pixel(frame).blue, "GIF 末帧错误") }
+            }
         }
-        try check(abs(seconds - 2) < 0.03, "GIF 长度与画面不符")
         return count
     }
 
     // Synthetic inputs only, packed with raw DEFLATE to keep the Swift fixture small.
-    // HEIC is a 128×96 red HEVC Main frame. Each MOV contains the same 20-frame H.264
-    // red-to-blue gradient, with either no audio or a 48 kHz, 1 kHz stereo PCM tone.
+    // HEIC is a 128×96 red HEVC Main frame. The two-second clips contain a
+    // red-to-blue gradient with either no audio or a 48 kHz, 1 kHz stereo PCM tone.
     private func fixture(_ encoded: String, _ name: String) throws -> URL {
         let url = root.appendingPathComponent(name)
         try Self.unpack(encoded).write(to: url)
@@ -312,17 +380,141 @@ private struct MediaChecks {
         VkDfMjM2AU1j0MhNSQSFlIwG43rhhqdGgf8/efX/O/T58PWCLwxNOgk/vZunvAEA
         """
 
+    // The silent two-second MOV has the same 320×240 samples as the tone clip
+    // and a 90° track transform. Ignoring rotation gives landscape output.
     private static let silent = """
-        5ZfNaxNBFMDfJpWqiVAwQqRRVpsmqWhJVFriQWoqMQeFetCDWmWb2TShu03MblIVwdAKCSh4EPxARSHiB4h/gPTgQeyhFz2pp64n
-        C17ag6KoxPe2SbNJpN4zw8zOx7558/b95u3sAoAroV/MnNdFEcAGK7V9UE2n8wCgqPkkg4ZkXwTofAcCUK4noVGquT8EayYb5rKe
-        lSawfUafMNe0t2rDdWHtdf61rkCXJbPrlZmuYe2RFU2vz6jqNefaulWWkrAhqqz52QNYRuBKxezsSTIlSw01qWTzKSZbJZ0ncSAd
-        kyaZIqOQ8FZNTSZw3JVXTaVWM3fXFDFUlMsqolWR47CkS6t6wMtW9HhYVk5YHtlZnUdYTmn6mILtJ5quMYvMLSkfD1ndFI0eGzF9
-        jwWdtAQxbMZqEluOovxAqD8U7g8FQ6KSGruwd2C/xTR3hRwRRKlhIfLaUfkM7nGsPwmHfgldxI8uwtBy5HFBgHXJ+Zl5srArI2mZ
-        qgVU3JpuIqlZ5QLooLYHrY9bxqv3zJrhvUsWS2j8N5Y/lvpnU/9/dbO8S9Pj6fr69tO0JXJMp63hfq5NZcF54g26KIEuGkQP7cPx
-        9VPmNtg8qzKJttcPuXR107L7EfQueKBjOF6Ah977LelB7sNoe+Wz5E+5NG2/HA3AhuIcCI6PBviP+1vTaNs9fMEK3ncOwW9H8Pc4
-        BP8UwdvuGODjB/y3VfALHqR+m0Pqc0hdWDSgl8Nw91O4b+0pwE0OwX+h93zAAC+P4OmAP4jgb/AHfmMngnclDejhEHyAIj6O4K9x
-        CN6P4Lc9M2Anj+Ap4ovlAhQ5BH8EwfvwjN/BIfg+ivgXCH6GQ/DjCD6IZ7zI4Sd9H0X8+/LdcEs68PXlq/bKsw3U6Q8+jAe82M1f
-        uO+icP+O4T59nb9wpz/4SAnf85yA/ws=
+        5ZfNaxNBFMDfJpWqiVAwQqRRVpsmqWhJVFriQWIqsQeFetCDWmWb2TShu03c3aQqgqEVElDwIPiBikLEDxD/AOnBg9hDL/Wknrqe
+        LHhpD4qiEt9sviaJ6D3zmMl8vX0z837zdrIA4EoYFzPnDVEEsEGltA+r6XQOABQ1lyTQJPYVgO4lEICmhgjNWq3tCPxTbJhKhiZN
+        Yf2MMWXNaW+3hvP+Taqj5TLTt9qYV4jU216ZGDqWHlnRjcbTVbuWHVuvSlISVkSVtO49gHkMrlTm2ZMkikYralLRcikis5rOk9iR
+        HpWmiSKjkvBWTU0nsN+VUy2jrHt21wwRNJTVFJE15DgsGVLdDnhJxY6HaHKC2b6z+hzFcko3JhSsP9ENnTA6t6RcPMS6LBY7Nmb5
+        HjM6aRVGsTpa09hyFPWHQoOh8GAoGBKV1MSFvUP7maW5LYcHUWtEiL52lD+BexLLj8Khn0IP5Ud/hMha9HFegHXJxblFusKejKRn
+        qiug2a0bFpLaqlwAXbTuwdXHmf7qmFUSHLvErIT2/8L8myl/tLT/V7bqu3Qjnm7Mbz9Nj0SWGPRouJ/rMxo4T7xBFyXQRcPooX3Y
+        v37GOgab51Ui0eP1XS5e3bTmfgT9yx7oGonn4aH3fps8yL4f76x0lvpTLs7aL8cCsKGwAILjgwn+4/52Ge+4zedZ8L5zCH47gr/H
+        IfinCN52xwQfP+C/1sEve5D6bQ6pLyB1YcWEfg7D3U/DfWtfHm5yCP4zfc8HTPDyCJ5e8AcR/A3+wG/sRvCupAl9HIIP0IiPI/hr
+        HIL3I/htz0zYySN4GvGFUh4KHII/guB9eMfv4BD8AI34Fwh+jkPwkwg+iHe8yOFf+gEa8e9Kd8NtcuDLy1edleabqNMv+DBe8GIv
+        f+G+i4b7Nwz32ev8hTv9go8W8T3PCfg/
+        """
+
+    // 40 H.264 frames at 10 fps. A white circle orbits a blue-violet gradient.
+    // The UI sample needs no camera, network or simulator video encoder.
+    static let orbit = """
+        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
         """
 
     static let movie = """

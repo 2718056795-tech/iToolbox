@@ -114,47 +114,190 @@ enum MediaVideo {
         }
     }
 
-    static func gif(_ source: URL, to url: URL, progress: Progress? = nil) async throws {
+    static func gifDuration(_ source: URL) async throws -> Double {
+        let movie = try await gifMovie(source)
+        return movie.range.duration.seconds
+    }
+
+    static func gifPreview(_ source: URL, at start: Double) async throws -> CGImage {
+        let movie = try await gifMovie(source)
+        let offset = try VideoGIF.previewTime(start, videoDuration: movie.range.duration.seconds)
+        let generator = frameGenerator(movie.asset, maxEdge: 720)
+        let image: CGImage
+        do {
+            image = try await frame(generator, from: movie.range.start, at: offset)
+        } catch {
+            try Task.checkCancellation()
+            // At the rightmost slider position some codecs round the request
+            // up to the exclusive end. Retry within the last quarter-second.
+            guard start >= movie.range.duration.seconds else { throw error }
+            generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 4)
+            image = try await frame(generator, from: movie.range.start, at: offset)
+        }
         try Task.checkCancellation()
-        let asset = AVURLAsset(url: source)
-        // A movie may have leading silence or an audio tail with no corresponding video frames.
-        let range = try await videoRange(asset)
-        let duration = range.duration.seconds
-        // GIF encodes each frame's duration as an unsigned 16-bit number of hundredths.
-        guard duration <= 80 * 655.35 else { throw MediaFailure("时长超出 GIF 的帧间隔范围。") }
-        let count = Int(max(duration < 0.04 ? 1 : 2, min(80, (duration * 10).rounded())))
-        progress?.totalUnitCount = Int64(count + 1)
-        // Even if ImageIO retains every frame, bound their total area to 16 megapixels.
-        let edge = min(720, floor(sqrt(16_000_000 / Double(count))))
+        return image
+    }
+
+    // Live Photos and downloaded animations retain the complete video track.
+    static func gif(_ source: URL, to url: URL, progress: Progress? = nil) async throws {
+        try checkGIFCancellation(progress)
+        let movie = try await gifMovie(source)
+        let plan = try VideoGIF.fullLength(movie.range.duration.seconds)
+        try await writeGIF(movie, plan: plan, to: url, progress: progress)
+    }
+
+    static func gif(_ source: URL, to url: URL, start: Double, duration: Double,
+                    fps: Int, progress: Progress? = nil) async throws {
+        try checkGIFCancellation(progress)
+        let movie = try await gifMovie(source)
+        let plan = try VideoGIF(videoDuration: movie.range.duration.seconds, start: start,
+                                duration: duration, fps: fps)
+        try await writeGIF(movie, plan: plan, to: url, progress: progress)
+    }
+
+    private struct GIFMovie {
+        let asset: AVURLAsset
+        let range: CMTimeRange
+    }
+
+    private static func gifMovie(_ source: URL) async throws -> GIFMovie {
+        try Task.checkCancellation()
+        guard source.isFileURL, (source.host ?? "").isEmpty || source.host == "localhost",
+              !["m3u", "m3u8"].contains(source.pathExtension.lowercased()),
+              let info = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) > 0 else {
+            throw MediaFailure("请选择已完整下载到本机的视频文件。")
+        }
+        let asset = AVURLAsset(url: source, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue),
+            AVURLAssetPreferPreciseDurationAndTimingKey: true
+        ])
+        do {
+            // Audio can begin before the first frame, or outlast the video.
+            let range = try await videoRange(asset)
+            try Task.checkCancellation()
+            guard range.start.seconds.isFinite, range.duration.seconds.isFinite,
+                  CMTimeRangeGetEnd(range).isNumeric else { throw MediaFailure("无法读取视频时长。") }
+            return GIFMovie(asset: asset, range: range)
+        } catch {
+            try Task.checkCancellation()
+            throw (error as? MediaFailure) ?? MediaFailure("无法读取视频画面，请检查文件是否完整、未受保护。")
+        }
+    }
+
+    private static func frameGenerator(_ asset: AVAsset, maxEdge: Int) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset: asset)
+        // Some video decoders align output to an even pixel boundary.
+        let edge = maxEdge - maxEdge % 2
         generator.maximumSize = CGSize(width: edge, height: edge)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        guard let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, count, nil) else {
+        return generator
+    }
+
+    private static func frame(_ generator: AVAssetImageGenerator, from first: CMTime,
+                              at offset: Double) async throws -> CGImage {
+        try Task.checkCancellation()
+        let sample = CMTimeAdd(first, CMTime(seconds: offset, preferredTimescale: VideoGIF.timescale))
+        guard sample.isNumeric else { throw MediaFailure("无法读取所选画面时间。") }
+        do {
+            let (image, _) = try await generator.image(at: sample)
+            return image
+        } catch {
+            try Task.checkCancellation()
+            throw MediaFailure("无法读取所选画面，请换一个片段或检查视频是否已损坏。")
+        }
+    }
+
+    private static func checkGIFCancellation(_ progress: Progress?) throws {
+        try Task.checkCancellation()
+        if progress?.isCancelled == true { throw CancellationError() }
+    }
+
+    private static func writeGIF(_ movie: GIFMovie, plan: VideoGIF, to url: URL,
+                                 progress: Progress?) async throws {
+        try checkGIFCancellation(progress)
+        let files = FileManager.default
+        guard url.isFileURL, (url.host ?? "").isEmpty || url.host == "localhost",
+              !url.hasDirectoryPath, !files.fileExists(atPath: url.path) else {
+            throw MediaFailure("GIF 输出路径无效或文件已存在。")
+        }
+        let folder = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        let staged = folder.appendingPathComponent("animation.gif")
+        progress?.completedUnitCount = 0
+        progress?.totalUnitCount = Int64(plan.frameCount + 1)
+        try await encodeGIF(movie, plan: plan, to: staged, progress: progress)
+        try checkGIFCancellation(progress)
+        try verifyGIF(staged, plan: plan, progress: progress)
+        try checkGIFCancellation(progress)
+        try files.moveItem(at: staged, to: url)
+        progress?.completedUnitCount = Int64(plan.frameCount + 1)
+    }
+
+    private static func encodeGIF(_ movie: GIFMovie, plan: VideoGIF, to url: URL,
+                                  progress: Progress?) async throws {
+        let generator = frameGenerator(movie.asset, maxEdge: plan.maxEdge)
+        guard let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString,
+                                                        plan.frameCount, nil) else {
             throw MediaFailure("无法创建 GIF。")
         }
         let loop: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]]
         CGImageDestinationSetProperties(gif, loop as CFDictionary)
-        // Sample the entire clip. Round cumulative timestamps to avoid timing drift.
-        var previousTick = 0
-        for index in 0..<count {
-            try Task.checkCancellation()
-            let offset = CMTime(seconds: duration * Double(index) / Double(count), preferredTimescale: 60_000)
-            let time = CMTimeAdd(range.start, offset)
-            let (image, _) = try await generator.image(at: time)
-            try Task.checkCancellation()
-            let tick = Int((duration * 100 * Double(index + 1) / Double(count)).rounded())
-            let delay = Double(max(2, tick - previousTick)) / 100
-            previousTick = tick
+        for (index, timing) in plan.frames.enumerated() {
+            try checkGIFCancellation(progress)
+            let image = try await frame(generator, from: movie.range.start, at: timing.time)
+            try checkGIFCancellation(progress)
+            guard image.width > 0, image.height > 0, max(image.width, image.height) <= plan.maxEdge else {
+                throw MediaFailure("视频画面尺寸异常，无法生成 GIF。")
+            }
             autoreleasepool {
-                let frame: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]]
-                CGImageDestinationAddImage(gif, image, frame as CFDictionary)
+                let properties: [CFString: Any] = [
+                    // The clamped property alone can impose a 100 ms delay.
+                    // Preserve 6/7-centisecond frame times at 15 fps.
+                    kCGImagePropertyGIFDictionary: [
+                        kCGImagePropertyGIFUnclampedDelayTime: timing.delay,
+                        kCGImagePropertyGIFDelayTime: timing.delay
+                    ]
+                ]
+                CGImageDestinationAddImage(gif, image, properties as CFDictionary)
             }
             progress?.completedUnitCount = Int64(index + 1)
         }
-        try Task.checkCancellation()
+        try checkGIFCancellation(progress)
         guard CGImageDestinationFinalize(gif) else { throw MediaFailure("GIF 写入失败，请检查可用空间。") }
-        progress?.completedUnitCount = Int64(count + 1)
+    }
+
+    private static func verifyGIF(_ url: URL, plan: VideoGIF, progress: Progress?) throws {
+        let failure = MediaFailure("GIF 文件不完整或播放时间异常，请缩短片段再试。")
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        let decode = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+              let type = CGImageSourceGetType(source), type as String == UTType.gif.identifier,
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetCount(source) == plan.frameCount else { throw failure }
+        if plan.frameCount > 1 {
+            guard let info = CGImageSourceCopyProperties(source, nil) as? [String: Any],
+                  let gif = info[kCGImagePropertyGIFDictionary as String] as? [String: Any],
+                  (gif[kCGImagePropertyGIFLoopCount as String] as? NSNumber)?.intValue == 0 else { throw failure }
+        }
+        for (index, timing) in plan.frames.enumerated() {
+            try checkGIFCancellation(progress)
+            try autoreleasepool {
+                let boundary = index == 0 || index == plan.frameCount - 1
+                guard let image = CGImageSourceCreateImageAtIndex(source, index, boundary ? decode : options),
+                      image.width > 0, image.height > 0, max(image.width, image.height) <= plan.maxEdge,
+                      CGImageSourceGetStatusAtIndex(source, index) == .statusComplete else { throw failure }
+                if plan.frameCount > 1 {
+                    guard let info = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any],
+                          let gif = info[kCGImagePropertyGIFDictionary as String] as? [String: Any],
+                          let delay = (gif[kCGImagePropertyGIFUnclampedDelayTime as String]
+                                       ?? gif[kCGImagePropertyGIFDelayTime as String]) as? NSNumber,
+                          abs(delay.doubleValue - timing.delay) < 0.005 else { throw failure }
+                }
+            }
+        }
     }
 }

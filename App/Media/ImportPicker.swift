@@ -181,6 +181,7 @@ struct DocumentImport: ViewModifier {
     @Binding var issue: String?
     let receive: ([ImportItem]) -> Void
     @State private var listing: FilteredFolder?
+    @State private var pendingModel: ImportItem?
 
     func body(content: Content) -> some View {
         content
@@ -198,9 +199,21 @@ struct DocumentImport: ViewModifier {
                 }
                 .frame(width: 0, height: 0)
             }
-            .sheet(item: $listing) { folder in
+            .sheet(item: $listing, onDismiss: {
+                guard let item = pendingModel else { return }
+                pendingModel = nil
+                receive([item])
+            }) { folder in
                 FilteredFileList(folder: folder, format: format, multiple: multiple) { urls in
-                    receive(urls.map { .selected($0, in: folder, format: format) })
+                    let items = urls.map { ImportItem.selected($0, in: folder, format: format) }
+                    // Model selection is nested in the resources sheet. Retain
+                    // the directory grant now, but wait until the inner list
+                    // has closed before changing the controls presenting it.
+                    if format == .whisperModel, items.count == 1 {
+                        pendingModel = items[0]
+                    } else {
+                        receive(items)
+                    }
                 }
             }
     }

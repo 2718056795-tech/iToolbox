@@ -23,7 +23,7 @@ struct ReportPreview: View {
                         let image = Image(uiImage: rendered)
                         image.resizable().scaledToFit()
                             .clipShape(RoundedRectangle(cornerRadius: 18))
-                            .accessibilityLabel("报告图片，包含监测时长、电量变化、输入功率、能量及事件数")
+                            .accessibilityLabel(Text(spokenSummary))
                             #if DEBUG && targetEnvironment(simulator)
                             .accessibilityIdentifier("charge-report-image")
                             .accessibilityValue(sampleCheck)
@@ -63,6 +63,18 @@ struct ReportPreview: View {
         }
     }
 
+    private var spokenSummary: String {
+        [
+            "充电报告",
+            "手机端输入能量 \(HistoryText.energy(entry.input.wattHours))",
+            "监测时长 \(HistoryText.clock(entry.duration))",
+            "峰值输入功率 \(HistoryText.watts(entry.input.peak))",
+            "平均输入功率 \(HistoryText.watts(entry.input.mean))",
+            "有效功率时长 \(HistoryText.clock(entry.input.seconds))",
+            "监测事件 \(entry.eventCount) 次"
+        ].joined(separator: "，")
+    }
+
     @MainActor
     private func render(_ entry: ChargeEntry) -> UIImage? {
         let renderer = ImageRenderer(content: ReportCard(entry: entry))
@@ -90,8 +102,6 @@ private struct ReportCard: View {
             Divider()
             VStack(spacing: 12) {
                 LabeledContent("监测时长", value: HistoryText.clock(entry.duration))
-                LabeledContent(entry.delayedLevelStart == nil ? "电量变化" : "电量变化（首次读数起）",
-                               value: HistoryText.gain(entry))
                 LabeledContent("峰值输入功率", value: HistoryText.watts(entry.input.peak))
                 LabeledContent("平均输入功率", value: HistoryText.watts(entry.input.mean))
                 LabeledContent("有效功率时长", value: HistoryText.clock(entry.input.seconds))

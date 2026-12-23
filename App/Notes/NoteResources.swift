@@ -228,7 +228,7 @@ struct NoteResourcesView: View {
                         if resources.installing {
                             Group {
                                 if let progress = resources.progress {
-                                    ProgressView(progress).labelsHidden()
+                                    WorkProgressView(progress: progress)
                                 } else { ProgressView().frame(maxWidth: .infinity) }
                             }
                             .accessibilityIdentifier("notes-speech-downloading")

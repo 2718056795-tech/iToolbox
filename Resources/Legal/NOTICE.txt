@@ -4,7 +4,7 @@ MiniWatts © 2026 ZhaoHe Studio • Apache-2.0
 https://github.com/ResistanceTo/MiniWatts/tree/f39623f3bc4c7dc6ea436c2392499ee51a4d657e
 裁剪及改写电源注册表与 HID 传感器读取，适配 PowerSnapshot、AdapterView、PathResistance。
 新增中文文本布局、来源缺失时按手机接口或无线输入显示、序列号前台展示限制、协商与公布档位分离、流式拟合及失效检查。
-沿用 IOKitBattery 的电源服务查询方式，仅筛选内置电池，另加单位验证、多源比对和近似值提示。
+保留供电状态与充电头查询，移除剩余电量查询及百分比展示。
 原项目 NOTICE 包含 Greg Wilson 的 MIT 授权。见 MiniWatts-NOTICE、MiniWatts-LICENSE。
 
 whisper.cpp v1.9.6 / ggml • MIT

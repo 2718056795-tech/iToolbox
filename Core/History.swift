@@ -28,6 +28,7 @@ struct ChargeEvent: Identifiable, Codable {
     enum Kind: String, Codable {
         case disconnect = "连接中断"
         case powerDrop = "输入功率骤降"
+        // Read-only compatibility for archives written before 0.3.9.
         case levelDrop = "插电时电量下降"
     }
     let id: UUID
@@ -35,7 +36,7 @@ struct ChargeEvent: Identifiable, Codable {
     let kind: Kind
     let previous: Double?
     let value: Double?
-    var levelSource: BatteryLevel.Source? = nil
+    private(set) var levelSource: String? = nil
 }
 
 struct ChargeEntry: Identifiable, Codable {
@@ -49,44 +50,51 @@ struct ChargeEntry: Identifiable, Codable {
     let id: UUID
     let start: Date
     var end: Date
-    var initialLevel: Int?
-    var finalLevel: Int?
     let initialTemperature: Double?
     var finalTemperature: Double?
     var identity: String?
-    // Older archives only used UIDevice. Keep the new fields optional so
-    // those records and their events still decode without a migration.
-    var initialLevelSource: BatteryLevel.Source? = nil
-    var finalLevelSource: BatteryLevel.Source? = nil
-    var initialMatches: Set<BatteryLevel.Source>? = nil
-    var finalMatches: Set<BatteryLevel.Source>? = nil
-    var delayedLevelStart: Date? = nil
+    // Preserve prior on-disk fields for rollback. They stay nil and are
+    // omitted by Codable for new sessions. No live sensor populates them.
+    private var initialLevel: Int?
+    private var finalLevel: Int?
+    private var initialLevelSource: String?
+    private var finalLevelSource: String?
+    private var initialMatches: Set<String>?
+    private var finalMatches: Set<String>?
+    private var delayedLevelStart: Date?
     var note = ""
     var cable = ""
     var load = Load.unknown
     var input = InputMoments()
-    private(set) var events: [ChargeEvent] = []
-    private(set) var eventCount = 0
+    private var storedEvents: [ChargeEvent] = []
+    private var storedCount = 0
+
+    private enum CodingKeys: String, CodingKey {
+        case id, start, end, initialTemperature, finalTemperature, identity, note, cable, load, input
+        case initialLevel, finalLevel, initialLevelSource, finalLevelSource
+        case initialMatches, finalMatches, delayedLevelStart
+        case storedEvents = "events", storedCount = "eventCount"
+    }
+
+    init(id: UUID, start: Date, end: Date, initialTemperature: Double?, finalTemperature: Double?,
+         identity: String?) {
+        self.id = id
+        self.start = start
+        self.end = end
+        self.initialTemperature = initialTemperature
+        self.finalTemperature = finalTemperature
+        self.identity = identity
+    }
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
-    var initialBattery: BatteryLevel? {
-        initialLevel.map { BatteryLevel(percent: $0, source: initialLevelSource ?? .device,
-                                         matchingSources: initialMatches ?? []) }
-    }
-    var finalBattery: BatteryLevel? {
-        finalLevel.map { BatteryLevel(percent: $0, source: finalLevelSource ?? .device,
-                                       matchingSources: finalMatches ?? []) }
-    }
-    var levelSourceChanged: Bool {
-        guard let initialBattery, let finalBattery else { return false }
-        return initialBattery.matchingSources.isDisjoint(with: finalBattery.matchingSources)
-    }
-    var approximateLevels: Bool {
-        initialBattery?.approximate == true || finalBattery?.approximate == true
-    }
-    var gain: Int? {
-        guard let initialLevel, let finalLevel, !levelSourceChanged, delayedLevelStart != end else { return nil }
-        return finalLevel - initialLevel
+    var events: [ChargeEvent] { storedEvents.filter { $0.kind != .levelDrop } }
+    var eventCount: Int {
+        // Only the last 100 details were retained. Avoid counting old hidden
+        // events whose type is no longer available in a truncated archive.
+        if initialLevel != nil || storedEvents.contains(where: { $0.kind == .levelDrop }) {
+            return events.count
+        }
+        return storedCount
     }
 
     var title: String {
@@ -94,12 +102,11 @@ struct ChargeEntry: Identifiable, Codable {
         return label.isEmpty ? (identity ?? "未识别品牌与型号") : "手动备注 · \(label)"
     }
 
-    mutating func record(_ kind: ChargeEvent.Kind, at time: Date, from: Double? = nil, to: Double? = nil,
-                         levelSource: BatteryLevel.Source? = nil) {
-        eventCount += 1
-        events.append(ChargeEvent(id: UUID(), time: time, kind: kind, previous: from, value: to,
-                                  levelSource: levelSource))
-        if events.count > 100 { events.removeFirst() }
+    mutating func record(_ kind: ChargeEvent.Kind, at time: Date, from: Double? = nil, to: Double? = nil) {
+        guard kind != .levelDrop else { return }
+        storedCount += 1
+        storedEvents.append(ChargeEvent(id: UUID(), time: time, kind: kind, previous: from, value: to))
+        if storedEvents.count > 100 { storedEvents.removeFirst() }
     }
 }
 
@@ -146,12 +153,8 @@ struct HistoryBook {
         archive.removeAll { ids.contains($0.id) }
     }
 
-    mutating func record(at time: Date, connected: Bool?, percent: Int?, watts: Double?,
-                         temperature: Double?, identity: String?, adapterKey: String?,
-                         levelSource: BatteryLevel.Source? = nil,
-                         matchingSources: Set<BatteryLevel.Source> = []) {
-        let level = percent.flatMap { (0...100).contains($0) ? $0 : nil }
-        let matches = level == nil || matchingSources.count < 2 ? nil : matchingSources
+    mutating func record(at time: Date, connected: Bool?, watts: Double?,
+                         temperature: Double?, identity: String?, adapterKey: String?) {
         let celsius = temperature.flatMap { $0.isFinite ? $0 : nil }
         let elapsed = current.map { time.timeIntervalSince($0.end) } ?? 0
         if current != nil && (elapsed < 0 || elapsed > Self.maximumGap) { pause() }
@@ -174,29 +177,11 @@ struct HistoryBook {
             pause()
         }
         lastKey = adapterKey
-        var entry = current ?? ChargeEntry(id: UUID(), start: time, end: time, initialLevel: nil,
-                                           finalLevel: nil, initialTemperature: celsius,
+        var entry = current ?? ChargeEntry(id: UUID(), start: time, end: time,
+                                           initialTemperature: celsius,
                                            finalTemperature: celsius, identity: identity)
         if let identity { entry.identity = identity }
-        // A missing or alternate source interrupts adjacent drop detection,
-        // not the power interval or the first valid charge measurement.
-        if let level, entry.initialLevel == nil {
-            entry.initialLevel = level
-            entry.initialLevelSource = levelSource
-            entry.initialMatches = matches
-            if time > entry.start { entry.delayedLevelStart = time }
-        }
-        if let before = entry.finalBattery, let level, level < before.percent {
-            let shared = before.matchingSources.intersection(matchingSources.union([levelSource ?? .device]))
-            if let agreed = [BatteryLevel.Source.powerd, .registry, .device].first(where: shared.contains) {
-                entry.record(.levelDrop, at: time, from: Double(before.percent), to: Double(level),
-                             levelSource: levelSource == nil && agreed == .device ? nil : agreed)
-            }
-        }
         entry.end = time
-        entry.finalLevel = level
-        entry.finalLevelSource = level == nil ? nil : levelSource
-        entry.finalMatches = matches
         entry.finalTemperature = celsius
 
         let valid = watts.flatMap { (0...240).contains($0) ? $0 : nil }

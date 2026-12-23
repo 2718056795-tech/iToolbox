@@ -210,63 +210,15 @@ struct CardTitle: View {
 struct PowerPanel: View {
     @ObservedObject var monitor: Monitor
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 64
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dashboardMotionEnabled) private var motion
     @State private var plugPulse = 0
-    @State private var showBatterySource = false
 
-    private var batteryIcon: String {
-        guard let percent = monitor.percent else { return "questionmark.circle" }
-        switch percent {
-        case 88...: return "battery.100percent"
-        case 63...: return "battery.75percent"
-        case 38...: return "battery.50percent"
-        case 13...: return "battery.25percent"
-        default: return "battery.0percent"
-        }
-    }
-
-    private var header: some View {
-        ResponsiveRow {
-            CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, pulse: plugPulse)
-            Spacer(minLength: 0)
-            Button { showBatterySource = true } label: {
-                HStack(spacing: 6) {
-                    Text(monitor.reading.level?.text ?? "—").monospacedDigit()
-                    Image(systemName: batteryIcon)
-                }
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .font(.subheadline.weight(.medium))
-            .accessibilityLabel(monitor.reading.level.map { "电量 " + $0.text } ?? "电量未知")
-            .accessibilityHint("查看电量来源和精度")
-            .accessibilityIdentifier("battery-source")
-            .popover(isPresented: $showBatterySource) {
-                batteryExplanation.presentationCompactAdaptation(.popover)
-            }
-        }
-        .foregroundStyle(.secondary)
-    }
-
-    private var batteryExplanation: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let level = monitor.reading.level {
-                Text("电量 · " + level.text).font(.headline).monospacedDigit()
-                Text("来源 · " + level.source.name).font(.subheadline).foregroundStyle(.secondary)
-                Text(level.approximate
-                     ? "iOS 可能只按 5% 一档提供电量，实际百分比请看状态栏。"
-                     : "取自本机最近一次读数，状态栏可能先一步更新。")
-            } else {
-                Text("电量暂不可用").font(.headline)
-                Text("系统尚未返回有效电量，请以状态栏为准。")
-            }
-        }
-        .font(.subheadline)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(idealWidth: 244, maxWidth: 296, alignment: .leading)
-        .padding(20)
-        .accessibilityIdentifier("battery-explanation")
+    // Keep the chart in place when a measurement gains another digit.
+    private var readoutLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 6))
     }
 
     private func figure(_ watts: Double?) -> some View {
@@ -282,6 +234,7 @@ struct PowerPanel: View {
         .lineLimit(1).minimumScaleFactor(0.72)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(watts == nil ? "暂无功率读数" : "\(decimal(watts)) 瓦")
+        .accessibilityIdentifier("power-reading")
     }
 
     private var emptyMessage: String {
@@ -304,20 +257,28 @@ struct PowerPanel: View {
         let current = on && !window.paused && power.watts != nil
         Panel {
             VStack(alignment: .leading, spacing: 2) {
-                header
-                figure(current ? power.watts : nil)
                 ResponsiveRow {
-                    Text(monitor.supply)
+                    CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, pulse: plugPulse)
                     Spacer(minLength: 0)
-                    Text("\(decimal(on ? power.volts : nil, digits: 2)) V × \(decimal(on ? power.amps : nil, digits: 2)) A")
-                        .monospacedDigit()
+                    Text(monitor.supply)
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
+                readoutLayout {
+                    figure(current ? power.watts : nil)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    Text("\(decimal(on ? power.volts : nil, digits: 2))\u{00a0}V × \(decimal(on ? power.amps : nil, digits: 2))\u{00a0}A")
+                        .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                        .minimumScaleFactor(0.85)
+                        .accessibilityIdentifier("power-input")
+                }
             }
             VStack(spacing: 6) {
                 Trend(trace: window.power, end: window.end, color: .toolboxTint,
                       seconds: HardwareWindow.duration, height: 88, scale: true,
                       emptyMessage: emptyMessage, resumes: window.resumes, showCurrent: current)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("power-chart")
                 HStack {
                     Text("最近 5 分钟有效监测")
                     Spacer()
@@ -454,6 +415,23 @@ private struct LiveAdapter: View {
 
     var body: some View {
         AdapterView(reading: monitor.reading, note: $history.note, connected: monitor.connected == true,
-                    estimate: monitor.path.estimate, limitedRail: monitor.limitedRail, percent: monitor.percent)
+                    estimate: monitor.path.estimate, limitedRail: monitor.limitedRail)
+    }
+}
+
+/// Sampling a numeric value avoids attaching SwiftUI's observer to a
+/// Progress that the downloader or native recognizer updates off-main.
+struct WorkProgressView: View {
+    let progress: Progress
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let fraction = progress.fractionCompleted
+            if progress.totalUnitCount > 0, fraction.isFinite {
+                ProgressView(value: min(1, max(0, fraction))).labelsHidden()
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
     }
 }

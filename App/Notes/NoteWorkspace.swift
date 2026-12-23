@@ -57,7 +57,7 @@ struct NoteWorkspace: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(session.status).font(.subheadline.weight(.medium))
-                    if let progress = session.progress { ProgressView(progress).labelsHidden() }
+                    if let progress = session.progress { WorkProgressView(progress: progress) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)

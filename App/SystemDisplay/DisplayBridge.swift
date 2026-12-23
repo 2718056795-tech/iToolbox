@@ -31,21 +31,19 @@ final class DisplayBridge: ObservableObject {
         #endif
     }
 
-    func update(watts: Double?, level: BatteryLevel?, paused: Bool) {
+    func update(watts: Double?, paused: Bool) {
         #if STANDALONE
         guard extensionInstalled else { return }
         let now = Date()
         // Losing or regaining input while the app is open must also bypass
         // throttling. Otherwise a disconnected adapter can keep showing watts.
         let availabilityChanged = !paused && (sample?.watts == nil) != (watts == nil)
-        let chargeChanged = !paused && (sample?.percent != level?.percent || sample?.approximate != level?.approximate)
-        let transition = sample?.paused != paused || availabilityChanged || chargeChanged
+        let transition = sample?.paused != paused || availabilityChanged
         if paused {
             // Do not refresh the measurement time when monitoring stops.
             sample?.paused = true
         } else {
-            sample = DisplaySnapshot(updatedAt: now, watts: watts, percent: level?.percent, paused: false,
-                                     approximate: level?.approximate)
+            sample = DisplaySnapshot(updatedAt: now, watts: watts, paused: false)
         }
         guard let sample else { return }
         if let live {
@@ -165,7 +163,7 @@ struct DisplaySection: View {
             Text("系统显示")
         } footer: {
             #if STANDALONE
-            Text("开启后会在对应位置显示功率、电量及采样时间。请长按桌面添加 iToolbox 小组件。灵动岛仅限支持的设备。进入后台后暂停采样，系统决定刷新时间。")
+            Text("开启后显示输入功率和采样时间。长按桌面可添加 iToolbox 小组件。灵动岛仅限支持的设备。进入后台后暂停采样，系统决定刷新时间。")
             #else
             Text("实时活动和桌面小组件需要带扩展的独立安装版。主应用和扩展均需签名，小组件还需匹配的 App Group。")
             #endif

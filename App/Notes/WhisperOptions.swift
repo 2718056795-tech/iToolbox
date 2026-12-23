@@ -5,6 +5,39 @@ enum TranscriptionMode: String, CaseIterable, Sendable {
     case automatic = "自动", apple = "系统", whisper = "Whisper"
 }
 
+/// Keep directory coordination, verification and publication independent of
+/// the UI executor. This is a structured call so cancellation reaches every
+/// read and the URLSession task. The actor never retains the import grant.
+private actor ModelInstaller {
+    func install(_ item: ImportItem?, in storage: WhisperStore, download: Progress?,
+                 checking: @MainActor @Sendable () -> Void) async throws {
+        try Task.checkCancellation()
+        try storage.beginInstall()
+        defer { try? storage.finishInstall() }
+        let input: URL
+        if let item {
+            ImportTrace.mark("whisper-copy")
+            input = try await item.copy(into: storage.staging).url
+            ImportTrace.mark("whisper-copied")
+        } else if let download {
+            input = storage.staging.appendingPathComponent(WhisperModelFile.name)
+            try await WhisperModelDownload.fetch(into: input, progress: download)
+        } else {
+            throw WhisperModelFile.Issue.storage
+        }
+        try Task.checkCancellation()
+        await checking()
+        ImportTrace.mark("whisper-check")
+        // Streaming validation checks cancellation on each chunk. No KVO
+        // notifications to the main run loop while processing model bytes.
+        try await WhisperModelFile.check(input)
+        try Task.checkCancellation()
+        ImportTrace.mark("whisper-verified")
+        try storage.publishVerifiedCopy(input)
+        ImportTrace.mark("whisper-published")
+    }
+}
+
 struct SpeechRoute: Sendable {
     let mode: TranscriptionMode
     let model: URL?
@@ -34,11 +67,13 @@ final class WhisperAssets: ObservableObject {
     @Published private(set) var issue: String?
     @Published var mode = TranscriptionMode.automatic
     private var task: Task<Void, Never>?
+    private let installer = ModelInstaller()
     private var checked = false
     private init() {}
 
     var working: Bool { !state.isEmpty }
     var ready: Bool { installed != nil }
+    var canCancel: Bool { task != nil }
     var badge: String {
         if working { return state }
         if !ready && hasSavedFile { return checked ? "校验失败" : "待校验" }
@@ -96,32 +131,19 @@ final class WhisperAssets: ObservableObject {
             do {
                 try Task.checkCancellation()
                 let storage = try store()
-                hasSavedFile = storage.hasFile
-                try storage.beginInstall()
-                defer {
-                    try? storage.finishInstall()
-                    hasSavedFile = storage.hasFile
+                defer { hasSavedFile = storage.hasFile }
+                let download = item == nil ? Progress.discreteProgress(totalUnitCount: WhisperModelFile.bytes) : nil
+                progress = download
+                try await installer.install(item, in: storage, download: download) { [self] in
+                    progress = nil
+                    state = "正在校验"
                 }
-                let input: URL
-                if let item {
-                    input = try await item.copy(into: storage.staging).url
-                } else {
-                    input = storage.staging.appendingPathComponent(WhisperModelFile.name)
-                    let tracker = Progress(totalUnitCount: WhisperModelFile.bytes)
-                    progress = tracker
-                    try await WhisperModelDownload.fetch(into: input, progress: tracker)
-                }
-                try Task.checkCancellation()
-                state = "正在校验"
-                let tracker = Progress(totalUnitCount: WhisperModelFile.bytes)
-                progress = tracker
-                try await WhisperModelFile.check(input, progress: tracker)
-                try Task.checkCancellation()
-                try storage.publishVerifiedCopy(input)
                 installed = storage.model
                 checked = true
                 mode = .automatic
+                ImportTrace.mark("whisper-ready")
             } catch {
+                ImportTrace.mark("whisper-stopped")
                 if !Task.isCancelled && !(error is CancellationError) {
                     issue = (error as? WhisperModelFile.Issue)?.localizedDescription
                         ?? (error as? ImportFailure)?.localizedDescription
@@ -174,10 +196,10 @@ struct WhisperOptions: View {
             }
             if assets.working {
                 if let progress = assets.progress {
-                    ProgressView(progress).labelsHidden()
+                    WorkProgressView(progress: progress)
                         .accessibilityIdentifier("whisper-progress")
                 } else { ProgressView().frame(maxWidth: .infinity) }
-                if assets.state != "正在校验" || assets.progress != nil {
+                if assets.canCancel {
                     Button("取消") { assets.cancel() }.frame(minHeight: 44)
                 }
             } else if assets.ready {

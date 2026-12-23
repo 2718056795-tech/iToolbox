@@ -7,18 +7,17 @@ final class HistoryTests: XCTestCase {
     private let origin = Date(timeIntervalSinceReferenceDate: 0)
 
     private func read(_ seconds: Double, _ watts: Double?, connected: Bool? = true,
-                      level: Int? = 40, temperature: Double? = 25, key: String? = "A") {
-        book.record(at: origin.addingTimeInterval(seconds), connected: connected, percent: level,
+                      temperature: Double? = 25, key: String? = "A") {
+        book.record(at: origin.addingTimeInterval(seconds), connected: connected,
                     watts: watts, temperature: temperature, identity: nil, adapterKey: key)
     }
 
     func testTimeWeightedInputOnly() throws {
         read(0, 10)
         read(1, 30)
-        read(4, 30, level: 42)
+        read(4, 30)
         let entry = try XCTUnwrap(book.current)
         XCTAssertEqual(entry.duration, 4)
-        XCTAssertEqual(entry.gain, 2)
         XCTAssertEqual(entry.input.peak, 30)
         XCTAssertEqual(entry.input.mean, 27.5)
         XCTAssertEqual(try XCTUnwrap(entry.input.wattHours), 110 / 3600, accuracy: 0.000001)
@@ -50,12 +49,12 @@ final class HistoryTests: XCTestCase {
     func testDisconnectSwitchAndManualNotes() throws {
         read(0, 18)
         book.annotate(id: try XCTUnwrap(book.current?.id), note: "桌面", cable: "线一", load: .light)
-        read(1, 7, level: 39)
+        read(1, 7)
         read(2, nil, connected: false)
         read(3, nil, connected: false)
         XCTAssertEqual(book.archive.count, 1)
         let entry = try XCTUnwrap(book.archive.first)
-        XCTAssertEqual(entry.events.map(\.kind), [.levelDrop, .powerDrop, .disconnect])
+        XCTAssertEqual(entry.events.map(\.kind), [.powerDrop, .disconnect])
         XCTAssertEqual(entry.input.seconds, 1)
         XCTAssertNil(book.current)
         XCTAssertEqual(entry.title, "手动备注 · 桌面")
@@ -73,7 +72,7 @@ final class HistoryTests: XCTestCase {
     }
 
     func testLossOfIdentityNeverCarriesNotesOrEnergy() throws {
-        book.record(at: origin, connected: true, percent: 40, watts: 18, temperature: 25,
+        book.record(at: origin, connected: true, watts: 18, temperature: 25,
                     identity: "Model A", adapterKey: "A")
         book.annotate(id: try XCTUnwrap(book.current?.id), note: "桌面", cable: "线一", load: .light)
         read(1, 12, key: nil)

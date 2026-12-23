@@ -128,12 +128,16 @@ final class NavigationTests: XCTestCase {
                     XCTAssertFalse(app.descendants(matching: .any)["media-" + job].firstMatch.exists)
                 }
                 capture("MediaConversions")
-                for job in ["主体抠图", "图片转 JPG", "图片转 PNG", "批量重命名图片", "实况照片转视频", "实况照片转 GIF", "视频提取音频"] {
+                for job in ["主体抠图", "图片转 JPG", "图片转 PNG", "批量重命名图片", "视频转 GIF", "视频提取音频", "实况照片转视频", "实况照片转 GIF"] {
                     tap("media-" + job)
                     checkPage(job)
                     XCTAssertTrue(app.descendants(matching: .any)["media-photos"].firstMatch.waitForExistence(timeout: 5))
                     let files = app.descendants(matching: .any)["media-files"].firstMatch
                     XCTAssertEqual(files.exists, !job.hasPrefix("实况照片"))
+                    if job == "视频转 GIF" {
+                        XCTAssertEqual(files.value as? String, "视频")
+                        capture("VideoGIF")
+                    }
                     if job == "主体抠图" {
                         for color in ["透明", "白色", "蓝色", "红色"] {
                             let swatch = app.descendants(matching: .any)["cutout-background-" + color].firstMatch
@@ -201,28 +205,41 @@ final class NavigationTests: XCTestCase {
 
     #if targetEnvironment(simulator)
     @MainActor
-    func testBatteryUsesPreciseValueOrExplainsFivePointBands() {
+    func testCompactChargingCardWithoutBatteryLevel() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        for coarse in [false, true] {
-            app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-level-fixture"]
-            if coarse { app.launchArguments.append("-itb-coarse-fixture") }
-            app.launch()
-            let badge = app.buttons["battery-source"].firstMatch
-            XCTAssertTrue(badge.waitForExistence(timeout: 15))
-            let expected = coarse ? "电量 约 70%" : "电量 68%"
-            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected),
-                                                 object: badge)], timeout: 10)
-            badge.tap()
-            let hint = coarse ? "5% 一档" : "内置电池"
-            let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", hint))
-            XCTAssertTrue(text.firstMatch.waitForExistence(timeout: 10))
-            let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            image.name = coarse ? "iToolbox-BatteryApproximate" : "iToolbox-BatterySource"
-            image.lifetime = .keepAlways
-            add(image)
-            app.terminate()
-        }
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let title = app.staticTexts["充电功率"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        let elements = app.descendants(matching: .any)
+        let reading = elements["power-reading"].firstMatch
+        let input = elements["power-input"].firstMatch
+        let chart = elements["power-chart"].firstMatch
+        let adapter = app.buttons["toggle-adapter"].firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        XCTAssertTrue(input.exists)
+        XCTAssertTrue(chart.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["最近 5 分钟有效监测"].firstMatch.exists)
+        XCTAssertTrue(adapter.waitForExistence(timeout: 5))
+        XCTAssertTrue(adapter.isHittable)
+        XCTAssertTrue(elements.matching(NSPredicate(format: "label CONTAINS %@", "电池温度")).firstMatch.exists)
+        XCTAssertLessThan(title.frame.maxY, reading.frame.midY)
+        XCTAssertLessThan(reading.frame.minY, input.frame.midY)
+        XCTAssertGreaterThan(reading.frame.maxY, input.frame.midY)
+        XCTAssertLessThan(reading.frame.midY, chart.frame.midY)
+        XCTAssertLessThan(chart.frame.midY, adapter.frame.minY)
+        XCTAssertLessThan(adapter.frame.maxY, app.tabBars.firstMatch.frame.minY, "充电头卡片应完整显示在首屏")
+        XCTAssertFalse(elements["battery-source"].firstMatch.exists)
+        XCTAssertFalse(elements["battery-explanation"].firstMatch.exists)
+        // Limit the check to app content. The system status bar may display its own percentage.
+        let battery = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
+                                  "电量", "%", "％")
+        XCTAssertFalse(app.scrollViews.descendants(matching: .any).matching(battery).firstMatch.exists)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iToolbox-ChargeCompact"
+        image.lifetime = .keepAlways
+        add(image)
     }
 
     @MainActor

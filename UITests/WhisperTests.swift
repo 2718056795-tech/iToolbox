@@ -10,6 +10,12 @@ final class WhisperTests: XCTestCase {
                                "-itb-picker-fixture", "-itb-folder-fixture", "-itb-speech-fixture"]
         app.launch()
         let elements = app.descendants(matching: .any)
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            image.name = "iToolbox-Whisper" + name
+            image.lifetime = .keepAlways
+            add(image)
+        }
         func tap(_ item: XCUIElement) {
             XCTAssertTrue(item.waitForExistence(timeout: 15))
             if !item.isHittable { app.swipeUp() }
@@ -33,6 +39,7 @@ final class WhisperTests: XCTestCase {
         tap(elements["whisper-options"].firstMatch)
         tap(elements["whisper-import"].firstMatch)
         chooseFile("ggml-small-q5_1.bin")
+        capture("Import")
         let installation = elements.matching(NSPredicate(
             format: "identifier == %@ OR (identifier == %@ AND label == %@)",
             "whisper-issue", "whisper-status", "已安装"
@@ -40,6 +47,7 @@ final class WhisperTests: XCTestCase {
         XCTAssertTrue(installation.waitForExistence(timeout: 60), "未能完成 Whisper 模型导入和校验")
         XCTAssertEqual(installation.identifier, "whisper-status", installation.label)
         XCTAssertEqual(installation.label, "已安装")
+        capture("Installed")
 
         // Force the local engine even on simulators with an Apple speech pack.
         let picker = app.segmentedControls["whisper-mode"].firstMatch
@@ -63,10 +71,18 @@ final class WhisperTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(words.intersection(["sky", "blue", "grass", "green", "sun", "shining", "today"]).count, 4)
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists)
-        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        image.name = "iToolbox-WhisperRecording"
-        image.lifetime = .keepAlways
-        add(image)
+        capture("Recording")
+        tap(elements["notes-resources"].firstMatch)
+        let remove = elements["whisper-delete"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 12))
+        for _ in 0..<3 where !remove.isHittable { app.swipeUp() }
+        tap(remove)
+        tap(app.buttons["删除 Whisper 模型"].firstMatch)
+        XCTAssertTrue(elements["whisper-import"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(remove.exists)
+        XCTAssertEqual(elements["whisper-status"].firstMatch.label, "约 190 MB")
+        tap(elements["notes-resources-close"].firstMatch)
+        XCTAssertEqual(elements["notes-editor"].firstMatch.value as? String, text)
     }
 }
 #endif

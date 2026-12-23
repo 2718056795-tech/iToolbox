@@ -19,6 +19,13 @@ final class ReportTests: XCTestCase {
         XCTAssertGreaterThan(preview.frame.width, 100)
         XCTAssertGreaterThan(preview.frame.height, 100)
         XCTAssertEqual(preview.value as? String, "pixels-verified")
+        let summary = preview.label
+        for metric in ["00:02:00", "12.00 W", "0.400 Wh", "监测事件 1 次"] {
+            XCTAssertTrue(summary.contains(metric), "报告的辅助功能描述缺少 \(metric)")
+        }
+        for hidden in ["电量", "百分点", "%", "ITBReportPrivate"] {
+            XCTAssertFalse(summary.contains(hidden), "报告的辅助功能描述仍包含 \(hidden)")
+        }
         let share = app.descendants(matching: .any)["charge-report-share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 4) && share.isEnabled)
         // Keep the system share sheet closed and the sample inside this simulator.

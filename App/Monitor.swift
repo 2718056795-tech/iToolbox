@@ -4,8 +4,8 @@ import Darwin
 
 private actor Sensors {
     private lazy var reader = PowerReader()
-    func read(connected: Bool?, deviceLevel: Float) -> PowerReading {
-        reader.read(fallbackConnected: connected, deviceLevel: deviceLevel)
+    func read(connected: Bool?) -> PowerReading {
+        reader.read(fallbackConnected: connected)
     }
 }
 
@@ -24,12 +24,10 @@ final class Monitor: ObservableObject {
             max(reading.selected?.watts ?? 0, reading.negotiatedWatts ?? 0) > 30
     }
     private var generation = 0
-    private var lastSampleStart: ContinuousClock.Instant?
     private let sensors = Sensors()
     let history = ChargeHistory()
     let display = DisplayBridge()
     @Published private(set) var reading = PowerReading()
-    var percent: Int? { reading.level?.percent }
     @Published private(set) var connected: Bool?
     @Published private(set) var now = Date()
     private(set) var hasSample = false
@@ -81,14 +79,12 @@ final class Monitor: ObservableObject {
             let start = ContinuousClock.now
             let token = generation
             let state = UIDevice.current.batteryState
-            let next = await sensors.read(connected: state == .unknown ? nil : state != .unplugged,
-                                          deviceLevel: UIDevice.current.batteryLevel)
+            let next = await sensors.read(connected: state == .unknown ? nil : state != .unplugged)
             guard !Task.isCancelled else { return }
             guard token == generation else { continue }
             if start.duration(to: .now) > .seconds(2) {
                 pause()
             } else {
-                lastSampleStart = start
                 record(next)
             }
             do { try await Task.sleep(until: start + .seconds(1), clock: .continuous) }
@@ -118,10 +114,9 @@ final class Monitor: ObservableObject {
             saveHardware()
             hardwareCheckpoint = date
         }
-        history.record(at: date, connected: live, percent: percent, watts: watts,
-                       temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey,
-                       levelSource: next.level?.source, matchingSources: next.level?.matchingSources ?? [])
-        display.update(watts: watts, level: reading.level, paused: false)
+        history.record(at: date, connected: live, watts: watts,
+                       temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey)
+        display.update(watts: watts, paused: false)
         now = date
         hasSample = true
     }
@@ -133,15 +128,12 @@ final class Monitor: ObservableObject {
         guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
         path.reset()
         connected = false
-        let unplugged = BatteryLevel.onDisconnect(previous: reading.level,
-                                                  age: lastSampleStart?.duration(to: .now),
-                                                  device: UIDevice.current.batteryLevel)
-        reading = PowerReading(externalConnected: false, level: unplugged)
+        reading = PowerReading(externalConnected: false)
         hardware.disconnect()
         // A background transition can happen before the next sensor tick.
         // Clear the published input now so pause() cannot freeze the old watts.
-        display.update(watts: nil, level: reading.level, paused: false)
-        history.record(at: Date(), connected: false, percent: percent, watts: nil,
+        display.update(watts: nil, paused: false)
+        history.record(at: Date(), connected: false, watts: nil,
                        temperature: nil, identity: nil, adapterKey: nil)
     }
 
@@ -149,8 +141,7 @@ final class Monitor: ObservableObject {
         generation += 1
         path.reset()
         hasSample = false
-        lastSampleStart = nil
-        display.update(watts: connected == true ? reading.watts : nil, level: reading.level, paused: true)
+        display.update(watts: connected == true ? reading.watts : nil, paused: true)
         history.pause()
         hardware.pause()
         saveHardware(immediately: true)

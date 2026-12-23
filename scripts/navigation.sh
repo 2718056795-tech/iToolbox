@@ -5,12 +5,12 @@ mkdir -p dist
 exec > >(tee dist/navigation.log) 2>&1
 suite=${1:-all}
 case "$suite" in
-    imports|navigation|all) ;;
+    imports|navigation|media|all) ;;
     *) echo "Unknown simulator suite" >&2; exit 2 ;;
 esac
 # Only the sample publisher exposes its synthetic Documents folder.
 mkdir -p build/ImportSamples
-for file in 01-Pages.pdf 03-Word.docx 04-Windows.txt; do
+for file in 01-Pages.pdf 02-Scan.pdf 03-Word.docx 04-Windows.txt; do
     unzip -p Docs/ImportCheck.zip "$file" > "build/ImportSamples/$file"
     test -s "build/ImportSamples/$file"
 done
@@ -61,7 +61,7 @@ bid=$(plutil -extract CFBundleIdentifier raw -o - "$appPath/Info.plist")
 xcrun simctl install "$phone" "$appPath"
 xcrun simctl privacy "$phone" grant photos-add "$bid"
 filter_args=()
-if [[ "$suite" != navigation ]]; then
+if [[ "$suite" == imports || "$suite" == all ]]; then
     provider=build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app
     providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
     [[ "$providerID" == *.fixtures ]]
@@ -73,11 +73,11 @@ if [[ "$suite" != navigation ]]; then
 from pathlib import Path
 import sys, time
 files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
-assert len(files) == 3
+assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt"}
 for attempt in range(120):
     try:
         if all((Path(sys.argv[1]) / key).read_bytes() == data for key, data in files.items()):
-            print("Independent Files provider published three verified documents")
+            print("Independent Files provider published four verified documents")
             break
     except FileNotFoundError:
         pass
@@ -88,21 +88,32 @@ PYTHON
     # System Files vends these documents independently of the source app.
     xcrun simctl terminate "$phone" "$providerID" || true
 fi
-if [[ "$suite" == imports ]]; then
-    filter_args=(-only-testing:NavigationTests/FileImportTests -only-testing:NavigationTests/DeviceSummaryTests)
-elif [[ "$suite" == navigation ]]; then
-    filter_args=(-skip-testing:NavigationTests/FileImportTests -skip-testing:NavigationTests/DeviceSummaryTests)
-fi
-if [[ "$suite" != imports ]]; then
+# Keep the seeded Whisper model and the Photos writes on a dedicated device.
+# The navigation suite still runs every test not explicitly assigned here.
+imports=(FileImportTests DeviceSummaryTests)
+media=(MediaOperationTests PhotoWriteTests VideoGIFTests WhisperTests)
+if [[ "$suite" == media || "$suite" == all ]]; then
     whisper_sample=0
     bash scripts/seed-whisper-test.sh "$phone" "$bid" || whisper_sample=$?
     if [[ $whisper_sample -eq 77 ]]; then
         echo "::warning::Whisper model host unavailable. On-device Whisper test skipped."
-        filter_args+=(-skip-testing:NavigationTests/WhisperTests)
+        if [[ "$suite" == media ]]; then
+            media=(MediaOperationTests PhotoWriteTests VideoGIFTests)
+        else
+            filter_args+=(-skip-testing:NavigationTests/WhisperTests)
+        fi
     elif [[ $whisper_sample -ne 0 ]]; then
         exit "$whisper_sample"
     fi
 fi
+for test in "${imports[@]}"; do
+    if [[ "$suite" == imports ]]; then filter_args+=("-only-testing:NavigationTests/$test")
+    elif [[ "$suite" == navigation ]]; then filter_args+=("-skip-testing:NavigationTests/$test"); fi
+done
+for test in "${media[@]}"; do
+    if [[ "$suite" == media ]]; then filter_args+=("-only-testing:NavigationTests/$test")
+    elif [[ "$suite" == navigation ]]; then filter_args+=("-skip-testing:NavigationTests/$test"); fi
+done
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
 run_suite() {

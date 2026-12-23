@@ -27,7 +27,7 @@ private enum Tool {
         case .toPDF: return (MediaJob.toPDF.rawValue, "按选择顺序将照片合成一份 PDF", "photo.stack.fill", .orange)
         case .fromPDF: return (MediaJob.fromPDF.rawValue, "将每页导出为一张 PNG 图片", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
-        case .conversion: return ("媒体转换", "主体抠图、图片转码和视频处理", "photo.stack.fill", .orange)
+        case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack.fill", .orange)
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
         case .nfc:
             #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)

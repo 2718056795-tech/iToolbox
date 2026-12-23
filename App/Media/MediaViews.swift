@@ -29,7 +29,7 @@ struct MediaConversionView: View {
                 links([.cutout, .jpg, .png, .rename])
             }
             Section("实况照片与视频") {
-                links([.liveMovie, .liveGIF, .audio])
+                links([.videoGIF, .audio, .liveMovie, .liveGIF])
             }
         }
         .toolboxList()
@@ -54,10 +54,15 @@ enum MediaJob: String {
     case cutout = "主体抠图"
     case jpg = "图片转 JPG", png = "图片转 PNG"
     case toPDF = "多图转 PDF", fromPDF = "PDF 转图片", rename = "批量重命名图片"
-    case liveMovie = "实况照片转视频", liveGIF = "实况照片转 GIF", audio = "视频提取音频"
+    case videoGIF = "视频转 GIF", audio = "视频提取音频"
+    case liveMovie = "实况照片转视频", liveGIF = "实况照片转 GIF"
 
-    @MainActor var destination: some View {
-        MediaWorkbench(mode: self) { EmptyView() }.navigationTitle(rawValue)
+    @MainActor @ViewBuilder var destination: some View {
+        if self == .videoGIF {
+            VideoGIFWorkspace().navigationTitle(rawValue)
+        } else {
+            MediaWorkbench(mode: self) { EmptyView() }.navigationTitle(rawValue)
+        }
     }
 
     var icon: String {
@@ -68,6 +73,7 @@ enum MediaJob: String {
         case .toPDF, .fromPDF: return "doc.richtext"
         case .rename: return "character.cursor.ibeam"
         case .liveMovie, .liveGIF: return "livephoto"
+        case .videoGIF: return "play.rectangle.on.rectangle"
         case .audio: return "waveform"
         }
     }
@@ -84,6 +90,7 @@ enum MediaJob: String {
         case .rename: return "按选择顺序编号，保留原格式与文件元数据。"
         case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。"
         case .liveGIF: return "提取实况照片的动态画面，生成无声 GIF。"
+        case .videoGIF: return "从视频的任意位置截取最长 12 秒。在本机生成无声循环动图。"
         case .audio: return "将视频中的音轨导出为 M4A。"
         }
     }
@@ -93,7 +100,7 @@ enum MediaJob: String {
     var compresses: Bool { self == .imageSize || self == .movieSize }
     var fileFormat: ImportFormat {
         switch self {
-        case .audio, .movieSize: return .movies
+        case .audio, .movieSize, .videoGIF: return .movies
         case .fromPDF: return .pdf
         default: return .images
         }
@@ -398,7 +405,7 @@ struct MediaWorkbench<Header: View>: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            if [.jpg, .png, .fromPDF, .cutout].contains(mode) {
+            if [.jpg, .png, .fromPDF, .cutout, .liveGIF].contains(mode) {
                 SaveImagesButton(files: batch.files, folder: batch.folder)
                     .id(batch.id)
             }

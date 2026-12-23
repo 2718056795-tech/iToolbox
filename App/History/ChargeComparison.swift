@@ -38,7 +38,7 @@ struct ChargeComparison: View {
                     } else {
                         Text("选择不同型号或备注不同的充电头。若无法识别，请为两条记录分别填写充电头备注。尽量使用同一条线材。")
                     }
-                    Text("两次都要有有效功率。建议各采样至少一分钟，时长相差不超过 20%，开始及结束时的电量相差不超过 5 个百分点、温度相差不超过 3 ℃，使用负载一致。")
+                    Text("两次都要测得输入功率。建议每次有效采样至少一分钟，时长之差不超过较长一次的五分之一。保持使用负载一致，开始和结束时的温差均不超过 3 ℃。")
                 }
             }
         }
@@ -80,8 +80,6 @@ private struct PairDetail: View {
     }
 
     private func metrics(_ entry: ChargeEntry, title: String) -> some View {
-        let start = entry.initialBattery?.text ?? "—"
-        let end = entry.finalBattery?.text ?? "—"
         let t1 = entry.initialTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
         let t2 = entry.finalTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
         return Section {
@@ -91,8 +89,6 @@ private struct PairDetail: View {
             LabeledContent("功率波动", value: HistoryText.watts(entry.input.deviation))
             LabeledContent("峰值功率", value: HistoryText.watts(entry.input.peak))
             LabeledContent("有效时长", value: HistoryText.clock(entry.input.seconds))
-            LabeledContent(entry.delayedLevelStart == nil ? "电量" : "电量（首次读数起）",
-                           value: entry.levelSourceChanged ? "来源不同，未比较" : "\(start) → \(end)")
             LabeledContent("电池温度", value: "\(t1) → \(t2)")
             LabeledContent("负载标注", value: entry.load.rawValue)
         } header: {

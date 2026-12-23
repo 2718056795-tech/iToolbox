@@ -25,6 +25,11 @@ jobs:
             fallback: macos-15
             screens: import-screens
             log: import-log
+          - suite: media
+            runner: macos-26
+            fallback: macos-15
+            screens: media-screens
+            log: media-log
     concurrency:
       group: itoolbox-${{ matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
       cancel-in-progress: false

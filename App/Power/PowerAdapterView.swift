@@ -9,7 +9,6 @@ struct AdapterView: View {
     let connected: Bool
     let estimate: PathEstimate?
     let limitedRail: Bool
-    let percent: Int?
     @State private var diagnosticOpen = false
     @Environment(\.dashboardMotionEnabled) private var motion
 
@@ -136,7 +135,6 @@ struct AdapterView: View {
     private var headroom: String {
         let state = ProcessInfo.processInfo.thermalState
         if state == .serious || state == .critical { return "当前系统热压力较高，iOS 可能正在限制充电电流。" }
-        if (percent ?? 0) > 80 { return "较高电量时手机通常会降低充电电流。" }
         if reading.connection == "无线" { return "无线输入还受线圈位置和温度影响。" }
         return "充电策略、端口共享和连接状态都可能影响实际输入。"
     }
@@ -217,7 +215,7 @@ struct AdapterView: View {
                 hint("电流变化不足或样本较少时，按单次压降 ÷ 电流粗估。参考电压来自协商，压降过小或异常时无法可靠估算。")
             }
             if drop / contract.volts >= 0.05 && amps / contract.amps < 0.6 {
-                hint("端口电压偏低，电流也明显低于协商值。可以在同一充电头、相近电量和温度下更换线材对比。")
+                hint("端口电压偏低，电流也明显低于协商值。建议在温度和负载相近时，用同一充电头换线对比。")
             }
             hint("估算包含电源调节、两端接点和线材的共同影响。不能据此判断线材真伪。")
         } else {

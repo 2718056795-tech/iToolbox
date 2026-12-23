@@ -3,7 +3,8 @@ import ImageIO
 
 enum MediaProcessor {
     static func run(_ job: MediaJob, _ inputs: [MediaFile], _ limit: Int64?,
-                    _ name: String, _ folder: URL, background: SubjectBackground = .clear) async throws -> [URL] {
+                    _ name: String, _ folder: URL, background: SubjectBackground = .clear,
+                    clip: VideoGIF? = nil, progress: Progress? = nil) async throws -> [URL] {
         guard let input = inputs.first else { throw MediaFailure("请选择原件。") }
         try Task.checkCancellation()
         let source = input.url
@@ -67,6 +68,12 @@ enum MediaProcessor {
         case .liveMovie:
             let url = folder.appendingPathComponent("实况视频.mov")
             try FileManager.default.copyItem(at: source, to: url)
+            return [url]
+        case .videoGIF:
+            guard let clip else { throw MediaFailure("请选择要生成动图的片段。") }
+            let url = folder.appendingPathComponent("视频片段.gif")
+            try await MediaVideo.gif(source, to: url, start: clip.start, duration: clip.duration,
+                                     fps: clip.fps, progress: progress)
             return [url]
         case .liveGIF:
             let url = folder.appendingPathComponent("实况动画.gif")
