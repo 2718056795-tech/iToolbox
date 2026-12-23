@@ -84,8 +84,6 @@ struct HistoryBook {
     static let maximumGap: TimeInterval = 3
     private(set) var current: ChargeEntry?
     private(set) var archive: [ChargeEntry]
-    private(set) var discharge = DischargeInterval()
-    private(set) var isDischarging = false
     private var previousWatts: Double?
     private var lastKey: String?
 
@@ -103,8 +101,6 @@ struct HistoryBook {
         current = nil
         lastKey = nil
         previousWatts = nil
-        isDischarging = false
-        discharge = DischargeInterval()
     }
 
     mutating func annotate(id: UUID, note: String, cable: String, load: ChargeEntry.Load) {
@@ -140,13 +136,9 @@ struct HistoryBook {
                 current?.record(.disconnect, at: time)
                 pause()
             }
-            isDischarging = true
-            discharge.observe(level: level, at: time)
             return
         }
 
-        isDischarging = false
-        discharge = DischargeInterval()
         // Losing previously available identification is also a break. It can
         // be the first sample from an anonymous replacement with no PD menu.
         if (lastKey != nil && lastKey != adapterKey)

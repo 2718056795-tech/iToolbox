@@ -77,7 +77,6 @@ private struct ToolboxTabs: View {
                 AdapterPanel(monitor: monitor, history: monitor.history)
                 HardwareView(monitor: monitor)
                 HistorySection(history: monitor.history)
-                TemperatureMap(monitor: monitor)
             }
             page(.files, icon: "folder.fill") {
                 FileToolsView()

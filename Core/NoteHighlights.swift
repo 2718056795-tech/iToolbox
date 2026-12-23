@@ -19,9 +19,30 @@ enum NoteHighlights {
         let key: String
         let score: Int
         let text: String
+        let unfinishedCaption: Bool
     }
 
-    private static let punctuation = CharacterSet(charactersIn: "。.!！?？；;*_ ")
+    private static let punctuation = CharacterSet(charactersIn: "。.!！?？；;，,、：:*_… ")
+    private static let brackets = CharacterSet(charactersIn: "\\[]()（）【】")
+    private static let timestamp = try? NSRegularExpression(pattern:
+        #"^(?:\*\*|\[)?(\d{1,3}:\d{2}(?::\d{2})?)(?:\*\*|\](?:\([^)]*\))?)?(?=\s|$)"#)
+
+    // Match only bounded excerpts. Compile these once for long transcripts.
+    private static let informative = try? NSRegularExpression(pattern:
+        #"结论|关键|建议|决定|需要|目标|结果|必须|截止|负责|下一步|风险|已完成|预计|原因|因此|降低|提高|增长|下降|\b(goals?|results?|decisions?|decided|must|should|important|because|therefore|deadlines?|next steps?|action items?|risks?|agreed|completed|reduced|increased|decreased|due by)\b"#)
+    private static let metadata = try? NSRegularExpression(pattern:
+        #"^(?:(?:标题|题目|作者|来源|title|author|source)\s*[:：]|(?:第\s*\d+\s*页|page\s+\d+(?:\s*(?:of|/)\s*\d+)?|目录|时间轴|table of contents|transcript)$)"#)
+    private static let preamble = try? NSRegularExpression(pattern:
+        #"^(?:(?:speaker|说话人)\s*\d+\s*[:：]\s*)?(?:(?:嗯+|呃+|啊+|额+|那个|就是说|然后呢|大家好|um+|uh+|erm+|okay|ok|well|you know|hello everyone)(?:[，,、 ]++|$))+"#)
+    private static let noise: Set<String> = [
+        "音乐", "掌声", "笑声", "music", "applause", "laughter", "inaudible",
+        "谢谢", "谢谢大家", "感谢观看", "感谢收看", "欢迎回来", "感谢大家的收听",
+        "thank you", "thanks", "thank you everyone", "thanks for watching", "welcome back"
+    ]
+
+    private static func matches(_ pattern: NSRegularExpression?, _ value: String) -> Bool {
+        pattern?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+    }
 
     static func make(_ text: String, progress: Progress) async throws -> String {
         func check() throws {
@@ -44,19 +65,49 @@ enum NoteHighlights {
             guard prefix.utf8.count <= 1024 else { return }
             let body = prefix.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             guard body.contains(where: \.isLetter) else { return }
-            let key = body.lowercased().trimmingCharacters(in: punctuation)
-            guard !best.contains(where: { $0.key == key }) else { return }
-            let count = body.count
-            var score = count >= 8 ? 2 : 0
+            // Preserve the exact wording in the bullet. Ignore speech fillers
+            // only for comparison and scoring, keeping negation and figures.
+            var key = body.lowercased().trimmingCharacters(in: punctuation)
+            let question = body.hasSuffix("?") || body.hasSuffix("？")
+            if let match = preamble?.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)),
+               let range = Range(match.range, in: key) {
+                key.removeSubrange(range)
+            }
+            guard !key.isEmpty, !matches(metadata, key) else { return }
+            if key.utf8.count < 100, noise.contains(key.trimmingCharacters(in: brackets)) { return }
+            let count = key.count
+            let numbered = key.contains(where: \.isNumber)
+            if key.contains("，") || key.contains(",") {
+                if !numbered { key = key.replacingOccurrences(of: "，", with: "") }
+                key = key.replacingOccurrences(of: ", ", with: " ")
+            }
+            if let existing = best.firstIndex(where: { $0.key == key }) {
+                // Prefer an answer over an otherwise identical question.
+                let old = best[existing].text
+                guard !question, old.hasSuffix("?") || old.hasSuffix("？") else { return }
+                best.remove(at: existing)
+            }
+            // Concise CJK decisions often take fewer characters than English.
+            let substantive = count >= 8 || (count >= 6 && key.contains { !$0.isASCII && $0.isLetter })
+            var score = substantive ? 2 : 0
             if count >= 18 && count <= 120 { score += 1 }
-            if body.contains(where: \.isNumber) { score += 1 }
+            if numbered { score += 1 }
+            if question { score -= 3 }
             let clipped = prefix.endIndex != sentence.endIndex
             if clipped { score -= 2 }
+            // Rolling captions sometimes repeat an unfinished phrase and add
+            // its ending. Keep the complete cue with its own original time.
+            if !stamp.isEmpty, !clipped, let previous = best.firstIndex(where: {
+                $0.index == position - 1 && $0.unfinishedCaption && key.hasPrefix($0.key)
+            }) {
+                best.remove(at: previous)
+            }
             if best.count == 5 && score + 3 <= best[4].score { return }
-            if key.range(of: #"结论|关键|建议|决定|需要|目标|结果|必须|\b(goal|result|decision|must|should|important|because)\b"#,
-                         options: .regularExpression) != nil { score += 3 }
+            if matches(informative, key) { score += 3 }
             guard best.count < 5 || score > best[4].score else { return }
-            let item = Excerpt(index: position, key: key, score: score, text: stamp + body + (clipped ? "…" : ""))
+            let unfinished = !stamp.isEmpty && count >= 6 && body.last?.isLetter == true && !clipped
+            let item = Excerpt(index: position, key: key, score: score,
+                               text: stamp + body + (clipped ? "…" : ""), unfinishedCaption: unfinished)
             best.insert(item, at: best.firstIndex { $0.score < score } ?? best.count)
             if best.count > 5 { best.removeLast() }
         }
@@ -86,15 +137,21 @@ enum NoteHighlights {
                 continue
             }
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            // Markdown also permits headings underlined with === or ---.
+            if let marker = rest.first, marker == "=" || marker == "-",
+               line.last?.isLetter == true || line.last?.isNumber == true {
+                let underline = rest.prefix { !$0.isNewline }
+                if underline.count >= 3, underline.allSatisfy({ $0 == marker }) { continue }
+            }
             if let first = line.first, "-*+>•".contains(first), line.dropFirst().first?.isWhitespace == true {
                 line = line.dropFirst().trimmingCharacters(in: .whitespaces)
             }
             var stamp = ""
             if line.hasPrefix("**") || line.hasPrefix("[") || line.first?.isNumber == true,
-               let time = line.range(of: #"^(?:\*\*|\[)?\d{2}:\d{2}(?::\d{2})?(?:\*\*|\](?:\([^)]*\))?)?(?=\s|$)"#,
-                                     options: .regularExpression) {
-                let clock = line[time].prefix { $0 != "]" }.filter { $0.isNumber || $0 == ":" }
-                stamp = "**" + clock + "** "
+               let match = timestamp?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let time = Range(match.range, in: line),
+               let clock = Range(match.range(at: 1), in: line) {
+                stamp = "**\(line[clock])** "
                 line.removeSubrange(time)
             }
             if line.contains("](") || line.contains("://") {

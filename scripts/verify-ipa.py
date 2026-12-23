@@ -27,8 +27,10 @@ with zipfile.ZipFile(archive) as package:
     for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF"):
         assert marker not in executable, f"Simulator marker in IPA: {marker}"
     assert not re.search(rb"-itb-[a-z0-9-]+-fixture", executable), "Simulator test switch found in IPA"
-    for marker in ("ITBPicker", "ITBReportPrivate", "ITBSpeech"):
+    for marker in ("ITBPicker", "ITBReportPrivate", "ITBSpeech", "ITB-DEMO-ONLY", "USB-C 模拟充电器"):
         assert marker.encode() not in executable and not any(marker in f for f in files), "Test sample found in IPA"
+    for removed in ("内部温度分布", "平均放电功率估算", "填写电池额定能量"):
+        assert removed.encode() not in executable, f"Obsolete feature in IPA: {removed}"
     assert app["UIDeviceFamily"] == [1], app["UIDeviceFamily"]
     assert app["MinimumOSVersion"] == "17.0"
     assert bool(app.get("NSSupportsLiveActivities")) == standalone

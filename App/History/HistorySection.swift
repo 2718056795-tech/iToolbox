@@ -46,13 +46,6 @@ struct HistorySection: View {
                     }
                 }
             }
-        } else if let discharge = history.discharge {
-            DischargePanel(interval: discharge)
-        } else {
-            Panel {
-                Label("供电状态暂不可读", systemImage: "bolt.slash")
-                Text("读取到连接状态后自动开始监测。").font(.footnote).foregroundStyle(.secondary)
-            }
         }
         Panel {
             NavigationLink {
@@ -88,46 +81,6 @@ struct ChargeSummary: View {
             LabeledContent("有效功率时长", value: HistoryText.clock(entry.input.seconds))
         }
         .monospacedDigit()
-    }
-}
-
-private struct DischargePanel: View {
-    let interval: DischargeInterval
-    @AppStorage("history.capacityWh") private var capacity = ""
-    @State private var editing = false
-    @State private var draft = ""
-
-    private func parse(_ value: String) -> Double? {
-        guard let wh = Double(value.replacingOccurrences(of: ",", with: ".")),
-              wh > 0, wh <= 100 else { return nil }
-        return wh
-    }
-
-    var body: some View {
-        Panel {
-            Label("平均放电功率估算", systemImage: "battery.25percent").font(.headline)
-            Text(HistoryText.watts(interval.estimatedWatts(capacityWh: parse(capacity) ?? 0)))
-                .font(.title.bold()).monospacedDigit()
-            if let start = interval.start, let end = interval.end {
-                Text(HistoryText.span(start, end)).font(.footnote)
-                LabeledContent("电量下降", value: "\(interval.points) 个百分点")
-            }
-            Button {
-                draft = capacity
-                editing = true
-            } label: {
-                Label(capacity.isEmpty ? "填写电池额定能量" : "额定能量 \(capacity) Wh", systemImage: "pencil")
-            }
-            .alert("电池额定能量", isPresented: $editing) {
-                TextField("单位 Wh", text: $draft).keyboardType(.decimalPad)
-                Button("保存") { capacity = draft }.disabled(!draft.isEmpty && parse(draft) == nil)
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("按电池标示输入 Wh，留空可清除。不要填写 mAh 或充电器功率。")
-            }
-            Text("额定能量 × 电量下降比例 ÷ 采样小时数。请连续前台采样至少 5 分钟，且电量下降至少 2 个百分点。电量取整与电池老化会影响估算。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
     }
 }
 

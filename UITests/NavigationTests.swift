@@ -2,6 +2,12 @@ import XCTest
 
 final class NavigationTests: XCTestCase {
     @MainActor
+    private func assertCollapsed(_ link: XCUIElement) {
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: link)
+        wait(for: [closed], timeout: 5)
+    }
+
+    @MainActor
     func testTabsAdapterSettingsAndTools() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -40,18 +46,30 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(tabs["总览"].firstMatch.exists)
         XCTAssertFalse(tabs["网络"].firstMatch.exists)
         capture("Charge")
+        let adapter = app.descendants(matching: .any)["toggle-adapter"].firstMatch
+        let details = app.descendants(matching: .any)["open-adapter"].firstMatch
+        XCTAssertFalse(details.exists)
+        tap("toggle-adapter")
+        checkPage("充电")
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        capture("AdapterExpanded")
+        tap("toggle-adapter")
+        assertCollapsed(details)
+        tap("toggle-adapter")
         tap("open-adapter")
         checkPage("充电头")
         capture("Adapter")
         goBack("充电头")
         checkPage("充电")
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        tap("toggle-adapter")
+        assertCollapsed(details)
         tap("open-settings")
         checkPage("设置")
         XCTAssertFalse(app.staticTexts["首页卡片"].firstMatch.exists)
         app.buttons["完成"].firstMatch.tap()
         checkPage("充电")
 
-        let adapter = app.descendants(matching: .any)["open-adapter"].firstMatch
         let start = adapter.frame.minY
         var positions = [String: CGFloat]()
         for title in ["文件", "工具", "充电", "工具", "充电", "文件"] {
@@ -137,7 +155,45 @@ final class NavigationTests: XCTestCase {
         reveal(chart, "五分钟同步曲线", spaceBelow: 290)
         checkPage("充电")
         capture("HardwareComparison")
-        reveal(app.staticTexts["内部温度分布"].firstMatch, "内部温度分布")
-        capture("TemperatureMap")
+        XCTAssertFalse(app.staticTexts["内部温度分布"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["平均放电功率估算"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["填写电池额定能量"].firstMatch.exists)
     }
+
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testAdapterExpandsInlineAndRetainsStateAcrossTabs() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-adapter-fixture"]
+        app.launch()
+        let toggle = app.buttons["toggle-adapter"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        toggle.tap()
+        let link = app.descendants(matching: .any)["open-adapter"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["充电"].exists)
+        for (name, value) in [("名称", "USB-C 模拟充电器"), ("制造商", "模拟数据"),
+                              ("型号", "ITB-Test"), ("序列号", "ITB-DEMO-ONLY"),
+                              ("来源", "USB-C"), ("功率等级", "2"),
+                              ("协商档位", "9.0 V × 3.00 A"), ("连接方式", "有线")] {
+            let row = app.descendants(matching: .any).matching(NSPredicate(format:
+                "label CONTAINS %@ AND (label CONTAINS %@ OR value CONTAINS %@)", name, value, value)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 4), "握手信息未显示" + name)
+        }
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.75))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.36))
+        lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.25)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iToolbox-AdapterHandshake-Synthetic"
+        image.lifetime = .keepAlways
+        add(image)
+        app.tabBars.buttons["文件"].firstMatch.tap()
+        app.tabBars.buttons["充电"].firstMatch.tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 6))
+        if !toggle.isHittable { app.swipeDown() }
+        toggle.tap()
+        assertCollapsed(link)
+    }
+    #endif
 }

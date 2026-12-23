@@ -7,6 +7,9 @@ enum SummaryAvailability: Equatable {
     case ready, system, device, disabled, preparing, language, unavailable
 
     static var current: Self {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-itb-ineligible-fixture") { return .device }
+        #endif
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             let model = SystemLanguageModel.default
@@ -26,7 +29,7 @@ enum SummaryAvailability: Equatable {
         switch self {
         case .ready: return "系统报告可用"
         case .system: return "需要 iOS 26 或更高版本"
-        case .device: return "当前设备不支持"
+        case .device: return "系统未提供模型"
         case .disabled: return "Apple 智能未开启"
         case .preparing: return "模型尚未就绪"
         case .language: return "暂不支持简体中文摘要"
@@ -36,9 +39,9 @@ enum SummaryAvailability: Equatable {
 
     var help: String {
         switch self {
-        case .ready: return "点「生成本机摘要」使用设备端模型。若生成失败，仍可直接从原文提取要点。"
-        case .system: return "本机摘要需要 iOS 26 或更高版本，以及支持 Apple 智能的 iPhone。"
-        case .device: return "系统未向此设备提供 Apple 智能。你仍可以离线转换、编辑和导出 Markdown。"
+        case .ready: return "生成本机摘要时优先使用系统模型。如未能生成，会自动改用离线摘录。"
+        case .system: return "系统生成式摘要需要 iOS 26 或更高版本，以及支持 Apple 智能的 iPhone。"
+        case .device: return "系统未向本应用提供生成模型。可在「设置 → Apple 智能与 Siri」检查可用性。安装语音包只影响转写。"
         case .disabled: return "前往「设置 → Apple 智能与 Siri」开启 Apple 智能。能否开启取决于机型、语言和地区。"
         case .preparing: return "请连接电源和 Wi-Fi，在「设置 → Apple 智能与 Siri」查看模型状态。系统准备好后再检查。"
         case .language: return "请检查系统版本和 Apple 智能支持的语言。原文仍可编辑和导出。"
@@ -173,6 +176,7 @@ struct NoteLanguagePicker: View {
 
 struct NoteResourcesView: View {
     @ObservedObject var resources: NoteResources
+    let extract: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var check = 0
@@ -182,7 +186,24 @@ struct NoteResourcesView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     Panel {
-                        status("本机 AI 摘要", "sparkles", resources.summary.title,
+                        status("离线摘要", "text.quote", "可用", ready: true, id: "notes-offline-status")
+                        Text("从原文中选出最多 5 条重点，保留时间戳。无需 Apple 智能或语音包。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        if let extract {
+                            Button {
+                                dismiss()
+                                extract()
+                            } label: {
+                                Label("提取原文要点", systemImage: "text.badge.checkmark")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .accessibilityIdentifier("notes-resource-extract")
+                        } else {
+                            Text("在笔记编辑页点「生成本机摘要」即可使用。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Divider()
+                        status("Apple 智能", "sparkles", resources.summary.title,
                                ready: resources.summary == .ready, id: "notes-ai-status")
                         Text(resources.summary.help)
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -217,7 +238,7 @@ struct NoteResourcesView: View {
                                 .font(.subheadline).foregroundStyle(.orange)
                         }
                     }
-                    Label("整理 PDF、转换文档、导入字幕和提取原文要点都可离线完成，无需 AI 或语音包。", systemImage: "lock")
+                    Label("摘要和转写均在设备上处理，原文不会上传。", systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                     Button { check += 1 } label: {

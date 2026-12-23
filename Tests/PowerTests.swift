@@ -217,8 +217,14 @@ final class PowerTests: XCTestCase {
         ]
         let result = PowerReading(sensors: sensors + cable)
         XCTAssertEqual(try XCTUnwrap(result.watts), 22.5, accuracy: 1e-8)
-        XCTAssertEqual(result.temperatures, ["电池": 34, "芯片": 38])
         XCTAssertEqual(result.batteryCelsius, 34)
+        XCTAssertEqual(PowerReading(externalConnected: false, sensors: sensors).batteryCelsius, 34)
+        XCTAssertNil(PowerReading(sensors: [
+            .init(key: "", name: "Battery charger", kind: .temperature, value: 42),
+            .init(key: "", name: "Wireless battery coil", kind: .temperature, value: 40),
+            .init(key: "", name: "PMU tdie1", kind: .temperature, value: 38),
+            .init(key: "", name: "Battery tcal", kind: .temperature, value: 32)
+        ]).batteryCelsius)
     }
 
     func testRequestCanBeLowerThanSelectedProfile() {

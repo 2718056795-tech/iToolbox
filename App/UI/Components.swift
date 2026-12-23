@@ -313,11 +313,28 @@ struct PowerPanel: View {
 struct AdapterPanel: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var history: ChargeHistory
+    @Environment(\.dashboardMotionEnabled) private var motion
+    @State private var expanded = false
+
+    private var reading: PowerReading {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-itb-adapter-fixture") {
+            return PowerReading(externalConnected: true, details: [
+                "Name": "USB-C 模拟充电器", "Manufacturer": "模拟数据", "Model": "ITB-Test",
+                "SerialString": "ITB-DEMO-ONLY", "Source": "USB-C", "IsWireless": false,
+                "AdapterPowerTier": 2, "Voltage": 9000, "Current": 3000
+            ])
+        }
+        #endif
+        return monitor.reading
+    }
+
+    private var on: Bool { (reading.externalConnected ?? monitor.connected) == true }
 
     private var identity: some View {
-        let detail = monitor.connected == true
-            ? (monitor.reading.identity ?? "未识别品牌与型号")
-            : (monitor.connected == false ? "接入充电器后查看握手信息" : monitor.supply)
+        let detail = on
+            ? (reading.identity ?? "未识别品牌与型号")
+            : (monitor.connected == false ? "未连接充电器" : monitor.supply)
         return VStack(alignment: .leading, spacing: 2) {
             Text("充电头识别").font(.headline).foregroundStyle(.primary)
             Text(detail).font(.subheadline).foregroundStyle(.secondary)
@@ -326,12 +343,11 @@ struct AdapterPanel: View {
     }
 
     var body: some View {
-        let on = monitor.connected == true
-        let watts = decimal(monitor.reading.negotiatedWatts)
-        NavigationLink {
-            LiveAdapter(monitor: monitor, history: history)
-        } label: {
-            Panel {
+        let watts = decimal(reading.negotiatedWatts)
+        Panel {
+            Button {
+                withAnimation(motion ? .easeInOut(duration: 0.24) : nil) { expanded.toggle() }
+            } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "powerplug")
                         .font(.title2.weight(.medium))
@@ -361,12 +377,44 @@ struct AdapterPanel: View {
                         Spacer(minLength: 0)
                     }
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
                         .foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-        }.buttonStyle(PanelButtonStyle())
-        .accessibilityIdentifier("open-adapter")
-        .accessibilityHint("查看握手信息和端口档位")
+            .buttonStyle(PanelButtonStyle())
+            .accessibilityIdentifier("toggle-adapter")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            .accessibilityHint(expanded ? "收起握手信息" : "展开握手信息和诊断入口")
+
+            if expanded {
+                Divider()
+                if on {
+                    AdapterHandshake(reading: reading)
+                } else {
+                    Text(monitor.connected == false
+                         ? "接入充电器后，这里会显示握手信息和协商档位。"
+                         : "等待系统确认供电状态。可在详情中检查数据来源。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Divider()
+                NavigationLink {
+                    LiveAdapter(monitor: monitor, history: history)
+                } label: {
+                    HStack {
+                        Text("充电头详情与诊断").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("open-adapter")
+            }
+        }
     }
 }
 

@@ -56,10 +56,13 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(book.archive.count, 1)
         let entry = try XCTUnwrap(book.archive.first)
         XCTAssertEqual(entry.events.map(\.kind), [.levelDrop, .powerDrop, .disconnect])
+        XCTAssertEqual(entry.input.seconds, 1)
+        XCTAssertNil(book.current)
         XCTAssertEqual(entry.title, "手动备注 · 桌面")
         XCTAssertNil(entry.identity)
         read(4, 7)
         XCTAssertEqual(book.current?.note, "")
+        XCTAssertNil(book.current?.input.wattHours)
         read(5, 8, key: "B")
         XCTAssertEqual(book.archive.count, 2)
         XCTAssertEqual(book.current?.input.seconds, 0)
@@ -135,19 +138,5 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(cables.last?.differences.contains("使用负载不同") == true)
         let chargers = ChargeMatch.ranked(for: base, among: book.archive, mode: .charger)
         XCTAssertEqual(chargers.map(\.id), [other.id])
-    }
-
-    func testDischargeNeedsUninterruptedObservation() {
-        for t in 0...300 {
-            read(Double(t), nil, connected: false, level: 80 - t / 150)
-        }
-        XCTAssertEqual(book.discharge.estimatedWatts(capacityWh: 15), 3.6)
-        XCTAssertNil(book.discharge.estimatedWatts(capacityWh: 0))
-        read(310, nil, connected: false, level: 77)
-        XCTAssertNil(book.discharge.estimatedWatts(capacityWh: 15))
-        read(311, 5)
-        XCTAssertFalse(book.isDischarging)
-        XCTAssertEqual(book.discharge.seconds, 0)
-        XCTAssertNil(book.current?.input.wattHours)
     }
 }

@@ -11,7 +11,6 @@ struct AdapterView: View {
     let limitedRail: Bool
     let percent: Int?
     @State private var diagnosticOpen = false
-    @Environment(\.scenePhase) private var phase
     @Environment(\.dashboardMotionEnabled) private var motion
 
     var body: some View {
@@ -145,17 +144,8 @@ struct AdapterView: View {
     @ViewBuilder private var handshake: some View {
         heading("握手信息")
         if reading.identity == nil { hint("未识别品牌与型号") }
-        VStack(spacing: 0) {
-            row("名称", reading.deviceName)
-            row("制造商", reading.manufacturer)
-            row("型号", reading.model)
-            row("序列号", phase == .active ? reading.serial : nil).privacySensitive()
-            row("来源", reading.handshakeSource(deviceIdentifier: Monitor.deviceIdentifier))
-            row("功率等级", reading.powerTier.map { String($0) })
-            row("协商档位", reading.contractLabel)
-            row("连接方式", reading.transport(deviceIdentifier: Monitor.deviceIdentifier), last: true)
-        }
-        hint("无法确认的字段显示为“—”。序列号仅在本页临时显示，不保存到历史或报告。")
+        AdapterHandshake(reading: reading)
+        hint("无法确认的字段显示为“—”。序列号仅在前台临时显示，不保存到历史或报告。")
     }
 
     @ViewBuilder private var profiles: some View {
@@ -264,33 +254,6 @@ struct AdapterView: View {
         Text(title).font(.headline).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ title: String, _ value: String?, last: Bool = false) -> some View {
-        field(title, value)
-            .padding(.vertical, 10)
-            .frame(minHeight: 52)
-            .overlay(alignment: .bottom) { if !last { Divider() } }
-    }
-
-    private func field(_ title: String, _ value: String?, active: Bool = false) -> some View {
-        let label = Text(title).foregroundStyle(active ? Color.primary : Color.secondary)
-        let content = Text(verbatim: value ?? "—").foregroundStyle(value == nil ? Color.secondary : Color.primary)
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline) {
-                label.fixedSize()
-                Spacer(minLength: 12)
-                content.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                label.font(.subheadline)
-                content.fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .font(.body.weight(active ? .semibold : .regular))
-        .monospacedDigit()
-        .accessibilityElement(children: .combine)
-    }
-
     private func hint(_ text: String) -> some View {
         Text(text).font(.subheadline).foregroundStyle(.secondary)
             .lineSpacing(2)
@@ -308,4 +271,51 @@ struct AdapterView: View {
     private func pair(_ profile: PowerProfile) -> String {
         "\(number(profile.volts, 3)) V × \(number(profile.amps, 3)) A"
     }
+}
+
+struct AdapterHandshake: View {
+    let reading: PowerReading
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        VStack(spacing: 0) {
+            row("名称", reading.deviceName)
+            row("制造商", reading.manufacturer)
+            row("型号", reading.model)
+            row("序列号", phase == .active ? reading.serial : nil).privacySensitive()
+            row("来源", reading.handshakeSource(deviceIdentifier: Monitor.deviceIdentifier))
+            row("功率等级", reading.powerTier.map { String($0) })
+            row("协商档位", reading.contractLabel)
+            row("连接方式", reading.transport(deviceIdentifier: Monitor.deviceIdentifier), last: true)
+        }
+    }
+}
+
+@MainActor
+private func row(_ title: String, _ value: String?, last: Bool = false) -> some View {
+    field(title, value)
+        .padding(.vertical, 10)
+        .frame(minHeight: 52)
+        .overlay(alignment: .bottom) { if !last { Divider() } }
+}
+
+@MainActor
+private func field(_ title: String, _ value: String?, active: Bool = false) -> some View {
+    let label = Text(title).foregroundStyle(active ? Color.primary : Color.secondary)
+    let content = Text(verbatim: value ?? "—").foregroundStyle(value == nil ? Color.secondary : Color.primary)
+    return ViewThatFits(in: .horizontal) {
+        HStack(alignment: .firstTextBaseline) {
+            label.fixedSize()
+            Spacer(minLength: 12)
+            content.fixedSize()
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            label.font(.subheadline)
+            content.fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .font(.body.weight(active ? .semibold : .regular))
+    .monospacedDigit()
+    .accessibilityElement(children: .combine)
 }

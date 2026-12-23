@@ -83,7 +83,9 @@ struct MarkdownTools: View {
         }
         .modifier(DocumentImport(route: $picking, format: format, multiple: false,
                                  issue: $session.importIssue, receive: receive))
-        .sheet(isPresented: $showResources) { NoteResourcesView(resources: resources) }
+        .sheet(isPresented: $showResources) {
+            NoteResourcesView(resources: resources, extract: offlineExtraction)
+        }
         .onChange(of: phase) { _, newPhase in
             if newPhase == .active { resources.summary = .current }
         }
@@ -123,6 +125,11 @@ struct MarkdownTools: View {
             }
             #endif
         }
+    }
+
+    private var offlineExtraction: (() -> Void)? {
+        guard !session.draft.isEmpty, session.beforeSummary == nil, !session.busy else { return nil }
+        return { session.summarize(offlineOnly: true) }
     }
 
     private func receive(_ items: [ImportItem]) {
@@ -174,6 +181,14 @@ struct MarkdownTools: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 primary("选择文档", "folder") { picking = .files }
                     .accessibilityIdentifier("notes-import")
+                Button {
+                    session.title = "文字笔记"
+                    editing = true
+                } label: {
+                    Label("输入或粘贴文字", systemImage: "square.and.pencil")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityIdentifier("notes-new-text")
                 hint("旧版 Word 请先另存为 DOCX。PDF 没有文字层的页面会在本机识别，请核对结果。")
             case .subtitles:
                 Label("字幕转时间轴", systemImage: "captions.bubble").font(.headline)
@@ -227,7 +242,7 @@ struct MarkdownTools: View {
                     Image(systemName: "cpu").font(.title2).foregroundStyle(Color.toolboxTint)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("本机 AI 与语音包").font(.headline)
-                        Text("摘要 · \(resources.summary.title)").font(.subheadline).foregroundStyle(.secondary)
+                        Text(resources.summary == .ready ? "离线摘要可用 · Apple 智能已就绪" : "离线摘要可用，无需下载").font(.subheadline).foregroundStyle(.secondary)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -239,7 +254,7 @@ struct MarkdownTools: View {
             }
             .buttonStyle(PanelButtonStyle())
             .accessibilityLabel("本机 AI 与语音包")
-            .accessibilityValue(resources.summary.title)
+            .accessibilityValue("离线摘要可用。Apple 智能，" + resources.summary.title)
             .accessibilityIdentifier("notes-resources")
         }
         HStack(alignment: .top, spacing: 7) {
@@ -294,29 +309,35 @@ struct MarkdownTools: View {
                 .accessibilityIdentifier("notes-editor")
             if let saved = session.beforeSummary {
                 Button("恢复生成前的原文") { editing = false; undoSummary = true }.frame(minHeight: 44)
-                hint(saved.kind == .model ? "摘要由设备端模型生成，可能有误。请与原文核对。"
-                     : "已按原文顺序列出最多 5 条摘录。未使用 AI。")
+                switch saved.kind {
+                case .model:
+                    hint("摘要由 Apple 智能在本机生成，请与原文核对。")
+                case .offline:
+                    hint("离线摘要已按原文顺序列出重点，保留原句和时间戳。")
+                case .fallback:
+                    hint("系统模型未完成生成，已自动改用离线摘要。原文保留在要点下方。")
+                        .accessibilityIdentifier("notes-summary-fallback")
+                }
             } else {
                 ResponsiveRow {
+                    Button { editing = false; session.summarize() } label: {
+                        Label("生成本机摘要", systemImage: resources.summary == .ready ? "sparkles" : "text.quote")
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("notes-generate-summary")
                     if resources.summary == .ready {
-                        Button { editing = false; session.summarize(.model) } label: {
-                            Label("生成本机摘要", systemImage: "sparkles").frame(minHeight: 44)
+                        Spacer(minLength: 0)
+                        Button { editing = false; session.summarize(offlineOnly: true) } label: {
+                            Label("提取原文要点", systemImage: "text.quote").frame(minHeight: 44)
                         }
-                        .disabled(session.draft.isEmpty)
-                        .accessibilityIdentifier("notes-generate-summary")
-                    } else {
-                        Button { editing = false; showResources = true } label: {
-                            Label("本机 AI 设置", systemImage: "cpu").frame(minHeight: 44)
-                        }
+                        .accessibilityIdentifier("notes-extract-highlights")
                     }
-                    Spacer(minLength: 0)
-                    Button { editing = false; session.summarize(.highlights) } label: {
-                        Label("提取原文要点", systemImage: "text.quote").frame(minHeight: 44)
-                    }
-                    .disabled(session.draft.isEmpty)
-                    .accessibilityIdentifier("notes-extract-highlights")
                 }
+                .disabled(session.draft.isEmpty)
                 .font(.subheadline.weight(.medium))
+                if resources.summary != .ready {
+                    hint("离线提取最多 5 条原文要点，无需 Apple 智能或语音包。")
+                }
             }
             primary("导出 Markdown", "square.and.arrow.up") { editing = false; session.export() }
                 .disabled(session.draft.isEmpty)

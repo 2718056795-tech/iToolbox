@@ -1,7 +1,7 @@
 // Adapted from MiniWatts (PowerSnapshot.swift, SensorCatalog.swift),
 // Copyright 2026 ZhaoHe Studio, Apache-2.0.
 // iToolbox changes: explicit units, strict input/contract separation,
-// no nameplate inference, transient serial, validated menus and thermal zones.
+// no nameplate inference, transient serial, validated menus and battery probe filtering.
 import Foundation
 import CoreFoundation
 
@@ -33,7 +33,7 @@ struct PowerReading: Sendable {
     let usbAmps: Double?
     let wirelessVolts: Double?
     let wirelessAmps: Double?
-    let temperatures: [String: Double]
+    let batteryCelsius: Double?
     let connection: String?
     let deviceName: String?
     let manufacturer: String?
@@ -51,7 +51,6 @@ struct PowerReading: Sendable {
     let hasAdapterAPI: Bool
     let hidServices: Int?
 
-    var batteryCelsius: Double? { temperatures["电池"] }
     var watts: Double? {
         guard let volts, let amps else { return nil }
         let input = volts * amps
@@ -115,7 +114,7 @@ struct PowerReading: Sendable {
             ?? PowerProfile(index: nil, millivolts: alternate, milliamps: current)
 
         let live = PowerSensor.merged(sensors)
-        temperatures = PowerSensor.zones(live)
+        batteryCelsius = PowerSensor.batteryTemperature(live)
         let inputs = externalConnected == false ? [] : live
         usbVolts = PowerSensor.rail("VQ0u", .voltage, inputs)
         usbAmps = PowerSensor.rail("IQ0u", .current, inputs)
@@ -224,32 +223,23 @@ struct PowerSensor: Sendable {
         return matches.reduce(0.0) { $0 + $1.value } / Double(matches.count)
     }
 
-    /// Names are hints for grouping only. Ignore unrecognized sensors rather
-    /// than place them on the diagram. Use the battery median and other maxima.
-    static func zones(_ readings: [Self]) -> [String: Double] {
-        var groups: [String: [Double]] = [:]
-        for sensor in readings where sensor.kind == .temperature {
+    /// Use only recognizable battery probes. Exclude radio, camera and charger
+    /// sensors even if their names also contain a battery-related word.
+    static func batteryTemperature(_ readings: [Self]) -> Double? {
+        let cells = readings.compactMap { sensor -> Double? in
+            guard sensor.kind == .temperature else { return nil }
             let name = sensor.name.lowercased()
             let tokens = name.split { !$0.isLetter && !$0.isNumber }
             func has(_ prefixes: String...) -> Bool {
                 tokens.contains { word in prefixes.contains { word.hasPrefix($0) } }
             }
-            let zone: String
-            if has("modem", "baseband", "wifi", "antenna", "cellular", "radio", "uwb") { zone = "射频" }
-            else if has("cam") || name.contains("camera") { zone = "相机" }
-            else if has("wlc", "coil", "magsafe", "wireless") { zone = "无线线圈" }
-            else if has("charger", "chg", "tcpm", "vbus") { zone = "充电芯片" }
-            else if has("batt", "gauge", "gas") || tokens.contains("cell") { zone = "电池" }
-            else if has("display", "lcd", "oled", "backlight") { zone = "屏幕" }
-            else if has("tdie", "soc", "cpu", "gpu", "pacc", "eacc", "isp", "ane") { zone = "芯片" }
-            else if has("skin", "chassis", "enclosure", "case") { zone = "机身" }
-            else { continue }
-            groups[zone, default: []].append(sensor.value)
-        }
-        var result = groups.compactMapValues { $0.max() }
-        if let cells = groups["电池"]?.sorted(), !cells.isEmpty {
-            result["电池"] = (cells[(cells.count - 1) / 2] + cells[cells.count / 2]) / 2
-        }
-        return result
+            guard has("batt", "gauge", "gas") || tokens.contains("cell"),
+                  !has("modem", "baseband", "wifi", "antenna", "cellular", "radio", "uwb", "cam",
+                       "wlc", "coil", "magsafe", "wireless", "charger", "chg", "tcpm", "vbus"),
+                  !name.contains("camera") else { return nil }
+            return sensor.value
+        }.sorted()
+        guard !cells.isEmpty else { return nil }
+        return (cells[(cells.count - 1) / 2] + cells[cells.count / 2]) / 2
     }
 }

@@ -28,7 +28,6 @@ final class ChargeHistory: ObservableObject {
     var hasCurrent: Bool { book.current != nil }
     var current: ChargeEntry? { book.current }
     var entries: [ChargeEntry] { book.archive }
-    var discharge: DischargeInterval? { book.isDischarging ? book.discharge : nil }
 
     var note: String {
         get { current?.note ?? "" }
