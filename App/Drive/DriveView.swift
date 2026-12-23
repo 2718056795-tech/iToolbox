@@ -167,6 +167,7 @@ struct DriveView: View {
                 Text("收到的文件不会对外共享。离开此页前请逐个保存到「文件」，未保存的副本将被清除。")
             }
         }
+        .toolboxList()
         .navigationTitle("无线 U 盘")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             switch result {

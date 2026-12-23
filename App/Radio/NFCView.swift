@@ -60,6 +60,7 @@ struct NFCView: View {
                 }
             }
         }
+        .toolboxList()
         .navigationTitle("NFC 标签")
         .sheet(item: $preview, onDismiss: {
             if let confirmed {
@@ -81,6 +82,7 @@ struct NFCView: View {
                         }
                     }
                 }
+                .toolboxList()
                 .navigationTitle("写入前确认")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

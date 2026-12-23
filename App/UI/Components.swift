@@ -51,16 +51,13 @@ func decimal(_ number: Double?, digits: Int = 1) -> String {
 }
 
 struct Panel<Content: View>: View {
-    @Environment(\.colorScheme) private var scheme
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(scheme == .dark ? Color(red: 0.097, green: 0.121, blue: 0.16) : .white,
-                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(.primary.opacity(0.05)))
+            .padding(18)
+            .panelSurface()
     }
 }
 
@@ -81,49 +78,101 @@ struct Trend: View {
     var seconds: Double = 300
     var height: CGFloat = 88
     var scale = false
+    var emptyMessage = "暂无读数"
     @Environment(\.dashboardMotionEnabled) private var motion
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
         let start = end.addingTimeInterval(-seconds)
-        let points = trace.points.filter { $0.time >= start }
-        let upper = max(1, (points.map(\.value).max() ?? 1) * 1.12)
+        let points = trace.points.filter { $0.time >= start && $0.time <= end }
+        if points.isEmpty {
+            VStack(spacing: 7) {
+                if scale {
+                    Image(systemName: "clock")
+                        .font(.title2.weight(.regular))
+                        .accessibilityHidden(true)
+                }
+                Text(emptyMessage)
+                    .font(scale ? .subheadline : .caption)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.vertical, scale ? 12 : 0)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .overlay(alignment: .bottom) {
+                if scale { timeTicks }
+            }
+        } else {
+            plot(points, from: start)
+        }
+    }
+
+    private var timeTicks: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(0...30, id: \.self) { tick in
+                let minute = tick.isMultiple(of: 6)
+                Rectangle().fill(.primary.opacity(minute ? 0.23 : 0.10))
+                    .frame(width: 1, height: minute ? 7 : 3)
+                if tick < 30 { Spacer(minLength: 0) }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func marker(glow: Color) -> some View {
+        Circle().fill(color)
+            .frame(width: scale ? 12 : 7, height: scale ? 12 : 7)
+            .background { Circle().fill(.white).padding(scale ? -3 : -1.5) }
+            .background {
+                if scale && !solid {
+                    RadialGradient(colors: [glow.opacity(0.8), .clear],
+                                   center: .center, startRadius: 6, endRadius: 27)
+                        .frame(width: 54, height: 54)
+                }
+            }
+    }
+
+    private func plot(_ points: [TracePoint], from start: Date) -> some View {
+        let upper = max(1, (points.map(\.value).max() ?? 1) * 1.16)
         let latest = points.last.flatMap { end.timeIntervalSince($0.time) < 1 ? $0 : nil }
         // Do not move the last marker across a disconnect or a missing sample.
         let continuous = points.count >= 2 && latest?.segment == points[points.count - 2].segment
-        Chart {
+        let glow = scale ? Color.toolboxGlow : color
+        let wash = LinearGradient(colors: [glow.opacity(scale ? 0.40 : 0.20), glow.opacity(0.025)],
+                                  startPoint: .top, endPoint: .bottom)
+        return Chart {
             ForEach(points) { point in
                 AreaMark(x: .value("时间", point.time), y: .value("数值", point.value),
                          series: .value("区间", point.segment), stacking: .unstacked)
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.01)],
-                                                    startPoint: .top, endPoint: .bottom))
+                    .foregroundStyle(wash)
                 LineMark(x: .value("时间", point.time), y: .value("数值", point.value),
                          series: .value("区间", point.segment))
                     .interpolationMethod(.monotone)
                     .foregroundStyle(color)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .lineStyle(StrokeStyle(lineWidth: scale ? 2.5 : 2, lineCap: .round, lineJoin: .round))
             }
             if let latest {
                 PointMark(x: .value("时间", latest.time), y: .value("数值", latest.value))
-                    .foregroundStyle(color).symbolSize(25)
+                    .symbol { marker(glow: glow) }
             }
         }
         .chartXScale(domain: start...end)
         .chartYScale(domain: min(0, points.map(\.value).min() ?? 0)...upper)
         .chartXAxis(.hidden)
         .chartYAxis {
-            AxisMarks(values: .automatic(desiredCount: 3)) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [2, 4]))
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { _ in
                 if scale { AxisValueLabel() }
             }
         }
+        .padding(.trailing, scale ? 10 : 0)
+        .background(alignment: .bottom) {
+            Rectangle().fill(.primary.opacity(0.12)).frame(height: 0.75)
+        }
+        .padding(.bottom, scale ? 6 : 0)
         .frame(height: height)
         .animation(motion && continuous ? .easeInOut(duration: 0.36) : nil, value: end)
-        .overlay {
-            if points.isEmpty {
-                Text("暂无读数").font(.caption).foregroundStyle(.secondary)
-            }
-        }
     }
 }
 
@@ -133,11 +182,19 @@ struct CardTitle: View {
     let color: Color
     var link = false
     var pulse = 0
+
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(color).symbolEffect(.bounce, value: pulse)
-            Text(title).font(.headline)
-            if link { Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary) }
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(color)
+                .symbolEffect(.bounce, value: pulse)
+                .accessibilityHidden(true)
+            Text(title).font(.subheadline.weight(.semibold))
+            if link {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
         }
     }
 }
@@ -145,7 +202,7 @@ struct CardTitle: View {
 struct PowerPanel: View {
     @ObservedObject var monitor: Monitor
     var link: Bool = false
-    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 46
+    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 64
     @Environment(\.dashboardMotionEnabled) private var motion
     @State private var plugPulse = 0
 
@@ -160,41 +217,70 @@ struct PowerPanel: View {
         }
     }
 
+    private var header: some View {
+        ResponsiveRow {
+            CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, link: link, pulse: plugPulse)
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                Text(monitor.percent.map { "\($0)%" } ?? "—").monospacedDigit()
+                Image(systemName: batteryIcon)
+            }
+            .font(.subheadline.weight(.medium))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(monitor.percent.map { "电量 \($0)%" } ?? "电量未知")
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func figure(_ watts: Double?) -> some View {
+        let fontSize = min(size, 80)
+        return HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(decimal(watts))
+                .font(.system(size: fontSize, weight: .medium))
+                .tracking(-fontSize * 0.025)
+                .foregroundStyle(.primary)
+                .rollingDigits(watts)
+            Text("W").font(.system(size: fontSize * 0.41, weight: .medium)).foregroundStyle(.secondary)
+        }
+        .lineLimit(1).minimumScaleFactor(0.72)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(watts == nil ? "暂无功率读数" : "\(decimal(watts)) 瓦")
+    }
+
+    private var emptyMessage: String {
+        switch monitor.connected {
+        case true: return "未同时读到输入电压和电流，暂时无法计算功率。"
+        case false: return "接入电源后显示功率曲线"
+        default: return "等待系统提供充电读数"
+        }
+    }
+
     var body: some View {
         let on = monitor.connected == true
         let power = monitor.reading
         Panel {
-            ResponsiveRow {
-                CardTitle(title: "充电功率", icon: "bolt.fill", color: .green, link: link, pulse: plugPulse)
-                Spacer()
-                Label(monitor.percent.map { "\($0)%" } ?? "—", systemImage: batteryIcon)
-                    .font(.subheadline.bold()).monospacedDigit().foregroundStyle(.green)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(.green.opacity(0.11), in: Capsule())
-            }
-            ResponsiveRow {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(decimal(on ? power.watts : nil))
-                        .font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit()
-                        .rollingDigits(on ? power.watts : nil)
-                    Text("W").font(.title2).foregroundStyle(.secondary)
-                }
-                Spacer()
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                header
+                figure(on ? power.watts : nil)
+                ResponsiveRow {
+                    Text(monitor.supply)
+                    Spacer(minLength: 0)
                     Text("\(decimal(on ? power.volts : nil, digits: 2)) V × \(decimal(on ? power.amps : nil, digits: 2)) A")
-                        .font(.subheadline.weight(.medium)).monospacedDigit()
-                    Text(monitor.supply).font(.caption).foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
+                .font(.subheadline).foregroundStyle(.secondary)
             }
-            Trend(trace: monitor.power, end: monitor.now, color: .green, height: 78, scale: true)
-            HStack {
-                Text("5 分钟前")
-                Spacer()
-                Text("现在")
-            }.font(.caption).foregroundStyle(.secondary)
-            if on && power.watts == nil {
-                Text("未同时读到手机输入端的电压和电流，无法计算功率。")
-                    .font(.footnote).foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+                Trend(trace: monitor.power, end: monitor.now, color: .toolboxTint,
+                      height: 100, scale: true, emptyMessage: emptyMessage)
+                HStack {
+                    Text("5 分钟前")
+                    Spacer()
+                    Text("现在")
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            if on && power.watts == nil && !monitor.power.points.isEmpty {
+                Text(emptyMessage).font(.footnote).foregroundStyle(.secondary)
             }
         }
         .onChange(of: monitor.connected) { previous, current in
@@ -207,29 +293,59 @@ struct AdapterPanel: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var history: ChargeHistory
 
+    private var identity: some View {
+        let detail = monitor.connected == true
+            ? (monitor.reading.identity ?? "未识别品牌与型号")
+            : (monitor.connected == false ? "接入充电器后查看握手信息" : monitor.supply)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("充电头识别").font(.headline).foregroundStyle(.primary)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     var body: some View {
         let on = monitor.connected == true
-        let power = monitor.reading
+        let watts = decimal(monitor.reading.negotiatedWatts)
         NavigationLink {
             LiveAdapter(monitor: monitor, history: history)
         } label: {
             Panel {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("充电头识别").font(.headline)
-                        Text(on ? (power.identity ?? "未识别品牌与型号") : monitor.supply)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        if on {
-                            Text("协商上限 \(decimal(power.negotiatedWatts)) W")
-                                .font(.caption.bold()).foregroundStyle(.teal)
+                    Image(systemName: "powerplug")
+                        .font(.title2.weight(.medium))
+                        .foregroundStyle(on ? Color.toolboxTint : Color.secondary)
+                        .frame(width: 30)
+                        .accessibilityHidden(true)
+                    if on {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                identity
+                                Spacer(minLength: 0)
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text("协商上限").font(.footnote).foregroundStyle(.secondary)
+                                    Text("\(watts) W").font(.body.weight(.semibold)).monospacedDigit()
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                identity
+                                Text("协商上限 \(watts) W").font(.subheadline).monospacedDigit()
+                                    .foregroundStyle(.primary)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        identity
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
             }
         }.buttonStyle(PanelButtonStyle())
         .accessibilityIdentifier("open-adapter")
+        .accessibilityHint("查看握手信息和端口档位")
     }
 }
 

@@ -7,8 +7,8 @@ struct HardwareView: View {
     var body: some View {
         VStack(spacing: 14) {
             Panel {
-                CardTitle(title: "系统热状态", icon: "thermometer.medium", color: .purple)
-                Text(monitor.thermal).font(.title.bold())
+                CardTitle(title: "系统热状态", icon: "thermometer.medium", color: .toolboxTint)
+                Text(monitor.thermal).font(.largeTitle.weight(.medium))
                 Text("iOS 综合评估的发热程度，与单个温度传感器的读数可能不同。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Divider()
@@ -80,9 +80,9 @@ private struct TemperatureMap: View {
 
     var body: some View {
         Panel {
-            CardTitle(title: "内部温度分布", icon: "iphone.gen3", color: .indigo)
+            CardTitle(title: "内部温度分布", icon: "iphone.gen3", color: .secondary)
             if temperatures.isEmpty {
-                Text("—  暂无可读取的区域温度。机型、系统和沙盒权限都会影响传感器可用性。")
+                Text("暂时读不到区域温度。可用的传感器取决于机型、系统和容器权限。")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -113,15 +113,15 @@ private struct TemperatureMap: View {
     private var diagram: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 24)
-                .fill(.indigo.opacity(0.05))
+                .fill(Color.toolboxWell)
                 .overlay(RoundedRectangle(cornerRadius: 24).stroke(.secondary.opacity(0.5), lineWidth: 3))
             Group {
                 RoundedRectangle(cornerRadius: 14).frame(width: 48, height: 48).position(x: 36, y: 37)
                 RoundedRectangle(cornerRadius: 9).frame(width: 44, height: 62).position(x: 90, y: 45)
                 RoundedRectangle(cornerRadius: 12).frame(width: 99, height: 129).position(x: 64, y: 147)
                 Capsule().frame(width: 26, height: 4).position(x: 64, y: 252)
-            }.foregroundStyle(.indigo.opacity(0.13))
-            Circle().stroke(.indigo.opacity(0.24), lineWidth: 5)
+            }.foregroundStyle(.secondary.opacity(0.16))
+            Circle().stroke(.secondary.opacity(0.28), lineWidth: 5)
                 .frame(width: 76, height: 76).position(x: 64, y: 129)
             ForEach(zones) { zone in
                 if let celsius = temperatures[zone.name] {
@@ -181,11 +181,11 @@ private struct HardwareTimeline: View {
 
     var body: some View {
         Panel {
-            CardTitle(title: "五分钟同步曲线", icon: "chart.xyaxis.line", color: .indigo)
+            CardTitle(title: "五分钟同步曲线", icon: "chart.xyaxis.line", color: .secondary)
             Text("横向时间一致，纵向刻度各自缩放。同步变化不能说明因果关系。")
                 .font(.footnote).foregroundStyle(.secondary)
             track("电池温度", "°C", monitor.temperature, .orange)
-            track("输入功率", "W", monitor.power, .green)
+            track("输入功率", "W", monitor.power, .toolboxTint)
             Slider(value: Binding(get: { cursor.timeIntervalSince(start) }, set: { offset in
                 selection = offset >= duration ? nil : start.addingTimeInterval(offset)
             }), in: 0...duration)

@@ -33,6 +33,7 @@ struct BluetoothView: View {
                 }
             }
         }
+        .toolboxList()
         .navigationTitle("蓝牙扫描")
         .onChange(of: phase) { _, value in
             if value == .background { scanner.stop() }

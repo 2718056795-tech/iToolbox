@@ -62,7 +62,6 @@ private struct ToolboxTabs: View {
     @State private var selection: Page = .home
     @State private var settings = false
     @AppStorage("layout") private var layout = ""
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -72,11 +71,11 @@ private struct ToolboxTabs: View {
             ForEach(Page.allCases) { page in
                 NavigationStack {
                     ScrollView {
-                        VStack(spacing: 13) { content(for: page) }
-                            .padding(.horizontal, 16).padding(.vertical, 10)
+                        VStack(spacing: 14) { content(for: page) }
+                            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 22)
                             .modifier(TabEntrance())
                     }
-                    .background(backdrop.ignoresSafeArea())
+                    .background(ToolboxBackdrop())
                     .navigationTitle(page.rawValue)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -90,20 +89,12 @@ private struct ToolboxTabs: View {
                 .tag(page)
             }
         }
+        .tint(Color.toolboxTint)
         .sheet(isPresented: $settings) { SettingsView(bridge: monitor.display) }
         .environment(\.dashboardMotionEnabled, phase == .active && !reduceMotion && !lowPower)
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
-    }
-
-    private var backdrop: some View {
-        let dark = scheme == .dark
-        return LinearGradient(colors: [
-            dark ? Color(red: 0.06, green: 0.14, blue: 0.17) : .cyan.opacity(0.10),
-            Color(uiColor: .systemGroupedBackground),
-            dark ? .indigo.opacity(0.15) : .indigo.opacity(0.09)
-        ], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     @ViewBuilder private func content(for page: Page) -> some View {
@@ -127,14 +118,7 @@ private struct ToolboxTabs: View {
                     AdapterPanel(monitor: monitor, history: monitor.history)
                 case .heat:
                     Button { selection = .hardware } label: {
-                        Panel {
-                            ResponsiveRow {
-                                CardTitle(title: "硬件温度", icon: "thermometer.medium", color: .purple, link: true)
-                                Spacer()
-                                Text("电池 \(decimal(monitor.reading.batteryCelsius)) °C · \(monitor.thermal)")
-                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                            }
-                        }
+                        ThermalOverview(temperature: monitor.reading.batteryCelsius, state: monitor.thermal)
                     }.buttonStyle(PanelButtonStyle())
                 }
             }
@@ -147,5 +131,45 @@ private struct ToolboxTabs: View {
         case .tools:
             ToolsView()
         }
+    }
+}
+
+private struct ThermalOverview: View {
+    let temperature: Double?
+    let state: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title) private var figure = 35
+
+    var body: some View {
+        Panel {
+            HStack(spacing: 8) {
+                Image(systemName: "thermometer.medium").foregroundStyle(.secondary)
+                Text("硬件温度").font(.headline)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+            layout {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("电池温度").font(.subheadline).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(decimal(temperature)).font(.system(size: figure, weight: .medium))
+                            .monospacedDigit().rollingDigits(temperature)
+                        Text("°C").font(.title3).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !typeSize.isAccessibilitySize { Divider().frame(height: 44) }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("系统热状态").font(.subheadline).foregroundStyle(.secondary)
+                    Text(state).font(.title2.weight(.semibold))
+                        .frame(minHeight: figure * 1.18, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

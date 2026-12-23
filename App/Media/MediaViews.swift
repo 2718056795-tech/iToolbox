@@ -27,6 +27,7 @@ struct ConversionView: View {
                 links([.liveMovie, .liveGIF, .audio])
             }
         }
+        .toolboxList()
         .navigationTitle("格式转换")
     }
 
@@ -257,6 +258,7 @@ private struct MediaWorkbench<Header: View>: View {
                 }
             }
         }
+        .toolboxList()
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
         .onChange(of: size) { session.resetResults() }

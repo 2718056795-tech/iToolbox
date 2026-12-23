@@ -42,6 +42,7 @@ struct ChargeComparison: View {
                 }
             }
         }
+        .toolboxList()
         .navigationTitle("选取对比记录")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -73,6 +74,7 @@ private struct PairDetail: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+        .toolboxList()
         .navigationTitle(mode.rawValue + "对比")
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -72,6 +72,22 @@ jobs:
       - name: Test navigation on iPhone Simulator
         timeout-minutes: 11
         run: ./scripts/navigation.sh
+      - name: Export simulator screenshots
+        if: success()
+        run: |
+          result=$(ls -dt build/navigation/Logs/Test/*.xcresult | head -1)
+          xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
+      - name: Upload simulator screenshots
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screens
+          path: |
+            ${{ runner.temp }}/screens/*.png
+            ${{ runner.temp }}/screens/*.jpg
+            ${{ runner.temp }}/screens/*.jpeg
+            ${{ runner.temp }}/screens/manifest.json
+          if-no-files-found: warn
       - name: Upload navigation log
         if: always()
         uses: actions/upload-artifact@v4

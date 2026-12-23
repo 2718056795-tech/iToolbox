@@ -31,7 +31,7 @@ struct ReportPreview: View {
                 }
                 .padding()
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background(ToolboxBackdrop())
             .navigationTitle("报告预览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

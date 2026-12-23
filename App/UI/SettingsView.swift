@@ -43,6 +43,7 @@ struct SettingsView: View {
                 DisplaySection(bridge: bridge)
                 Section("关于 iToolbox") {
                     Text("充电和温度数据保留在本机。仅当你开启无线 U 盘时，应用才会在局域网内监听文件传输请求。")
+                    Text("仅在使用链接下载时访问来源网站和媒体服务器。X 帖子通过 FxTwitter 查询帖子编号，下载文件由你选择保存位置。")
                     Text("部分传感器依赖非公开接口。系统未提供或无法可靠判断时显示“—”。进入后台会结束本段监测。")
                     NavigationLink("开源许可与致谢") {
                         List {
@@ -55,10 +56,11 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                        }.navigationTitle("开源许可与致谢")
+                        }.toolboxList().navigationTitle("开源许可与致谢")
                     }
                 }.font(.subheadline)
             }
+            .toolboxList()
             .navigationTitle("设置")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -70,6 +72,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .tint(Color.toolboxTint)
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
     }
 }

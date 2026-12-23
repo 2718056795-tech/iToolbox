@@ -147,6 +147,7 @@ private struct ChargeArchive: View {
                 Text("仅保留最近 100 次本地监测。断开供电、切换充电头、进入后台或采样中断超过 3 秒后分段。选择一条记录可对比，左滑可删除。")
             }
         }
+        .toolboxList()
         .navigationTitle("充电历史")
     }
 }
@@ -234,6 +235,7 @@ private struct SessionDetail: View {
                 ContentUnavailableView("记录已移除", systemImage: "clock.arrow.circlepath")
             }
         }
+        .toolboxList()
         .navigationTitle("监测详情")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -268,6 +270,7 @@ private struct SessionEditor: View {
                     Text("同一充电头请使用相同的备注。负载由你按当时的使用情况标注。备注仅保存在设备上。")
                 }
             }
+            .toolboxList()
             .navigationTitle("编辑记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
