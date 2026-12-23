@@ -2,13 +2,13 @@
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
-[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [38 项进度和限制](FEATURES.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
+[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [36 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
 底栏有三个入口，各自保留页面位置和导航记录。右上角齿轮可设置外观。
 
 | 充电 | 文件 | 工具 |
 |---|---|---|
-| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具、笔记与转写、多图转 PDF、PDF 转图片 | 按大小压缩、媒体转换、蓝牙扫描、NFC 标签 |
+| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具、笔记与转写、多图转 PDF、PDF 转图片 | 按大小压缩、视频转 GIF、主体抠图等媒体转换、蓝牙扫描、NFC 标签 |
 
 在充电页展开「温度与功率对比」可查看两条同步曲线。无线 U 盘离页后会停止传输，蓝牙扫描也会在离页时停止。兼容版的 NFC 入口说明独立签名和权限要求。
 
@@ -24,11 +24,13 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.10（14）兼容版开发构建（91b368e）](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795172)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `0fae9c2e53eab73e4e56a5e5af9abf945d0bd4282d69209fb64a64be1052c137`。
 
-本次开发包通过了 Mac 核心测试。充电头可原地展开，系统模型不可用时可直接生成离线摘要。模拟器已验证三栏切换、选图、相册写入、PDF 整理、文件夹列表过滤和笔记导出。系统直接选取双页 PDF、Word 和 GBK 中文文本已在模拟器上打开并核对内容。首次选文件时如果「最近项目」为空，请点右下角「浏览」进入文件夹。[查看导入说明](#导入文件与筛选格式) · [回退到 0.3.9](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0840a97ac5c2ffc53d98c876f0baac6ce78e4465/Downloads/iToolbox-compatible.ipa)
+[固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e84bf293324ed07b2acb83b326b36e2c32ba9b2c/Downloads/iToolbox-compatible.ipa)对应 0.3.10（14）。如 dev 地址仍读到旧包，请直接复制固定地址。
+
+本次开发包通过 268 项 Mac 测试，另通过无线 U 盘回环传输。模拟器已验证三栏切换、充电头展开、图集多选、视频转 GIF 和保存、扫描页加文字层、导出字幕与离线摘录。Whisper 模型安装和 Mac 音轨读取已验证，iPhone 端从选择引擎到生成笔记的完整流程仍待确认。对真机和系统能力的限制见[验收记录](FEATURES.md)。 [查看导入说明](#导入文件与筛选格式) · [回退到 0.3.9](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0840a97ac5c2ffc53d98c876f0baac6ce78e4465/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-下图来自 [iPhone 15 Pro Max 模拟器的界面验收](https://github.com/2718056795-tech/iToolbox/actions/runs/51316831263)（iOS 26.2）。模拟器没有充电传感器，未返回的数值留空。图集、PDF 和字幕使用测试样本，均不随安装包发布。点击图片可查看原尺寸截图。
+下图来自 iPhone 15 Pro Max 模拟器的[页面与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51357998925/job/158670506022)、[文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687234627)和[媒体处理测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687233859)。模拟器没有充电传感器，未返回的数值留空。演示文件和模型不随安装包发布。点击图片可查看原尺寸。
 
 | 充电 | 文件 | 工具 |
 |:---:|:---:|:---:|
@@ -37,6 +39,14 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 | 选图保存 | 整理 PDF | 时间轴笔记 |
 |:---:|:---:|:---:|
 | [![选图保存](Docs/Screens/Gallery.png)](Docs/Screens/Gallery.png) | [![整理 PDF](Docs/Screens/PDF.png)](Docs/Screens/PDF.png) | [![时间轴笔记](Docs/Screens/Timeline.png)](Docs/Screens/Timeline.png) |
+
+| 选取视频片段 | 预览 GIF | 保存到相册 |
+|:---:|:---:|:---:|
+| [![选取视频片段](Docs/Screens/GIFEditor.png)](Docs/Screens/GIFEditor.png) | [![预览 GIF](Docs/Screens/GIFResult.png)](Docs/Screens/GIFResult.png) | [![保存到相册](Docs/Screens/GIFSaved.png)](Docs/Screens/GIFSaved.png) |
+
+| 可搜索 PDF | 抠图和换背景 | Whisper 模型 |
+|:---:|:---:|:---:|
+| [![可搜索 PDF](Docs/Screens/SearchablePDF.png)](Docs/Screens/SearchablePDF.png) | [![抠图和换背景](Docs/Screens/Cutout.png)](Docs/Screens/Cutout.png) | [![Whisper 模型](Docs/Screens/WhisperInstalled.png)](Docs/Screens/WhisperInstalled.png) |
 
 ## 用 Windows 下载并侧载
 
@@ -70,26 +80,31 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 ## 导入文件与筛选格式
 
+**想只看对应格式时，点「按文件夹筛选」。** 在系统「文件」里进入目标文件夹，确认选择目录，应用随后只列支持的文件。直接点文件后如果系统没有返回，可先取消，再用这个入口。模拟器直接打开了 PDF 和 DOCX，一次点选 GBK 编码的 TXT 停留在系统选择器中，按文件夹选择同一文件后中文内容正确。也可在系统「文件」里长按拷贝后回到应用点「粘贴」。
+
 在 iPhone 15 Pro Max 模拟器上，从另一个应用的文档目录打开了以下样本。这里显示的是应用读到的内容。实际云盘和 LiveContainer 仍以设备授权为准。
 
-| 按文件夹只显示 PDF | PDF 工具直接打开两页 | Markdown 打开 Word | Markdown 打开 GBK 文本 |
+| 按文件夹只显示 PDF | PDF 工具直接打开两页 | 笔记打开 Word | 按文件夹打开 GBK 文本 |
 |:---:|:---:|:---:|:---:|
 | [![只显示 PDF](Docs/Screens/PDFFilter.png)](Docs/Screens/PDFFilter.png) | [![两页 PDF](Docs/Screens/ImportedPDF.png)](Docs/Screens/ImportedPDF.png) | [![Word 正文](Docs/Screens/ImportedWord.png)](Docs/Screens/ImportedWord.png) | [![中文文本](Docs/Screens/ImportedText.png)](Docs/Screens/ImportedText.png) |
 
-可以用这份[离线导入测试包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Docs/ImportCheck.zip)检查安装环境，无需提供自己的文件。在 iPhone「文件」里点一下 ZIP 解压，再到 iToolbox 的「文件」标签点相应工具，选择「按文件夹筛选」并选中解压后的文件夹。测试文件不在 IPA 里。
+可以用这份[离线导入测试包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Docs/ImportCheck.zip)检查安装环境，无需提供自己的文件。在 iPhone「文件」里点一下 ZIP 解压，再到 iToolbox 的「文件」或「工具」标签打开相应功能，选择「按文件夹筛选」并选中解压后的文件夹。测试文件不在 IPA 里。
 
 | 入口 | 应显示的样本 | 预期结果 |
 |---|---|---|
 | PDF 工具 | 01、02 两个 PDF | 01 有两页，02 有一页，按顺序勾选后共有三页 |
 | 笔记与转写 → 文档 | 01、02、03、04、06 | 01 有可复制的正文，02 是无文字层的图片，应标记本机识别。03 是 Word 文档「海岸观察记录」，04 是 GBK 中文文本，06 转成表格 |
-| 笔记与转写 → 字幕 | 05 的 SRT | 时间轴包含 00:02 和 01:26 |
-| 笔记与转写 → 音视频 | 07 的 M4A | 选英语，在离线引擎可用时转写约 4 秒的合成语音 |
+| 笔记与转写 → 字幕 | 05 的 SRT | 时间轴包含 00:02 和 01:26。选「字幕 SRT」导出后，两条字幕的结束时间是 00:05 和 01:29 |
+| 笔记与转写 → 音视频 | 07 的 M4A | 选英语，用可用的系统语音包或已安装的 Whisper 转写约 4 秒的合成语音 |
+| 工具 → 媒体转换 → 主体抠图 | 08、09 两张 PNG | 选透明或彩色底并生成副本，核对相机和咖啡杯边缘。结果取决于系统前景识别 |
+
+两张照片来自 scikit-image 0.25.2，均按 CC0 提供。相机由 [Lav Varshney](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L339-L358) 拍摄，咖啡杯由 [Rachel Michetti](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L912-L926) 拍摄，鸣谢 Pikolo Espresso Bar。
 
 PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件选择与读取逻辑。直接选 PDF、文档或字幕时，系统先准备副本。大型媒体、无线 U 盘和文件夹使用系统授予的临时访问权限。收到选择后按当前工具核对格式，在后台创建临时工作副本。多选 PDF 遇到损坏、受限或超出页数的文件时，会保留其余可用的文件，在页面上提示未导入的原因。在 PDF 和笔记页点导入按钮下方的问号可查看排查方法。无线 U 盘用「从文件夹选择」添加要共享的普通文件，不会共享整个文件夹。
 
 若已选中的文件只剩临时后缀，例如 `笔记.docx.tmp`，会尝试恢复原来的扩展名。对于缺少扩展名或仅有 `.tmp`、`.temp` 的文件，只有 PDF 工具和文档模式会检查 PDF 文件头，再由 PDFKit 确认页数及权限。不会为了识别文件类型而打开目录中的其他文件。
 
-- **只看支持的格式**　点「按文件夹筛选」，授权一个文件夹。列表只显示该层中符合格式的普通文件，可以搜索和排序。PDF 工具只列 PDF，Markdown 的文档、字幕和音视频模式分别筛选。不会递归搜索，不会记住文件夹授权。多选按勾选顺序导入。
+- **只看支持的格式**　点「按文件夹筛选」，授权一个文件夹。列表只显示该层中符合格式的普通文件，可以搜索和排序。PDF 工具只列 PDF，「笔记与转写」的文档、字幕和音视频模式分别筛选。不会递归搜索，不会记住文件夹授权。多选按勾选顺序导入。
 - **选完没反应**　在「文件」里确认云端原件已下载，再长按文件并点「拷贝」，回到工具里点「粘贴」。来源需要提供文件内容，只有链接时不能粘贴导入。应用不会主动读取剪贴板。
 - **LiveContainer**　部分版本会[把选择器的类型改成所有文件和文件夹](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L29-L62)，系统也可能把不匹配的文件显示为灰色。若点「打开」无反应，请在 LiveContainer 的 iToolbox 单独设置里打开[「修复文件导入」](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/Resources/Localizable.xcstrings#L6927)后重新启动 iToolbox。优先使用新版选项。旧方法可能把所选文件夹整份复制到容器 Inbox，开启旧方法时建议只选单个文件或使用粘贴。
 
@@ -103,7 +118,19 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 - **PDF 转图片**　选一份允许复制的 PDF，点「生成副本」。按页导出 PNG，每张长边至多 2400 像素。点「保存到相册」可一次存入全部结果，也能逐张或一起存到「文件」。
 - **只转换部分页面**　在「文件 → PDF 工具」打开原件，选页和调整顺序后点「更多 → PDF 转图片」。按当前顺序和旋转角度导出选中页。没有勾选时导出全部页面，无需重新选择文件。
 
-「工具 → 媒体转换」提供图片转 JPG 或 PNG（含 HEIC）、批量重命名图片、实况照片转视频或 GIF、视频提取 M4A。JPG 和 PNG 的结果可以直接存入相册。只有主动点「保存到相册」才申请添加权限，拒绝后仍可存到「文件」。
+### 视频转 GIF
+
+打开「工具 → 媒体转换 → 视频转 GIF」，从相册或「文件」选一个视频。也可先下载 [4 秒竖屏 MOV 测试样片](Docs/Orbit.mov)。
+
+1. 拖动起点或时长。按「＋」「−」微调 0.1 秒，也可点铅笔输入起点，例如 1:23.5。更改起点时显示首帧，调整时长时显示片段的最后一帧。
+2. 选择每秒 6、10 或 15 帧。默认截前 5 秒，短视频选取全片。单段最长 12 秒。单帧长边最多 720 像素，片段越长或帧数越多，尺寸上限会相应降低。
+3. 点「生成 GIF」检查无声循环动图。可暂停预览，点「保存到相册」或「保存到文件或分享」。点「调整片段」会保留上次的起点、时长和帧率，请先保存动图。
+
+### 图片、实况与音轨
+
+「工具 → 媒体转换」还提供图片转 JPG 或 PNG（含 HEIC）、批量重命名图片、实况照片转视频或 GIF、视频提取 M4A。JPG、PNG 和 GIF 结果都能直接存入相册。只有主动点「保存到相册」才申请添加权限，拒绝后仍可存到「文件」。
+
+在「媒体转换」点「主体抠图」，选透明、白色、蓝色或红色背景，再从相册或文件选择一张或多张静态图片。生成的 PNG 可单独分享或批量保存。单张失败时保留其他已完成的图片。取消或整批失败也会保留之前的结果。再次整批成功后会替换旧结果。采用系统 Vision 前景识别，适合主体明确、轮廓清晰的照片。单张原图最多 1 亿像素，输出长边最多 4096 像素、总计不超过 1200 万像素。换底后请检查边缘，证件照尺寸与构图需另外校对。
 
 ## 在手机上整理 PDF
 
@@ -111,22 +138,25 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 
 - **选页与预览**　点缩略图勾选，或点「按页码」输入 `1,3-6,9`。页码按当前排列计算。长按页面可以放大预览或前后移动，预览支持双击和双指缩放。
 - **整理**　拖动调整顺序，底部可旋转、复制、移除所选页，右上角可全部倒序或撤销。保留最近 20 步页面编辑。原文件不会被改写。
+- **可搜索 PDF**　选定需要的页面后点底部「更多 → 可搜索 PDF」。已有文字层的页保留原文，没有文字的页面在本机识别。导出时会重新打开文件，逐页检查搜索结果。扫描页还会核对已识别的文字行和重复次数。识别本身可能有漏字和错字，请保留原件核对。空白页保留原位。只处理空白页或整份都没有可搜索文字时会提示。可用导入包里的 02-Scan.pdf 试用。
 - **合并与提取**　不勾选时，点「导出全部」按当前顺序合并。勾选后点「导出所选」将选中页合为一份新 PDF。导出按钮旁的菜单还可逐页拆分、转为 PNG、压缩 PDF 或提取文本。生成后点「存到文件或分享」，关闭结果页前请先保存。
 
 参考 [BentoPDF](https://github.com/alam00000/bentopdf) 的多合一页面整理功能，用 SwiftUI、PDFKit 和 Core Graphics 独立实现。文件在本机处理，未引入网页、项目源代码或在线转换服务。仅支持未加密且允许复制、组装和修改的 PDF。导出文字时优先读取文字层。对没有文字层的页面，应用使用 Apple Vision 逐页在本机识别，并标出识别来源或缺失页。模糊图片、手写、复杂表格及仅局部带文字层的页面可能漏字或排序不准，请与原件核对。压缩可能降低图片质量，整份未编辑文件未能压小时保留原件副本。重组页面可能无法保留书签、表单、数字签名等文档级信息，预览不运行交互内容。请保留原件并在分享前复核。
 
 ## 笔记与转写
 
-「文件 → 笔记与转写」参考 [MarkItDown](https://github.com/microsoft/markitdown) 的文档转换和 [BiliNote](https://github.com/JefferyHcool/BiliNote) 的视频时间轴，使用 Swift 和 Apple 系统框架独立实现，无需 Python 服务、模型密钥或账号。
+「文件 → 笔记与转写」参考 [MarkItDown](https://github.com/microsoft/markitdown) 的文档转换和 [BiliNote](https://github.com/JefferyHcool/BiliNote) 的视频时间轴，文档与时间轴使用 Swift 和 Apple 系统框架实现，另可选择 whisper.cpp 离线转写，无需 Python 服务、模型密钥或账号。
 
 - **文档**　导入系统能打开且允许复制的 PDF（128 MB、500 页以内）、常规 DOCX（32 MB 以内）、CSV、TSV、TXT、JSON 或 Markdown（4 MB 以内）。转换结果最多 2 MB。DOCX 读取正文和基本格式，不保留插图与复杂版式。旧版 DOC 需先另存为 DOCX。CSV 和 TSV 首行作为表头。文本支持 UTF-8 和带 BOM 的 UTF-16，中文 TXT、CSV 和 TSV 还会尝试识别可无损转换的 GB18030／GBK。没有文字层的 PDF 页面会自动在本机识别，识别文字会加提示。
 - **字幕**　导入 SRT 或 WebVTT（4 MB、2 万条以内）。可选填哔哩哔哩或 YouTube 原视频地址，将时间戳变为跳转链接。长链接只保留视频编号和分 P，短链接的时间参数可能无法透传。
-- **音视频**　从「文件」或相册选择最长 30 分钟的本机音视频。按不超过 45 秒的片段在本机转写，时间戳相对原视频计算。iOS 26 优先用已安装的语音包，将每段解码为识别器支持的 PCM 格式。系统转写中断、缺包或旧系统可尝试离线听写，仅这条路径按需请求语音识别权限。不使用麦克风，不将音频送到转写服务器。设备或容器不支持时可改为导入字幕。
+- **音视频**　从「文件」或相册选择最长 30 分钟的本机音视频。按不超过 45 秒的片段在本机转写，时间戳相对原视频计算。iOS 26 优先用已安装的语音包，将每段解码为识别器支持的 PCM 格式。自动模式在系统缺包、中断或未产出文字时尝试已安装的 Whisper。未装 Whisper 或选「系统」时，缺包或中断可尝试系统离线听写，只有系统离线听写按需请求语音识别权限。不使用麦克风，不将音频送到转写服务器。设备或容器不支持时可改为导入字幕。
 - **链接**　主动读取哔哩哔哩公开字幕，或通过现有下载器获取第一个可用的公开视频再在本机转写。跳过图片和标记为动图的无声视频。参见上方链接下载的联网与隐私说明。B 站会限制匿名访问，开发环境的公开样本返回 HTTP 412，无法保证每条链接都能生成笔记。需要登录、没有公开字幕或受限时请导入本地文件。
 
 转写中断时会列出未完成时段，保留已识别的内容。在本页点「重试未完成片段」复用同一份临时音视频，跳过已完成片段。重试使用首次选定的语言，空结果不会清除上次确认的文字。连续三段失败会暂停，下一次重试优先处理后面的片段，再回到前面失败的位置。也可以点「保留已有内容并编辑」，在原文前标明缺失时段后释放临时文件。离开页面后不会保留临时音视频。分段边界的词句及时间戳请与原音核对。
 
 编辑时选择「Markdown」或「纯文本 TXT」再导出。前者原样保留编辑框的内容，后者移除常用排版标记，保留正文、时间戳和已填写的原视频链接，用制表符分隔表格列。新建笔记后清空上次填写的链接。复杂嵌套的 Markdown 可能保留部分标记。两种格式均在本机写入临时 UTF-8 文件，回读核对后才显示分享面板。返回前请先保存，笔记不会自动存档。
+
+导入字幕或转写后，编辑框下方还可选「字幕 SRT」并点「导出 SRT」。字幕使用导入或识别时的时间轴，保留重复台词和原有结束时间。后续在笔记里改写的文字、摘要及原视频链接不写入 SRT。只有部分片段完成时，文件名会标明「部分字幕」，缺失时段留空。
 
 ### 摘要与语音包
 
@@ -137,7 +167,11 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 - **Apple 智能**　iOS 26 起检查系统模型和简体中文支持。模型可用时优先在设备端分段生成「本机 AI 摘要」，失败或超过 48,000 个字符或 160 KB 时自动改用离线摘要。取消时保留原文。系统未提供模型时，可在「设置 → Apple 智能与 Siri」检查，参考 [Apple 的说明](https://support.apple.com/zh-cn/127035)。应用无法替用户开启系统模型，安装语音包只影响转写。
 - **离线语音包**　可选择普通话、粤语、英语或日语。iOS 26 起，系统有可用包时才显示「下载语音包」，点按后通过 Apple 系统服务联网下载。应用不会在打开文档时下载模型。安装过程中会刷新状态，也可点「重新检查」。未提供下载时可到「设置 → 通用 → 键盘」检查听写语言。可用语言、资源空间和容器权限都可能影响转写。
 
+- **Whisper 离线转写**　在「音视频」或「链接」里点「Whisper 离线转写」。可主动从 Hugging Face 下载 Small 多语种模型，约 190 MB，也可在电脑[下载指定模型](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin)，传到 iPhone 后点「从文件夹导入」。校验通过才会安装，可随时在同一面板删除。安装后点「转写方式」选「自动」「系统」或「Whisper」。Whisper 支持普通话、英语和日语，粤语使用系统引擎。转写在本机进行，无需 Apple 智能。处理长录音时可能耗电发热，请保持前台。
+
 ## 真机优先检查
+
+- 功率卡只列输入功率、供电状态、电压和电流。新版本不读取剩余电量。历史记录、对比、分享报告和系统显示都已移除百分比及变化量。旧记录仍可读取，旧版掉电事件仅保留在本机归档。
 
 - 点充电页的「充电头识别」原地展开握手信息，再点一次收起。点「充电头详情与诊断」进入详情，再展开「来源与诊断」。用有线 PD 充电头记录能看到的字段名、来源和单位。**输入功率**来自同一时刻手机接口电压与电流，**协商上限**来自当前协商，**最高公布档**只取本端口提供的档位。三者可以不同，不能据此推出整机额定功率或品牌。
 - 充电头页参照 MiniWatts，依次显示输入与上限、握手、档位、实时输入电源轨及线材连接信息。上报功率仅读 Watts 字段。握手信息包括名称、制造商、型号、序列号、来源、功率等级、协商档位与连接方式。来源优先显示系统 Source，缺失时按已确认的输入方式显示无线或手机端接口（如 USB-C、Lightning）。没有传感器读数时，可参考本次有效的 USB PD 档位判断有线连接。「来源与诊断」列出判断依据。充电头序列号仅在卡片展开或详情页处于前台时显示，不存入历史或分享。线路电阻为整体路径估算，电流至少 0.15 A 时可用单次压降粗估，稳定后至少 24 个不同的连续有效样本、电流跨度至少 0.25 A 才尝试拟合。
@@ -156,17 +190,17 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 - 无线 U 盘按需使用本地网络权限。HTTP 明文，仅在可信网络使用。每次会话 10 分钟，离页、后台、手动停止或 8 次错码即停止。每方向最多 32 个、合计 256 MiB，单个最多 64 MiB。接收文件分目录存放，不自动覆盖或再次分享。
 - 链接下载仅在主动操作时联网，不自动读取剪贴板，不使用账号、登录 Cookie 或保存的凭据。小红书、抖音等公开网页由本机解析。查询 X 帖子时，只把帖子编号发给 FxTwitter（`api.fxtwitter.com`），不附带分享文案和原链接参数。来源网站、跳转服务、FxTwitter 和媒体服务器可看到各自收到的请求及网络出口地址。仅在点「保存到相册」或「保存 GIF 到相册」时申请相册添加权限。
 - 文件和照片通过系统选择器获取，按用户操作保存输出。iCloud 原件可能由系统下载。重命名、未超上限的原件副本及实况视频等可能保留元数据，分享前自行检查。图片转码长边最多 6144 像素，PDF 转 PNG 长边最多 2400 像素，实况需要能读取配对视频。目标过小、编码不支持或空间不足时可能无法导出。
-- 仅开始扫描后申请蓝牙权限。信号强度与环境有关，无法准确推算距离。NFC 仅读写 NDEF，网址不会自动打开。独立版组件快照和实时活动默认关闭，开启后会在系统界面显示电量、输入和更新时间。系统决定实际刷新时机，应用不在后台连续采样。
+- 仅开始扫描后申请蓝牙权限。信号强度与环境有关，无法准确推算距离。NFC 仅读写 NDEF，网址不会自动打开。独立版组件快照和实时活动默认关闭，开启后会在系统界面显示输入功率和采样时间。系统决定实际刷新时机，应用不在后台连续采样。
 
 ## 复现构建
 
-开发工作在 dev 分支进行，Actions 只在 dev 推送或该分支手动运行时构建，不创建 Release。当前 CI 选择 Xcode 26.3、iOS 26.2 SDK，Swift 5 语言模式。早期开发构建也使用过 Xcode 26.6、iOS 26.5 SDK。工程由 XcodeGen 生成（CI 校验并使用 2.49.1 版），无第三方运行时包依赖。
+开发工作在 dev 分支进行，Actions 只在 dev 推送或该分支手动运行时构建，不创建 Release。当前 CI 选择 Xcode 26.3、iOS 26.2 SDK，Swift 5 语言模式。早期开发构建也使用过 Xcode 26.6、iOS 26.5 SDK。工程由 XcodeGen 生成（CI 校验并使用 2.49.1 版），本机语音引擎静态链接 [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990)。首次构建从 GitHub 获取固定版本源码，核对 SHA-256 再用 CMake 编译。IPA 不包含模型。
 
 ```bash
 git clone --branch dev --single-branch https://github.com/2718056795-tech/iToolbox.git
 cd iToolbox
 # macOS，先选好 Xcode 26.3 或兼容的新版本
-brew install xcodegen
+brew install xcodegen cmake
 swift test
 ./scripts/test-drive.sh
 ./scripts/build.sh compatible
@@ -176,12 +210,12 @@ swift test
 
 开发构建和模拟器测试分别运行。打包任务先运行核心测试，兼容版通过校验后即可下载。若 GitHub 因 Mac 容量不足取消打包，重试可选用另一种标准 Mac 构建机，不必等待模拟器。模拟器结果请在同一提交的 iToolbox dev UI 中核对。
 
-IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX 和 GBK 文本。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装语音包。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
+IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX 和 GBK 文本。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 
-如需自行签名，运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为两个 target 选择同一开发团队。主应用使用 BASE_ID，扩展使用 BASE_ID 加 .widget。两者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保两份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
+如需自行签名，先运行 `bash scripts/build-whisper.sh iphoneos`，然后运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为两个 target 选择同一开发团队。主应用使用 BASE_ID，扩展使用 BASE_ID 加 .widget。两者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保两份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
 
 ## 许可
 
-本项目使用 [Apache License 2.0](LICENSE)。[MiniWatts 的归属与改动](Resources/Legal/NOTICE.txt)及对应许可随应用打包，可在设置中查看。
+本项目使用 [Apache License 2.0](LICENSE)。[MiniWatts、whisper.cpp 和 Whisper 模型的归属与改动](Resources/Legal/NOTICE.txt)及对应许可随应用打包，可在设置中查看。
 
 链接下载参考 [parse-video](https://github.com/wujunwei928/parse-video) 和 [XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader) 等项目识别的公开网页数据格式，使用 Swift 独立实现，未引入这些项目的代码或运行时依赖。
