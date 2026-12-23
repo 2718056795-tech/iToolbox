@@ -57,6 +57,37 @@ final class DriveTests: XCTestCase {
         XCTAssertFalse(subnet.contains(Data([192, 168, 1, 20])))
     }
 
+    func testUploadAcceptsOnlyExactlyCompletedBytes() throws {
+        let data = Data(repeating: 0xAB, count: 2 * 128 * 1024) + Data([0, 1, 254, 255])
+        let file = try DriveFile(name: "资料.bin", size: data.count)
+        let upload = try DriveUpload(file: file)
+        XCTAssertNil(try upload.append(Data()))
+        XCTAssertNil(try upload.append(data.prefix(128 * 1024)))
+        XCTAssertNil(try upload.append(data[(128 * 1024)..<(2 * 128 * 1024)]))
+        let received = try XCTUnwrap(try upload.append(data.suffix(4)))
+        XCTAssertEqual(received.id, file.id)
+        XCTAssertEqual(try Data(contentsOf: received.url), data)
+        XCTAssertThrowsError(try upload.append(Data()))
+
+        let empty = try DriveUpload(file: DriveFile(name: "空.txt", size: 0))
+        let complete = try XCTUnwrap(try empty.append(Data()))
+        XCTAssertTrue(try Data(contentsOf: complete.url).isEmpty)
+    }
+
+    func testAbortedOrOversizedUploadLeavesNoPrivateCopy() throws {
+        for overrun in [true, false] {
+            let path: URL
+            do {
+                let file = try DriveFile(name: "发送中.bin", size: 3)
+                path = file.url
+                let upload = try DriveUpload(file: file)
+                XCTAssertNil(try upload.append(Data([42, 13])))
+                if overrun { XCTAssertThrowsError(try upload.append(Data([1, 2]))) }
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+        }
+    }
+
     func testPrivateCopiesNeverReplaceEachOtherAndAreRemoved() throws {
         var paths: [URL] = []
         do {

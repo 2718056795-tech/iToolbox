@@ -84,7 +84,7 @@ struct PowerReading: Sendable {
         deviceName = Self.label(supply?["Name"]) ?? Self.label(supply?["Description"])
         manufacturer = Self.label(supply?["Manufacturer"])
         model = Self.label(supply?["Model"]) ?? Self.integer(supply?["Model"]).flatMap {
-            $0 > 0 && $0 != 65535 ? String($0) : nil
+            $0 > 0 ? Self.label(String($0)) : nil
         }
         serial = Self.label(supply?["SerialString"])
         adapterSource = Self.label(supply?["Source"]) ?? Self.code(supply?["Source"]).map { String($0) }
@@ -121,7 +121,7 @@ struct PowerReading: Sendable {
         usbAmps = PowerSensor.rail("IQ0u", .current, inputs)
         wirelessVolts = PowerSensor.rail("VQ1u", .voltage, inputs)
         wirelessAmps = PowerSensor.rail("IQ1u", .current, inputs)
-        let flag = Self.transportFlag(supply?["IsWireless"])
+        let flag = Self.connectionFlag(supply?["IsWireless"])
         let wiredLive = usbVolts != nil
         let coilLive = wirelessVolts != nil
         let observed: Bool? = wiredLive == coilLive ? nil : coilLive
@@ -163,7 +163,9 @@ struct PowerReading: Sendable {
         return code
     }
 
-    private static func transportFlag(_ value: Any?) -> Bool? {
+    // The registry can expose flags as booleans or numbers. Do not treat
+    // unknown or sentinel values as true merely because they are nonzero.
+    static func connectionFlag(_ value: Any?) -> Bool? {
         guard let flag = value as? NSNumber else { return nil }
         switch flag.doubleValue {
         case 0: return false

@@ -132,6 +132,9 @@ final class Monitor: ObservableObject {
         connected = false
         reading = PowerReading(externalConnected: false)
         hardware.disconnect()
+        // A background transition can happen before the next sensor tick.
+        // Clear the published input now so pause() cannot freeze the old watts.
+        display.update(watts: nil, percent: percent, paused: false)
         history.record(at: Date(), connected: false, percent: percent, watts: nil,
                        temperature: nil, identity: nil, adapterKey: nil)
     }

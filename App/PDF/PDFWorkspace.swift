@@ -332,6 +332,10 @@ private struct PDFOutputView: View {
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
+                    if export.mode == .text {
+                        Text("没有文字层的页面会在本机识别，请核对标记的页面。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Text("导出结果是临时文件，请在关闭前保存。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }

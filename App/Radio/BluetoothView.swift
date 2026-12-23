@@ -135,9 +135,8 @@ private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDele
 
     func start() {
         guard !requested else { return }
-        guard let usage = Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") as? String,
-              !usage.isEmpty else {
-            status = "当前安装环境缺少蓝牙权限说明，无法扫描。"
+        guard PermissionPurpose.has("NSBluetoothAlwaysUsageDescription") else {
+            status = "应用或容器缺少蓝牙权限说明，无法扫描。请更换支持蓝牙的安装环境。"
             return
         }
         switch CBCentralManager.authorization {
@@ -150,6 +149,20 @@ private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDele
         devices = []
         status = "等待蓝牙就绪…"
         requested = true
+        // A manager that never leaves .unknown must also be stoppable by
+        // the deadline. Common mode keeps the timer running during scrolling.
+        let started = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.requested else { timer.invalidate(); return }
+            let scanning = self.central?.isScanning == true
+            if ProcessInfo.processInfo.systemUptime - started >= 60 {
+                self.stop(scanning ? nil : "等待蓝牙就绪超时，请检查蓝牙开关和权限后重试。")
+            } else if scanning {
+                self.publish()
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
         central = CBCentralManager(delegate: self, queue: .main, options: [
             CBCentralManagerOptionShowPowerAlertKey: false
         ])
@@ -163,17 +176,8 @@ private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDele
             central.scanForPeripherals(withServices: nil, options: [
                 CBCentralManagerScanOptionAllowDuplicatesKey: true
             ])
-            let started = ProcessInfo.processInfo.systemUptime
-            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                guard let self, self.requested else { return }
-                if ProcessInfo.processInfo.systemUptime - started >= 60 {
-                    self.stop()
-                } else {
-                    self.publish()
-                }
-            }
             status = "正在扫描附近的设备…"
-        case .unknown: break
+        case .unknown: status = "等待蓝牙就绪…"
         case .poweredOff: stop("蓝牙已关闭。请在设置中打开蓝牙后重试。")
         case .unauthorized: stop("未获得蓝牙权限，请检查系统蓝牙隐私设置。")
         case .unsupported: stop("当前设备不支持低功耗蓝牙扫描。")

@@ -17,11 +17,18 @@ with zipfile.ZipFile(archive) as package:
         assert package.getinfo(root + item).file_size > 0, item
     app = plistlib.loads(package.read(root + "Info.plist"))
     assert not app["CFBundleIdentifier"].endswith(".picker")
-    for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"]:
-        assert key not in app, f"Simulator-only setting found in IPA: {key}"
+    for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace",
+                "NSPhotoLibraryUsageDescription", "NSMicrophoneUsageDescription"]:
+        assert key not in app, f"Unexpected setting or permission found in IPA: {key}"
+    for key in ["NSPhotoLibraryAddUsageDescription", "NSSpeechRecognitionUsageDescription",
+                "NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription"]:
+        assert app.get(key, "").strip(), f"Missing permission description: {key}"
     executable = package.read(root + app["CFBundleExecutable"])
+    for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF"):
+        assert marker not in executable, f"Simulator marker in IPA: {marker}"
     assert not re.search(rb"-itb-[a-z0-9-]+-fixture", executable), "Simulator test switch found in IPA"
-    assert b"ITBPicker" not in executable and not any("ITBPicker" in f for f in files), "Test sample found in IPA"
+    for marker in ("ITBPicker", "ITBReportPrivate", "ITBSpeech"):
+        assert marker.encode() not in executable and not any(marker in f for f in files), "Test sample found in IPA"
     assert app["UIDeviceFamily"] == [1], app["UIDeviceFamily"]
     assert app["MinimumOSVersion"] == "17.0"
     assert bool(app.get("NSSupportsLiveActivities")) == standalone

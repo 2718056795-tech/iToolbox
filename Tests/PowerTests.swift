@@ -87,6 +87,26 @@ final class PowerTests: XCTestCase {
         XCTAssertNil(conflict.handshakeSource(deviceIdentifier: "iPhone16,1"))
     }
 
+    func testConnectionFlagsRejectNonBooleanRegistryValues() {
+        XCTAssertEqual(PowerReading.connectionFlag(true), true)
+        XCTAssertEqual(PowerReading.connectionFlag(1), true)
+        XCTAssertEqual(PowerReading.connectionFlag(false), false)
+        XCTAssertEqual(PowerReading.connectionFlag(0), false)
+        for invalid in [-1, 2, 65535, 0.1, Double.nan, Double.infinity, "1", NSNull()] as [Any] {
+            XCTAssertNil(PowerReading.connectionFlag(invalid))
+        }
+        XCTAssertNil(PowerReading.connectionFlag(nil))
+    }
+
+    func testNumericModelPlaceholdersDoNotCreateChargerIdentity() {
+        for invalid in [0, -1, 65535, 4294967295] {
+            let reading = PowerReading(details: ["Manufacturer": "Fixture", "Model": invalid])
+            XCTAssertNil(reading.model)
+            XCTAssertNil(reading.identity)
+            XCTAssertNil(reading.adapterKey)
+        }
+    }
+
     func testAdapterMetadataRejectsInvalidNumbersAndFlags() {
         for bad in [true, 65535, -1, Double.nan, Double.infinity] as [Any] {
             let result = PowerReading(details: ["Watts": bad, "Source": bad, "AdapterPowerTier": bad])

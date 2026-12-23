@@ -35,4 +35,40 @@ final class SpeechInputTests: XCTestCase {
         XCTAssertThrowsError(try SpeechInput.cue("正文", start: 0, duration: 4, audioOffset: -1))
         XCTAssertThrowsError(try SpeechInput.cue("正文", start: 1, duration: .infinity, audioOffset: 0))
     }
+
+    func testLegacySegmentsPreservePunctuationAndChunkOffset() throws {
+        let text = "早安，🌊海岸。 Hello world! 再见。"
+        func segment(_ word: String, _ timestamp: Double, _ duration: Double) -> SpeechInput.Segment {
+            .init(timestamp: timestamp, duration: duration, substringRange: (text as NSString).range(of: word))
+        }
+        let words = [
+            segment("早安", 1.5, 0.6), segment("海岸", 2.2, 0.5),
+            segment("Hello", 4.5, 0.4), segment("world", 5.2, 6), segment("再见", 11.5, 0.5)
+        ]
+        let cues = try SpeechInput.cues(text, segments: words, duration: 13, audioOffset: 45)
+        XCTAssertEqual(cues, [
+            NoteCue(start: 46.5, text: "早安，🌊海岸。"),
+            NoteCue(start: 49.5, text: "Hello world!"),
+            NoteCue(start: 56.5, text: "再见。")
+        ])
+    }
+
+    func testLegacySilenceIsDifferentFromMissingOrInvalidTiming() throws {
+        XCTAssertEqual(try SpeechInput.cues(" \n", segments: [], duration: 10, audioOffset: 45), [])
+        func word(_ time: Double, _ index: Int, length: Int = 1, duration: Double = 0.5) -> SpeechInput.Segment {
+            .init(timestamp: time, duration: duration, substringRange: NSRange(location: index, length: length))
+        }
+        let invalid: [[SpeechInput.Segment]] = [
+            [], [word(-1, 0)], [word(.nan, 0)], [word(10, 0)], [word(.infinity, 0)],
+            [word(.nan, 0), word(2, 3)], [word(2, 0), word(1, 3)],
+            [word(0, 0, duration: -1)], [word(0, 0, duration: .nan)],
+            [word(0, 3), word(1, 0)], [word(0, 0), word(1, 0)],
+            [word(0, 1)], [word(0, 2)], [word(0, NSNotFound)], [word(0, 3, length: Int.max)]
+        ]
+        for segments in invalid {
+            XCTAssertThrowsError(try SpeechInput.cues("甲🌊乙", segments: segments, duration: 10, audioOffset: 45)) {
+                XCTAssertTrue($0 is SpeechInput.InvalidTime)
+            }
+        }
+    }
 }

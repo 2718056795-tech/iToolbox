@@ -26,6 +26,9 @@ enum HistoryText {
 
 struct HistorySection: View {
     @ObservedObject var history: ChargeHistory
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var previewSample = ReportSample.requested
+    #endif
 
     var body: some View {
         if let entry = history.current {
@@ -66,6 +69,9 @@ struct HistorySection: View {
                 Text(warning).foregroundStyle(.orange).font(.footnote)
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .sheet(isPresented: $previewSample) { ReportPreview(entry: ReportSample.original) }
+        #endif
     }
 }
 

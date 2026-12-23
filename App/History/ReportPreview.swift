@@ -6,22 +6,37 @@ struct ReportPreview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var rendered: UIImage?
     @State private var failed = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var sampleCheck = ""
+    #endif
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if ReportSample.requested {
+                        Text("模拟器合成样本，仅供测试").font(.caption)
+                    }
+                    #endif
                     if let rendered {
                         let image = Image(uiImage: rendered)
                         image.resizable().scaledToFit()
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                             .accessibilityLabel("报告图片，包含监测时长、电量变化、输入功率、能量及事件数")
+                            #if DEBUG && targetEnvironment(simulator)
+                            .accessibilityIdentifier("charge-report-image")
+                            .accessibilityValue(sampleCheck)
+                            #endif
                         Text("图片已隐藏时间、充电头信息、线材与所有手动备注。")
                             .font(.footnote).foregroundStyle(.secondary)
                         ShareLink(item: image, preview: SharePreview("充电报告", image: image)) {
                             Label("分享报告图片", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .accessibilityIdentifier("charge-report-share")
+                        #endif
                     } else if failed {
                         ContentUnavailableView("无法生成图片", systemImage: "photo",
                                                description: Text("请关闭预览并稍后重试。"))
@@ -38,12 +53,21 @@ struct ReportPreview: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
             .onAppear {
-                let renderer = ImageRenderer(content: ReportCard(entry: entry))
-                renderer.scale = 3
-                rendered = renderer.uiImage
-                failed = rendered == nil
+                let image = render(entry)
+                #if DEBUG && targetEnvironment(simulator)
+                if ReportSample.requested { sampleCheck = ReportSample.check(image, render: render) }
+                #endif
+                rendered = image
+                failed = image == nil
             }
         }
+    }
+
+    @MainActor
+    private func render(_ entry: ChargeEntry) -> UIImage? {
+        let renderer = ImageRenderer(content: ReportCard(entry: entry))
+        renderer.scale = 3
+        return renderer.uiImage
     }
 }
 

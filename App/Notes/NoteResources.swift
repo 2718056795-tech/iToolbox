@@ -52,6 +52,7 @@ final class NoteResources: ObservableObject {
     @Published var language = "zh-CN" {
         didSet {
             if oldValue != language {
+                queryID = nil
                 speech = nil
                 failure = nil
             }
@@ -62,6 +63,8 @@ final class NoteResources: ObservableObject {
     @Published private(set) var installing = false
     @Published private(set) var progress: Progress?
     @Published private(set) var failure: String?
+    private var queryID: UUID?
+    private var lastCheck = ContinuousClock.now
     var locale: Locale { Locale(identifier: language) }
 
     var speechTitle: String {
@@ -91,15 +94,39 @@ final class NoteResources: ObservableObject {
     func refresh() async {
         summary = .current
         guard !installing else { return }
-        let requested = language
+        await checkSpeech()
+    }
+
+    private func checkSpeech() async {
+        // The underlying editor and the sheet can query the same locale.
+        // An older result must not overwrite a refresh or a completed install.
+        guard !Task.isCancelled else { return }
+        let key = UUID()
+        queryID = key
+        lastCheck = .now
         let result = await ModernSpeech.status(locale: locale)
-        guard requested == language, !Task.isCancelled, !installing else { return }
+        guard queryID == key else { return }
+        queryID = nil
+        guard !Task.isCancelled, !installing else { return }
         speech = result
         if result == .installed { failure = nil }
     }
 
+    func followDownload() async {
+        // The system can continue a download after the original request ends.
+        // Check only while the picker is visible, for up to three minutes.
+        for _ in 0..<36 {
+            guard speech == .downloading, !installing else { return }
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { return }
+            guard !Task.isCancelled, speech == .downloading, !installing else { return }
+            if queryID == nil, lastCheck.duration(to: .now) >= .seconds(4) { await checkSpeech() }
+        }
+    }
+
     func install() {
         guard !installing, speech == .supported else { return }
+        queryID = nil
         let requested = locale
         failure = nil
         installing = true
@@ -122,6 +149,7 @@ final class NoteResources: ObservableObject {
 
 struct NoteLanguagePicker: View {
     @ObservedObject var resources: NoteResources
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         HStack {
@@ -136,6 +164,9 @@ struct NoteLanguagePicker: View {
             .labelsHidden()
             .disabled(resources.installing)
             .accessibilityIdentifier("notes-speech-language")
+        }
+        .task(id: phase == .active && resources.speech == .downloading && !resources.installing) {
+            if phase == .active { await resources.followDownload() }
         }
     }
 }

@@ -6,15 +6,24 @@ settings:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
 targets:
   iToolbox:
+    sources:
+      - path: UITests/Audio/ITBSpeech.m4a
+        buildPhase: resources
     settings:
+      base:
+        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": ITBSpeech.m4a
       configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: ITBSpeech.m4a
         Debug:
           "INFOPLIST_FILE[sdk=iphonesimulator*]": build/PickerSim.plist
           "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
   NavigationTests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests]
+    sources:
+      - path: UITests
+        excludes: ["Audio"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).navigationtests"

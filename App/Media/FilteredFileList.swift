@@ -15,7 +15,7 @@ struct FilteredFileList: View {
     @State private var descending = false
     @State private var selection = [URL]()
     @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 26
-    private static let limit = 500
+    private var limit: Int { format == .drive ? DriveRequest.countLimit : 500 }
 
     var body: some View {
         NavigationStack {
@@ -95,13 +95,13 @@ struct FilteredFileList: View {
     }
 
     private func row(_ url: URL, position: Int?) -> some View {
-        let blocked = position == nil && selection.count >= Self.limit
+        let blocked = position == nil && selection.count >= limit
         return Button {
             if !multiple {
                 finish([url])
             } else if let index = selection.firstIndex(of: url) {
                 selection.remove(at: index)
-            } else if selection.count < Self.limit {
+            } else if selection.count < limit {
                 selection.append(url)
             }
         } label: {
@@ -144,13 +144,14 @@ struct FilteredFileList: View {
         case .audiovisual: return "play.square.stack.fill"
         case .images: return "photo.fill"
         case .movies: return "film.fill"
+        case .drive: return "doc.fill"
         }
     }
 
     private var actions: some View {
         VStack(spacing: 8) {
             HStack {
-                Text(selection.count >= Self.limit ? "已达上限，最多选 500 项" : "按勾选顺序导入")
+                Text(selection.count >= limit ? "已达上限，最多选 \(limit) 项" : "按勾选顺序导入")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("清空") { selection.removeAll() }
@@ -177,7 +178,7 @@ struct FilteredFileList: View {
                   systemImage: error ? "exclamationmark.triangle" : "folder")
         } description: {
             Text(error ? "请检查文件夹的访问权限和云盘连接，或取消后重新选择。"
-                       : "只显示当前文件夹中的\(format.label)文件，不包含子文件夹。")
+                       : "只显示当前目录中符合「\(format.label)」要求的文件，不包含子文件夹。")
         } actions: {
             Button("重新读取") { attempt += 1 }.buttonStyle(.bordered)
         }

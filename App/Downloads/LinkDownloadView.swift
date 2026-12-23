@@ -143,6 +143,7 @@ struct LinkDownloadView: View {
                 .accessibilityIdentifier("link-message")
         } else if session.savedCount > 0 && !session.busy {
             MediaSuccessLabel("已保存 \(session.savedCount) 项到相册")
+                .accessibilityIdentifier("link-saved-count")
         }
     }
 

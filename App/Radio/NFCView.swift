@@ -139,8 +139,9 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
     private var pendingWrite: NFCNDEFMessage?
 
     var unavailable: String? {
-        guard let usage = Bundle.main.object(forInfoDictionaryKey: "NFCReaderUsageDescription") as? String,
-              !usage.isEmpty else { return "安装包缺少 NFC 权限说明，无法读写标签。" }
+        guard PermissionPurpose.has("NFCReaderUsageDescription") else {
+            return "应用或容器缺少 NFC 权限说明，请使用具备 NFC 权限的独立签名版。"
+        }
         guard NFCNDEFReaderSession.readingAvailable else {
             return "此设备或当前签名无法使用 NFC。请在支持 NFC 的 iPhone 上，使用已授权读取标签的独立签名版。"
         }

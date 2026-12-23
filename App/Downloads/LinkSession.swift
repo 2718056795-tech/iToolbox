@@ -101,6 +101,9 @@ final class LinkSession: ObservableObject {
     }
 
     private func photoPermission() async throws {
+        guard PermissionPurpose.has("NSPhotoLibraryAddUsageDescription", or: "NSPhotoLibraryUsageDescription") else {
+            throw MediaFailure("当前应用或容器缺少相册权限说明，请点分享按钮存储到“文件”。")
+        }
         let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard permission == .authorized || permission == .limited else {
             throw MediaFailure("未获相册添加权限。可在系统设置中允许，或点分享按钮存储到“文件”。")

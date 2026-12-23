@@ -50,9 +50,11 @@ button:disabled { opacity:.6 }
 'use strict';
 const el = id => document.getElementById(id);
 let code = '';
+let delivered = 0;
+el('picker').onchange = () => { delivered = 0; };
 function say(text) { el('result').textContent = text; }
 function logout() {
- code = ''; el('pin').value = ''; el('picker').value = '';
+ code = ''; delivered = 0; el('pin').value = ''; el('picker').value = '';
  el('files').replaceChildren(); el('login').hidden = false; el('transfer').hidden = true;
 }
 async function request(path, options = {}) {
@@ -75,8 +77,10 @@ async function run(action) {
 }
 async function download(file) {
  const response = await request('/files/' + file.id);
+ const data = await response.blob();
+ if (response.status !== 200 || data.size !== file.size) throw Error('文件接收不完整，请重新下载。');
  const link = document.createElement('a');
- link.href = URL.createObjectURL(await response.blob());
+ link.href = URL.createObjectURL(data);
  link.download = file.name; document.body.append(link); link.click(); link.remove();
  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
  say('文件已传至浏览器，请查看下载列表。');
@@ -101,14 +105,26 @@ el('login').onsubmit = event => {
 el('upload').onclick = () => run(async () => {
  const files = Array.from(el('picker').files);
  if (!files.length) return say('请先选择文件。');
- for (const [index, file] of files.entries()) {
-   if (file.size > 64 * 1024 * 1024) throw Error('文件超过 64 MiB，已停止发送：' + file.name);
-   say('正在发送 ' + (index + 1) + ' / ' + files.length + ' · ' + file.name);
-   await request('/inbox', { method:'PUT', body:file, headers:{
-       'Content-Type':'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name)
-   }});
+ const tooLarge = files.find(file => file.size > 64 * 1024 * 1024);
+ if (tooLarge) throw Error('文件超过 64 MiB，无法发送：' + tooLarge.name);
+ if (files.length > 32 || files.reduce((total, file) => total + file.size, 0) > 256 * 1024 * 1024)
+   throw Error('选择的文件超过会话限额，请减少文件数量或大小。');
+ while (delivered < files.length) {
+   const file = files[delivered];
+   say('正在发送 ' + (delivered + 1) + ' / ' + files.length + ' · ' + file.name);
+   try {
+     const response = await request('/inbox', { method:'PUT', body:file, headers:{
+         'Content-Type':'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name)
+     }});
+     if (response.status !== 201) throw Error('手机尚未确认接收。');
+     delivered++;
+   } catch (error) {
+     if (!code) throw error;
+     const reason = error instanceof TypeError ? '连接中断，请先核对手机已收文件。' : error.message;
+     return say('已确认 ' + delivered + ' / ' + files.length + '。' + file.name + ' 发送未确认。' + reason);
+   }
  }
- el('picker').value = ''; say('已发送 ' + files.length + ' 个文件，请在 iPhone 上保存。');
+ delivered = 0; el('picker').value = ''; say('已发送 ' + files.length + ' 个文件，请在 iPhone 上保存。');
 });
 el('leave').onclick = () => { logout(); say('已断开。请在手机上停止会话。'); };
 window.addEventListener('pagehide', logout);

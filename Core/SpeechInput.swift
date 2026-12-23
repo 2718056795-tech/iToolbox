@@ -25,6 +25,55 @@ enum SpeechInput {
         return NoteCue(start: audioOffset + start, text: body)
     }
 
+    struct Segment {
+        let timestamp: TimeInterval
+        let duration: TimeInterval
+        let substringRange: NSRange
+    }
+
+    /// A silent clip can be skipped. Text without usable timing cannot be
+    /// placed on the timeline by guessing the start of its 45-second chunk.
+    static func cues(_ text: String, segments: [Segment], duration: TimeInterval,
+                     audioOffset: TimeInterval) throws -> [NoteCue] {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        guard let first = segments.first else { throw InvalidTime() }
+        let formatted = text as NSString
+        var output = [NoteCue]()
+        var start = first.timestamp
+        var previousStart = start
+        var previousEnd = start
+        var previousLimit = 0
+        var offset = 0
+        func emit(until end: Int) throws {
+            let part = formatted.substring(with: NSRange(location: offset, length: end - offset))
+            if let item = try cue(part, start: start, duration: duration, audioOffset: audioOffset) {
+                output.append(item)
+            }
+        }
+        for segment in segments {
+            // The recognizer uses UTF-16 offsets into its punctuated string.
+            // Never splice a broken range into the preceding timed phrase.
+            let range = segment.substringRange
+            let next = range.location
+            guard segment.timestamp.isFinite, segment.timestamp >= 0, segment.timestamp < duration,
+                  segment.timestamp >= previousStart, segment.duration >= 0,
+                  (segment.timestamp + segment.duration).isFinite,
+                  next >= previousLimit, next < formatted.length, range.length > 0,
+                  range.length <= formatted.length - next, Range(range, in: text) != nil
+            else { throw InvalidTime() }
+            if next > offset, segment.timestamp - start >= 7 || segment.timestamp - previousEnd >= 1.2 {
+                try emit(until: next)
+                offset = next
+                start = segment.timestamp
+            }
+            previousLimit = next + range.length
+            previousStart = segment.timestamp
+            previousEnd = segment.timestamp + segment.duration
+        }
+        try emit(until: formatted.length)
+        return output
+    }
+
     struct InvalidTime: LocalizedError {
         var errorDescription: String? { "系统未返回有效的语音时间戳，请重试或导入字幕。" }
     }

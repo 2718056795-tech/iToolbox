@@ -80,7 +80,7 @@ enum ModernSpeech {
         // A near-equivalent zh-CN result is not Cantonese. Some releases
         // identify that locale by its separate language code, yue.
         if locale.language.languageCode?.identifier == "zh", locale.region?.identifier == "HK",
-           match?.region?.identifier != "HK" {
+           match.map({ SpeechInput.accepts($0, for: locale) }) != true {
             match = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "yue-HK"))
         }
         guard let supported = match, SpeechInput.accepts(supported, for: locale) else { return nil }

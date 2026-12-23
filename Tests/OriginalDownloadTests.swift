@@ -33,13 +33,16 @@ final class OriginalDownloadTests: XCTestCase {
 
     func testNoFallbackWhenOnlyRedirectIsWatermarked() async throws {
         let item = MediaLink(url: clean, kind: .image, referer: nil)
-        do {
-            _ = try await MediaResolver.download(item, to: FileManager.default.temporaryDirectory, index: 1) { url, _, _ in
-                XCTAssertEqual(url, self.clean)
-                return .redirect(self.preview)
-            }
-            XCTFail("A preview must never be exported")
-        } catch LinkError.watermarked {}
+        let plainPreview = preview.deletingLastPathComponent().appendingPathComponent(clean.lastPathComponent)
+        for redirect in [preview, plainPreview] {
+            do {
+                _ = try await MediaResolver.download(item, to: FileManager.default.temporaryDirectory, index: 1) { url, _, _ in
+                    XCTAssertEqual(url, self.clean)
+                    return .redirect(redirect)
+                }
+                XCTFail("A preview must never be exported")
+            } catch LinkError.watermarked {}
+        }
     }
 
     func testDirectVideoStartsAtPlaybackEndpoint() async throws {

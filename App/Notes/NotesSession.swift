@@ -22,7 +22,7 @@ private enum NoteBuilder {
             return try TimelineNotes.markdown(cues, title: title, source: source)
         }
         if ["txt", "md", "markdown", "csv", "tsv", "json", "docx", "pdf"].contains(ext) {
-            return try DocumentMarkdown.convert(file, title: title)
+            return try DocumentMarkdown.convert(file, title: title, progress: progress)
         }
         let cues = try await LocalTranscription.transcribe(file, locale: locale, progress: progress)
         return try TimelineNotes.markdown(cues, title: title, source: source)
@@ -188,14 +188,14 @@ final class NotesSession: ObservableObject {
     }
 
     func export() {
-        do {
+        let text = draft
+        let name = title
+        run("正在导出 Markdown…") { [self] _ in
             let folder = try MediaFolder()
-            let safe = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")
-                .union(.controlCharacters)).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            let url = folder.url.appendingPathComponent(String(safe.isEmpty ? "笔记" : String(safe.prefix(48))) + ".md")
-            try draft.write(to: url, atomically: true, encoding: .utf8)
+            let url = try await MarkdownExport.write(text, title: name, into: folder.url)
+            try Task.checkCancellation()
             share = NoteExport(folder: folder, url: url)
-        } catch { message = "无法写入 Markdown 文件，请检查本机可用空间。" }
+        }
     }
 
     func cancel() { task?.cancel(); progress?.cancel() }

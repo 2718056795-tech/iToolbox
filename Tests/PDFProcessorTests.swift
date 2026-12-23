@@ -64,6 +64,41 @@ final class PDFProcessorTests: XCTestCase {
         XCTAssertEqual(PDFDocument(url: parts[0])?.page(at: 0)?.rotation, 180)
     }
 
+    func testImageOnlyPageBecomesReadableMarkdownAndTextWithoutChangingPDF() throws {
+        let folder = try workspace()
+        let url = folder.appendingPathComponent("扫描件.pdf")
+        let pixels = try XCTUnwrap(CGContext(
+            data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let rect = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        pixels.setFillColor(gray: 1, alpha: 1)
+        pixels.fill(rect)
+        pixels.setFillColor(gray: 0, alpha: 1)
+        pixels.textPosition = CGPoint(x: 80, y: 260)
+        let line = NSAttributedString(string: "OCEAN GARDEN", attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 92, nil)
+        ])
+        CTLineDraw(CTLineCreateWithAttributedString(line), pixels)
+        let bitmap = try XCTUnwrap(pixels.makeImage())
+        var box = rect
+        let document = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        document.beginPDFPage(nil)
+        document.draw(bitmap, in: box)
+        document.endPDFPage()
+        document.closePDF()
+        let original = try Data(contentsOf: url)
+        let progress = Progress(totalUnitCount: -1)
+        let markdown = try DocumentMarkdown.convert(url, title: "扫描件", progress: progress)
+        XCTAssertEqual(progress.fractionCompleted, 1)
+        XCTAssertTrue(markdown.contains(PDFPageText.notice))
+        XCTAssertTrue(markdown.uppercased().contains("GARDEN"))
+        let pages = try PDFProcessor.inspect(url, name: "扫描件")
+        let output = try PDFProcessor.export(pages, as: .text, to: folder, progress: Progress(totalUnitCount: 0))
+        let plain = try String(contentsOf: XCTUnwrap(output.first), encoding: .utf8)
+        XCTAssertTrue(plain.contains(PDFPageText.notice) && plain.uppercased().contains("OCEAN"))
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     func testSplitAndExtractFollowSelectedOrder() throws {
         let folder = try workspace()
         let input = try makePDF(in: folder, labels: ["ALPHA", "BETA", "GAMMA"])

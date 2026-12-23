@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Hosts can widen a system picker's allowed types. Keep the same rules for
 /// the in-app list, file picker, drop and paste, before invoking any decoder.
 enum ImportFormat: Sendable, Equatable {
-    case pdf, documents, subtitles, audiovisual, images, movies
+    case pdf, documents, subtitles, audiovisual, images, movies, drive
 
     var label: String {
         switch self {
@@ -16,6 +16,7 @@ enum ImportFormat: Sendable, Equatable {
         case .audiovisual: return "音视频"
         case .images: return "图片"
         case .movies: return "视频"
+        case .drive: return "可共享文件"
         }
     }
 
@@ -39,12 +40,14 @@ enum ImportFormat: Sendable, Equatable {
         case .audiovisual: return [.audio, .movie]
         case .images: return [.image]
         case .movies: return [.movie]
+        case .drive: return [.data]
         }
     }
     #endif
 
     func accepts(_ url: URL) -> Bool {
         guard url.isFileURL, !url.hasDirectoryPath else { return false }
+        if self == .drive { return DriveRequest.validName(url.lastPathComponent) }
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty else { return false }
         if !extensions.isEmpty { return extensions.contains(ext) }
@@ -66,6 +69,8 @@ enum ImportFormat: Sendable, Equatable {
             throw ImportFailure.message("请选择 PDF、DOCX、TXT、Markdown、JSON、CSV 或 TSV 文件。")
         case .subtitles:
             throw ImportFailure.message("请选择 SRT 或 WebVTT 字幕。")
+        case .drive:
+            throw DriveFileError.unsupported
         default:
             throw ImportFailure.message("这里只能导入\(label)文件。")
         }
@@ -76,6 +81,7 @@ enum ImportFormat: Sendable, Equatable {
     func megabyteLimit(for file: URL) -> Int? {
         switch self {
         case .subtitles: return 4
+        case .drive: return DriveRequest.fileLimit / 1_048_576
         case .documents:
             switch file.pathExtension.lowercased() {
             case "pdf": return 128

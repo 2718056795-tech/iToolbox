@@ -46,6 +46,11 @@ jobs:
           name: iToolbox-standalone
           path: dist/iToolbox-standalone.ipa
           if-no-files-found: error
+      - name: Verify wireless drive over loopback
+        timeout-minutes: 4
+        run: |
+          set -eo pipefail
+          bash scripts/test-drive.sh 2>&1 | tee dist/drive.log
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -57,9 +62,10 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     # Finish an active simulator test without delaying a newer IPA build.
     concurrency:
-      group: itoolbox-navigation-arm64-${{ github.ref }}
+      group: itoolbox-navigation-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: macos-26
+    # Spread retries across runner pools if GitHub cannot allocate the first Mac.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-26' }}
     timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'

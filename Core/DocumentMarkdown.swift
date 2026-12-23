@@ -22,7 +22,7 @@ enum DocumentMarkdown {
         }
     }
 
-    static func convert(_ url: URL, title: String) throws -> String {
+    static func convert(_ url: URL, title: String, progress: Progress? = nil) throws -> String {
         try Task.checkCancellation()
         let ext = url.pathExtension.lowercased()
         let megabytes: Int
@@ -44,7 +44,7 @@ enum DocumentMarkdown {
             try writer.append("# \(escape(name))\n\n")
         }
         if ext == "pdf" {
-            try pdf(url, into: &writer)
+            try pdf(url, into: &writer, progress: progress)
         } else {
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == size else {
                 throw Failure("读取文件失败，请重新选择文件。")
@@ -118,21 +118,30 @@ enum DocumentMarkdown {
         return text
     }
 
-    private static func pdf(_ url: URL, into writer: inout Writer) throws {
+    private static func pdf(_ url: URL, into writer: inout Writer, progress: Progress?) throws {
         #if canImport(PDFKit)
         var hasText = false
-        try PDFProcessor.forEachTextPage(url) { index, page in
+        var failedRecognition = false
+        try PDFProcessor.forEachTextPage(url, progress: progress) { index, page in
             guard page.numberOfCharacters <= outputLimit else { throw tooLarge }
             try writer.append("## 第 \(index + 1) 页\n\n")
-            if let text = page.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                try writer.append(escape(text))
+            switch try PDFPageText.read(page) {
+            case let .text(text, recognized):
+                if recognized { try writer.append("> \(PDFPageText.notice)\n\n") }
+                try writer.append(escape(text.trimmingCharacters(in: .whitespacesAndNewlines)))
                 hasText = true
-            } else {
+            case .blank:
                 try writer.append("（此页没有可提取的文字层。）")
+            case .unavailable:
+                failedRecognition = true
+                try writer.append("（此页没有可提取的文字层。）（本机文字识别未完成。）")
             }
             try writer.append("\n\n")
         }
-        guard hasText else { throw Failure("此 PDF 没有可提取的文字层。扫描件或纯图片需要先进行文字识别。") }
+        guard hasText else {
+            throw Failure(failedRecognition ? "未能完成本机文字识别，请选取少量页面重试。"
+                          : "此 PDF 没有文字层，本机文字识别也没有找到清晰的文字。")
+        }
         #else
         throw Failure("此设备不支持 PDF 文字提取。")
         #endif

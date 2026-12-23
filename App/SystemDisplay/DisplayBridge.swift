@@ -8,6 +8,10 @@ import WidgetKit
 final class DisplayBridge: ObservableObject {
     #if STANDALONE
     private static let preference = "showWidgetSnapshot"
+    // Some sideloaders remove embedded extensions while re-signing the host.
+    let extensionInstalled = Bundle.main.builtInPlugInsURL.map {
+        FileManager.default.fileExists(atPath: $0.appendingPathComponent("ToolboxWidget.appex").path)
+    } ?? false
     @Published private(set) var activityEnabled = false
     @Published private(set) var widgetEnabled = false
     @Published private(set) var activityIssue: String?
@@ -20,6 +24,7 @@ final class DisplayBridge: ObservableObject {
 
     init() {
         #if STANDALONE
+        guard extensionInstalled else { return }
         live = Activity<DisplayAttributes>.activities.first
         activityEnabled = live != nil
         widgetEnabled = UserDefaults.standard.bool(forKey: Self.preference)
@@ -28,8 +33,12 @@ final class DisplayBridge: ObservableObject {
 
     func update(watts: Double?, percent: Int?, paused: Bool) {
         #if STANDALONE
+        guard extensionInstalled else { return }
         let now = Date()
-        let transition = sample?.paused != paused
+        // Losing or regaining input while the app is open must also bypass
+        // throttling. Otherwise a disconnected adapter can keep showing watts.
+        let availabilityChanged = !paused && (sample?.watts == nil) != (watts == nil)
+        let transition = sample?.paused != paused || availabilityChanged
         if paused {
             // Do not refresh the measurement time when monitoring stops.
             sample?.paused = true
@@ -135,14 +144,18 @@ struct DisplaySection: View {
     var body: some View {
         Section {
             #if STANDALONE
-            Toggle("锁屏与灵动岛实时活动", isOn: Binding(
-                get: { bridge.activityEnabled }, set: { bridge.setActivity($0) }
-            ))
-            if let issue = bridge.activityIssue { Text(issue).foregroundStyle(.orange) }
-            Toggle("更新桌面小组件", isOn: Binding(
-                get: { bridge.widgetEnabled }, set: { bridge.setWidget($0) }
-            ))
-            if let issue = bridge.widgetIssue { Text(issue).foregroundStyle(.orange) }
+            if bridge.extensionInstalled {
+                Toggle("锁屏与灵动岛实时活动", isOn: Binding(
+                    get: { bridge.activityEnabled }, set: { bridge.setActivity($0) }
+                ))
+                if let issue = bridge.activityIssue { Text(issue).foregroundStyle(.orange) }
+                Toggle("更新桌面小组件", isOn: Binding(
+                    get: { bridge.widgetEnabled }, set: { bridge.setWidget($0) }
+                ))
+                if let issue = bridge.widgetIssue { Text(issue).foregroundStyle(.orange) }
+            } else {
+                Label("未找到小组件扩展，请在重签和安装时保留扩展。", systemImage: "exclamationmark.triangle")
+            }
             #else
             Label("当前为无扩展兼容版", systemImage: "square.stack.3d.up")
             #endif

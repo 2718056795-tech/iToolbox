@@ -10,6 +10,12 @@ enum MediaProcessor {
         if job.compresses {
             guard let limit, limit > 0 else { throw MediaFailure("请输入有效的目标大小。") }
             if input.bytes <= limit {
+                // A file extension and a small file size do not establish that this is valid media.
+                if job == .movieSize {
+                    try await MediaVideo.validateMovie(source)
+                } else {
+                    _ = try decode(source, edge: 64)
+                }
                 let copy = folder.appendingPathComponent("原件副本").appendingPathExtension(source.pathExtension)
                 try FileManager.default.copyItem(at: source, to: copy)
                 return [copy]
@@ -162,10 +168,15 @@ enum MediaProcessor {
             return try autoreleasepool {
                 guard let page = pdf.page(at: number) else { throw MediaFailure("无法读取第 \(number) 页。") }
                 let box = page.getBoxRect(.cropBox)
+                guard !box.isEmpty, box.width.isFinite, box.height.isFinite,
+                      box.origin.x.isFinite, box.origin.y.isFinite else {
+                    throw MediaFailure("第 \(number) 页的页面尺寸无效。")
+                }
                 let rotate = page.rotationAngle % 180 != 0
                 let scale = min(3, 2400 / max(box.width, box.height))
-                let size = CGSize(width: ceil((rotate ? box.height : box.width) * scale),
-                                  height: ceil((rotate ? box.width : box.height) * scale))
+                // Rounding 1101 * (2400 / 1101) upwards would otherwise create 2401 pixels.
+                let size = CGSize(width: min(2400, ceil((rotate ? box.height : box.width) * scale)),
+                                  height: min(2400, ceil((rotate ? box.width : box.height) * scale)))
                 guard size.width.isFinite, size.height.isFinite, size.width >= 1, size.height >= 1 else {
                     throw MediaFailure("第 \(number) 页的页面尺寸无效。")
                 }

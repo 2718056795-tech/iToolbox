@@ -11,11 +11,31 @@ private struct LegacyExportCancellation: @unchecked Sendable {
 }
 
 enum MediaVideo {
+    private static func videoRange(_ asset: AVAsset) async throws -> CMTimeRange {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw MediaFailure("此文件没有视频画面。")
+        }
+        let range = try await track.load(.timeRange)
+        guard range.start.isNumeric, range.duration.isNumeric, range.duration.seconds > 0 else {
+            throw MediaFailure("无法读取视频时长。")
+        }
+        return range
+    }
+
+    static func validateMovie(_ source: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        let range = try await videoRange(asset)
+        let reader = AVAssetImageGenerator(asset: asset)
+        reader.maximumSize = CGSize(width: 64, height: 64)
+        _ = try await reader.image(at: range.start)
+    }
+
     static func compress(_ source: URL, to url: URL, limit: Int64) async throws {
         let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration).seconds
-        let tracks = try await asset.loadTracks(withMediaType: .video)
-        guard duration.isFinite, duration > 0, !tracks.isEmpty else {
+        let videoDuration = try await videoRange(asset).duration.seconds
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        guard duration.isFinite, duration > 0 else {
             throw MediaFailure("无法读取视频时长或画面。")
         }
 
@@ -36,8 +56,11 @@ enum MediaVideo {
                 try await export(session, to: url, type: .mp4)
                 let result = AVURLAsset(url: url)
                 let actualDuration = try await result.load(.duration).seconds
-                let outputTracks = try await result.loadTracks(withMediaType: .video)
-                guard !outputTracks.isEmpty, actualDuration.isFinite,
+                let outputVideo = try await videoRange(result).duration.seconds
+                if !audio.isEmpty, try await result.loadTracks(withMediaType: .audio).isEmpty {
+                    throw MediaFailure("压缩后缺少原视频的音轨。")
+                }
+                guard outputVideo >= videoDuration - min(0.15, videoDuration * 0.01), actualDuration.isFinite,
                       actualDuration >= duration - min(0.15, duration * 0.01) else {
                     throw MediaFailure("压缩结果不完整。")
                 }
@@ -94,8 +117,9 @@ enum MediaVideo {
     static func gif(_ source: URL, to url: URL, progress: Progress? = nil) async throws {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
-        let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, duration > 0 else { throw MediaFailure("无法读取视频时长。") }
+        // A movie may have leading silence or an audio tail with no corresponding video frames.
+        let range = try await videoRange(asset)
+        let duration = range.duration.seconds
         // GIF encodes each frame's duration as an unsigned 16-bit number of hundredths.
         guard duration <= 80 * 655.35 else { throw MediaFailure("时长超出 GIF 的帧间隔范围。") }
         let count = Int(max(duration < 0.04 ? 1 : 2, min(80, (duration * 10).rounded())))
@@ -116,7 +140,8 @@ enum MediaVideo {
         var previousTick = 0
         for index in 0..<count {
             try Task.checkCancellation()
-            let time = CMTime(seconds: duration * Double(index) / Double(count), preferredTimescale: 600)
+            let offset = CMTime(seconds: duration * Double(index) / Double(count), preferredTimescale: 60_000)
+            let time = CMTimeAdd(range.start, offset)
             let (image, _) = try await generator.image(at: time)
             try Task.checkCancellation()
             let tick = Int((duration * 100 * Double(index + 1) / Double(count)).rounded())

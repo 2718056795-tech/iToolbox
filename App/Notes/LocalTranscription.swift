@@ -18,6 +18,14 @@ enum LocalTranscription {
         }
         // Authorization applies only to the legacy SFSpeechRecognizer path.
         try Task.checkCancellation()
+        #if DEBUG && targetEnvironment(simulator)
+        // A system asset might disappear between a UI test's check and import.
+        // Never ask for legacy speech consent during the isolated asset test.
+        if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture"),
+           Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true {
+            throw MediaFailure("英语语音包在转写前已不可用。")
+        }
+        #endif
         try await authorize()
         try Task.checkCancellation()
         guard let recognizer = SFSpeechRecognizer(locale: locale), SpeechInput.accepts(recognizer.locale, for: locale) else {
@@ -88,12 +96,7 @@ enum LocalTranscription {
 
     @MainActor
     private static func authorize() async throws {
-        // Container builds may expose both the guest and host app bundles.
-        let apps = [Bundle.main] + Bundle.allBundles.filter { $0.bundleURL.pathExtension == "app" }
-        guard apps.allSatisfy({ bundle in
-            let purpose = bundle.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") as? String
-            return purpose?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-        }) else {
+        guard PermissionPurpose.has("NSSpeechRecognitionUsageDescription") else {
             throw MediaFailure("当前应用或容器缺少语音识别权限说明，请改用字幕。")
         }
         var status = SFSpeechRecognizer.authorizationStatus()
@@ -135,8 +138,18 @@ enum LocalTranscription {
         let (results, sink) = AsyncThrowingStream<[NoteCue], Error>.makeStream()
         let task = recognizer.recognitionTask(with: request) { result, error in
             if let result, result.isFinal {
-                sink.yield(cues(from: result.bestTranscription, in: range))
-                sink.finish()
+                let transcription = result.bestTranscription
+                let segments = transcription.segments.map {
+                    SpeechInput.Segment(timestamp: $0.timestamp, duration: $0.duration, substringRange: $0.substringRange)
+                }
+                do {
+                    let cues = try SpeechInput.cues(transcription.formattedString, segments: segments,
+                                                    duration: range.duration.seconds, audioOffset: range.start.seconds)
+                    sink.yield(cues)
+                    sink.finish()
+                } catch {
+                    sink.finish(throwing: error)
+                }
             } else if let error = error as NSError? {
                 switch (error.domain, error.code) {
                 case ("kAFAssistantErrorDomain", 1110):
@@ -164,36 +177,5 @@ enum LocalTranscription {
         var iterator = results.makeAsyncIterator()
         guard let result = try await iterator.next() else { throw CancellationError() }
         return result
-    }
-
-    private static func cues(from transcription: SFTranscription, in range: CMTimeRange) -> [NoteCue] {
-        let text = transcription.formattedString as NSString
-        let duration = range.duration.seconds
-        let segments = transcription.segments.filter {
-            $0.timestamp.isFinite && $0.timestamp >= 0 && $0.timestamp < duration &&
-            $0.substringRange.location >= 0 && $0.substringRange.location < text.length
-        }
-        // Slice the formatted text at UTF-16 segment offsets to preserve punctuation
-        // and word spacing for both Chinese and Latin-script languages.
-        var output = [NoteCue]()
-        var start = segments.first?.timestamp ?? 0
-        var previousEnd = start
-        var offset = 0
-        func emit(until end: Int) {
-            let part = text.substring(with: NSRange(location: offset, length: end - offset))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !part.isEmpty { output.append(NoteCue(start: range.start.seconds + start, text: part)) }
-        }
-        for segment in segments {
-            let next = segment.substringRange.location
-            if next > offset, segment.timestamp - start >= 7 || segment.timestamp - previousEnd >= 1.2 {
-                emit(until: next)
-                offset = next
-                start = segment.timestamp
-            }
-            previousEnd = segment.timestamp + segment.duration
-        }
-        emit(until: text.length)
-        return output
     }
 }

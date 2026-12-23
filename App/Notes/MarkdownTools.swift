@@ -158,7 +158,7 @@ struct MarkdownTools: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 primary("选择文档", "folder") { picking = .files }
                     .accessibilityIdentifier("notes-import")
-                hint("Word 支持 DOCX，旧版 DOC 请先另存为 DOCX。PDF 需要文字层。")
+                hint("旧版 Word 请先另存为 DOCX。PDF 没有文字层的页面会在本机识别，请核对结果。")
             case .subtitles:
                 Label("字幕转时间轴", systemImage: "captions.bubble").font(.headline)
                 Text("选择 SRT 或 WebVTT 字幕，按播放顺序整理笔记。")
@@ -272,7 +272,7 @@ struct MarkdownTools: View {
                     .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
                 }
             }
-            primary("导出 Markdown", "square.and.arrow.up") { session.export() }
+            primary("导出 Markdown", "square.and.arrow.up") { editing = false; session.export() }
                 .disabled(session.draft.isEmpty)
                 .accessibilityIdentifier("notes-export")
         }

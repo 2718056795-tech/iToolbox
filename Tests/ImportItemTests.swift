@@ -27,6 +27,43 @@ final class ImportItemTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), Data("已被替换".utf8))
     }
 
+    func testDriveUsesTheSameScopedCopyAndNeverSharesSource() async throws {
+        let folder = try temporaryFolder()
+        for name in ["计划", "中英文资料.RTF", "空文件"] {
+            let source = folder.appendingPathComponent(name)
+            let data = name == "空文件" ? Data() : Data(repeating: 42, count: 1_100_007)
+            try data.write(to: source)
+            let item = ImportItem.picked(source, format: .drive)
+            try FileManager.default.removeItem(at: source)
+            let file = try await DriveFile.selected(item)
+            XCTAssertEqual(file.name, name)
+            XCTAssertEqual(file.size, data.count)
+            XCTAssertNotEqual(file.url, source)
+            XCTAssertEqual(try Data(contentsOf: file.url), data)
+        }
+        let huge = folder.appendingPathComponent("huge.bin")
+        try Data().write(to: huge)
+        let handle = try FileHandle(forWritingTo: huge)
+        try handle.truncate(atOffset: UInt64(DriveRequest.fileLimit + 1))
+        try handle.close()
+        XCTAssertThrowsError(try OpenedImport(huge, format: .drive))
+        XCTAssertFalse(ImportFormat.drive.accepts(folder.appendingPathComponent(".hidden")))
+        XCTAssertFalse(ImportFormat.drive.accepts(folder.appendingPathComponent("bad|name")))
+    }
+
+    func testGrowingFileIsNotReportedAsComplete() throws {
+        let folder = try temporaryFolder()
+        let source = folder.appendingPathComponent("one.txt")
+        try Data([1]).write(to: source)
+        let input = try OpenedImport(source, format: .drive)
+        let handle = try FileHandle(forWritingTo: source)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([2]))
+        try handle.close()
+        XCTAssertThrowsError(try input.copy(into: folder))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["one.txt"])
+    }
+
     func testProviderTypeAndNameAreRetainedWithoutUsingExternalPath() throws {
         let folder = try temporaryFolder()
         let url = folder.appendingPathComponent("provider.tmp")

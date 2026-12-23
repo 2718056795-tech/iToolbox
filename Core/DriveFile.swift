@@ -7,6 +7,23 @@ final class DriveFile: Identifiable {
     let size: Int
     var name: String { url.lastPathComponent }
 
+    /// ImportItem owns the picker's access grant and coordinates the read.
+    /// Move the private copy on the same volume. Do not reopen the original.
+    static func selected(_ item: ImportItem) async throws -> DriveFile {
+        guard DriveRequest.validName(item.name) else { throw DriveFileError.unsupported }
+        let folder = root
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = try await item.copy(into: folder)
+        defer { try? FileManager.default.removeItem(at: copy.url) }
+        try Task.checkCancellation()
+        guard let size = try copy.url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            throw DriveFileError.unreadable
+        }
+        let file = try DriveFile(name: copy.name, size: size)
+        try FileManager.default.moveItem(at: copy.url, to: file.url)
+        return file
+    }
+
     private static let root: URL = {
         #if os(iOS)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("iToolboxDrive", isDirectory: true)
@@ -39,6 +56,31 @@ final class DriveFile: Identifiable {
         #endif
         try Data().write(to: url, options: options)
         return try FileHandle(forWritingTo: url)
+    }
+}
+
+/// One PUT body. Only a fully written and closed private copy can enter the inbox.
+final class DriveUpload {
+    private let file: DriveFile
+    private var writer: FileHandle?
+    private var remaining: Int
+
+    init(file: DriveFile) throws {
+        self.file = file
+        remaining = file.size
+        writer = try file.makeWriter()
+    }
+
+    deinit { try? writer?.close() }
+
+    func append(_ chunk: Data) throws -> DriveFile? {
+        guard let writer, chunk.count <= remaining else { throw DriveRequest.Failure.invalid }
+        if !chunk.isEmpty { try writer.write(contentsOf: chunk) }
+        remaining -= chunk.count
+        guard remaining == 0 else { return nil }
+        try writer.close()
+        self.writer = nil
+        return file
     }
 }
 

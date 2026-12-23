@@ -26,9 +26,24 @@ private extension DriveSubnet {
 
 /// The listener, connections and all file I/O run serially off the main thread.
 final class DriveServer {
+    struct Binding {
+        let parameters: NWParameters
+        let host: String
+        let admits: (Data) -> Bool
+
+        fileprivate static func wifi() -> Binding? {
+            guard let subnet = DriveSubnet.wifi() else { return nil }
+            let parameters = NWParameters.tcp
+            parameters.requiredInterfaceType = .wifi
+            return Binding(parameters: parameters, host: subnet.host) { address in
+                subnet.contains(address) && DriveSubnet.wifi()?.address == subnet.address
+            }
+        }
+    }
+
     enum Event {
         case listening(String)
-        case received(DriveFile)
+        case received(DriveFile, confirm: () -> Void)
         case ended(String)
     }
 
@@ -38,6 +53,7 @@ final class DriveServer {
     fileprivate let files: [DriveFile]
     fileprivate private(set) var authority = ""
     private let notify: (Event) -> Void
+    private let bind: () -> Binding?
     private var listener: NWListener?
     private var peers: [UUID: DrivePeer] = [:]
     private var failures = 0
@@ -47,7 +63,17 @@ final class DriveServer {
     init(files: [DriveFile], notify: @escaping (Event) -> Void) {
         self.files = files
         self.notify = notify
+        self.bind = Binding.wifi
     }
+
+    #if os(macOS) && ITB_DRIVE_TEST
+    // Only the separately compiled loopback integration test can supply a binding.
+    init(files: [DriveFile], testing binding: Binding, notify: @escaping (Event) -> Void) {
+        self.files = files
+        self.notify = notify
+        self.bind = { binding }
+    }
+    #endif
 
     deinit {
         listener?.cancel()
@@ -63,21 +89,19 @@ final class DriveServer {
     }
 
     private func listen() {
-        guard let subnet = DriveSubnet.wifi() else {
+        guard let binding = bind() else {
             notify(.ended("请先连接有 IPv4 地址的无线局域网。"))
             return
         }
         do {
-            let parameters = NWParameters.tcp
-            parameters.requiredInterfaceType = .wifi
-            let service = try NWListener(using: parameters, on: .any)
+            let service = try NWListener(using: binding.parameters, on: .any)
             listener = service
             service.stateUpdateHandler = { [weak self] state in
                 guard let self, self.listener != nil else { return }
                 switch state {
                 case .ready:
                     guard let port = self.listener?.port else { return }
-                    self.authority = "\(subnet.host):\(port.rawValue)"
+                    self.authority = "\(binding.host):\(port.rawValue)"
                     self.notify(.listening("http://\(self.authority)"))
                 case .failed:
                     self.finish("无法监听，请检查「设置」中的本地网络权限。")
@@ -87,8 +111,7 @@ final class DriveServer {
             service.newConnectionHandler = { [weak self] connection in
                 guard let self, self.listener != nil, self.peers.count < 8,
                       case .hostPort(.ipv4(let address), _) = connection.endpoint,
-                      subnet.contains(address.rawValue),
-                      DriveSubnet.wifi()?.address == subnet.address else {
+                      binding.admits(address.rawValue) else {
                     connection.cancel()
                     return
                 }
@@ -131,7 +154,12 @@ final class DriveServer {
         return true
     }
 
-    fileprivate func accept(_ file: DriveFile) { notify(.received(file)) }
+    fileprivate func accept(_ file: DriveFile, confirm: @escaping @Sendable () -> Void) {
+        // A stop on the main thread may invalidate this session before delivery.
+        // Only an item actually inserted into the phone's inbox gets HTTP 201.
+        let deliveryQueue = queue
+        notify(.received(file, confirm: { deliveryQueue.async(execute: confirm) }))
+    }
 }
 
 private final class DrivePeer {
@@ -139,7 +167,7 @@ private final class DrivePeer {
     private let connection: NWConnection
     private weak var server: DriveServer?
     private var buffer = Data()
-    private var upload: DriveFile?
+    private var upload: DriveUpload?
     private var stream: FileHandle?
     private var remaining = 0
 
@@ -160,6 +188,7 @@ private final class DrivePeer {
 
     func close() {
         connection.cancel()
+        upload = nil
         try? stream?.close()
         stream = nil
         server?.remove(id)
@@ -201,10 +230,7 @@ private final class DrivePeer {
         let body = buffer[split.upperBound...]
         if case let .upload(name, size) = request {
             guard server.reserve(size) else { throw DriveRequest.Failure.tooLarge }
-            let file = try DriveFile(name: name, size: size)
-            stream = try file.makeWriter()
-            upload = file
-            remaining = size
+            upload = try DriveUpload(file: DriveFile(name: name, size: size))
             try write(body, done: done)
             return
         }
@@ -226,14 +252,13 @@ private final class DrivePeer {
     }
 
     private func write(_ data: Data, done: Bool) throws {
-        guard let upload, let stream, data.count <= remaining else { throw DriveRequest.Failure.invalid }
-        try stream.write(contentsOf: data)
-        remaining -= data.count
-        if remaining == 0 {
-            try stream.close()
-            self.stream = nil
-            server?.accept(upload)
-            respond("201 Created")
+        guard let upload else { throw DriveRequest.Failure.invalid }
+        if let file = try upload.append(data) {
+            self.upload = nil
+            server?.accept(file) { [weak self] in
+                guard let self, self.server != nil else { return }
+                self.respond("201 Created")
+            }
         } else if done {
             close()
         } else {

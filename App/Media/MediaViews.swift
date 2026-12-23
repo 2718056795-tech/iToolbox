@@ -20,6 +20,11 @@ struct CompressionView: View {
 struct ConversionView: View {
     var body: some View {
         List {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-itb-media-fixture") {
+                MediaOperationSample()
+            }
+            #endif
             Section("图片与文档") {
                 links([.jpg, .png, .toPDF, .fromPDF, .rename])
             }

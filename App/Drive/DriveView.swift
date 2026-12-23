@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import UIKit
 
 @MainActor
@@ -13,9 +12,9 @@ private final class DriveModel: ObservableObject {
     private var generation = UUID()
     private var selection: Task<[DriveFile], Error>?
 
-    func add(_ urls: [URL]) {
-        guard server == nil, !importing, !urls.isEmpty else { return }
-        guard sending.count + urls.count <= DriveRequest.countLimit else {
+    func add(_ items: [ImportItem]) {
+        guard server == nil, !importing, !items.isEmpty else { return }
+        guard sending.count + items.count <= DriveRequest.countLimit else {
             message = DriveFileError.limit.localizedDescription
             return
         }
@@ -24,13 +23,15 @@ private final class DriveModel: ObservableObject {
         let previous = sending.reduce(0) { $0 + $1.size }
         let task = Task.detached(priority: .userInitiated) {
             var bytes = previous
-            return try urls.map { url in
+            var files = [DriveFile]()
+            for item in items {
                 try Task.checkCancellation()
-                let file = try DriveFile.selected(url)
+                let file = try await DriveFile.selected(item)
                 bytes += file.size
                 guard bytes <= DriveRequest.totalLimit else { throw DriveFileError.limit }
-                return file
+                files.append(file)
             }
+            return files
         }
         selection = task
         Task { [weak self] in
@@ -55,7 +56,9 @@ private final class DriveModel: ObservableObject {
                 guard let self, self.generation == key else { return }
                 switch event {
                 case .listening(let address): self.address = address
-                case .received(let file): self.received.insert(file, at: 0)
+                case .received(let file, let confirm):
+                    self.received.insert(file, at: 0)
+                    confirm()
                 case .ended(let reason): self.stop(reason)
                 }
             }
@@ -81,7 +84,7 @@ private final class DriveModel: ObservableObject {
 struct DriveView: View {
     @StateObject private var drive = DriveModel()
     @Environment(\.scenePhase) private var scenePhase
-    @State private var importing = false
+    @State private var importing: ImportRoute?
     @State private var exporting: DriveFile?
 
     var body: some View {
@@ -134,9 +137,13 @@ struct DriveView: View {
                 if drive.importing {
                     ProgressView("正在准备文件…")
                 } else if drive.server == nil {
-                    Button { importing = true } label: {
+                    Button { importing = .files } label: {
                         Label("选择文件", systemImage: "plus.circle")
                     }
+                    Button { importing = .folder } label: {
+                        Label("从文件夹选择", systemImage: "folder")
+                    }
+                    .accessibilityIdentifier("import-folder")
                 } else if drive.sending.isEmpty {
                     Text("本次只接收文件").foregroundStyle(.secondary)
                 }
@@ -169,12 +176,8 @@ struct DriveView: View {
         }
         .toolboxList()
         .navigationTitle("无线 U 盘")
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): drive.add(urls)
-            case .failure(let error): drive.message = error.localizedDescription
-            }
-        }
+        .modifier(DocumentImport(route: $importing, format: .drive, multiple: true,
+                                 issue: $drive.message, receive: drive.add))
         .sheet(item: $exporting) { file in
             DriveExport(file: file)
         }

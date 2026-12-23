@@ -32,10 +32,18 @@ struct ToolsView: View {
                 BluetoothView()
             }
             separator
-            tool("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle") {
+            tool("NFC 标签", nfcSummary, "wave.3.right.circle") {
                 NFCView()
             }
         }
+    }
+
+    private var nfcSummary: String {
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+        "读取标签，写入文本或网址"
+        #else
+        "读写需要独立签名版和 NFC 权限"
+        #endif
     }
 
     private var separator: some View { Divider().padding(.leading, 42) }

@@ -24,15 +24,16 @@ struct AdapterView: View {
                     Panel { profiles }
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("未检测到外部供电")
+                        Text(reading.externalConnected == nil ? "供电状态未知" : "未检测到外部供电")
                             .font(.title2.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
-                        hint("接入充电器后，可查看握手信息、端口档位和手机实际输入。")
+                        hint(reading.externalConnected == nil ? "等待系统确认供电状态。"
+                             : "接入充电器后，可查看握手信息、端口档位和手机实际输入。")
                     }
                     .padding(.horizontal, 4)
                     .padding(.vertical, 20)
                 }
-                Panel { rails }
+                if reading.externalConnected != nil { Panel { rails } }
                 if connected {
                     Panel { connection }
                     Panel {

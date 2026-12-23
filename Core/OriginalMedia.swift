@@ -32,7 +32,9 @@ extension ChineseMediaParser {
                                "douyinpic.com", "douyinvod.com", "byteimg.com", "pstatp.com",
                                "xiaohongshu.com", "rednote.com", "rednotecdn.com", "xhscdn.com") else { return false }
         let path = url.path.lowercased()
-        if isRedPreview(url) && path.contains("!") { return true }
+        // The web-preview hosts also serve URLs without a transformation suffix.
+        // They may populate the grid, but must never be an export destination.
+        if isRedPreview(url) { return true }
         if path.split(separator: "/").contains(where: { ["playwm", "downloadwm", "watermark"].contains($0) }) {
             return true
         }

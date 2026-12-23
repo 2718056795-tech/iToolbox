@@ -22,7 +22,7 @@ final class PowerReader {
 
     func read(fallbackConnected: Bool?) -> PowerReading {
         let values = registry?.read()
-        let connected = (values?["ExternalConnected"] as? NSNumber)?.boolValue ?? fallbackConnected
+        let connected = PowerReading.connectionFlag(values?["ExternalConnected"]) ?? fallbackConnected
         if readsSinceScan == 0 || connected != previousConnection {
             hid?.scan()
             readsSinceScan = 0

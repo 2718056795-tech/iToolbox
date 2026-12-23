@@ -19,7 +19,7 @@ final class OpenedImport {
         let file = suggestedName.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? url
         try format.validate(file)
         name = file.lastPathComponent
-        fileExtension = file.pathExtension.lowercased()
+        fileExtension = format == .drive ? "" : file.pathExtension.lowercased()
 
         self.access = access ?? FileAccess(url: url)
         let fd = url.withUnsafeFileSystemRepresentation { path -> Int32 in
@@ -32,7 +32,7 @@ final class OpenedImport {
         guard fstat(fd, &info) == 0 else { throw ImportFailure.unavailable }
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw ImportFailure.directory }
         let bytes = Int64(info.st_size)
-        guard bytes > 0 else { throw ImportFailure.empty }
+        guard bytes > 0 || (format == .drive && bytes == 0) else { throw ImportFailure.empty }
         if let limit = format.megabyteLimit(for: file), bytes > Int64(limit) * 1_048_576 {
             throw ImportFailure.message("此类文件最多支持 \(limit) MB，请先拆分文件。")
         }
@@ -44,9 +44,14 @@ final class OpenedImport {
     func copy(into directory: URL) throws -> URL {
         defer { try? handle.close() }
         try Task.checkCancellation()
-        let target = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(fileExtension)
+        let base = directory.appendingPathComponent(UUID().uuidString)
+        let target = fileExtension.isEmpty ? base : base.appendingPathExtension(fileExtension)
         var complete = false
-        do { try Data().write(to: target, options: .withoutOverwriting) }
+        var options: Data.WritingOptions = [.withoutOverwriting]
+        #if os(iOS)
+        options.insert(.completeFileProtection)
+        #endif
+        do { try Data().write(to: target, options: options) }
         catch { throw ImportFailure.writing }
         defer { if !complete { try? FileManager.default.removeItem(at: target) } }
         guard let output = try? FileHandle(forWritingTo: target) else { throw ImportFailure.writing }
@@ -62,6 +67,9 @@ final class OpenedImport {
             catch { throw ImportFailure.writing }
             remaining -= Int64(chunk.count)
         }
+        // A growing file is not an exact copy. Never announce it as complete.
+        guard try handle.read(upToCount: 1)?.isEmpty != false else { throw ImportFailure.unavailable }
+        do { try output.close() } catch { throw ImportFailure.writing }
         try Task.checkCancellation()
         complete = true
         return target

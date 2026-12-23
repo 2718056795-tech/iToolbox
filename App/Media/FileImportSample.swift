@@ -48,6 +48,32 @@ enum FileImportSample {
                 try data.write(to: pdf, options: .withoutOverwriting)
             }
             if ProcessInfo.processInfo.arguments.contains("-itb-folder-fixture") {
+                if ProcessInfo.processInfo.arguments.contains("-itb-scan-fixture") {
+                    let source = directory.appendingPathComponent("ITBPickerScan.pdf")
+                    if !FileManager.default.fileExists(atPath: source.path) {
+                        let box = CGRect(x: 0, y: 0, width: 520, height: 320)
+                        let image = UIGraphicsImageRenderer(bounds: box).image { canvas in
+                            UIColor.white.setFill()
+                            canvas.fill(box)
+                            for (index, text) in ["海边的灯塔", "OCEAN GARDEN"].enumerated() {
+                                (text as NSString).draw(at: CGPoint(x: 42, y: 86 + index * 76), withAttributes: [
+                                    .font: UIFont.systemFont(ofSize: 42, weight: .medium),
+                                    .foregroundColor: UIColor.black
+                                ])
+                            }
+                        }
+                        let data = UIGraphicsPDFRenderer(bounds: box).pdfData { context in
+                            context.beginPage()
+                            image.draw(in: box)
+                        }
+                        try data.write(to: source, options: .withoutOverwriting)
+                    }
+                }
+                let subtitle = directory.appendingPathComponent("ITBPickerCues.srt")
+                if !FileManager.default.fileExists(atPath: subtitle.path) {
+                    let cues = "1\r\n00:01:26,000 --> 00:01:28,000\r\n海边的灯塔\r\n"
+                    try Data(cues.utf8).write(to: subtitle, options: .withoutOverwriting)
+                }
                 let broken = directory.appendingPathComponent("ITBPickerBroken.pdf")
                 if !FileManager.default.fileExists(atPath: broken.path) {
                     try Data("%PDF-1.7\nTruncated file".utf8).write(to: broken, options: .withoutOverwriting)
@@ -60,6 +86,15 @@ enum FileImportSample {
                         context.fill(bounds)
                     }
                     try data.write(to: image, options: .withoutOverwriting)
+                }
+                if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture") {
+                    guard let source = Bundle.main.url(forResource: "ITBSpeech", withExtension: "m4a") else {
+                        throw CocoaError(.fileNoSuchFile)
+                    }
+                    let audio = directory.appendingPathComponent(source.lastPathComponent)
+                    if !FileManager.default.fileExists(atPath: audio.path) {
+                        try FileManager.default.copyItem(at: source, to: audio)
+                    }
                 }
             }
             return directory

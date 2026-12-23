@@ -14,7 +14,7 @@ import PDFKit
 enum PDFProcessor {
     private enum Failure: LocalizedError {
         case invalid, locked, copyRestricted, encrypted, assemblyRestricted, changesRestricted
-        case empty, limit, missingPage(Int), noText, write
+        case empty, limit, missingPage(Int), noText, recognition, write
 
         var errorDescription: String? {
             switch self {
@@ -27,7 +27,8 @@ enum PDFProcessor {
             case .empty: return "请至少选择一页 PDF。"
             case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
             case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
-            case .noText: return "所选页面没有可提取的文字层。扫描件或纯图片 PDF 需要先进行文字识别。"
+            case .noText: return "所选页面没有可提取的文字层，本机文字识别也没有找到清晰的文字。"
+            case .recognition: return "页面没有可提取的文字层，未能完成本机文字识别，请选择少量页面重试。"
             case .write: return "未能写出完整文件，请检查可用空间或更换 PDF。"
             }
         }
@@ -52,13 +53,18 @@ enum PDFProcessor {
 
     // PDFKit can open some protected documents for reading. Check copy permission on the
     // same document used for extraction, without granting access to the editor or writer.
-    static func forEachTextPage(_ file: URL, _ visit: (Int, PDFPage) throws -> Void) throws {
+    static func forEachTextPage(_ file: URL, progress: Progress? = nil,
+                                _ visit: (Int, PDFPage) throws -> Void) throws {
         let document = try openForCopying(file)
         guard document.pageCount <= PDFBook.limit else { throw Failure.limit }
+        progress?.totalUnitCount = Int64(document.pageCount)
+        progress?.completedUnitCount = 0
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
+            if progress?.isCancelled == true { throw CancellationError() }
             guard let page = document.page(at: index) else { throw Failure.missingPage(index + 1) }
             try visit(index, page)
+            progress?.completedUnitCount = Int64(index + 1)
         }
     }
 
@@ -113,6 +119,8 @@ enum PDFProcessor {
         let combined = PDFDocument()
         var results: [URL] = []
         var text = ""
+        var foundText = false
+        var failedRecognition = false
         progress.totalUnitCount = Int64(pages.count + 1)
         progress.completedUnitCount = 0
         for (position, leaf) in pages.enumerated() {
@@ -124,7 +132,17 @@ enum PDFProcessor {
             }
             if mode == .text {
                 if position > 0 { text += "\n\n" }
-                text += source.string ?? ""
+                switch try PDFPageText.read(source, rotation: leaf.rotation) {
+                case let .text(body, recognized):
+                    if recognized { text += "（第 \(position + 1) 页，\(PDFPageText.notice)）\n" }
+                    text += body
+                    foundText = true
+                case .blank:
+                    text += "（第 \(position + 1) 页未识别到文字。）"
+                case .unavailable:
+                    text += "（第 \(position + 1) 页未能完成文字识别。）"
+                    failedRecognition = true
+                }
             } else {
                 // A new page per occurrence keeps independently rotated duplicates independent.
                 guard let page = source.copy() as? PDFPage else { throw Failure.missingPage(position + 1) }
@@ -146,7 +164,7 @@ enum PDFProcessor {
         case .split:
             return results
         case .text:
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.noText }
+            guard foundText else { throw failedRecognition ? Failure.recognition : Failure.noText }
             let file = folder.appendingPathComponent("提取文字.txt")
             try text.write(to: file, atomically: true, encoding: .utf8)
             return [file]

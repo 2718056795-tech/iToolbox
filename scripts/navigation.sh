@@ -38,6 +38,13 @@ assert app["CFBundleIdentifier"].endswith(".picker"), "Expected a separate test 
 assert app["UIFileSharingEnabled"] and app["LSSupportsOpeningDocumentsInPlace"]
 PYTHON
 xcrun simctl bootstatus "$phone" -b
+# Grant add-only Photos access solely to this test bundle on the fresh phone.
+# The app uses its normal PhotoKit transaction and cannot read the library.
+appPath=build/navigation/Build/Products/Debug-iphonesimulator/iToolbox.app
+bid=$(plutil -extract CFBundleIdentifier raw -o - "$appPath/Info.plist")
+[[ "$bid" == *.picker ]]
+xcrun simctl install "$phone" "$appPath"
+xcrun simctl privacy "$phone" grant photos-add "$bid"
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
 xcodebuild "${test_args[@]}" test-without-building || test_status=$?

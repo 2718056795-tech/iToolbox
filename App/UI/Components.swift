@@ -214,7 +214,7 @@ struct PowerPanel: View {
     @State private var plugPulse = 0
 
     private var batteryIcon: String {
-        guard let percent = monitor.percent else { return "battery.0percent" }
+        guard let percent = monitor.percent else { return "questionmark.circle" }
         switch percent {
         case 88...: return "battery.100percent"
         case 63...: return "battery.75percent"
@@ -256,7 +256,12 @@ struct PowerPanel: View {
 
     private var emptyMessage: String {
         switch monitor.connected {
-        case true: return "未同时读到输入电压和电流，暂时无法计算功率。"
+        case true:
+            let reading = monitor.reading
+            if reading.connection == nil && (reading.usbVolts != nil || reading.wirelessVolts != nil) {
+                return "无法确定当前输入路径，暂不显示功率。"
+            }
+            return "缺少同一输入路径的有效电压或电流，暂时无法计算功率。"
         case false: return "接入电源后显示功率曲线"
         default: return "等待系统提供充电读数"
         }

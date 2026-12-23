@@ -55,6 +55,58 @@ final class FilteredImportTests: XCTestCase {
     }
 
     @MainActor
+    func testDriveShareListOnlyContainsSelectedFiles() {
+        let app = openFolder(in: "无线 U 盘")
+        let plain = row("ITBPickerText.txt", in: app)
+        let docx = row("ITBPickerWord.docx", in: app)
+        XCTAssertTrue(plain.waitForExistence(timeout: 12))
+        plain.tap()
+        docx.tap()
+        app.buttons["导入已选的 2 项"].firstMatch.tap()
+        let remove = app.buttons["取消共享"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 15), "应完成临时副本写入")
+        XCTAssertTrue(plain.exists && docx.exists)
+        XCTAssertFalse(row("ITBPickerPages.pdf", in: app).exists)
+        capture("Drive-Selected")
+        remove.tap()
+        XCTAssertTrue(docx.exists && !plain.exists)
+        remove.tap()
+        XCTAssertFalse(docx.exists)
+        // The separate macOS loopback test covers the network transaction.
+    }
+
+    @MainActor
+    func testImageOnlyPDFThroughOfflineRecognition() {
+        let app = openFolder(in: "Markdown 笔记", scan: true)
+        let scan = row("ITBPickerScan.pdf", in: app)
+        XCTAssertTrue(scan.waitForExistence(timeout: 12))
+        scan.tap()
+        let editor = app.descendants(matching: .any)["notes-editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 65), "无法识别纯图片 PDF")
+        let text = editor.value as? String ?? ""
+        XCTAssertTrue(text.contains("本机文字识别"))
+        XCTAssertTrue(text.uppercased().contains("GARDEN"))
+        XCTAssertTrue(text.contains("灯塔"))
+        capture("Notes-Scan")
+    }
+
+    @MainActor
+    func testSubtitlesAreFilteredAndProduceTimestampedNotes() {
+        let app = openFolder(in: "Markdown 笔记", mode: "字幕")
+        let title = row("ITBPickerCues.srt", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 12))
+        for filename in ["ITBPickerPages.pdf", "ITBPickerText.txt", "ITBPickerWrong.png"] {
+            XCTAssertFalse(row(filename, in: app).exists, "字幕筛选不能包含 \(filename)")
+        }
+        title.tap()
+        let editor = app.descendants(matching: .any)["notes-editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        let note = editor.value as? String ?? ""
+        XCTAssertTrue(note.contains("海边的灯塔") && note.contains("01:26"))
+        capture("Notes-Subtitles")
+    }
+
+    @MainActor
     func testMarkdownFolderShowsDocumentsAndReadsWord() {
         let app = openFolder(in: "Markdown 笔记")
         let word = row("ITBPickerWord.docx", in: app)
@@ -72,16 +124,22 @@ final class FilteredImportTests: XCTestCase {
     }
 
     @MainActor
-    private func openFolder(in tool: String) -> XCUIApplication {
+    private func openFolder(in tool: String, mode: String? = nil, scan: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-itb-picker-fixture", "-itb-folder-fixture"]
+        if scan { app.launchArguments.append("-itb-scan-fixture") }
         app.launch()
         let tools = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(tools.waitForExistence(timeout: 15))
         tools.tap()
         for id in ["tool-" + tool, "import-folder"] {
+            if id == "import-folder", let mode {
+                let tab = app.segmentedControls.buttons[mode].firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 10))
+                tab.tap()
+            }
             let button = app.descendants(matching: .any)[id].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 8), "找不到 \(id)")
             if !button.isHittable { app.swipeUp() }

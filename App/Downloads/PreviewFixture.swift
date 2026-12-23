@@ -1,10 +1,13 @@
 #if DEBUG && targetEnvironment(simulator)
 import UIKit
 
-/// Opt-in, session-local fixture for the gallery UI test. No network, pasteboard or Photos access.
+/// Session-local synthetic responses. Only the disposable .picker simulator
+/// can opt into the separate end-to-end PhotoKit write test.
 enum PreviewFixture {
-    static let enabled = ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
-    static let pageURL = "https://example.invalid/gallery"
+    static let photos = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
+        && ProcessInfo.processInfo.arguments.contains("-itb-photo-fixture")
+    static let enabled = photos || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
+    static let pageURL = photos ? "https://x.com/i/status/42" : "https://example.invalid/gallery"
 
     static func configure(_ config: URLSessionConfiguration) {
         guard enabled else { return }
@@ -13,7 +16,8 @@ enum PreviewFixture {
 
     private final class GalleryProtocol: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool {
-            request.url?.scheme == "https" && request.url?.host == "example.invalid"
+            // No fixture request may reach the public network.
+            PreviewFixture.photos || (request.url?.scheme == "https" && request.url?.host == "example.invalid")
         }
 
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -23,6 +27,25 @@ enum PreviewFixture {
             let content: Data
             let mime: String
             switch url.path {
+            case "/status/42" where PreviewFixture.photos:
+                content = Data("""
+                    {"tweet":{"media":{"all":[
+                      {"type":"photo","url":"https://pbs.twimg.com/media/fixture.png"},
+                      {"type":"animated_gif","url":"https://video.twimg.com/movie.mov",
+                       "thumbnail_url":"https://pbs.twimg.com/media/cover.png"}
+                    ]}}}
+                    """.utf8)
+                mime = "application/json; charset=utf-8"
+            case "/media/fixture.png", "/media/cover.png":
+                content = PreviewFixture.landscape(url.path.hasSuffix("cover.png") ? "2.png" : "1.png")
+                mime = "image/png"
+            case "/movie.mov" where PreviewFixture.photos:
+                do { content = try MediaOperationSample.sampleVideo() }
+                catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                    return
+                }
+                mime = "video/quicktime"
             case "/gallery":
                 let tags = (1...3).map {
                     #"<meta property="og:image" content="\#(PreviewFixture.pageURL)/\#($0).png">"#
