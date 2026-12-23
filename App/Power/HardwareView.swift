@@ -5,36 +5,35 @@ struct HardwareView: View {
     @ObservedObject var monitor: Monitor
 
     var body: some View {
-        VStack(spacing: 14) {
-            Panel {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 18) {
-                        battery.fixedSize()
-                        Spacer(minLength: 0)
-                        thermal.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 14) {
-                        battery
-                        thermal
-                    }
+        Panel {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 18) {
+                    battery.fixedSize()
+                    Spacer(minLength: 0)
+                    thermal.fixedSize()
                 }
-                Text("iOS 综合评估的发热程度，与单个温度传感器的读数可能不同。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Divider()
-                ResponsiveRow {
-                    Label(PhoneChip.name ?? "芯片型号 —", systemImage: "cpu")
-                        .font(.headline)
-                    Spacer()
-                    Text("\(ProcessInfo.processInfo.processorCount) 核")
-                        .font(.subheadline.bold()).monospacedDigit()
+                VStack(alignment: .leading, spacing: 14) {
+                    battery
+                    thermal
                 }
-                Text(PhoneChip.name == nil
-                     ? "未找到与本机匹配的芯片资料。"
-                     : "芯片根据已知设备标识匹配，核心数由系统提供。")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
-            TemperatureMap(temperatures: monitor.reading.temperatures)
-            HardwareTimeline(monitor: monitor)
+            DisclosureGroup {
+                HardwareTimeline(monitor: monitor)
+                    .padding(.top, 8)
+            } label: {
+                Label("温度与功率对比", systemImage: "chart.xyaxis.line")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("hardware-comparison")
+            Divider()
+            ResponsiveRow {
+                Label(PhoneChip.name ?? "芯片型号 —", systemImage: "cpu")
+                    .font(.headline)
+                Spacer()
+                Text("\(ProcessInfo.processInfo.processorCount) 核")
+                    .font(.subheadline.bold()).monospacedDigit()
+            }
         }
     }
 
@@ -86,8 +85,9 @@ struct HardwareView: View {
     }()
 }
 
-private struct TemperatureMap: View {
-    let temperatures: [String: Double]
+struct TemperatureMap: View {
+    @ObservedObject var monitor: Monitor
+    private var temperatures: [String: Double] { monitor.reading.temperatures }
     @Environment(\.dashboardMotionEnabled) private var motion
 
     private struct Zone: Identifiable {
@@ -208,13 +208,14 @@ private struct HardwareTimeline: View {
     private var atEnd: Bool { cursor?.position == window.samples.last?.position }
 
     var body: some View {
-        Panel {
-            CardTitle(title: "五分钟同步曲线", icon: "chart.xyaxis.line", color: .secondary)
-            Text("横轴为监测时间，纵轴各自缩放。同步变化不能说明因果关系。")
+        VStack(alignment: .leading, spacing: 12) {
+            Text("五分钟同步曲线").font(.headline)
+            Text("上下两条曲线共用监测时间，纵轴各自缩放。系统热状态由 iOS 综合评估。")
                 .font(.footnote).foregroundStyle(.secondary)
             track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
             track("输入功率", "W", window.power, .toolboxTint,
-                  value: atEnd && monitor.connected == false ? nil : cursor?.watts)
+                  value: atEnd && monitor.connected == false ? nil : cursor?.watts,
+                  showCurrent: monitor.connected == true)
             if let cursor {
                 if !window.resumes.isEmpty {
                     Label("已折叠暂停时段，虚线标记恢复采样的位置。", systemImage: "pause.circle")
@@ -243,39 +244,17 @@ private struct HardwareTimeline: View {
         date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .standard)
     }
 
-    private func track(_ label: String, _ unit: String, _ trace: Trace, _ color: Color, value: Double?) -> some View {
+    private func track(_ label: String, _ unit: String, _ trace: Trace, _ color: Color, value: Double?,
+                       showCurrent: Bool = true) -> some View {
         VStack(spacing: 5) {
             HStack {
                 Text(label).fontWeight(.medium)
                 Spacer()
                 Text(decimal(value) + " " + unit).monospacedDigit()
             }.font(.subheadline)
-            Trend(trace: trace, end: window.end, color: color, seconds: HardwareWindow.duration, height: 56)
-                .overlay {
-                    if let cursor, !trace.points.isEmpty {
-                        let resumed = window.resumes
-                        let start = window.start
-                        let showCursor = !atEnd
-                        Canvas { context, size in
-                            func line(_ position: Date) -> Path {
-                                let fraction = position.timeIntervalSince(start) / HardwareWindow.duration
-                                let x = size.width * CGFloat(fraction)
-                                return Path { path in
-                                    path.move(to: CGPoint(x: x, y: 0))
-                                    path.addLine(to: CGPoint(x: x, y: size.height))
-                                }
-                            }
-                            for position in resumed {
-                                context.stroke(line(position), with: .color(.secondary.opacity(0.6)),
-                                               style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                            }
-                            if showCursor {
-                                context.stroke(line(cursor.position), with: .color(.primary.opacity(0.6)), lineWidth: 1)
-                            }
-                        }
-                        .accessibilityHidden(true)
-                    }
-                }
+            Trend(trace: trace, end: window.end, color: color, seconds: HardwareWindow.duration, height: 56,
+                  resumes: window.resumes, showCurrent: showCurrent && !window.paused,
+                  cursor: atEnd ? nil : cursor?.position)
         }
     }
 }

@@ -39,6 +39,26 @@ final class HardwareWindowTests: XCTestCase {
         XCTAssertEqual(window.selected(at: window.end.addingTimeInterval(-1.1))?.temperature, 25)
     }
 
+    func testPowerChartContinuesAfterRelaunchWithoutFillingTheWallClockGap() throws {
+        var initial = HardwareWindow()
+        initial.record(at: origin, temperature: nil, watts: 7)
+        initial.record(at: origin.addingTimeInterval(1), temperature: nil, watts: 8)
+        initial.pause()
+        var restored = HardwareWindow(saved: try XCTUnwrap(initial.snapshot()))
+        XCTAssertTrue(restored.paused)
+        let previous = try XCTUnwrap(restored.power.points.last)
+        let now = origin.addingTimeInterval(3600)
+        restored.record(at: now, temperature: nil, watts: 10)
+        let current = try XCTUnwrap(restored.power.points.last)
+        XCTAssertEqual(current.time.timeIntervalSince(previous.time), 1)
+        XCTAssertEqual(current.segment, previous.segment)
+        XCTAssertEqual(restored.power.points.map(\.value), [7, 8, 10])
+        XCTAssertEqual(restored.resumes, [current.time])
+        XCTAssertEqual(restored.selected(at: current.time)?.date, now)
+        restored.record(at: now.addingTimeInterval(1), temperature: nil, watts: 12, powerBreak: true)
+        XCTAssertNotEqual(restored.power.points.last?.segment, current.segment)
+    }
+
     func testMissingReadingsPauseButDisconnectionStillBreaksPower() throws {
         var window = HardwareWindow()
         window.record(at: origin, temperature: 25, watts: 5)

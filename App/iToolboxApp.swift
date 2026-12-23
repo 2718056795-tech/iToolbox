@@ -42,10 +42,9 @@ private struct ToolboxTabs: View {
             page("充电", icon: "bolt.fill") {
                 PowerPanel(monitor: monitor)
                 AdapterPanel(monitor: monitor, history: monitor.history)
-                HistorySection(history: monitor.history)
-            }
-            page("硬件", icon: "thermometer.medium") {
                 HardwareView(monitor: monitor)
+                HistorySection(history: monitor.history)
+                TemperatureMap(monitor: monitor)
             }
             page("工具", icon: "briefcase.fill") {
                 ToolsView()

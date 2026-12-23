@@ -79,6 +79,9 @@ struct Trend: View {
     var height: CGFloat = 88
     var scale = false
     var emptyMessage = "暂无读数"
+    var resumes: [Date] = []
+    var showCurrent = true
+    var cursor: Date? = nil
     @Environment(\.dashboardMotionEnabled) private var motion
     @Environment(\.accessibilityReduceTransparency) private var solid
 
@@ -135,7 +138,7 @@ struct Trend: View {
 
     private func plot(_ points: [TracePoint], from start: Date) -> some View {
         let upper = max(1, (points.map(\.value).max() ?? 1) * 1.16)
-        let latest = points.last.flatMap { end.timeIntervalSince($0.time) < 1 ? $0 : nil }
+        let latest = points.last.flatMap { showCurrent && end.timeIntervalSince($0.time) < 1 ? $0 : nil }
         // Do not move the last marker across a disconnect or a missing sample.
         let continuous = points.count >= 2 && latest?.segment == points[points.count - 2].segment
         let glow = scale ? Color.toolboxGlow : color
@@ -152,6 +155,16 @@ struct Trend: View {
                     .interpolationMethod(.monotone)
                     .foregroundStyle(color)
                     .lineStyle(StrokeStyle(lineWidth: scale ? 2.5 : 2, lineCap: .round, lineJoin: .round))
+            }
+            ForEach(resumes, id: \.self) { position in
+                RuleMark(x: .value("恢复采样", position))
+                    .foregroundStyle(Color.secondary.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+            if let cursor {
+                RuleMark(x: .value("选中时间", cursor))
+                    .foregroundStyle(Color.primary.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1))
             }
             if let latest {
                 PointMark(x: .value("时间", latest.time), y: .value("数值", latest.value))
@@ -252,10 +265,12 @@ struct PowerPanel: View {
     var body: some View {
         let on = monitor.connected == true
         let power = monitor.reading
+        let window = monitor.hardware
+        let current = on && !window.paused && power.watts != nil
         Panel {
             VStack(alignment: .leading, spacing: 2) {
                 header
-                figure(on ? power.watts : nil)
+                figure(current ? power.watts : nil)
                 ResponsiveRow {
                     Text(monitor.supply)
                     Spacer(minLength: 0)
@@ -264,16 +279,23 @@ struct PowerPanel: View {
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
             }
-            VStack(spacing: 8) {
-                Trend(trace: monitor.power, end: monitor.now, color: .toolboxTint,
-                      height: 100, scale: true, emptyMessage: emptyMessage)
+            VStack(spacing: 6) {
+                Trend(trace: window.power, end: window.end, color: .toolboxTint,
+                      seconds: HardwareWindow.duration, height: 88, scale: true,
+                      emptyMessage: emptyMessage, resumes: window.resumes, showCurrent: current)
                 HStack {
-                    Text("5 分钟前")
+                    Text("最近 5 分钟有效监测")
                     Spacer()
-                    Text("现在")
+                    if window.paused && !window.power.points.isEmpty {
+                        Text("已暂停")
+                    } else if !window.resumes.isEmpty && !window.power.points.isEmpty {
+                        Text("虚线为恢复点")
+                    } else if current {
+                        Text("当前")
+                    }
                 }.font(.caption).foregroundStyle(.secondary)
             }
-            if on && power.watts == nil && !monitor.power.points.isEmpty {
+            if on && power.watts == nil && !window.power.points.isEmpty {
                 Text(emptyMessage).font(.footnote).foregroundStyle(.secondary)
             }
         }

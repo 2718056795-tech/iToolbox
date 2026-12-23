@@ -30,9 +30,11 @@ final class NavigationTests: XCTestCase {
         }
         checkPage("充电")
         let tabs = app.tabBars.buttons
-        for name in ["充电", "硬件", "工具"] {
+        for name in ["充电", "工具"] {
             XCTAssertTrue(tabs[name].firstMatch.waitForExistence(timeout: 6), "缺少标签 " + name)
         }
+        XCTAssertEqual(tabs.count, 2, "仅保留充电与工具")
+        XCTAssertFalse(tabs["硬件"].firstMatch.exists)
         XCTAssertFalse(tabs["总览"].firstMatch.exists)
         XCTAssertFalse(tabs["网络"].firstMatch.exists)
         capture("Charge")
@@ -49,7 +51,7 @@ final class NavigationTests: XCTestCase {
 
         let adapter = app.descendants(matching: .any)["open-adapter"].firstMatch
         let start = adapter.frame.minY
-        for title in ["硬件", "工具", "充电", "硬件", "工具"] {
+        for title in ["工具", "充电", "工具", "充电", "工具"] {
             tabs[title].firstMatch.tap()
             checkPage(title)
             if title == "充电" {
@@ -69,8 +71,45 @@ final class NavigationTests: XCTestCase {
             goBack(title)
             checkPage("工具")
         }
-        tabs["硬件"].firstMatch.tap()
-        checkPage("硬件")
+        tabs["充电"].firstMatch.tap()
+        checkPage("充电")
+
+        // An element in the scroll view can exist while covered by the floating tab bar.
+        // Drag in short steps so a small screen doesn't skip over the next card.
+        func reveal(_ item: XCUIElement, _ name: String, tappable: Bool = false, spaceBelow: CGFloat = 0) {
+            let top = app.navigationBars["充电"].firstMatch.frame.maxY + 6
+            let bottom = app.tabBars.firstMatch.frame.minY - 6
+            let target = bottom - min(spaceBelow, (bottom - top) * 0.48)
+            // Keep the gesture outside the chart's time slider.
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.71))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.39))
+            for attempt in 0...7 {
+                let frame = item.exists ? item.frame : .zero
+                if !frame.isEmpty, frame.midY > top, frame.midY < target, !tappable || item.isHittable { return }
+                guard attempt < 7 else { break }
+                let above = !frame.isEmpty && frame.midY <= top
+                (above ? upper : lower).press(forDuration: 0.08, thenDragTo: above ? lower : upper,
+                                              withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
+            XCTFail("充电页无法显示" + name)
+        }
+        // VoiceOver groups the thermal heading and its live value in a single label.
+        let thermal = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "系统热状态")).firstMatch
+        reveal(thermal, "系统热状态")
+        let comparison = app.descendants(matching: .any)["hardware-comparison"].firstMatch
+        reveal(comparison, "温度与功率对比", tappable: true)
         capture("Hardware")
+        comparison.tap()
+        let chart = app.staticTexts.matching(NSPredicate(format: "label == %@", "五分钟同步曲线")).firstMatch
+        if !chart.waitForExistence(timeout: 3) {
+            // A standalone DisclosureGroup may expose only the trailing chevron as its toggle.
+            comparison.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+        }
+        reveal(chart, "五分钟同步曲线", spaceBelow: 290)
+        checkPage("充电")
+        capture("HardwareComparison")
+        reveal(app.staticTexts["内部温度分布"].firstMatch, "内部温度分布")
+        capture("TemperatureMap")
     }
 }

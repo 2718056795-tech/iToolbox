@@ -30,7 +30,6 @@ final class Monitor: ObservableObject {
     @Published private(set) var connected: Bool?
     @Published private(set) var now = Date()
     private(set) var hasSample = false
-    private(set) var power = Trace()
     private(set) var hardware: HardwareWindow
     private let hardwareFile: URL?
     private let hardwareWriter = DispatchQueue(label: "iToolbox.hardware", qos: .utility)
@@ -105,17 +104,12 @@ final class Monitor: ObservableObject {
         if serialChanged {
             history.pause()
             path.reset()
-            power.interrupt()
-        }
-        if connected != live || keyChanged {
-            power.interrupt()
         }
         reading = next
         connected = live
         if limitedRail { path.reset() }
         else { path.record(next, at: date) }
         let watts = live == true ? next.watts : nil
-        power.append(watts, at: date)
         hardware.record(at: date, temperature: next.batteryCelsius, watts: watts,
                         powerBreak: keyChanged || serialChanged || live == false)
         if !hardware.paused, abs(date.timeIntervalSince(hardwareCheckpoint ?? .distantPast)) >= 30 {
@@ -137,7 +131,6 @@ final class Monitor: ObservableObject {
         path.reset()
         connected = false
         reading = PowerReading(externalConnected: false)
-        power.interrupt()
         hardware.disconnect()
         history.record(at: Date(), connected: false, percent: percent, watts: nil,
                        temperature: nil, identity: nil, adapterKey: nil)
@@ -149,7 +142,6 @@ final class Monitor: ObservableObject {
         hasSample = false
         display.update(watts: connected == true ? reading.watts : nil, percent: percent, paused: true)
         history.pause()
-        power.interrupt()
         hardware.pause()
         saveHardware(immediately: true)
         reading = PowerReading()
