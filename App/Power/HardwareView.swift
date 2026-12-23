@@ -58,6 +58,7 @@ struct HardwareView: View {
 
 private struct TemperatureMap: View {
     let temperatures: [String: Double]
+    @Environment(\.dashboardMotionEnabled) private var motion
 
     private struct Zone: Identifiable {
         let id: Int
@@ -94,7 +95,16 @@ private struct TemperatureMap: View {
                         legend
                     }
                 }
-                Text("编号仅标注大致位置，实际布局因机型而异。仅列出可读的 IOHID 数据，按传感器名称分区，电池取中位数，其他区域取最高值。")
+                HStack(spacing: 8) {
+                    Text("较低")
+                    Capsule().fill(LinearGradient(colors: [20.0, 30, 40, 50].map { tint($0) },
+                                                 startPoint: .leading, endPoint: .trailing))
+                        .frame(height: 6)
+                    Text("较高")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+                Text("颜色仅表示读数高低，编号标注大致位置。实际布局因机型而异。仅列出可读的 IOHID 数据，按传感器名称分区，电池取中位数，其他区域取最高值。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -114,8 +124,10 @@ private struct TemperatureMap: View {
             Circle().stroke(.indigo.opacity(0.24), lineWidth: 5)
                 .frame(width: 76, height: 76).position(x: 64, y: 129)
             ForEach(zones) { zone in
-                if temperatures[zone.name] != nil {
-                    badge(zone.id).position(x: zone.x, y: zone.y)
+                if let celsius = temperatures[zone.name] {
+                    badge(zone.id, celsius: celsius)
+                        .background(Circle().fill(tint(celsius).opacity(0.18)).padding(-4))
+                        .position(x: zone.x, y: zone.y)
                 }
             }
         }
@@ -128,7 +140,7 @@ private struct TemperatureMap: View {
             ForEach(zones) { zone in
                 if let celsius = temperatures[zone.name] {
                     HStack(spacing: 6) {
-                        badge(zone.id)
+                        badge(zone.id, celsius: celsius)
                         Text(zone.name)
                         Spacer(minLength: 4)
                         Text(decimal(celsius) + " °C")
@@ -141,10 +153,19 @@ private struct TemperatureMap: View {
         }
     }
 
-    private func badge(_ id: Int) -> some View {
+    // A fixed visual scale keeps identical readings the same color when another
+    // sensor changes or disappears. It does not determine the iOS thermal state.
+    private func tint(_ celsius: Double) -> Color {
+        let fraction = min(1, max(0, (celsius - 20) / 30))
+        let hue = (0.62 + 0.43 * fraction).truncatingRemainder(dividingBy: 1)
+        return Color(hue: hue, saturation: 0.78, brightness: 0.68)
+    }
+
+    private func badge(_ id: Int, celsius: Double) -> some View {
         Text("\(id)").font(.system(size: 13, weight: .bold))
             .foregroundStyle(.white).frame(width: 22, height: 22)
-            .background(Color(red: 0.30, green: 0.27, blue: 0.75), in: Circle())
+            .background(tint(celsius), in: Circle())
+            .animation(motion ? .easeInOut(duration: 0.46) : nil, value: celsius)
     }
 }
 

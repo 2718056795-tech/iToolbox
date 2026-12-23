@@ -29,7 +29,7 @@ jobs:
           fi
           (xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version && swift test) 2>&1 | tee dist/test.log
       - name: Install XcodeGen
-        run: command -v xcodegen || brew install xcodegen
+        run: ./scripts/install-xcodegen.sh
       - name: Build compatibility IPA
         run: ./scripts/build.sh compatible
       - name: Upload LiveContainer build
@@ -68,7 +68,7 @@ jobs:
           if [[ -d /Applications/Xcode_26.3.app ]]; then
             echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
           fi
-          command -v xcodegen || brew install xcodegen
+          ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
         timeout-minutes: 11
         run: ./scripts/navigation.sh

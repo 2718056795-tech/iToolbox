@@ -29,6 +29,21 @@ struct ToolboxApp: App {
     }
 }
 
+private struct TabEntrance: ViewModifier {
+    @Environment(\.dashboardMotionEnabled) private var motion
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: motion && !appeared ? 8 : 0)
+            .opacity(motion && !appeared ? 0.82 : 1)
+            .onAppear {
+                withAnimation(motion ? .easeOut(duration: 0.24) : nil) { appeared = true }
+            }
+            .onDisappear { appeared = false }
+    }
+}
+
 private enum Page: String, CaseIterable, Identifiable {
     case home = "总览", charge = "充电", hardware = "硬件", tools = "工具"
     var id: Self { self }
@@ -48,6 +63,9 @@ private struct ToolboxTabs: View {
     @State private var settings = false
     @AppStorage("layout") private var layout = ""
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
         TabView(selection: $selection) {
@@ -56,6 +74,7 @@ private struct ToolboxTabs: View {
                     ScrollView {
                         VStack(spacing: 13) { content(for: page) }
                             .padding(.horizontal, 16).padding(.vertical, 10)
+                            .modifier(TabEntrance())
                     }
                     .background(backdrop.ignoresSafeArea())
                     .navigationTitle(page.rawValue)
@@ -72,6 +91,10 @@ private struct ToolboxTabs: View {
             }
         }
         .sheet(isPresented: $settings) { SettingsView(bridge: monitor.display) }
+        .environment(\.dashboardMotionEnabled, phase == .active && !reduceMotion && !lowPower)
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
     }
 
     private var backdrop: some View {
@@ -99,7 +122,7 @@ private struct ToolboxTabs: View {
                 case .power:
                     Button { selection = .charge } label: {
                         PowerPanel(monitor: monitor, link: true)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(PanelButtonStyle())
                 case .adapter:
                     AdapterPanel(monitor: monitor, history: monitor.history)
                 case .heat:
@@ -112,7 +135,7 @@ private struct ToolboxTabs: View {
                                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(PanelButtonStyle())
                 }
             }
         case .charge:

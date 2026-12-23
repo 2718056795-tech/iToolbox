@@ -1,6 +1,50 @@
 import SwiftUI
 import Charts
 
+private enum DashboardMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var dashboardMotionEnabled: Bool {
+        get { self[DashboardMotionKey.self] }
+        set { self[DashboardMotionKey.self] = newValue }
+    }
+}
+
+struct PanelButtonStyle: ButtonStyle {
+    @Environment(\.dashboardMotionEnabled) private var motion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .scaleEffect(motion && configuration.isPressed ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(motion ? .spring(duration: 0.28, bounce: 0.18) : nil, value: configuration.isPressed)
+    }
+}
+
+private struct RollingDigits: ViewModifier {
+    @Environment(\.dashboardMotionEnabled) private var motion
+    let value: Double?
+
+    func body(content: Content) -> some View {
+        if let value, motion {
+            content
+                .contentTransition(.numericText(value: value))
+                .animation(.snappy(duration: 0.28), value: value)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func rollingDigits(_ value: Double?) -> some View {
+        modifier(RollingDigits(value: value))
+    }
+}
+
 func decimal(_ number: Double?, digits: Int = 1) -> String {
     guard let number else { return "—" }
     return number.formatted(.number.precision(.fractionLength(digits)))
@@ -37,24 +81,29 @@ struct Trend: View {
     var seconds: Double = 300
     var height: CGFloat = 88
     var scale = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dashboardMotionEnabled) private var motion
 
     var body: some View {
         let start = end.addingTimeInterval(-seconds)
         let points = trace.points.filter { $0.time >= start }
         let upper = max(1, (points.map(\.value).max() ?? 1) * 1.12)
+        let latest = points.last.flatMap { end.timeIntervalSince($0.time) < 1 ? $0 : nil }
+        // Do not move the last marker across a disconnect or a missing sample.
+        let continuous = points.count >= 2 && latest?.segment == points[points.count - 2].segment
         Chart {
             ForEach(points) { point in
                 AreaMark(x: .value("时间", point.time), y: .value("数值", point.value),
                          series: .value("区间", point.segment), stacking: .unstacked)
+                    .interpolationMethod(.monotone)
                     .foregroundStyle(LinearGradient(colors: [color.opacity(0.28), color.opacity(0.01)],
                                                     startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("时间", point.time), y: .value("数值", point.value),
                          series: .value("区间", point.segment))
+                    .interpolationMethod(.monotone)
                     .foregroundStyle(color)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
-            if let latest = points.last, end.timeIntervalSince(latest.time) < 1 {
+            if let latest {
                 PointMark(x: .value("时间", latest.time), y: .value("数值", latest.value))
                     .foregroundStyle(color).symbolSize(25)
             }
@@ -69,7 +118,7 @@ struct Trend: View {
             }
         }
         .frame(height: height)
-        .animation(reduceMotion ? nil : .linear(duration: 0.22), value: end)
+        .animation(motion && continuous ? .easeInOut(duration: 0.36) : nil, value: end)
         .overlay {
             if points.isEmpty {
                 Text("暂无读数").font(.caption).foregroundStyle(.secondary)
@@ -83,9 +132,10 @@ struct CardTitle: View {
     let icon: String
     let color: Color
     var link = false
+    var pulse = 0
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(color)
+            Image(systemName: icon).foregroundStyle(color).symbolEffect(.bounce, value: pulse)
             Text(title).font(.headline)
             if link { Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary) }
         }
@@ -96,6 +146,8 @@ struct PowerPanel: View {
     @ObservedObject var monitor: Monitor
     var link: Bool = false
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 46
+    @Environment(\.dashboardMotionEnabled) private var motion
+    @State private var plugPulse = 0
 
     private var batteryIcon: String {
         guard let percent = monitor.percent else { return "battery.0percent" }
@@ -113,7 +165,7 @@ struct PowerPanel: View {
         let power = monitor.reading
         Panel {
             ResponsiveRow {
-                CardTitle(title: "充电功率", icon: "bolt.fill", color: .green, link: link)
+                CardTitle(title: "充电功率", icon: "bolt.fill", color: .green, link: link, pulse: plugPulse)
                 Spacer()
                 Label(monitor.percent.map { "\($0)%" } ?? "—", systemImage: batteryIcon)
                     .font(.subheadline.bold()).monospacedDigit().foregroundStyle(.green)
@@ -124,6 +176,7 @@ struct PowerPanel: View {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(decimal(on ? power.watts : nil))
                         .font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit()
+                        .rollingDigits(on ? power.watts : nil)
                     Text("W").font(.title2).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -143,6 +196,9 @@ struct PowerPanel: View {
                 Text("未同时读到手机输入端的电压和电流，无法计算功率。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+        }
+        .onChange(of: monitor.connected) { previous, current in
+            if motion && previous == false && current == true { plugPulse += 1 }
         }
     }
 }
@@ -172,7 +228,7 @@ struct AdapterPanel: View {
                     Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
                 }
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(PanelButtonStyle())
         .accessibilityIdentifier("open-adapter")
     }
 }

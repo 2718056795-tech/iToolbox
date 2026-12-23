@@ -27,7 +27,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>通过同一局域网的浏览器发送和接收你选择的文件。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>仅在你从分享菜单选择存储图片或视频时，将输出副本添加到相册。</string>
+	<string>仅在你选择存入相册时添加下载或转换的照片与视频。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

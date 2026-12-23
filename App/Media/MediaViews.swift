@@ -241,6 +241,7 @@ private struct MediaWorkbench<Header: View>: View {
             }
             if !session.outputs.isEmpty {
                 Section("实际输出") {
+                    MediaSuccessLabel("已生成 \(session.outputs.count) 个文件")
                     Button { share = true } label: { Label("保存或分享全部", systemImage: "square.and.arrow.up") }
                     ForEach(session.outputs) { output in
                         ShareLink(item: output.url) {
@@ -309,7 +310,29 @@ private struct MediaWorkbench<Header: View>: View {
     }
 }
 
-private struct MediaShare: UIViewControllerRepresentable {
+struct MediaSuccessLabel: View {
+    @Environment(\.dashboardMotionEnabled) private var motion
+    @State private var revealed = false
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Label {
+            Text(title).font(.subheadline.weight(.medium))
+        } icon: {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .scaleEffect(motion && !revealed ? 0.75 : 1)
+                .opacity(motion && !revealed ? 0.5 : 1)
+        }
+        .onAppear {
+            withAnimation(motion ? .snappy(duration: 0.25) : nil) { revealed = true }
+        }
+    }
+}
+
+struct MediaShare: UIViewControllerRepresentable {
     let files: [URL]
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: files, applicationActivities: nil)

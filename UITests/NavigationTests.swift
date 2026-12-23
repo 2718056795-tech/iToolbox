@@ -40,9 +40,13 @@ final class NavigationTests: XCTestCase {
             checkPage(title)
             if title == "充电" { adapter(from: title) }
         }
-        for title in ["无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
+        for title in ["链接下载", "无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
             tap("tool-" + title)
             checkPage(title)
+            if title == "链接下载" {
+                XCTAssertTrue(app.descendants(matching: .any)["link-input"].firstMatch.waitForExistence(timeout: 4))
+                XCTAssertFalse(app.buttons["link-resolve"].firstMatch.isEnabled)
+            }
             goBack(title)
             checkPage("工具")
         }

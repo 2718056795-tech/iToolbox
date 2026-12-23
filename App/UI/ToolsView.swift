@@ -2,6 +2,9 @@ import SwiftUI
 
 struct ToolsView: View {
     var body: some View {
+        tool("链接下载", "从小红书、抖音、X 等保存视频和图片", "arrow.down.circle.fill", .indigo) {
+            LinkDownloadView()
+        }
         tool("无线 U 盘", "在同一局域网用浏览器传文件", "externaldrive.connected.to.line.below.fill", .blue) {
             DriveView()
         }
@@ -35,7 +38,7 @@ struct ToolsView: View {
                     Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.footnote.bold())
                 }
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(PanelButtonStyle())
         .accessibilityIdentifier("tool-" + name)
     }
 }

@@ -12,6 +12,7 @@ struct AdapterView: View {
     let percent: Int?
     @State private var diagnosticOpen = false
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dashboardMotionEnabled) private var motion
 
     var body: some View {
         ScrollView {
@@ -52,6 +53,7 @@ struct AdapterView: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(number(reading.watts)).font(.largeTitle.bold()).monospacedDigit()
                 .foregroundStyle(reading.watts == nil ? Color.secondary : Color.green)
+                .rollingDigits(reading.watts)
             Text("W").font(.headline).foregroundStyle(.secondary)
             Spacer()
             Text("手机端输入").font(.subheadline).foregroundStyle(.secondary)
@@ -65,6 +67,7 @@ struct AdapterView: View {
             let label = reading.reportedWatts == nil ? "占协商上限" : "占上报功率"
             field(label, unit(ratio * 100, "%", 0))
             ProgressView(value: min(1, ratio)).tint(.green)
+                .animation(motion ? .easeInOut(duration: 0.32) : nil, value: ratio)
             if ratio < 0.75 { hint(headroom) }
         } else if limitedRail {
             hint("该机型大功率充电时可能只读到部分输入。暂停估算利用率和线路电阻。")
@@ -115,6 +118,7 @@ struct AdapterView: View {
                 }
                 .padding(10)
                 .background(Color.green.opacity(active ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 12))
+                .animation(motion ? .easeInOut(duration: 0.24) : nil, value: active)
             }
         }
         field("选中档位索引", reading.selected?.index.map { String($0) })
