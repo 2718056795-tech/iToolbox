@@ -3,6 +3,28 @@ import Foundation
 /// The SDK can suggest a nearby locale. Keep the user's requested spoken
 /// language, even when several variants share the same written language code.
 enum SpeechInput {
+    static let whisperRate = 16_000.0
+    static func audible(_ sample: Float) -> Bool { abs(sample) > 0.0001 }
+
+    /// Whisper sometimes places the first cue at the start of a chunk even
+    /// when it starts with several seconds of silence. Trim only the silent
+    /// edges, preserving the decoder's context and short lead-in and tail.
+    static func whisperWindow(_ samples: UnsafeBufferPointer<Float>, start: Double, end: Double) -> Range<Double>? {
+        let stop = min(end, Double(samples.count) / whisperRate)
+        guard start.isFinite, end.isFinite, start >= 0, start < stop else { return nil }
+        let lower = min(Int(start * whisperRate), samples.count)
+        let upper = min(Int(ceil(stop * whisperRate)), samples.count)
+        let window = samples[lower..<upper]
+        guard let first = window.firstIndex(where: audible), let last = window.lastIndex(where: audible) else {
+            return nil
+        }
+        let onset = Double(first) / whisperRate
+        let offset = Double(last + 1) / whisperRate
+        let begin = onset - start >= 0.5 ? onset - 0.12 : start
+        let finish = stop - offset >= 0.5 ? offset + 0.18 : stop
+        return begin..<finish
+    }
+
     static func accepts(_ actual: Locale, for requested: Locale) -> Bool {
         let language = actual.language.languageCode?.identifier
         guard let expected = requested.language.languageCode?.identifier else { return false }

@@ -19,7 +19,7 @@ actor WhisperEngine {
 
     private let modelURL: URL
     private var model: Model?
-    private static let rate = 16_000.0
+    private static let rate = SpeechInput.whisperRate
 
     init(modelURL: URL) {
         self.modelURL = modelURL
@@ -88,8 +88,7 @@ actor WhisperEngine {
         // Don't let the model decode digital silence, including silent spans
         // at the end of an otherwise audible clip. Keep very quiet speech.
         guard samples.allSatisfy({ $0.isFinite }) else { throw SpeechPartFailure("本段音频采样异常。") }
-        let audible: (Float) -> Bool = { abs($0) > 0.0001 }
-        guard samples.contains(where: audible) else { return [] }
+        guard samples.contains(where: SpeechInput.audible) else { return [] }
         if model == nil { model = Model(url: modelURL) }
         try checkCancellation(progress)
         guard let model else {
@@ -118,11 +117,8 @@ actor WhisperEngine {
                   let text = String(validatingCString: raw)?.trimmingCharacters(in: .whitespacesAndNewlines)
             else { throw SpeechPartFailure("无法读取 Whisper 识别结果。", recovered: cues) }
             end = min(end, part.duration)
-            guard !text.isEmpty, start >= 0, start < end else { continue }
-            let first = min(Int(start * Self.rate), samples.count)
-            let limit = min(Int(end * Self.rate), samples.count)
-            guard samples[first..<limit].contains(where: audible) else { continue }
-            cues.append(NoteCue(start: part.start + start, end: part.start + end, text: text))
+            guard !text.isEmpty, let span = SpeechInput.whisperWindow(samples, start: start, end: end) else { continue }
+            cues.append(NoteCue(start: part.start + span.lowerBound, end: part.start + span.upperBound, text: text))
         }
         return cues
     }

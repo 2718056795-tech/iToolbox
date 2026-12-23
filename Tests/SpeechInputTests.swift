@@ -3,6 +3,26 @@ import XCTest
 @testable import ToolboxCore
 
 final class SpeechInputTests: XCTestCase {
+    func testWhisperCuesRespectSilentEdgesAndOriginalChunkPosition() throws {
+        let silence = [Float](repeating: 0, count: 16_000)
+        let sound = [Float](repeating: 0.0002, count: 16_000)
+        let pcm = silence + silence + silence + sound + silence + sound + silence
+        try pcm.withUnsafeBufferPointer { samples in
+            let first = try XCTUnwrap(SpeechInput.whisperWindow(samples, start: 0, end: 5))
+            XCTAssertEqual(first.lowerBound, 2.88, accuracy: 0.0001)
+            XCTAssertEqual(first.upperBound, 4.18, accuracy: 0.0001)
+            let second = try XCTUnwrap(SpeechInput.whisperWindow(samples, start: 4, end: 8))
+            XCTAssertEqual(second.lowerBound, 4.88, accuracy: 0.0001)
+            XCTAssertEqual(second.upperBound, 6.18, accuracy: 0.0001)
+            XCTAssertEqual(SpeechInput.whisperWindow(samples, start: 2.8, end: 4.3), 2.8..<4.3)
+            XCTAssertNil(SpeechInput.whisperWindow(samples, start: 4, end: 5))
+            XCTAssertNil(SpeechInput.whisperWindow(samples, start: -1, end: 4))
+            XCTAssertNil(SpeechInput.whisperWindow(samples, start: 1, end: .infinity))
+            XCTAssertNil(SpeechInput.whisperWindow(samples, start: .nan, end: 4))
+            XCTAssertNil(SpeechInput.whisperWindow(samples, start: 9, end: 10))
+        }
+    }
+
     func testNeverSubstitutesMandarinAndCantonese() {
         let mandarin = Locale(identifier: "zh-CN")
         let cantonese = Locale(identifier: "zh-HK")

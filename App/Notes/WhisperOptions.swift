@@ -28,17 +28,20 @@ struct SpeechRoute: Sendable {
 final class WhisperAssets: ObservableObject {
     static let shared = WhisperAssets()
     @Published private(set) var installed: URL?
+    @Published private(set) var hasSavedFile = false
     @Published private(set) var state = ""
     @Published private(set) var progress: Progress?
     @Published private(set) var issue: String?
     @Published var mode = TranscriptionMode.automatic
     private var task: Task<Void, Never>?
     private var checked = false
+    private init() {}
 
     var working: Bool { !state.isEmpty }
     var ready: Bool { installed != nil }
     var badge: String {
         if working { return state }
+        if !ready && hasSavedFile { return checked ? "校验失败" : "待校验" }
         return ready ? "已安装" : "约 190 MB"
     }
 
@@ -47,22 +50,21 @@ final class WhisperAssets: ObservableObject {
         return SpeechRoute(mode: mode, model: installed)
     }
 
-    private func folder() throws -> URL {
+    private func store() throws -> WhisperStore {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
-        var url = root.appendingPathComponent("OfflineSpeech", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        var flags = URLResourceValues()
-        flags.isExcludedFromBackup = true
-        try url.setResourceValues(flags)
-        return url
+        return try WhisperStore(applicationSupport: root)
     }
 
     func checkIfNeeded(force: Bool = false) async {
-        guard !working, force || !checked else { return }
-        guard let directory = try? folder() else { return }
-        let file = directory.appendingPathComponent(WhisperModelFile.name)
-        guard FileManager.default.fileExists(atPath: file.path) else {
+        guard !working, !Task.isCancelled, force || !checked else { return }
+        guard let storage = try? store() else {
+            issue = WhisperModelFile.Issue.storage.localizedDescription
+            return
+        }
+        try? storage.recoverInterruptedInstall()
+        hasSavedFile = storage.hasFile
+        guard hasSavedFile else {
             installed = nil
             checked = true
             return
@@ -70,14 +72,16 @@ final class WhisperAssets: ObservableObject {
         state = "正在校验"
         defer { state = "" }
         do {
-            try await WhisperModelFile.check(file)
-            installed = file
+            try await WhisperModelFile.check(storage.model)
+            try Task.checkCancellation()
+            installed = storage.model
             checked = true
             issue = nil
         } catch {
             if !Task.isCancelled {
                 installed = nil
-                issue = "已保存的模型未通过校验，请重新下载或导入。"
+                hasSavedFile = storage.hasFile
+                issue = "模型未通过校验，请重新下载或导入。"
                 checked = true
             }
         }
@@ -91,16 +95,18 @@ final class WhisperAssets: ObservableObject {
             defer { state = ""; progress = nil; task = nil }
             do {
                 try Task.checkCancellation()
-                let directory = try folder()
-                let staging = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                let files = FileManager.default
-                try files.createDirectory(at: staging, withIntermediateDirectories: false)
-                defer { try? files.removeItem(at: staging) }
+                let storage = try store()
+                hasSavedFile = storage.hasFile
+                try storage.beginInstall()
+                defer {
+                    try? storage.finishInstall()
+                    hasSavedFile = storage.hasFile
+                }
                 let input: URL
                 if let item {
-                    input = try await item.copy(into: staging).url
+                    input = try await item.copy(into: storage.staging).url
                 } else {
-                    input = staging.appendingPathComponent(WhisperModelFile.name)
+                    input = storage.staging.appendingPathComponent(WhisperModelFile.name)
                     let tracker = Progress(totalUnitCount: WhisperModelFile.bytes)
                     progress = tracker
                     try await WhisperModelDownload.fetch(into: input, progress: tracker)
@@ -111,13 +117,8 @@ final class WhisperAssets: ObservableObject {
                 progress = tracker
                 try await WhisperModelFile.check(input, progress: tracker)
                 try Task.checkCancellation()
-                let target = directory.appendingPathComponent(WhisperModelFile.name)
-                if files.fileExists(atPath: target.path) {
-                    _ = try files.replaceItemAt(target, withItemAt: input)
-                } else {
-                    try files.moveItem(at: input, to: target)
-                }
-                installed = target
+                try storage.publishVerifiedCopy(input)
+                installed = storage.model
                 checked = true
                 mode = .automatic
             } catch {
@@ -136,12 +137,13 @@ final class WhisperAssets: ObservableObject {
     }
 
     func remove() {
-        guard let installed, !working else { return }
+        guard hasSavedFile, !working else { return }
         do {
-            if FileManager.default.fileExists(atPath: installed.path) {
-                try FileManager.default.removeItem(at: installed)
-            }
-            self.installed = nil
+            let storage = try store()
+            if storage.hasFile { try storage.removeModel() }
+            hasSavedFile = false
+            installed = nil
+            checked = true
             issue = nil
             mode = .automatic
         } catch { issue = "未能删除模型，请稍后再试。" }
@@ -175,7 +177,7 @@ struct WhisperOptions: View {
                     ProgressView(progress).labelsHidden()
                         .accessibilityIdentifier("whisper-progress")
                 } else { ProgressView().frame(maxWidth: .infinity) }
-                if assets.state != "正在校验" {
+                if assets.state != "正在校验" || assets.progress != nil {
                     Button("取消") { assets.cancel() }.frame(minHeight: 44)
                 }
             } else if assets.ready {
@@ -189,10 +191,6 @@ struct WhisperOptions: View {
                     .accessibilityIdentifier("whisper-mode")
                     Text(explanation).font(.footnote).foregroundStyle(.secondary)
                 }
-                Button(role: .destructive) { deleting = true } label: {
-                    Label("删除模型", systemImage: "trash").font(.subheadline).frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("whisper-delete")
             } else {
                 Text("从 Hugging Face 下载，建议使用 Wi-Fi。也可在电脑下载后，从文件夹选取 .bin 文件。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -218,6 +216,13 @@ struct WhisperOptions: View {
                 Text(verbatim: WhisperModelFile.name).font(.caption.monospaced())
                     .foregroundStyle(.secondary).textSelection(.enabled)
             }
+            if assets.hasSavedFile && !assets.working {
+                Button(role: .destructive) { deleting = true } label: {
+                    Label(assets.ready ? "删除模型" : "删除模型文件", systemImage: "trash")
+                        .font(.subheadline).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("whisper-delete")
+            }
             if let error = importIssue ?? assets.issue {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.subheadline).foregroundStyle(.orange)
@@ -233,7 +238,7 @@ struct WhisperOptions: View {
             assets.install(from: file)
         })
         .onChange(of: assets.working) { _, active in if active { importIssue = nil } }
-        .confirmationDialog("删除约 190 MB 的本机模型？不会删除笔记或系统语音包。", isPresented: $deleting, titleVisibility: .visible) {
+        .confirmationDialog("删除本机的 Whisper 模型文件？不会删除笔记或系统语音包。", isPresented: $deleting, titleVisibility: .visible) {
             Button("删除 Whisper 模型", role: .destructive) { assets.remove() }
             Button("取消", role: .cancel) {}
         }
