@@ -12,28 +12,16 @@ final class OpenedImport {
     private let fileExtension: String
     private let handle: FileHandle
     private let length: Int64
-    #if canImport(Darwin)
-    private final class Access {
-        private let scoped: URL?
-        init(_ url: URL) {
-            // Local picker copies usually need no additional scope.
-            scoped = url.startAccessingSecurityScopedResource() ? url : nil
-        }
-        deinit { scoped?.stopAccessingSecurityScopedResource() }
-    }
-    private let access: Access
-    #endif
+    private let access: FileAccess
 
-    init(_ url: URL, format: ImportFormat, suggestedName: String? = nil) throws {
+    init(_ url: URL, format: ImportFormat, suggestedName: String? = nil, access: FileAccess? = nil) throws {
         guard url.isFileURL else { throw ImportFailure.unavailable }
         let file = suggestedName.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? url
         try format.validate(file)
         name = file.lastPathComponent
         fileExtension = file.pathExtension.lowercased()
 
-        #if canImport(Darwin)
-        self.access = Access(url)
-        #endif
+        self.access = access ?? FileAccess(url: url)
         let fd = url.withUnsafeFileSystemRepresentation { path -> Int32 in
             guard let path else { return -1 }
             return open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)

@@ -38,7 +38,6 @@ final class FileImportTests: XCTestCase {
         }
         func fail(_ message: String) {
             capture("Failure")
-            print(app.debugDescription)
             XCTFail(message)
         }
         func element(_ id: String) -> XCUIElement {
@@ -55,59 +54,100 @@ final class FileImportTests: XCTestCase {
         tap(element(notes ? "tool-Markdown 笔记" : "tool-PDF 工具"))
         let result = element(notes ? "notes-editor" : "pdf-page-2")
         XCTAssertFalse(result.exists, "导入前工作区必须为空")
-        tap(element(notes ? "notes-import" : "pdf-import"))
+        let importer = element(notes ? "notes-import" : "pdf-import")
+        let error = element("import-error")
+        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
+        // Match only the system picker's navigation control, never an app action.
+        let open = app.navigationBars.buttons.matching(NSPredicate(
+            format: "label MATCHES[c] %@", #"^(打开|Open|选取|Choose|添加|Add)(\s*[（(]?[0-9]+.*)?$"#))
+            .firstMatch
 
-        // Files can omit the extension or append a localized date and size.
-        // Its language may differ from the host app's launch language.
-        let file = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS[c] %@", filename)).firstMatch
-        func visible(_ timeout: TimeInterval) -> Bool {
-            file.waitForExistence(timeout: timeout) && file.isHittable && file.isEnabled
+        func ready(_ item: XCUIElement, timeout: TimeInterval) -> Bool {
+            let predicate = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: item)
+            return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
         }
+
         @discardableResult
-        func choose(_ labels: [String], in query: XCUIElementQuery, timeout: TimeInterval = 2) -> Bool {
-            let matches = query.matching(NSPredicate(format: "label IN %@", labels as NSArray))
-            guard matches.firstMatch.waitForExistence(timeout: timeout),
-                  let item = matches.allElementsBoundByIndex.first(where: { $0.isEnabled && $0.isHittable })
-            else { return false }
+        func choose(_ labels: [String], in query: XCUIElementQuery) -> Bool {
+            let item = query.matching(NSPredicate(format: "label IN %@", labels as NSArray)).firstMatch
+            guard ready(item, timeout: 2) else { return false }
             item.tap()
             return true
         }
 
-        if !visible(5) {
-            // A fresh simulator may show the Files introduction before the first document.
+        func showFile() -> Bool {
+            let deadline = Date(timeIntervalSinceNow: 60)
+            if ready(file, timeout: 12) { return true }
+            // Allow for the first-run Files introduction. The picker may use
+            // the simulator language instead of the host app's language.
             for _ in 0..<2 {
-                guard choose(["继续", "Continue", "开始使用", "Get Started", "好", "OK"], in: app.buttons)
-                else { break }
-                if visible(3) { break }
+                guard choose(["继续", "Continue", "开始使用", "Get Started"], in: app.buttons) else { break }
+                if ready(file, timeout: 3) { return true }
             }
-        }
-        if !visible(1) {
-            // directoryURL is a hint. Browse explicitly if Files opened Recents instead.
-            let browse = ["浏览", "Browse"]
-            let items = app.descendants(matching: .any)
-            choose(browse, in: app.tabBars.buttons)
-            if !visible(1) {
-                let local = ["我的 iPhone", "On My iPhone"]
-                if !choose(local, in: items) {
-                    choose(browse, in: app.buttons)
-                    choose(local, in: items)
+            let currentFolder = app.navigationBars.buttons
+                .matching(NSPredicate(format: "label BEGINSWITH[c] %@", "iToolbox")).firstMatch
+            if !file.exists && !currentFolder.exists {
+                // directoryURL is a hint. Navigate explicitly if opened in Recents.
+                let browse = ["浏览", "Browse"]
+                let local = ["我的iPhone", "我的 iPhone", "On My iPhone"]
+                choose(browse, in: app.tabBars.buttons)
+                if !file.exists && !currentFolder.exists {
+                    let items = app.descendants(matching: .any)
+                    if !choose(local, in: items) {
+                        choose(browse, in: app.navigationBars.buttons)
+                        choose(local, in: items)
+                    }
+                    choose(["iToolbox"], in: app.cells)
                 }
-                choose(["iToolbox"], in: items, timeout: 5)
             }
+            return ready(file, timeout: max(1, deadline.timeIntervalSinceNow))
         }
-        guard visible(8) else { return fail("系统文件选择器未显示可选文件 \(filename)") }
+
+        tap(importer)
+        var retried = false
+        if !showFile() {
+            // A stalled remote extension can present an empty sheet with no
+            // controls. Dismiss and reopen the same picker at most once.
+            guard !error.exists, !(importer.exists && importer.isHittable) else { return fail("系统选取器未载入文件") }
+            capture("ColdStart")
+            if !choose(["取消", "Cancel"], in: app.navigationBars.buttons) {
+                let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
+                let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+                top.press(forDuration: 0.1, thenDragTo: bottom)
+            }
+            guard ready(importer, timeout: 10), !error.exists else { return fail("系统选取器无法重新打开") }
+            retried = true
+            importer.tap()
+            guard showFile() else { return fail("重试后系统选取器仍未显示 \(filename)") }
+        }
         capture("Picker")
         file.tap()
-        // PDF imports allow multiple selection and normally require Open.
-        // Single-selection pickers can dismiss automatically.
-        if !result.waitForExistence(timeout: 1) {
-            let confirm = app.buttons.matching(NSPredicate(
-                format: "label MATCHES[c] %@", #"^(打开|Open|添加|Add|完成|Done|确认|Confirm|选取|Choose)(\s*[（(]?[0-9]+.*)?$"#))
-                .firstMatch
-            if confirm.waitForExistence(timeout: 4), confirm.isEnabled, confirm.isHittable { confirm.tap() }
+        if !notes {
+            guard ready(open, timeout: 20) else { return fail("选中 PDF 后系统「打开」按钮不可操作") }
+            capture("Selected")
+            open.tap()
         }
-        guard result.waitForExistence(timeout: 18) else { return fail("选取 \(filename) 后未出现导入结果") }
+
+        // A visible document in the system sheet is never an import result.
+        // Retry the actual user action only if that sheet is still active.
+        if !ready(result, timeout: 50) {
+            guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
+            guard !retried, file.exists, file.isHittable else {
+                return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
+            }
+            capture("Retry")
+            if notes {
+                file.tap()
+            } else {
+                guard file.isSelected, ready(open, timeout: 8) else {
+                    return fail("系统未保留 PDF 选中状态或「打开」按钮不可用")
+                }
+                open.tap()
+            }
+            guard ready(result, timeout: 50) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
+        }
+        XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         capture("Imported")
         if let expectedText {
             let text = result.value as? String ?? ""

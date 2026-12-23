@@ -3,6 +3,33 @@ import XCTest
 
 final class FilteredImportTests: XCTestCase {
     @MainActor
+    func testPasteAFileWithoutOpeningThePicker() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-itb-picker-fixture", "-itb-paste-fixture"]
+        app.launch()
+        let tools = app.tabBars.buttons["工具"].firstMatch
+        XCTAssertTrue(tools.waitForExistence(timeout: 15))
+        tools.tap()
+        let entry = app.descendants(matching: .any)["tool-PDF 工具"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let page = app.descendants(matching: .any)["pdf-page-2"].firstMatch
+        XCTAssertFalse(page.exists)
+        let paste = app.descendants(matching: .any)["import-paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 10))
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
+                                             object: paste)], timeout: 10)
+        if !paste.isHittable { app.swipeUp() }
+        capture("Paste")
+        paste.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 15), "粘贴两页 PDF 后应展示第二页")
+        XCTAssertFalse(app.descendants(matching: .any)["import-error"].firstMatch.exists)
+        capture("Pasted")
+    }
+
+    @MainActor
     func testImportValidPDFAlongsideBrokenFile() {
         let app = openFolder(in: "PDF 工具")
         let broken = row("ITBPickerBroken.pdf", in: app)

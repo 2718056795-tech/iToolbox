@@ -1,6 +1,14 @@
 import Foundation
 #if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
+
+/// Foundation guarantees that cancel() may be called from any thread.
+/// Keep the coordination and file access on their original task.
+private struct ReadCancellation: @unchecked Sendable {
+    private let coordinator: NSFileCoordinator
+    init(_ coordinator: NSFileCoordinator) { self.coordinator = coordinator }
+    func cancel() { coordinator.cancel() }
+}
 #endif
 
 /// A file explicitly chosen in Files, the filtered folder list, or a system
@@ -21,20 +29,38 @@ struct ImportItem {
     }
 
     #if canImport(UniformTypeIdentifiers)
+    static func document(_ url: URL, format: ImportFormat, captureCopyNow: Bool = true) -> Self {
+        // Some containers force copy mode for every document picker. Avoid
+        // coordinating the container's own transient Inbox or tmp files.
+        let inbox = URL.documentsDirectory.appendingPathComponent("Inbox", isDirectory: true)
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        if parent == inbox.standardizedFileURL ||
+            url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.path + "/") {
+            return .picked(url, format: format, captureNow: captureCopyNow)
+        }
+        return coordinated(url, access: FileAccess(url: url), format: format)
+    }
+
     static func selected(_ url: URL, in folder: FilteredFolder, format: ImportFormat) -> Self {
+        coordinated(url, access: folder.access, format: format)
+    }
+
+    private static func coordinated(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {
         Self(name: url.lastPathComponent) { directory in
-            // Retain the scoped folder and keep the read coordinated through
+            // Retain the granted URL and keep the read coordinated through
             // the last byte. iCloud only needs to fetch the chosen documents.
-            defer { withExtendedLifetime(folder) {} }
+            defer { withExtendedLifetime(access) {} }
             try format.validate(url)
             let coordinator = NSFileCoordinator()
+            let cancellation = ReadCancellation(coordinator)
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 var failure: NSError?
                 var result: Result<Copy, Error>?
                 coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) { local in
                     result = Result {
-                        let input = try OpenedImport(local, format: format, suggestedName: url.lastPathComponent)
+                        let input = try OpenedImport(local, format: format, suggestedName: url.lastPathComponent,
+                                                     access: access)
                         return (try input.copy(into: directory), input.name)
                     }
                 }
@@ -42,7 +68,7 @@ struct ImportItem {
                 guard failure == nil, let result else { throw ImportFailure.unavailable }
                 return try result.get()
             } onCancel: {
-                coordinator.cancel()
+                cancellation.cancel()
             }
         }
     }
@@ -74,6 +100,8 @@ struct ImportItem {
             let filename: String
             if let supplied, let requested, type.conforms(to: requested) {
                 filename = supplied.lastPathComponent
+            } else if format == .documents, type.conforms(to: .plainText), ext == nil {
+                filename = name + ".txt"
             } else if let ext {
                 filename = name + "." + ext
             } else {

@@ -258,7 +258,9 @@ struct MarkdownTools: View {
             } else if resources.summary == .ready {
                 Button { editing = false; session.summarize() } label: {
                     Label("生成本机摘要", systemImage: "sparkles").frame(minHeight: 44)
-                }.disabled(session.draft.isEmpty)
+                }
+                .disabled(session.draft.isEmpty)
+                .accessibilityIdentifier("notes-generate-summary")
             } else {
                 Button { editing = false; showResources = true } label: {
                     HStack {

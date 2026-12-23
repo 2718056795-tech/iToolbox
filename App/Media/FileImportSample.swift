@@ -1,10 +1,21 @@
 #if DEBUG && targetEnvironment(simulator)
 import UIKit
+import UniformTypeIdentifiers
 
 /// Only seed Documents. The picker and filtered list tests each choose their
 /// own files and go through the app's regular import path.
 @MainActor
 enum FileImportSample {
+    static func preparePasteIfRequested() {
+        // Only the disposable UI test simulator receives a synthetic paste.
+        guard ProcessInfo.processInfo.arguments.contains("-itb-paste-fixture"),
+              let directory = directoryIfRequested(),
+              let data = try? Data(contentsOf: directory.appendingPathComponent("ITBPickerPages.pdf")) else { return }
+        UIPasteboard.general.setItems([[UTType.pdf.identifier: data]], options: [
+            .localOnly: true, .expirationDate: Date().addingTimeInterval(90)
+        ])
+    }
+
     static func directoryIfRequested() -> URL? {
         guard ProcessInfo.processInfo.arguments.contains("-itb-picker-fixture"),
               Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true else { return nil }

@@ -1,8 +1,7 @@
 import Foundation
 
-/// The picker grants access to this directory for one presentation and copy.
-final class FilteredFolder: Identifiable, Sendable {
-    let id = UUID()
+/// Capture the picker grant in its delegate. A local copy may need no grant.
+final class FileAccess: Sendable {
     let url: URL
     #if canImport(Darwin)
     private let scoped: Bool
@@ -11,7 +10,7 @@ final class FilteredFolder: Identifiable, Sendable {
     init(url: URL) {
         self.url = url
         #if canImport(Darwin)
-        scoped = url.startAccessingSecurityScopedResource()
+        scoped = url.isFileURL && url.startAccessingSecurityScopedResource()
         #endif
     }
 
@@ -20,6 +19,15 @@ final class FilteredFolder: Identifiable, Sendable {
         if scoped { url.stopAccessingSecurityScopedResource() }
         #endif
     }
+}
+
+/// A directory grant is shared by the browser and just the selected reads.
+final class FilteredFolder: Identifiable, Sendable {
+    let id = UUID()
+    let access: FileAccess
+    var url: URL { access.url }
+
+    init(url: URL) { access = FileAccess(url: url) }
 
     // Called off the main thread. Never open a file or walk a subdirectory here.
     func files(matching format: ImportFormat) throws -> [URL] {

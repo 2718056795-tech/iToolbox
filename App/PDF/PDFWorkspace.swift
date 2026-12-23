@@ -102,6 +102,7 @@ struct PDFWorkspace: View {
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             PDFSample.startIfRequested(session)
+            FileImportSample.preparePasteIfRequested()
             #endif
         }
         .onDisappear { session.cancel() }

@@ -100,12 +100,16 @@ final class NotesSession: ObservableObject {
             do {
                 let folder = try MediaFolder()
                 defer { withExtendedLifetime(folder) {} }
+                ImportTrace.mark("note-copy")
                 let copy = try await item.copy(into: folder.url)
+                ImportTrace.mark("note-convert")
                 let name = (copy.name as NSString).deletingPathExtension
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 try await build(copy.url, name: name.isEmpty ? "未命名笔记" : name,
                                 reference: reference, locale: locale, tracker: tracker)
+                ImportTrace.mark("note-ready")
             } catch {
+                ImportTrace.mark(Task.isCancelled ? "note-cancel" : "note-error")
                 if !Task.isCancelled { importIssue = item.describe(error) }
             }
         }

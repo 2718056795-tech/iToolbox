@@ -74,7 +74,8 @@ jobs:
           fi
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
-        timeout-minutes: 22
+        # Includes cold boot, the Files picker and both document workspaces.
+        timeout-minutes: 35
         run: ./scripts/navigation.sh
       - name: Export simulator screenshots
         if: ${{ !cancelled() }}

@@ -83,7 +83,7 @@ enum ModernSpeech {
            match?.region?.identifier != "HK" {
             match = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "yue-HK"))
         }
-        guard let supported = match, LocalTranscription.accepts(supported, for: locale) else { return nil }
+        guard let supported = match, SpeechInput.accepts(supported, for: locale) else { return nil }
         return SpeechTranscriber(locale: supported, preset: .transcription)
     }
 
@@ -118,14 +118,11 @@ enum ModernSpeech {
                     if end.isFinite, end > 0 {
                         progress.completedUnitCount = max(progress.completedUnitCount, Int64(min(end, duration) * 1000))
                     }
-                    let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { continue }
-                    let start = result.range.start.seconds
-                    guard start.isFinite, start >= 0, start < duration else {
-                        throw MediaFailure("系统未返回有效的语音时间戳，请重试或导入字幕。")
+                    if let cue = try SpeechInput.cue(String(result.text.characters),
+                                                     start: result.range.start.seconds, duration: duration,
+                                                     audioOffset: interval.start.seconds) {
+                        cues.append(cue)
                     }
-                    // AVAudioFile starts at zero, even if the movie's audio track starts later.
-                    cues.append(NoteCue(start: interval.start.seconds + start, text: text))
                 }
                 try Task.checkCancellation()
             } onCancel: {
@@ -134,7 +131,7 @@ enum ModernSpeech {
         } catch {
             await analyzer.cancelAndFinishNow()
             try Task.checkCancellation()
-            if let failure = error as? MediaFailure { throw failure }
+            if let failure = error as? SpeechInput.InvalidTime { throw failure }
             throw MediaFailure("本机语音转写中断。请检查语音包状态并保持应用在前台重试。")
         }
         guard !cues.isEmpty else {

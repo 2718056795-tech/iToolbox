@@ -23,7 +23,9 @@ private actor DocumentWorker {
             do {
                 let space = remaining - pages.count
                 guard space > 0 else { throw MediaFailure("工作区已达到 \(PDFBook.limit) 页上限。") }
+                ImportTrace.mark("pdf-copy")
                 let copy = try await item.copy(into: directory)
+                ImportTrace.mark("pdf-inspect")
                 var accepted = false
                 defer { if !accepted { try? FileManager.default.removeItem(at: copy.url) } }
                 let incoming = try PDFProcessor.inspect(copy.url, name: copy.name)
@@ -33,8 +35,10 @@ private actor DocumentWorker {
                 pages.append(contentsOf: incoming)
                 accepted = true
             } catch is CancellationError {
+                ImportTrace.mark("pdf-cancel")
                 throw CancellationError()
             } catch {
+                ImportTrace.mark("pdf-error")
                 issues.append(item.describe(error))
             }
         }
@@ -93,6 +97,7 @@ final class PDFSession: ObservableObject {
             importIssue = result.notice
             guard !result.pages.isEmpty else { return }
             try book.append(result.pages)
+            ImportTrace.mark("pdf-ready")
             inputs.append(folder)
             for page in result.pages { counts[page.file, default: 0] += 1 }
         }

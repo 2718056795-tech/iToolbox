@@ -20,7 +20,7 @@ enum LocalTranscription {
         try Task.checkCancellation()
         try await authorize()
         try Task.checkCancellation()
-        guard let recognizer = SFSpeechRecognizer(locale: locale), accepts(recognizer.locale, for: locale) else {
+        guard let recognizer = SFSpeechRecognizer(locale: locale), SpeechInput.accepts(recognizer.locale, for: locale) else {
             throw MediaFailure("系统不支持所选语音语言，请换一种语言或导入字幕。")
         }
         try checkAvailability(recognizer)
@@ -56,17 +56,6 @@ enum LocalTranscription {
             throw MediaFailure("没有识别出人声，请检查所选语言和音轨，或改用字幕。")
         }
         return cues
-    }
-
-    static func accepts(_ actual: Locale, for requested: Locale) -> Bool {
-        let language = actual.language.languageCode?.identifier
-        guard let expected = requested.language.languageCode?.identifier else { return false }
-        if expected == "zh" {
-            let cantonese = language == "yue" || (language == "zh" && actual.region?.identifier == "HK")
-            if requested.region?.identifier == "HK" { return cantonese }
-            if cantonese { return false }
-        }
-        return language == expected
     }
 
     private static func audioInterval(_ asset: AVURLAsset) async throws -> CMTimeRange {

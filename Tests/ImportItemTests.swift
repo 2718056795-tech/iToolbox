@@ -107,6 +107,16 @@ final class ImportItemTests: XCTestCase {
     }
 
     #if canImport(UniformTypeIdentifiers)
+    func testHostCopySurvivesRemovalAfterDelegation() async throws {
+        let folder = try temporaryFolder()
+        let url = folder.appendingPathComponent("文稿.txt")
+        try Data("正确正文".utf8).write(to: url)
+        let item = ImportItem.document(url, format: .documents)
+        try FileManager.default.removeItem(at: url)
+        let copy = try await item.copy(into: folder)
+        XCTAssertEqual(try Data(contentsOf: copy.url), Data("正确正文".utf8))
+    }
+
     func testSystemPickerFormatsAndFolderTransfer() async throws {
         XCTAssertEqual(ImportFormat.pdf.contentTypes, [.pdf])
         XCTAssertFalse(ImportFormat.documents.contentTypes.contains(.data))
