@@ -180,7 +180,6 @@ struct CardTitle: View {
     let title: String
     let icon: String
     let color: Color
-    var link = false
     var pulse = 0
 
     var body: some View {
@@ -191,17 +190,12 @@ struct CardTitle: View {
                 .symbolEffect(.bounce, value: pulse)
                 .accessibilityHidden(true)
             Text(title).font(.subheadline.weight(.semibold))
-            if link {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary).accessibilityHidden(true)
-            }
         }
     }
 }
 
 struct PowerPanel: View {
     @ObservedObject var monitor: Monitor
-    var link: Bool = false
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 64
     @Environment(\.dashboardMotionEnabled) private var motion
     @State private var plugPulse = 0
@@ -219,7 +213,7 @@ struct PowerPanel: View {
 
     private var header: some View {
         ResponsiveRow {
-            CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, link: link, pulse: plugPulse)
+            CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, pulse: plugPulse)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Text(monitor.percent.map { "\($0)%" } ?? "—").monospacedDigit()

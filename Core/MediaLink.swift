@@ -7,28 +7,38 @@ struct MediaLink: Identifiable, Hashable, Sendable {
     let kind: MediaKind
     let referer: URL?
     let isAnimated: Bool
+    let alternatives: [URL]
+    let previewURL: URL?
     var id: URL { url }
 
-    init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false) {
+    init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false, alternatives: [URL] = [], previewURL: URL? = nil) {
         self.url = url
         self.kind = kind
         self.referer = referer
         self.isAnimated = isAnimated
+        self.alternatives = alternatives
+        self.previewURL = previewURL
     }
 }
 
 enum LinkError: Error, LocalizedError {
+    case watermarked
     case invalid, redirect, oversized, invalidFile, tooLarge, storage, noMedia(String), http(Int)
 
     var errorDescription: String? {
         switch self {
+        case .watermarked: return "未找到可用的无水印原文件，已跳过带平台水印的版本。请尝试重新分享原帖。"
         case .invalid: return "请粘贴包含完整网址的公开分享链接，仅支持 HTTPS 公网域名。"
         case .redirect: return "链接跳转异常，请尝试原帖的完整地址。"
         case .oversized: return "页面过大，无法解析。请换用作品分享链接或媒体直链。"
         case .invalidFile: return "未收到支持的媒体文件，可能是登录页、已过期的地址或分段视频。"
         case .tooLarge: return "单个媒体文件不能超过 512 MB。"
         case .storage: return "无法保存临时文件，请检查设备可用空间。"
-        case .noMedia(let name): return "\(name)未提供可直接下载的公开图片或视频。请检查帖子是否需登录、已失效或仅支持在线播放。"
+        case .noMedia(let name):
+            if name == "小红书" || name == "抖音" {
+                return "\(name)未提供可下载的无水印源文件。请确认作品公开可访问，或重新复制分享链接。"
+            }
+            return "\(name)未提供可直接下载的公开图片或视频。请检查帖子是否需登录、已失效或仅支持在线播放。"
         case .http(401), .http(403): return "网站限制了访问，可能需要登录或重新复制分享链接。"
         case .http(404), .http(410): return "没有找到内容，请检查链接是否已过期或作品已删除。"
         case .http(429): return "网站暂时限制了访问频率，请稍后再试。"
@@ -137,7 +147,10 @@ enum TweetMedia {
                 let variants = (item["variants"] as? [Object] ?? []).filter { $0["content_type"] as? String == "video/mp4" }
                 let ordered = variants.sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
                 guard let file = (ordered + [item]).compactMap({ link($0, .video) }).first else { return nil }
-                return MediaLink(url: file.url, kind: file.kind, referer: nil, isAnimated: type != "video")
+                let cover = (item["thumbnail_url"] as? String).flatMap { URL(string: $0) }
+                let preview = cover.flatMap { ShareURL.matches($0, "twimg.com") ? $0 : nil }
+                return MediaLink(url: file.url, kind: file.kind, referer: nil, isAnimated: type != "video",
+                                 previewURL: preview)
             default: return nil
             }
         }
@@ -147,5 +160,19 @@ enum TweetMedia {
         guard let value = entry["url"] as? String, let url = URL(string: value),
               ShareURL.matches(url, "twimg.com"), url.pathExtension.lowercased() != "m3u8" else { return nil }
         return MediaLink(url: url, kind: kind, referer: nil)
+    }
+
+    // Ask X's public image CDN for the uploaded size instead of the feed thumbnail.
+    static func photo(_ url: URL, size: String) -> URL? {
+        guard url.host?.lowercased() == "pbs.twimg.com", url.path.hasPrefix("/media/"),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var query = parts.queryItems ?? []
+        query.removeAll { $0.name == "name" }
+        if let colon = parts.path.lastIndex(of: ":") {
+            parts.path = String(parts.path[..<colon])
+        }
+        query.append(URLQueryItem(name: "name", value: size))
+        parts.queryItems = query
+        return parts.url
     }
 }

@@ -39,11 +39,16 @@ enum MediaResponse: Sendable {
 /// The shared session runs all delegate callbacks serially. Stop direct media probes as soon as the header
 /// is known. For downloads only the header and the current chunk stay in memory.
 final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    enum Purpose { case normal, segment, preview }
     private static let shared = MediaTransfer()
     // This dictionary and every transfer are accessed only on session.delegateQueue.
     private var active: [Int: Transfer] = [:]
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
+        #if DEBUG && targetEnvironment(simulator) && !SWIFT_PACKAGE
+        PreviewFixture.configure(config)
+        #endif
+        config.httpMaximumConnectionsPerHost = 4
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -57,7 +62,7 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
         try await get(url, referer: referer, destination: destination, progress: nil)
     }
 
-    static func get(_ url: URL, referer: URL?, destination: URL?, progress: Progress?, segment: Bool = false) async throws -> MediaResponse {
+    static func get(_ url: URL, referer: URL?, destination: URL?, progress: Progress?, purpose: Purpose = .normal) async throws -> MediaResponse {
         try Task.checkCancellation()
         var request = URLRequest(url: try ShareURL.secure(url))
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
@@ -65,13 +70,14 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
         if let referer, let origin = ShareURL.origin(referer) {
             request.setValue(origin.absoluteString, forHTTPHeaderField: "Referer")
         }
+        if purpose == .preview { request.timeoutInterval = 12 }
         let task = session.dataTask(with: request)
         let queue = session.delegateQueue
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // Cancellation may arrive before registration. Recheck after enqueuing the start.
                 queue.addOperation {
-                    shared.active[task.taskIdentifier] = Transfer(destination: destination, progress: progress, segment: segment, continuation: continuation)
+                    shared.active[task.taskIdentifier] = Transfer(destination: destination, progress: progress, purpose: purpose, continuation: continuation)
                     task.resume()
                 }
                 if Task.isCancelled { queue.addOperation { task.cancel() } }
@@ -127,13 +133,19 @@ private final class Transfer {
     var expected: Int64 = -1
     private var format: MediaFormat?
     private let pageLimit = 6 * 1024 * 1024
-    let segment: Bool
-    var fileLimit: Int { segment ? 32_000_000 : 512_000_000 }
-    var sizeError: Error { segment ? HLSDownloadError.largeSegment : LinkError.tooLarge }
+    let purpose: MediaTransfer.Purpose
+    var fileLimit: Int {
+        switch purpose {
+        case .normal: return 512_000_000
+        case .segment: return 32_000_000
+        case .preview: return 4_000_000
+        }
+    }
+    var sizeError: Error { purpose == .segment ? HLSDownloadError.largeSegment : LinkError.tooLarge }
 
-    init(destination: URL?, progress: Progress?, segment: Bool, continuation: CheckedContinuation<MediaResponse, Error>) {
+    init(destination: URL?, progress: Progress?, purpose: MediaTransfer.Purpose, continuation: CheckedContinuation<MediaResponse, Error>) {
         self.progress = progress
-        self.segment = segment
+        self.purpose = purpose
         self.destination = destination
         self.continuation = continuation
     }
@@ -143,7 +155,7 @@ private final class Transfer {
         received += data.count
         do {
             guard received <= fileLimit else { throw sizeError }
-            if segment {
+            if purpose != .normal {
                 buffer.append(data)
                 return
             }
@@ -187,7 +199,7 @@ private final class Transfer {
                 throw error
             } else if received == 0 || (expected >= 0 && received != expected) {
                 throw LinkError.invalidFile
-            } else if segment {
+            } else if purpose != .normal {
                 continuation.resume(returning: .page(buffer))
             } else if let detected = format ?? MediaFormat.detect(buffer) {
                 if let destination, handle == nil {

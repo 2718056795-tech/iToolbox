@@ -7,8 +7,17 @@ struct HardwareView: View {
     var body: some View {
         VStack(spacing: 14) {
             Panel {
-                CardTitle(title: "系统热状态", icon: "thermometer.medium", color: .toolboxTint)
-                Text(monitor.thermal).font(.largeTitle.weight(.medium))
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 18) {
+                        battery.fixedSize()
+                        Spacer(minLength: 0)
+                        thermal.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 14) {
+                        battery
+                        thermal
+                    }
+                }
                 Text("iOS 综合评估的发热程度，与单个温度传感器的读数可能不同。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Divider()
@@ -27,6 +36,27 @@ struct HardwareView: View {
             TemperatureMap(temperatures: monitor.reading.temperatures)
             HardwareTimeline(monitor: monitor)
         }
+    }
+
+    private var battery: some View {
+        let celsius = monitor.reading.batteryCelsius
+        return VStack(alignment: .leading, spacing: 6) {
+            CardTitle(title: "电池温度", icon: "thermometer.medium", color: .toolboxTint)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(decimal(celsius)).font(.largeTitle.weight(.medium))
+                    .monospacedDigit().rollingDigits(celsius)
+                Text("°C").font(.title3).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var thermal: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CardTitle(title: "系统热状态", icon: "waveform.path.ecg", color: .secondary)
+            Text(monitor.thermal).font(.largeTitle.weight(.medium))
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -172,56 +202,78 @@ private struct TemperatureMap: View {
 private struct HardwareTimeline: View {
     @ObservedObject var monitor: Monitor
     @State private var selection: Date?
-    private let duration: TimeInterval = 300
-    private var start: Date { monitor.now.addingTimeInterval(-duration) }
-    private var cursor: Date {
-        if let selection, selection >= start, selection <= monitor.now { return selection }
-        return monitor.now
-    }
+
+    private var window: HardwareWindow { monitor.hardware }
+    private var cursor: HardwareWindow.Sample? { window.selected(at: selection) }
+    private var atEnd: Bool { cursor?.position == window.samples.last?.position }
 
     var body: some View {
         Panel {
             CardTitle(title: "五分钟同步曲线", icon: "chart.xyaxis.line", color: .secondary)
-            Text("横向时间一致，纵向刻度各自缩放。同步变化不能说明因果关系。")
+            Text("横轴为监测时间，纵轴各自缩放。同步变化不能说明因果关系。")
                 .font(.footnote).foregroundStyle(.secondary)
-            track("电池温度", "°C", monitor.temperature, .orange)
-            track("输入功率", "W", monitor.power, .toolboxTint)
-            Slider(value: Binding(get: { cursor.timeIntervalSince(start) }, set: { offset in
-                selection = offset >= duration ? nil : start.addingTimeInterval(offset)
-            }), in: 0...duration)
-            .accessibilityLabel("查看最近五分钟的读数")
-            .accessibilityValue(clock(cursor))
-            ResponsiveRow {
-                Text("选中时间 " + clock(cursor)).monospacedDigit()
-                Spacer()
-                Button("回到现在") { selection = nil }
-                    .disabled(cursor == monitor.now)
+            track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
+            track("输入功率", "W", window.power, .toolboxTint,
+                  value: atEnd && monitor.connected == false ? nil : cursor?.watts)
+            if let cursor {
+                if !window.resumes.isEmpty {
+                    Label("已折叠暂停时段，虚线标记恢复采样的位置。", systemImage: "pause.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(get: { cursor.position.timeIntervalSince(window.start) }, set: { offset in
+                    let position = window.start.addingTimeInterval(offset)
+                    selection = position >= window.end ? nil : max(position, window.samples.first?.position ?? window.end)
+                }), in: 0...HardwareWindow.duration)
+                .disabled(window.samples.count < 2)
+                .accessibilityLabel("查看监测读数")
+                .accessibilityValue(clock(cursor.date))
+                ResponsiveRow {
+                    Text((atEnd ? (window.paused ? "上次采样 " : "当前采样 ") : "选中时间 ") + clock(cursor.date))
+                        .monospacedDigit()
+                    Spacer()
+                    Button("回到最新") { selection = nil }
+                        .disabled(atEnd)
+                }
+                .font(.subheadline)
             }
-            .font(.subheadline)
         }
     }
 
     private func clock(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .standard)
+        date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .standard)
     }
 
-    private func track(_ label: String, _ unit: String, _ trace: Trace, _ color: Color) -> some View {
-        let time = cursor
-        let nearest = trace.points.min { abs($0.time.timeIntervalSince(time)) < abs($1.time.timeIntervalSince(time)) }
-        let value = nearest.flatMap { abs($0.time.timeIntervalSince(time)) <= 0.6 ? $0.value : nil }
-        let fraction = time.timeIntervalSince(start) / duration
-        return VStack(spacing: 5) {
+    private func track(_ label: String, _ unit: String, _ trace: Trace, _ color: Color, value: Double?) -> some View {
+        VStack(spacing: 5) {
             HStack {
                 Text(label).fontWeight(.medium)
                 Spacer()
                 Text(decimal(value) + " " + unit).monospacedDigit()
             }.font(.subheadline)
-            Trend(trace: trace, end: monitor.now, color: color, seconds: duration, height: 56)
+            Trend(trace: trace, end: window.end, color: color, seconds: HardwareWindow.duration, height: 56)
                 .overlay {
-                    GeometryReader { proxy in
-                        Rectangle().fill(.secondary.opacity(0.6))
-                            .frame(width: 1)
-                            .offset(x: proxy.size.width * CGFloat(fraction))
+                    if let cursor, !trace.points.isEmpty {
+                        let resumed = window.resumes
+                        let start = window.start
+                        let showCursor = !atEnd
+                        Canvas { context, size in
+                            func line(_ position: Date) -> Path {
+                                let fraction = position.timeIntervalSince(start) / HardwareWindow.duration
+                                let x = size.width * CGFloat(fraction)
+                                return Path { path in
+                                    path.move(to: CGPoint(x: x, y: 0))
+                                    path.addLine(to: CGPoint(x: x, y: size.height))
+                                }
+                            }
+                            for position in resumed {
+                                context.stroke(line(position), with: .color(.secondary.opacity(0.6)),
+                                               style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            }
+                            if showCursor {
+                                context.stroke(line(cursor.position), with: .color(.primary.opacity(0.6)), lineWidth: 1)
+                            }
+                        }
+                        .accessibilityHidden(true)
                     }
                 }
         }

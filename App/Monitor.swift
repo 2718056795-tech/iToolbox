@@ -31,7 +31,30 @@ final class Monitor: ObservableObject {
     @Published private(set) var now = Date()
     private(set) var hasSample = false
     private(set) var power = Trace()
-    private(set) var temperature = Trace()
+    private(set) var hardware: HardwareWindow
+    private let hardwareFile: URL?
+    private let hardwareWriter = DispatchQueue(label: "iToolbox.hardware", qos: .utility)
+    private var hardwareCheckpoint: Date?
+
+    init() {
+        let folder = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: true)
+        let file = folder?.appendingPathComponent("iToolbox-Hardware-v1.plist")
+        hardwareFile = file
+        hardware = HardwareWindow(saved: file.flatMap { try? Data(contentsOf: $0) })
+    }
+
+    private func saveHardware(immediately: Bool = false) {
+        guard let file = hardwareFile, !hardware.samples.isEmpty else { return }
+        let window = hardware
+        let write: @Sendable () -> Void = {
+            guard let data = window.snapshot() else { return }
+            // The graph is a disposable local cache. It never contributes to charging statistics.
+            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        if immediately { hardwareWriter.sync(execute: write) }
+        else { hardwareWriter.async(execute: write) }
+    }
 
     var thermal: String {
         switch ProcessInfo.processInfo.thermalState {
@@ -77,12 +100,14 @@ final class Monitor: ObservableObject {
         let date = Date()
         // Compare in memory only. A same-model replacement may advertise
         // an identical menu, even if the disconnect event was missed.
-        if reading.serial != nil && reading.serial != next.serial && live == true {
+        let serialChanged = reading.serial != nil && reading.serial != next.serial && live == true
+        let keyChanged = reading.adapterKey != nil && next.adapterKey != reading.adapterKey
+        if serialChanged {
             history.pause()
             path.reset()
             power.interrupt()
         }
-        if connected != live || (reading.adapterKey != nil && next.adapterKey != reading.adapterKey) {
+        if connected != live || keyChanged {
             power.interrupt()
         }
         reading = next
@@ -91,7 +116,12 @@ final class Monitor: ObservableObject {
         else { path.record(next, at: date) }
         let watts = live == true ? next.watts : nil
         power.append(watts, at: date)
-        temperature.append(next.batteryCelsius, at: date)
+        hardware.record(at: date, temperature: next.batteryCelsius, watts: watts,
+                        powerBreak: keyChanged || serialChanged || live == false)
+        if !hardware.paused, abs(date.timeIntervalSince(hardwareCheckpoint ?? .distantPast)) >= 30 {
+            saveHardware()
+            hardwareCheckpoint = date
+        }
         history.record(at: date, connected: live, percent: percent, watts: watts,
                        temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey)
         display.update(watts: watts, percent: percent, paused: false)
@@ -108,6 +138,7 @@ final class Monitor: ObservableObject {
         connected = false
         reading = PowerReading(externalConnected: false)
         power.interrupt()
+        hardware.disconnect()
         history.record(at: Date(), connected: false, percent: percent, watts: nil,
                        temperature: nil, identity: nil, adapterKey: nil)
     }
@@ -119,7 +150,8 @@ final class Monitor: ObservableObject {
         display.update(watts: connected == true ? reading.watts : nil, percent: percent, paused: true)
         history.pause()
         power.interrupt()
-        temperature.interrupt()
+        hardware.pause()
+        saveHardware(immediately: true)
         reading = PowerReading()
         connected = nil
         percent = nil

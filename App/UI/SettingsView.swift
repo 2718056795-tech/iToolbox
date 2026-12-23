@@ -3,10 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     let bridge: DisplayBridge
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("layout") private var stored = ""
     @AppStorage("appearance") private var appearance = 0
-
-    private var layout: Layout { Layout(stored: stored) }
 
     var body: some View {
         NavigationStack {
@@ -18,28 +15,6 @@ struct SettingsView: View {
                         Text("深色").tag(2)
                     }.pickerStyle(.segmented)
                 }
-                Section {
-                    ForEach(layout.order) { card in
-                        Toggle(card.title, isOn: Binding(get: {
-                            !layout.hidden.contains(card)
-                        }, set: { show in
-                            var updated = layout
-                            if show { updated.hidden.remove(card) }
-                            else { updated.hidden.insert(card) }
-                            stored = updated.stored
-                        }))
-                    }.onMove { source, index in
-                        var updated = layout
-                        updated.order.move(fromOffsets: source, toOffset: index)
-                        stored = updated.stored
-                    }
-                    Button("恢复默认布局") { stored = Layout().stored }
-                } header: {
-                    Text("首页卡片")
-                } footer: {
-                    Text("拖动右侧手柄调整顺序。隐藏卡片不会停止前台采样。")
-                }
-                .environment(\.editMode, .constant(.active))
                 DisplaySection(bridge: bridge)
                 Section("关于 iToolbox") {
                     Text("充电和温度数据保留在本机。仅当你开启无线 U 盘时，应用才会在局域网内监听文件传输请求。")

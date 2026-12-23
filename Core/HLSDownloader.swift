@@ -35,7 +35,7 @@ enum HLSDownloader {
                 next = variant
             case .media(let initialization, let segments):
                 let load: MediaResolver.Fetch = fetch ?? { url, referer, _ in
-                    try await MediaTransfer.get(url, referer: referer, destination: nil, progress: nil, segment: true)
+                    try await MediaTransfer.get(url, referer: referer, destination: nil, progress: nil, purpose: .segment)
                 }
                 return try await assemble(initialization: initialization, segments: segments, page: page,
                                           directory: directory, index: index, progress: progress, fetch: load)

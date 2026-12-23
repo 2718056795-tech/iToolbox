@@ -1,0 +1,96 @@
+#if DEBUG && targetEnvironment(simulator)
+import UIKit
+
+/// Opt-in, session-local fixture for the gallery UI test. No network, pasteboard or Photos access.
+enum PreviewFixture {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
+    static let pageURL = "https://example.invalid/gallery"
+
+    static func configure(_ config: URLSessionConfiguration) {
+        guard enabled else { return }
+        config.protocolClasses = [GalleryProtocol.self] + (config.protocolClasses ?? [])
+    }
+
+    private final class GalleryProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool {
+            request.url?.scheme == "https" && request.url?.host == "example.invalid"
+        }
+
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            guard let url = request.url else { return }
+            let content: Data
+            let mime: String
+            switch url.path {
+            case "/gallery":
+                let tags = (1...3).map {
+                    #"<meta property="og:image" content="\#(PreviewFixture.pageURL)/\#($0).png">"#
+                }
+                content = Data("<html><head>\(tags.joined())</head></html>".utf8)
+                mime = "text/html; charset=utf-8"
+            case "/gallery/1.png", "/gallery/2.png", "/gallery/3.png":
+                content = PreviewFixture.landscape(url.lastPathComponent)
+                mime = "image/png"
+            default:
+                client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+                return
+            }
+            let headers = ["Content-Type": mime, "Content-Length": String(content.count)]
+            guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: content)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
+    private static func landscape(_ filename: String) -> Data {
+        let colors: [Int]
+        let sun: CGPoint
+        switch filename {
+        case "1.png":
+            colors = [0x71BDD4, 0xF8F1C0, 0x6CB4A4, 0x307F7E, 0x164956]
+            sun = CGPoint(x: 300, y: 126)
+        case "2.png":
+            colors = [0xEF8C79, 0xFFDD91, 0xDD7C4E, 0xAB4743, 0x5D3046]
+            sun = CGPoint(x: 176, y: 170)
+        default:
+            colors = [0x473988, 0xDEBBE9, 0x9286C8, 0x5265A2, 0x283763]
+            sun = CGPoint(x: 110, y: 86)
+        }
+        func color(_ rgb: Int) -> CGColor {
+            CGColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: 420, height: 420), format: format).pngData { renderer in
+            let context = renderer.cgContext
+            if let sky = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                    colors: [color(colors[0]), color(colors[1])] as CFArray, locations: nil) {
+                context.drawLinearGradient(sky, start: .zero, end: CGPoint(x: 0, y: 270), options: .drawsAfterEndLocation)
+            }
+            context.setFillColor(color(0xFFF5CF))
+            context.fillEllipse(in: CGRect(x: sun.x - 42, y: sun.y - 42, width: 84, height: 84))
+            for layer in 0..<3 {
+                let y = 202 + CGFloat(layer) * 58
+                let rise: CGFloat = layer == 1 ? 98 : -112
+                context.setFillColor(color(colors[layer + 2]))
+                context.move(to: CGPoint(x: 0, y: y))
+                context.addCurve(to: CGPoint(x: 420, y: y - 15), control1: CGPoint(x: sun.x, y: y + rise),
+                                 control2: CGPoint(x: 360, y: y - rise))
+                context.addLine(to: CGPoint(x: 420, y: 420))
+                context.addLine(to: CGPoint(x: 0, y: 420))
+                context.closePath()
+                context.fillPath()
+            }
+        }
+    }
+}
+#endif

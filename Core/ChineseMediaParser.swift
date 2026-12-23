@@ -82,8 +82,11 @@ enum ChineseMediaParser {
         let entry = map?[pathID] as? Object ?? id.flatMap { map?[$0] as? Object }
         guard let note = phoneNote ?? mobile?["note"] as? Object ?? entry?["note"] as? Object
                 ?? details?["note"] as? Object else { return [] }
-        if let video = note["video"] as? Object, let url = stream(video) {
-            return [MediaLink(url: url, kind: .video, referer: page)]
+        if let video = note["video"] as? Object {
+            let photo = (note["imageList"] as? [Object])?.first
+            let cover = preview(photo ?? [:]) ?? preview(note["cover"] as? Object ?? [:])
+                ?? rawURLs(video["cover"]).first
+            if let link = makeLink(stream(video), .video, page, previewURL: cover) { return [link] }
         }
         // A video note's imageList contains its cover, not a photo album.
         if note["type"] as? String == "video" { return [] }
@@ -117,72 +120,128 @@ enum ChineseMediaParser {
         let matching = items.first { target == nil || itemID($0) == target }
         guard let item = matching ?? items.first(where: { itemID($0) == nil }) else { return [] }
         let post = (item["image_post_info"] ?? item["imagePostInfo"]) as? Object
+        var hasAlbum = false
         for field in [post?["images"], post?["image_list"], item["images"], item["image_list"], item["image_infos"]] {
-            let photos = album(field, page)
+            guard let images = field as? [Any], !images.isEmpty else { continue }
+            hasAlbum = true
+            let photos = album(images, page)
             if !photos.isEmpty { return photos }
         }
-        guard let video = item["video"] as? Object, let url = playback(video) else { return [] }
-        return [MediaLink(url: url, kind: .video, referer: page)]
+        // A generated slideshow must not replace an unavailable photo set.
+        if hasAlbum { return [] }
+        guard let video = item["video"] as? Object else { return [] }
+        let cover = rawURLs(video["cover"]).first ?? rawURLs(video["origin_cover"]).first
+        guard let link = makeLink(playback(video), .video, page, previewURL: cover) else { return [] }
+        return [link]
+    }
+
+    private static func makeLink(_ candidates: [URL], _ kind: MediaKind, _ page: URL, previewURL: URL?) -> MediaLink? {
+        var seen = Set<URL>()
+        let links = candidates.filter { seen.insert($0).inserted && !isWatermarked($0) }
+        guard let first = links.first else { return nil }
+        return MediaLink(url: first, kind: kind, referer: page, alternatives: Array(links.dropFirst().prefix(3)),
+                         previewURL: previewURL)
+    }
+
+    // Web previews can contain platform branding. Keep this selection independent from the export list.
+    private static func preview(_ photo: Object) -> URL? {
+        let info = photo["infoList"] as? [Object] ?? []
+        for scene in info.prefix(16) where ["H5_PRV", "WB_PRV"].contains(scene["imageScene"] as? String ?? "") {
+            if let preview = rawURLs(scene).first { return preview }
+        }
+        for key in ["urlPre", "thumbnail", "display_image", "displayImage", "urlDefault", "url", "url_list", "image_url"] {
+            if let preview = rawURLs(photo[key]).first { return preview }
+        }
+        return nil
     }
 
     private static func album(_ value: Any?, _ page: URL) -> [MediaLink] {
         var results: [MediaLink] = []
+        let red = ShareURL.isRed(page)
         for image in (value as? [Any] ?? []).prefix(100) {
             let photo = image as? Object ?? [:]
-            let info = photo["infoList"] as? [Object] ?? []
-            let preferred = info.first { $0["imageScene"] as? String == "WB_DFT" }
-            let main = address(photo["urlDefault"]) ?? address(image)
-            let fallback = address(photo["display_image"]) ?? address(photo["image_url"]) ?? address(photo["urlPre"])
-            if let url = main ?? fallback ?? address(preferred) ?? info.compactMap(address).last {
-                results.append(MediaLink(url: url, kind: .image, referer: page))
+            var sources: [URL] = []
+            if red {
+                sources += redImageSources(photo["fileId"] as? String)
+                sources += addresses(photo["urlDefault"], .image)
+                sources += addresses(image, .image)
+                sources += redImageSources(photo["traceId"] as? String)
+                let info = photo["infoList"] as? [Object] ?? []
+                for item in info.prefix(16) where ["WB_DFT", "H5_DTL", "ORIGIN"].contains(item["imageScene"] as? String ?? "") {
+                    sources += addresses(item, .image)
+                }
+            } else {
+                for key in ["origin_image", "originImage", "original_image", "originalImage", "display_image", "displayImage"] {
+                    sources += addresses(photo[key], .image)
+                }
+                let files = addresses(image, .image)
+                // Share pages often offer the same frame in WebP and JPEG. The latter imports into Photos directly.
+                sources += files.filter { $0.pathExtension.lowercased() != "webp" }
+                sources += files.filter { $0.pathExtension.lowercased() == "webp" }
+                sources += addresses(photo["image_url"], .image)
             }
-            // Some photo posts expose a separate, playable motion clip for each still.
+            let thumbnail = preview(photo)
+            if let link = makeLink(sources, .image, page, previewURL: thumbnail) { results.append(link) }
+            // Motion clips have their own source. A marked export is never a still-photo fallback.
             let video = photo["video"] as? Object ?? [:]
-            if let clip = stream(photo) ?? playback(video) ?? address(photo["video_play_addr"]) {
-                results.append(MediaLink(url: clip, kind: .video, referer: page))
+            var clips = red ? stream(photo) + stream(video) : playback(video)
+            clips += addresses(photo["video_play_addr"], .video)
+            if let link = makeLink(clips, .video, page, previewURL: thumbnail ?? rawURLs(video["cover"]).first) {
+                results.append(link)
             }
         }
         return results
     }
 
-    private static func stream(_ object: Object) -> URL? {
+    private static func stream(_ object: Object) -> [URL] {
         let media = object["media"] as? Object ?? object
-        guard let streams = media["stream"] as? Object else { return nil }
+        let consumer = object["consumer"] as? Object
+        var links = redVideoSources(consumer?["originVideoKey"] as? String ?? object["originVideoKey"] as? String)
+        guard let streams = media["stream"] as? Object else { return links }
         for codec in ["h264", "h265", "av1"] {
-            let variants = streams[codec] as? [Object] ?? []
-            if let url = best(variants, url: { address($0["masterUrl"] ?? $0["master_url"]) ?? address($0["backupUrls"]) }) {
-                return url
+            for variant in ranked(streams[codec]) {
+                links += addresses(variant["masterUrl"] ?? variant["master_url"], .video)
+                links += addresses(variant["backupUrls"] ?? variant["backup_urls"], .video)
             }
         }
-        return nil
+        return links
     }
 
-    private static func playback(_ video: Object) -> URL? {
-        let variants = (video["bit_rate"] ?? video["bitRate"]) as? [Object] ?? []
-        let url = best(variants) { address($0["play_addr"] ?? $0["playAddr"]) }
-        return url ?? address(video["play_addr"]) ?? address(video["playAddr"]) ?? address(video["download_addr"])
-    }
-
-    private static func best(_ variants: [Object], url: (Object) -> URL?) -> URL? {
-        var highest: (URL, Int)?
-        for variant in variants {
-            let bitrate = variant["videoBitrate"] ?? variant["avgBitrate"] ?? variant["bit_rate"] ?? variant["bitRate"]
-            let rate = bitrate as? Int ?? 0
-            if rate > (highest?.1 ?? -1), let link = url(variant) { highest = (link, rate) }
+    private static func playback(_ video: Object) -> [URL] {
+        var links: [URL] = []
+        for variant in ranked(video["bit_rate"] ?? video["bitRate"]) {
+            links += addresses(variant["play_addr"] ?? variant["playAddr"], .video)
         }
-        return highest?.0
+        // download_addr and owner_watermark_image are sharing exports, not playback sources.
+        for key in ["play_addr", "playAddr", "play_addr_h264", "play_addr_265"] {
+            links += addresses(video[key], .video)
+        }
+        return links
     }
 
-    private static func address(_ value: Any?) -> URL? {
+    private static func ranked(_ values: Any?) -> [Object] {
+        func bitrate(_ item: Object) -> Int {
+            let value = item["videoBitrate"] ?? item["avgBitrate"] ?? item["bit_rate"] ?? item["bitRate"]
+            return value as? Int ?? 0
+        }
+        return (values as? [Object] ?? []).prefix(32).sorted { bitrate($0) > bitrate($1) }
+    }
+
+    private static func addresses(_ value: Any?, _ kind: MediaKind) -> [URL] {
+        rawURLs(value).flatMap { originalLinks(for: $0, kind: kind) }
+    }
+
+    private static func rawURLs(_ value: Any?) -> [URL] {
         let object = value as? Object
         let candidate = object?["url_list"] ?? object?["urlList"] ?? object?["url"] ?? value
         let addresses = candidate as? [String] ?? [candidate as? String ?? ""]
-        for var raw in addresses where !raw.isEmpty {
+        var result: [URL] = []
+        for var raw in addresses.prefix(8) where !raw.isEmpty {
             if raw.hasPrefix("//") { raw = "https:" + raw }
-            guard let link = URL(string: raw), let url = try? ShareURL.secure(link),
-                  !["m3u8", "mpd", "m4s", "ts"].contains(url.pathExtension.lowercased()) else { continue }
-            return url
+            guard let link = URL(string: raw),
+                  !["m3u8", "mpd", "m4s", "ts"].contains(link.pathExtension.lowercased()) else { continue }
+            if let url = try? ShareURL.secure(link) { result.append(url) }
         }
-        return nil
+        return result
     }
 }

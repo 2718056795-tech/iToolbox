@@ -28,30 +28,36 @@ final class NavigationTests: XCTestCase {
         func goBack(_ title: String) {
             app.navigationBars[title].buttons.firstMatch.tap()
         }
-        func adapter(from page: String) {
-            tap("open-adapter")
-            checkPage("充电头")
-            if page == "总览" { capture("Adapter") }
-            goBack("充电头")
-            checkPage(page)
-        }
-
-        checkPage("总览")
+        checkPage("充电")
         let tabs = app.tabBars.buttons
-        XCTAssertTrue(tabs["总览"].firstMatch.waitForExistence(timeout: 6), "缺少总览标签")
-        XCTAssertFalse(tabs["网络"].firstMatch.exists, "仍显示网络标签")
-        capture("Home")
-        adapter(from: "总览")
+        for name in ["充电", "硬件", "工具"] {
+            XCTAssertTrue(tabs[name].firstMatch.waitForExistence(timeout: 6), "缺少标签 " + name)
+        }
+        XCTAssertFalse(tabs["总览"].firstMatch.exists)
+        XCTAssertFalse(tabs["网络"].firstMatch.exists)
+        capture("Charge")
+        tap("open-adapter")
+        checkPage("充电头")
+        capture("Adapter")
+        goBack("充电头")
+        checkPage("充电")
         tap("open-settings")
         checkPage("设置")
+        XCTAssertFalse(app.staticTexts["首页卡片"].firstMatch.exists)
         app.buttons["完成"].firstMatch.tap()
-        for title in ["充电", "硬件", "工具"] {
+        checkPage("充电")
+
+        let adapter = app.descendants(matching: .any)["open-adapter"].firstMatch
+        let start = adapter.frame.minY
+        for title in ["硬件", "工具", "充电", "硬件", "工具"] {
             tabs[title].firstMatch.tap()
             checkPage(title)
-            if title == "充电" { adapter(from: title) }
-            if title == "硬件" { capture("Hardware") }
-            if title == "工具" { capture("Tools") }
+            if title == "充电" {
+                XCTAssertTrue(adapter.waitForExistence(timeout: 5))
+                XCTAssertEqual(adapter.frame.minY, start, accuracy: 1.0, "切换标签后页面发生纵向偏移")
+            }
         }
+        capture("Tools")
         for title in ["链接下载", "无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
             tap("tool-" + title)
             checkPage(title)
@@ -63,5 +69,8 @@ final class NavigationTests: XCTestCase {
             goBack(title)
             checkPage("工具")
         }
+        tabs["硬件"].firstMatch.tap()
+        checkPage("硬件")
+        capture("Hardware")
     }
 }
