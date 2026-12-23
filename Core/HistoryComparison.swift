@@ -30,7 +30,9 @@ struct ChargeMatch: Identifiable {
             var differences: [String] = []
             if let s1 = base.initialBattery, let s2 = other.initialBattery,
                let e1 = base.finalBattery, let e2 = other.finalBattery {
-                if base.levelSourceChanged || other.levelSourceChanged || s1.source != s2.source {
+                let common = s1.matchingSources.intersection(e1.matchingSources)
+                    .intersection(s2.matchingSources).intersection(e2.matchingSources)
+                if common.isEmpty {
                     differences.append("电量来源不同，未比较")
                 } else if base.delayedLevelStart != nil || other.delayedLevelStart != nil {
                     differences.append("缺少起始电量")

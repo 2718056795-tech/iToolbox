@@ -58,6 +58,8 @@ struct ChargeEntry: Identifiable, Codable {
     // those records and their events still decode without a migration.
     var initialLevelSource: BatteryLevel.Source? = nil
     var finalLevelSource: BatteryLevel.Source? = nil
+    var initialMatches: Set<BatteryLevel.Source>? = nil
+    var finalMatches: Set<BatteryLevel.Source>? = nil
     var delayedLevelStart: Date? = nil
     var note = ""
     var cable = ""
@@ -68,14 +70,16 @@ struct ChargeEntry: Identifiable, Codable {
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
     var initialBattery: BatteryLevel? {
-        initialLevel.map { BatteryLevel(percent: $0, source: initialLevelSource ?? .device) }
+        initialLevel.map { BatteryLevel(percent: $0, source: initialLevelSource ?? .device,
+                                         matchingSources: initialMatches ?? []) }
     }
     var finalBattery: BatteryLevel? {
-        finalLevel.map { BatteryLevel(percent: $0, source: finalLevelSource ?? .device) }
+        finalLevel.map { BatteryLevel(percent: $0, source: finalLevelSource ?? .device,
+                                       matchingSources: finalMatches ?? []) }
     }
     var levelSourceChanged: Bool {
         guard let initialBattery, let finalBattery else { return false }
-        return initialBattery.source != finalBattery.source
+        return initialBattery.matchingSources.isDisjoint(with: finalBattery.matchingSources)
     }
     var approximateLevels: Bool {
         initialBattery?.approximate == true || finalBattery?.approximate == true
@@ -144,8 +148,10 @@ struct HistoryBook {
 
     mutating func record(at time: Date, connected: Bool?, percent: Int?, watts: Double?,
                          temperature: Double?, identity: String?, adapterKey: String?,
-                         levelSource: BatteryLevel.Source? = nil) {
+                         levelSource: BatteryLevel.Source? = nil,
+                         matchingSources: Set<BatteryLevel.Source> = []) {
         let level = percent.flatMap { (0...100).contains($0) ? $0 : nil }
+        let matches = level == nil || matchingSources.count < 2 ? nil : matchingSources
         let celsius = temperature.flatMap { $0.isFinite ? $0 : nil }
         let elapsed = current.map { time.timeIntervalSince($0.end) } ?? 0
         if current != nil && (elapsed < 0 || elapsed > Self.maximumGap) { pause() }
@@ -177,16 +183,20 @@ struct HistoryBook {
         if let level, entry.initialLevel == nil {
             entry.initialLevel = level
             entry.initialLevelSource = levelSource
+            entry.initialMatches = matches
             if time > entry.start { entry.delayedLevelStart = time }
         }
-        if let before = entry.finalBattery, let level, before.source == (levelSource ?? .device),
-           level < before.percent {
-            entry.record(.levelDrop, at: time, from: Double(before.percent), to: Double(level),
-                         levelSource: levelSource)
+        if let before = entry.finalBattery, let level, level < before.percent {
+            let shared = before.matchingSources.intersection(matchingSources.union([levelSource ?? .device]))
+            if let agreed = [BatteryLevel.Source.powerd, .registry, .device].first(where: shared.contains) {
+                entry.record(.levelDrop, at: time, from: Double(before.percent), to: Double(level),
+                             levelSource: levelSource == nil && agreed == .device ? nil : agreed)
+            }
         }
         entry.end = time
         entry.finalLevel = level
         entry.finalLevelSource = level == nil ? nil : levelSource
+        entry.finalMatches = matches
         entry.finalTemperature = celsius
 
         let valid = watts.flatMap { (0...240).contains($0) ? $0 : nil }

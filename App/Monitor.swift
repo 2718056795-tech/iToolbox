@@ -24,6 +24,7 @@ final class Monitor: ObservableObject {
             max(reading.selected?.watts ?? 0, reading.negotiatedWatts ?? 0) > 30
     }
     private var generation = 0
+    private var lastSampleStart: ContinuousClock.Instant?
     private let sensors = Sensors()
     let history = ChargeHistory()
     let display = DisplayBridge()
@@ -87,6 +88,7 @@ final class Monitor: ObservableObject {
             if start.duration(to: .now) > .seconds(2) {
                 pause()
             } else {
+                lastSampleStart = start
                 record(next)
             }
             do { try await Task.sleep(until: start + .seconds(1), clock: .continuous) }
@@ -118,7 +120,7 @@ final class Monitor: ObservableObject {
         }
         history.record(at: date, connected: live, percent: percent, watts: watts,
                        temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey,
-                       levelSource: next.level?.source)
+                       levelSource: next.level?.source, matchingSources: next.level?.matchingSources ?? [])
         display.update(watts: watts, level: reading.level, paused: false)
         now = date
         hasSample = true
@@ -131,7 +133,9 @@ final class Monitor: ObservableObject {
         guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
         path.reset()
         connected = false
-        let unplugged = BatteryLevel.resolve(sources: [], registry: nil, device: UIDevice.current.batteryLevel)
+        let unplugged = BatteryLevel.onDisconnect(previous: reading.level,
+                                                  age: lastSampleStart?.duration(to: .now),
+                                                  device: UIDevice.current.batteryLevel)
         reading = PowerReading(externalConnected: false, level: unplugged)
         hardware.disconnect()
         // A background transition can happen before the next sensor tick.
@@ -145,6 +149,7 @@ final class Monitor: ObservableObject {
         generation += 1
         path.reset()
         hasSample = false
+        lastSampleStart = nil
         display.update(watts: connected == true ? reading.watts : nil, level: reading.level, paused: true)
         history.pause()
         hardware.pause()

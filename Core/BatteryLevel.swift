@@ -7,10 +7,10 @@ struct BatteryLevel: Equatable, Sendable {
         case powerd, registry, device
 
         // When ImprecisePowerData is enabled, iOS can return a multiple of
-        // five (minimum 1) to both powerd clients and UIDevice. A value on
-        // that grid alone cannot establish that the phone is exactly there.
+        // five (minimum 1). Even a registry value on the same grid does
+        // not prove that the phone is exactly there.
         func approximate(_ percent: Int) -> Bool {
-            self != .registry && (percent == 1 || (percent > 0 && percent.isMultiple(of: 5)))
+            percent == 1 || (percent > 0 && percent.isMultiple(of: 5))
         }
 
         var name: String {
@@ -24,6 +24,17 @@ struct BatteryLevel: Equatable, Sendable {
 
     let percent: Int
     let source: Source
+    // An exact tie is also a measurement by each of the other interfaces.
+    // This allows comparison across a tie at e.g. 69 → 70 → 71, without
+    // ever comparing endpoints from unrelated sources.
+    let matchingSources: Set<Source>
+
+    init(percent: Int, source: Source, matchingSources: Set<Source> = []) {
+        self.percent = percent
+        self.source = source
+        self.matchingSources = matchingSources.union([source])
+    }
+
     var approximate: Bool { source.approximate(percent) }
     var text: String { (approximate ? "约 " : "") + "\(percent)%" }
 
@@ -54,21 +65,17 @@ struct BatteryLevel: Equatable, Sendable {
         let native = installed == nil || PowerReading.connectionFlag(installed) == true
             ? capacity(registry?["CurrentCapacity"], maximum: registry?["MaxCapacity"]) : nil
         let fallback = device.isFinite && (0...1).contains(device) ? Int((device * 100).rounded()) : nil
-        if let service {
-            // If another measurement in this same tick is consistent with
-            // the rounded band, prefer its finer value. Never invent an offset.
-            if Source.powerd.approximate(service) {
-                if let native, abs(native - service) <= 2 {
-                    return Self(percent: native, source: .registry)
-                }
-                if let fallback, !Source.device.approximate(fallback), abs(fallback - service) <= 2 {
-                    return Self(percent: fallback, source: .device)
-                }
+        let readings: [(Source, Int?)] = [(.powerd, service), (.registry, native), (.device, fallback)]
+        guard let (primary, value) = readings.first(where: { $0.1 != nil }), let value else { return nil }
+        var selected = (primary, value)
+        if primary.approximate(value) {
+            for (source, percent) in readings {
+                guard let percent, !source.approximate(percent), coarseBand(percent) == value else { continue }
+                selected = (source, percent)
+                break
             }
-            return Self(percent: service, source: .powerd)
         }
-        if let native { return Self(percent: native, source: .registry) }
-        if let fallback { return Self(percent: fallback, source: .device) }
-        return nil
+        let matching = Set(readings.compactMap { $0.1 == selected.1 ? $0.0 : nil })
+        return Self(percent: selected.1, source: selected.0, matchingSources: matching)
     }
 }

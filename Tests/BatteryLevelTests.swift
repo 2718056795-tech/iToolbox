@@ -94,7 +94,17 @@ final class BatteryLevelTests: XCTestCase {
         ], nil, 0.68, 68, .device)
         XCTAssertEqual(BatteryLevel.resolve(sources: coarse, registry: nil, device: 0.7)?.text, "约 70%")
         XCTAssertEqual(BatteryLevel.resolve(sources: [], registry: nil, device: 0.68)?.text, "68%")
-        XCTAssertEqual(BatteryLevel.resolve(sources: [], registry: ["CurrentCapacity": 70], device: 0.7)?.text, "70%")
+        XCTAssertEqual(BatteryLevel.resolve(sources: [], registry: ["CurrentCapacity": 70], device: 0.7)?.text, "约 70%")
+        check("两路近似仍采用更细的第三路", coarse, ["CurrentCapacity": 70], 0.68, 68, .device)
+        check("只有较粗的注册表与精细设备接口", [], ["CurrentCapacity": 70], 0.68, 68, .device)
+        check("低电量首档不应接受下一档的 3%", [["Current Capacity": 1]], nil, 0.03, 1, .powerd)
+        check("不把 73% 放入 70% 一档", coarse, ["CurrentCapacity": 73], 0.73, 70, .powerd)
+        let same = BatteryLevel.resolve(sources: coarse, registry: ["CurrentCapacity": 70], device: 0.7)
+        XCTAssertEqual(same?.text, "约 70%")
+        XCTAssertEqual(same?.matchingSources, [.powerd, .registry, .device])
+        let fine = BatteryLevel.resolve(sources: coarse, registry: ["CurrentCapacity": 68], device: 0.68)
+        XCTAssertEqual(fine?.matchingSources, [.registry, .device])
+        XCTAssertEqual(fine?.text, "68%")
     }
 
     func testDeviceRoundsFractionsOnlyWithinItsValidRange() {

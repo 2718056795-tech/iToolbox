@@ -3,6 +3,64 @@ import XCTest
 @testable import ToolboxCore
 
 final class BatteryHistoryTests: XCTestCase {
+    private func record(_ readings: [BatteryLevel], model: String = "A") throws -> ChargeEntry {
+        var book = HistoryBook()
+        for (index, level) in readings.enumerated() {
+            book.record(at: Date(timeIntervalSinceReferenceDate: Double(index)), connected: true,
+                        percent: level.percent, watts: 10, temperature: 25, identity: model,
+                        adapterKey: model, levelSource: level.source, matchingSources: level.matchingSources)
+        }
+        let current = try XCTUnwrap(book.current)
+        // Re-opening must not lose the evidence on which the comparison relied.
+        let bytes = try PropertyListEncoder().encode(current)
+        return try PropertyListDecoder().decode(ChargeEntry.self, from: bytes)
+    }
+
+    func testChargingThroughMultipleOfFiveWithMatchingInterfaces() throws {
+        for precise in [BatteryLevel.Source.powerd, .registry, .device] {
+            let samples = try (68...72).map { percent -> BatteryLevel in
+                let service = precise == .powerd ? percent : 70
+                let registry = precise == .registry ? percent : 70
+                let device = precise == .device ? percent : 70
+                let result = try XCTUnwrap(BatteryLevel.resolve(sources: [["Current Capacity": service]],
+                                            registry: ["CurrentCapacity": registry], device: Float(device) / 100))
+                XCTAssertEqual(result.percent, percent)
+                return result
+            }
+            for start in 0..<samples.count {
+                for end in start..<samples.count {
+                    let entry = try record(Array(samples[start...end]))
+                    XCTAssertEqual(entry.gain, end - start)
+                    XCTAssertFalse(entry.levelSourceChanged)
+                    XCTAssertTrue(entry.events.isEmpty)
+                    XCTAssertEqual(entry.input.seconds, Double(end - start))
+                }
+            }
+            let descending = try record([samples[2], samples[1]])
+            XCTAssertEqual(descending.gain, -1)
+            XCTAssertEqual(descending.events.map(\.kind), [.levelDrop])
+            XCTAssertEqual(descending.events.first?.levelSource, precise)
+            let rising = try record([samples[1], samples[2]], model: "B")
+            let reasons = try XCTUnwrap(ChargeMatch.ranked(for: descending, among: [rising], mode: .charger).first)
+            XCTAssertFalse(reasons.differences.contains("电量来源不同，未比较"))
+        }
+    }
+
+    func testTiesNeverBridgeUnrelatedMeasurementEndpoints() throws {
+        let tie = try XCTUnwrap(BatteryLevel.resolve(sources: [["Current Capacity": 70]], registry: nil, device: 0.70))
+        let initial = BatteryLevel(percent: 68, source: .device)
+        let end = BatteryLevel(percent: 71, source: .powerd)
+        let entry = try record([initial, tie, end])
+        XCTAssertNil(entry.gain)
+        XCTAssertTrue(entry.levelSourceChanged)
+        let first = try record([initial, tie])
+        let last = try record([tie, end], model: "B")
+        XCTAssertEqual(first.gain, 2)
+        XCTAssertEqual(last.gain, 1)
+        let reasons = try XCTUnwrap(ChargeMatch.ranked(for: first, among: [last], mode: .charger).first)
+        XCTAssertTrue(reasons.differences.contains("电量来源不同，未比较"))
+    }
+
     private func session(_ levels: [(Int?, BatteryLevel.Source?)], model: String = "A") throws -> ChargeEntry {
         var book = HistoryBook()
         for (index, sample) in levels.enumerated() {
