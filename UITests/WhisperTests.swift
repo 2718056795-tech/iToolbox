@@ -53,10 +53,28 @@ final class WhisperTests: XCTestCase {
         // Force the local engine even on simulators with an Apple speech pack.
         let picker = app.segmentedControls["whisper-mode"].firstMatch
         let whisper = picker.buttons.matching(NSPredicate(format: "label == %@", "Whisper")).firstMatch
+        // A UISegmentedControl may still expose its old selected trait as
+        // the picker sheet closes. Check the mode-specific help rendered by
+        // the actual SwiftUI binding, independently of accessibility traits.
+        let mode = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "全程在本机使用 Whisper"
+        )).firstMatch
+        let automatic = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "优先使用已安装的系统语音包"
+        )).firstMatch
+        XCTAssertTrue(automatic.waitForExistence(timeout: 15))
         tap(whisper)
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: whisper)
-        wait(for: [selected], timeout: 8)
+        if !mode.waitForExistence(timeout: 6), automatic.exists, whisper.isHittable {
+            // Requesting a particular segment is idempotent. Never blindly
+            // toggle any options, and keep the first failure visible.
+            capture("SelectionPending")
+            whisper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        capture("Mode")
+        XCTAssertTrue(mode.waitForExistence(timeout: 12), "未切换到本机 Whisper")
+        XCTAssertFalse(automatic.exists)
         tap(elements["notes-resources-close"].firstMatch)
+        XCTAssertTrue(elements["whisper-options"].firstMatch.waitForExistence(timeout: 12))
         func checkTranscript(_ name: String, _ screenshot: String) throws -> String {
             tap(elements["import-folder"].firstMatch)
             chooseFile(name)
@@ -82,7 +100,7 @@ final class WhisperTests: XCTestCase {
             return text
         }
         _ = try checkTranscript("ITBSpeech.m4a", "Recording")
-        tap(app.buttons["新建"].firstMatch)
+        tap(app.navigationBars["笔记与转写"].buttons["新建"].firstMatch)
         tap(app.buttons["清除并新建"].firstMatch)
         // Also require real video extraction, resampling and downmix. The
         // 44.1 kHz stereo test movie carries speech in the right channel only.
