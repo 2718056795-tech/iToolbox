@@ -170,15 +170,28 @@ final class PDFProcessorTests: XCTestCase {
         }
         XCTAssertEqual(images.map(\.width), [2400, 300, 450])
         XCTAssertEqual(images.map(\.height), [1090, 450, 300])
+        // Read full, decoded raster rows. Cropping to a one-pixel CGImage
+        // can cause ImageIO to decode a subsampled tile instead of one pixel.
         func brightness(_ image: CGImage, x: Int, y: Int) throws -> UInt8 {
-            let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
-            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-                                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+            let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpaceCreateDeviceGray(),
                                                   bitmapInfo: CGImageAlphaInfo.none.rawValue))
-            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return try XCTUnwrap(context.data).load(as: UInt8.self)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let bytes = try XCTUnwrap(context.data)
+            return withExtendedLifetime(context) {
+                bytes.load(fromByteOffset: y * context.bytesPerRow + x, as: UInt8.self)
+            }
         }
-        // CGImage crop coordinates start at the upper left. The source /Rotate
+        // Also verify the unrotated painting, and the Core Graphics output
+        // directly before PDFKit import or PNG encoding is involved.
+        let raw = try XCTUnwrap(PDFRaster.png.render(first))
+        XCTAssertLessThan(try brightness(raw, x: 225, y: 75), 15, "原始 PDF 直接栅格化后应为黑色")
+        XCTAssertGreaterThan(try brightness(raw, x: 225, y: 225), 240)
+        let unrotated = try XCTUnwrap(images.first)
+        XCTAssertLessThan(try brightness(unrotated, x: 140, y: 777), 15, "第二页原位置应为黑色")
+        XCTAssertGreaterThan(try brightness(unrotated, x: 400, y: 777), 240)
+        // The first byte row is at the upper left. The source /Rotate
         // puts the black half on top, and the extra clockwise turn puts it on the right.
         let single = try XCTUnwrap(images.dropFirst(2).first)
         XCTAssertLessThan(try brightness(single, x: 225, y: 75), 15, "原页 90°，上半部应为黑色")

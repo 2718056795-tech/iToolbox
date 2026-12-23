@@ -38,20 +38,24 @@ enum PDFRaster {
                                       bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        // Keep the white paper separate from the PDF graphics state. A page
+        // may rely on the default black fill for its first text or path.
+        context.saveGState()
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(target)
-        // Fit the document's own /Rotate and crop first, in the page's
-        // original viewport. Apply the extra clockwise edit around its center
-        // so an offset crop cannot be moved out of the bitmap.
-        let edit = rotation % 360
-        let swapped = edit % 180 != 0
-        let beforeEdit = CGRect(x: 0, y: 0, width: swapped ? target.height : target.width,
-                                height: swapped ? target.width : target.height)
+        context.restoreGState()
+        // Source and edit are both clockwise in PDF space. Rotate once
+        // around the intersection of the original CropBox and MediaBox.
+        // Rounding up the raster must not stretch one axis independently.
+        let degrees = (Int(page.rotationAngle) % 360 + rotation % 360) % 360
+        let swapped = degrees % 180 != 0
+        let scale = min(target.width / (swapped ? crop.height : crop.width),
+                        target.height / (swapped ? crop.width : crop.height))
+        guard scale.isFinite, scale > 0, crop.midX.isFinite, crop.midY.isFinite else { return nil }
         context.translateBy(x: target.midX, y: target.midY)
-        context.rotate(by: -CGFloat(edit) * .pi / 180)
-        context.translateBy(x: -beforeEdit.midX, y: -beforeEdit.midY)
-        context.concatenate(page.getDrawingTransform(.cropBox, rect: beforeEdit,
-                                                      rotate: 0, preserveAspectRatio: true))
+        context.rotate(by: -CGFloat(degrees) * .pi / 180)
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: -crop.midX, y: -crop.midY)
         context.clip(to: crop)
         context.drawPDFPage(page)
         return context.makeImage()

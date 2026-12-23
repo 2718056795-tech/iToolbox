@@ -203,7 +203,10 @@ final class FileImportTests: XCTestCase {
             if ready(open, timeout: 5) {
                 open.tap()
             } else if notes && !file.isSelected {
-                file.tap()
+                // When Files is in icon view, the cell's accessibility hit
+                // point can be over the filename. Retry on the thumbnail.
+                let location = file.frame.height > 75 ? 0.28 : 0.5
+                file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: location)).tap()
             } else {
                 return fail("系统未保留选中状态或「打开」按钮不可用")
             }
