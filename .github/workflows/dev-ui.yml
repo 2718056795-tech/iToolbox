@@ -1,0 +1,73 @@
+name: iToolbox dev UI
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  navigation:
+    name: ${{ matrix.suite }}
+    if: github.ref == 'refs/heads/dev'
+    # Keep the cold Files session on its own fresh simulator and report its
+    # result independently of gallery, conversion, sharing and layout tests.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: navigation
+            runner: macos-15
+            fallback: macos-26
+            screens: simulator-screens
+            log: navigation-log
+          - suite: imports
+            runner: macos-26
+            fallback: macos-15
+            screens: import-screens
+            log: import-log
+    concurrency:
+      group: itoolbox-${{ matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
+      cancel-in-progress: false
+    # Use the two Apple silicon pools for UI tests. The Intel runner handles
+    # release builds but can time out loading the simulator accessibility service.
+    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 4) && matrix.fallback || matrix.runner }}
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode and install XcodeGen
+        run: |
+          if [[ -d /Applications/Xcode_26.3.app ]]; then
+            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
+          fi
+          ./scripts/install-xcodegen.sh
+      - name: Test navigation on iPhone Simulator
+        # Includes cold boot, the Files picker and both document workspaces.
+        timeout-minutes: 50
+        run: ./scripts/navigation.sh "${{ matrix.suite }}"
+      - name: Export simulator screenshots
+        if: ${{ !cancelled() }}
+        run: |
+          if ! compgen -G 'build/navigation/Logs/Test/*.xcresult' >/dev/null; then exit 0; fi
+          result=$(ls -dt build/navigation/Logs/Test/*.xcresult | head -1)
+          xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
+      - name: Upload simulator screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.screens }}
+          path: |
+            ${{ runner.temp }}/screens/*.png
+            ${{ runner.temp }}/screens/*.jpg
+            ${{ runner.temp }}/screens/*.jpeg
+            ${{ runner.temp }}/screens/manifest.json
+          if-no-files-found: warn
+      - name: Upload navigation log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.log }}
+          path: dist/navigation.log

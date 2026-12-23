@@ -11,7 +11,9 @@ jobs:
     concurrency:
       group: itoolbox-build-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: macos-15-intel
+    # A retry can obtain a different standard runner after a capacity timeout.
+    # Keep simulator jobs in their own run so a queue cannot block IPA retries.
+    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 5) && 'macos-15' || (github.run_attempt == 3 || github.run_attempt == 6) && 'macos-26' || 'macos-15-intel' }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -37,6 +39,7 @@ jobs:
         with:
           name: iToolbox-compatible
           path: dist/iToolbox-compatible.ipa
+          compression-level: 0
           if-no-files-found: error
       - name: Build standalone IPA
         run: ./scripts/build.sh standalone
@@ -45,6 +48,7 @@ jobs:
         with:
           name: iToolbox-standalone
           path: dist/iToolbox-standalone.ipa
+          compression-level: 0
           if-no-files-found: error
       - name: Verify wireless drive over loopback
         timeout-minutes: 4
@@ -57,69 +61,3 @@ jobs:
         with:
           name: build-logs
           path: dist/*.log
-
-  navigation:
-    name: ${{ matrix.suite }}
-    if: github.ref == 'refs/heads/dev'
-    # Keep the cold Files session on its own fresh simulator and report its
-    # result independently of gallery, conversion, sharing and layout tests.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: navigation
-            runner: macos-15
-            fallback: macos-26
-            screens: simulator-screens
-            log: navigation-log
-          - suite: imports
-            runner: macos-26
-            fallback: macos-15
-            screens: import-screens
-            log: import-log
-    concurrency:
-      group: itoolbox-${{ matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
-      cancel-in-progress: false
-    # Use the two Apple silicon pools for UI tests. The Intel runner handles
-    # release builds but can time out loading the simulator accessibility service.
-    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 4) && matrix.fallback || matrix.runner }}
-    timeout-minutes: 60
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Select Xcode and install XcodeGen
-        run: |
-          if [[ -d /Applications/Xcode_26.3.app ]]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
-          fi
-          ./scripts/install-xcodegen.sh
-      - name: Test navigation on iPhone Simulator
-        # Includes cold boot, the Files picker and both document workspaces.
-        timeout-minutes: 50
-        run: ./scripts/navigation.sh "${{ matrix.suite }}"
-      - name: Export simulator screenshots
-        if: ${{ !cancelled() }}
-        run: |
-          if ! compgen -G 'build/navigation/Logs/Test/*.xcresult' >/dev/null; then exit 0; fi
-          result=$(ls -dt build/navigation/Logs/Test/*.xcresult | head -1)
-          xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
-      - name: Upload simulator screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.screens }}
-          path: |
-            ${{ runner.temp }}/screens/*.png
-            ${{ runner.temp }}/screens/*.jpg
-            ${{ runner.temp }}/screens/*.jpeg
-            ${{ runner.temp }}/screens/manifest.json
-          if-no-files-found: warn
-      - name: Upload navigation log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.log }}
-          path: dist/navigation.log

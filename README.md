@@ -2,7 +2,7 @@
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
-[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [38 项进度和限制](FEATURES.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
+[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [38 项进度和限制](FEATURES.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
 底栏有三个入口，各自保留页面位置和导航记录。右上角齿轮可设置外观。
 
@@ -173,6 +173,8 @@ swift test
 ./scripts/build.sh standalone
 ./scripts/navigation.sh
 ```
+
+开发构建和模拟器测试分别运行。打包任务先运行核心测试，兼容版通过校验后即可下载。若 GitHub 因 Mac 容量不足取消打包，重试可选用另一种标准 Mac 构建机，不必等待模拟器。模拟器结果请在同一提交的 iToolbox dev UI 中核对。
 
 IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX 和 GBK 文本。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装语音包。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 
