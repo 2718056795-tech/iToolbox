@@ -30,10 +30,12 @@ final class NavigationTests: XCTestCase {
         }
         checkPage("充电")
         let tabs = app.tabBars.buttons
-        for name in ["充电", "工具"] {
+        for name in ["充电", "文件", "工具"] {
             XCTAssertTrue(tabs[name].firstMatch.waitForExistence(timeout: 6), "缺少标签 " + name)
         }
-        XCTAssertEqual(tabs.count, 2, "仅保留充电与工具")
+        XCTAssertEqual(tabs.count, 3, "底部应保留充电、文件与工具")
+        XCTAssertLessThan(tabs["充电"].firstMatch.frame.midX, tabs["文件"].firstMatch.frame.midX)
+        XCTAssertLessThan(tabs["文件"].firstMatch.frame.midX, tabs["工具"].firstMatch.frame.midX)
         XCTAssertFalse(tabs["硬件"].firstMatch.exists)
         XCTAssertFalse(tabs["总览"].firstMatch.exists)
         XCTAssertFalse(tabs["网络"].firstMatch.exists)
@@ -51,16 +53,34 @@ final class NavigationTests: XCTestCase {
 
         let adapter = app.descendants(matching: .any)["open-adapter"].firstMatch
         let start = adapter.frame.minY
-        for title in ["工具", "充电", "工具", "充电", "工具"] {
+        var positions = [String: CGFloat]()
+        for title in ["文件", "工具", "充电", "工具", "充电", "文件"] {
             tabs[title].firstMatch.tap()
             checkPage(title)
             if title == "充电" {
                 XCTAssertTrue(adapter.waitForExistence(timeout: 5))
                 XCTAssertEqual(adapter.frame.minY, start, accuracy: 1.0, "切换标签后页面发生纵向偏移")
+            } else {
+                let id = title == "文件" ? "tool-链接下载" : "tool-按大小压缩"
+                let top = app.descendants(matching: .any)[id].firstMatch
+                XCTAssertTrue(top.waitForExistence(timeout: 6))
+                if let previous = positions[title] {
+                    XCTAssertEqual(top.frame.minY, previous, accuracy: 1.0, "\(title)页纵向位置改变")
+                }
+                positions[title] = top.frame.minY
             }
         }
-        capture("Tools")
+        capture("FileTools")
+        XCTAssertFalse(app.descendants(matching: .any)["tool-按大小压缩"].firstMatch.exists)
+        var parent = "文件"
         for title in ["链接下载", "PDF 工具", "Markdown 笔记", "无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
+            if title == "按大小压缩" {
+                parent = "工具"
+                tabs[parent].firstMatch.tap()
+                checkPage(parent)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
+                capture("Tools")
+            }
             tap("tool-" + title)
             checkPage(title)
             if title == "链接下载" {
@@ -77,7 +97,7 @@ final class NavigationTests: XCTestCase {
                 capture("Notes")
             }
             goBack(title)
-            checkPage("工具")
+            checkPage(parent)
         }
         tabs["充电"].firstMatch.tap()
         checkPage("充电")

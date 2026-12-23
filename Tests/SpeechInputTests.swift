@@ -65,10 +65,15 @@ final class SpeechInputTests: XCTestCase {
             [word(0, 3), word(1, 0)], [word(0, 0), word(1, 0)],
             [word(0, 1)], [word(0, 2)], [word(0, NSNotFound)], [word(0, 3, length: Int.max)]
         ]
-        for segments in invalid {
-            XCTAssertThrowsError(try SpeechInput.cues("甲🌊乙", segments: segments, duration: 10, audioOffset: 45)) {
+        for (index, segments) in invalid.enumerated() {
+            XCTAssertThrowsError(try SpeechInput.cues("甲🌊乙", segments: segments, duration: 10, audioOffset: 45),
+                                 "无效片段 \(index)") {
                 XCTAssertTrue($0 is SpeechInput.InvalidTime)
             }
         }
+        XCTAssertEqual(try SpeechInput.cues("甲🌊乙", segments: [word(1, 1, length: 2)], duration: 10,
+                                            audioOffset: 0), [NoteCue(start: 1, text: "甲🌊乙")])
+        XCTAssertThrowsError(try SpeechInput.cues("Cafe\u{301}", segments: [word(1, 0, length: 4)],
+                                                 duration: 10, audioOffset: 0))
     }
 }

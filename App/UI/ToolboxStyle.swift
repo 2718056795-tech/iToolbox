@@ -72,6 +72,24 @@ private struct PanelSurface: ViewModifier {
 extension View {
     func panelSurface(radius: CGFloat = 26) -> some View { modifier(PanelSurface(radius: radius)) }
 
+    /// Keep the controls reachable above the tab bar, without overlaying the
+    /// final document row. The newer API supplies the native scroll edge.
+    @ViewBuilder
+    func toolboxBottomBar<Bar: View>(visible: Bool, @ViewBuilder content: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            safeAreaBar(edge: .bottom, spacing: 0) {
+                if visible { content().padding(.horizontal, 16).padding(.vertical, 10) }
+            }
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) {
+                if visible {
+                    content().padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial)
+                }
+            }
+        }
+    }
+
     func toolboxList() -> some View {
         scrollContentBackground(.hidden)
             .background(ToolboxBackdrop())

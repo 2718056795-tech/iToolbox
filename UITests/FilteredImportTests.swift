@@ -9,9 +9,9 @@ final class FilteredImportTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-itb-picker-fixture", "-itb-paste-fixture"]
         app.launch()
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 15))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
+        filesTab.tap()
         let entry = app.descendants(matching: .any)["tool-PDF 工具"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         entry.tap()
@@ -131,9 +131,9 @@ final class FilteredImportTests: XCTestCase {
                                "-itb-picker-fixture", "-itb-folder-fixture"]
         if scan { app.launchArguments.append("-itb-scan-fixture") }
         app.launch()
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 15))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
+        filesTab.tap()
         for id in ["tool-" + tool, "import-folder"] {
             if id == "import-folder", let mode {
                 let tab = app.segmentedControls.buttons[mode].firstMatch

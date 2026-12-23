@@ -8,9 +8,9 @@ final class NotesTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-notes-fixture"]
         app.launch()
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 15))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
+        filesTab.tap()
         let entry = app.descendants(matching: .any)["tool-Markdown 笔记"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 6))
         entry.tap()

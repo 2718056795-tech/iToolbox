@@ -1,84 +1,131 @@
 import SwiftUI
 
+struct FileToolsView: View {
+    var body: some View {
+        ToolGroup("下载与传输", .download, .drive, featured: true)
+        ToolGroup("文档处理", .pdf, .notes)
+    }
+}
+
 struct ToolsView: View {
     var body: some View {
-        group("文件与媒体") {
-            tool("链接下载", "小红书、抖音、X 与 M3U8 点播", "arrow.down.circle", highlighted: true) {
-                LinkDownloadView()
-            }
-            separator
-            tool("PDF 工具", "合并、拆分、整理页面与压缩", "doc.on.doc") {
-                PDFWorkspace()
-            }
-            separator
-            tool("Markdown 笔记", "文档转换、字幕时间轴与本机转写", "note.text") {
-                MarkdownTools()
-            }
-            separator
-            tool("无线 U 盘", "与同一网络的电脑互传文件", "externaldrive.connected.to.line.below") {
-                DriveView()
-            }
-            separator
-            tool("按大小压缩", "指定图片或视频的目标大小", "arrow.down.right.and.arrow.up.left") {
-                CompressionView()
-            }
-            separator
-            tool("格式转换", "照片、实况、视频与 PDF", "photo.on.rectangle.angled") {
-                ConversionView()
-            }
-        }
-        group("附近设备") {
-            tool("蓝牙扫描", "查看附近设备的信号强度", "antenna.radiowaves.left.and.right") {
-                BluetoothView()
-            }
-            separator
-            tool("NFC 标签", nfcSummary, "wave.3.right.circle") {
-                NFCView()
-            }
+        ToolGroup("媒体处理", .compression, .conversion, featured: true)
+        ToolGroup("附近设备", .bluetooth, .nfc)
+    }
+}
+
+private enum Tool {
+    case download, drive, pdf, notes, compression, conversion, bluetooth, nfc
+
+    var info: (name: String, detail: String, symbol: String, tint: Color) {
+        switch self {
+        case .download: return ("链接下载", "小红书、抖音、X 与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
+        case .drive: return ("无线 U 盘", "在同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
+        case .pdf: return ("PDF 工具", "整理页面、合并、拆分、压缩与提取文字", "doc.on.doc.fill", .red)
+        case .notes: return ("Markdown 笔记", "文档转换、字幕时间轴与本机转写", "note.text", .indigo)
+        case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
+        case .conversion: return ("格式转换", "转换照片、实况、视频和 PDF", "photo.stack.fill", .orange)
+        case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
+        case .nfc:
+            #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+            return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
+            #else
+            return ("NFC 标签", "读写需要独立签名版和 NFC 权限", "wave.3.right.circle.fill", .secondary)
+            #endif
         }
     }
 
-    private var nfcSummary: String {
-        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
-        "读取标签，写入文本或网址"
-        #else
-        "读写需要独立签名版和 NFC 权限"
-        #endif
+    @ViewBuilder var destination: some View {
+        switch self {
+        case .download: LinkDownloadView()
+        case .drive: DriveView()
+        case .pdf: PDFWorkspace()
+        case .notes: MarkdownTools()
+        case .compression: CompressionView()
+        case .conversion: ConversionView()
+        case .bluetooth: BluetoothView()
+        case .nfc: NFCView()
+        }
+    }
+}
+
+/// Two same-size destinations share a row. At large text sizes they use
+/// the full-width list layout so descriptions never need to be truncated.
+private struct ToolGroup: View {
+    let title: String
+    let first: Tool
+    let second: Tool
+    let featured: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ title: String, _ first: Tool, _ second: Tool, featured: Bool = false) {
+        self.title = title
+        self.first = first
+        self.second = second
+        self.featured = featured
     }
 
-    private var separator: some View { Divider().padding(.leading, 42) }
-
-    private func group<Rows: View>(_ name: String, @ViewBuilder rows: () -> Rows) -> some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(name).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                .padding(.leading, 15).accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0, content: rows)
-                .padding(.horizontal, 17).padding(.vertical, 4)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.leading, 16).accessibilityAddTraits(.isHeader)
+            if featured && typeSize < .xxLarge {
+                HStack(alignment: .top, spacing: 12) {
+                    link(first, tile: true)
+                    link(second, tile: true)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(spacing: 0) {
+                    link(first)
+                    Divider().padding(.leading, 52)
+                    link(second)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 4)
                 .panelSurface()
+            }
         }
     }
 
-    private func tool<Destination: View>(_ name: String, _ subtitle: String, _ icon: String,
-                                         highlighted: Bool = false, @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink(destination: destination) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.title3.weight(.medium))
-                    .foregroundStyle(highlighted ? Color.toolboxTint : .secondary)
-                    .frame(width: 30).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(.body.weight(highlighted ? .semibold : .regular))
-                    Text(subtitle).font(.footnote)
-                        .foregroundStyle(highlighted ? Color.toolboxTint : .secondary)
+    private func link(_ tool: Tool, tile: Bool = false) -> some View {
+        let info = tool.info
+        let icon = Image(systemName: info.symbol)
+            .font(.system(size: tile ? 24 : 20, weight: .medium))
+            .foregroundStyle(info.tint)
+            .frame(width: tile ? 48 : 40, height: tile ? 48 : 40)
+            .background(info.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: tile ? 15 : 12, style: .continuous))
+            .accessibilityHidden(true)
+        let arrow = Image(systemName: "chevron.right").font(.footnote.bold())
+            .foregroundStyle(.tertiary).accessibilityHidden(true)
+        let labels = VStack(alignment: .leading, spacing: 5) {
+            Text(info.name).font(tile ? .headline : .body.weight(.semibold)).foregroundStyle(.primary)
+            Text(info.detail).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return NavigationLink {
+            tool.destination
+        } label: {
+            if tile {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack { icon; Spacer(); arrow }
+                    labels
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(16).panelSurface()
+            } else {
+                HStack(spacing: 12) {
+                    icon
+                    labels
+                    arrow
+                }
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
-            .contentShape(Rectangle())
         }
         .buttonStyle(PanelButtonStyle())
-        .accessibilityIdentifier("tool-" + name)
+        .accessibilityIdentifier("tool-" + info.name)
     }
 }

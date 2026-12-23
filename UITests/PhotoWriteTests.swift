@@ -35,9 +35,9 @@ final class PhotoWriteTests: XCTestCase {
             }
         }
 
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 20))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 20))
+        filesTab.tap()
         tap("tool-链接下载")
         tap("link-resolve")
         tap("link-select-all")

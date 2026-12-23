@@ -16,9 +16,9 @@ final class GalleryTests: XCTestCase {
             return item
         }
 
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 12))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 12))
+        filesTab.tap()
         find("tool-链接下载").tap()
         let input = find("link-input")
         let resolve = find("link-resolve")
@@ -42,6 +42,16 @@ final class GalleryTests: XCTestCase {
         screenshot.name = "iToolbox-Gallery"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+        let position = second.frame.minY
+        app.tabBars.buttons["工具"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["工具"].firstMatch.waitForExistence(timeout: 6))
+        filesTab.tap()
+        XCTAssertTrue(app.navigationBars["链接下载"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        XCTAssertTrue(input.exists && save.isEnabled)
+        XCTAssertEqual(second.frame.minY, position, accuracy: 1)
+        XCTAssertEqual(second.value as? String, "已选")
+        XCTAssertEqual(first.value as? String, "未选")
         let selectAll = find("link-select-all")
         selectAll.tap()
         XCTAssertTrue(save.isEnabled)

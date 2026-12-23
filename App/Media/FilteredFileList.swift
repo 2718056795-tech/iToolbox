@@ -30,9 +30,7 @@ struct FilteredFileList: View {
                         listing(files)
                             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                                         prompt: "搜索文件名")
-                            .safeAreaInset(edge: .bottom, spacing: 0) {
-                                if multiple { actions }
-                            }
+                            .toolboxBottomBar(visible: multiple) { actions }
                     }
                 } else {
                     ProgressView("正在读取文件夹…")
@@ -168,8 +166,6 @@ struct FilteredFileList: View {
             .controlSize(.large).tint(Color.toolboxGlow)
             .disabled(selection.isEmpty)
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
-        .background(.regularMaterial)
     }
 
     private func unavailable(error: Bool) -> some View {

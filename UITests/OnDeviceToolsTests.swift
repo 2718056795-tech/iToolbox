@@ -76,9 +76,9 @@ final class OnDeviceToolsTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + arguments
         app.launch()
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 15))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
+        filesTab.tap()
         find("tool-Markdown 笔记", in: app).tap()
         let resources = find("notes-resources", in: app)
         XCTAssertEqual(resources.label, "本机 AI 与语音包")

@@ -22,9 +22,9 @@ final class DeviceSummaryTests: XCTestCase {
             add(image)
         }
 
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 15))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
+        filesTab.tap()
         find("tool-Markdown 笔记").tap()
         let editor = find("notes-editor")
         let original = try XCTUnwrap(editor.value as? String)

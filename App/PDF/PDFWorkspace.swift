@@ -45,13 +45,7 @@ struct PDFWorkspace: View {
                     .background(.regularMaterial)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if session.busy || !empty {
-                actionBar
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial)
-            }
-        }
+        .toolboxBottomBar(visible: session.busy || !empty) { actionBar }
         .background(ToolboxBackdrop())
         .navigationTitle("PDF 工具")
         .navigationBarTitleDisplayMode(.inline)
@@ -105,7 +99,7 @@ struct PDFWorkspace: View {
             FileImportSample.preparePasteIfRequested()
             #endif
         }
-        .onDisappear { session.cancel() }
+        .onExitTool { session.cancel() }
     }
 
     private var welcome: some View {

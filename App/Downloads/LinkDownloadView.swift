@@ -40,14 +40,10 @@ struct LinkDownloadView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10).padding(.bottom, 20)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if dockActions {
-                VStack(spacing: 7) {
-                    feedback
-                    actions
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial)
+        .toolboxBottomBar(visible: dockActions) {
+            VStack(spacing: 7) {
+                feedback
+                actions
             }
         }
         .background(ToolboxBackdrop())
@@ -62,7 +58,7 @@ struct LinkDownloadView: View {
             Button(next == .clear ? "清空" : "重新解析", role: .destructive) { perform(next) }
             Button("取消", role: .cancel) {}
         }
-        .onDisappear { session.cancel() }
+        .onExitTool { session.cancel() }
     }
 
     private func request(_ next: Replacement) {
@@ -96,6 +92,7 @@ struct LinkDownloadView: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("link-paste")
             }
             HStack(alignment: .top, spacing: 0) {
@@ -304,7 +301,7 @@ struct LinkDownloadView: View {
                     Text("小红书和抖音优先下载无水印源文件。预览与原件可能不同。会跳过可识别的平台水印版，作者已嵌入画面的标识会保留。")
                     Text("X 图片优先取原尺寸。X 动图原件为 MP4，另存为 GIF 时按完整时长抽取最多 80 帧。")
                     Text("M3U8 仅支持公开、未加密的点播，最多 3000 个分片。暂不支持直播、音画分离、不连续的分片或按字节范围读取。TS 请存储到“文件”。")
-                    Text("单个文件最多 512 MB。保持页面打开，离开前请保存或分享所需文件。")
+                    Text("单个文件最多 512 MB。下载时请保持应用在前台，返回文件列表前请保存或分享所需文件。")
                 }
                 .font(.subheadline).foregroundStyle(.secondary).padding(.top, 10)
             } label: {

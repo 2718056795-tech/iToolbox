@@ -12,6 +12,8 @@ struct MarkdownTools: View {
     @StateObject private var resources = NoteResources()
     @State private var showResources = false
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var editorHeight: CGFloat = 300
     @State private var picking: ImportRoute?
     @State private var photos = false
     @State private var clearing = false
@@ -31,23 +33,29 @@ struct MarkdownTools: View {
         ScrollView {
             VStack(spacing: 14) {
                 if session.title.isEmpty {
-                    ImportNotice(message: $session.importIssue)
                     inputs.disabled(session.busy)
                 } else {
                     editor.disabled(session.busy)
                 }
-                if session.busy {
-                    Panel {
-                        HStack {
-                            Text(session.status)
-                            Spacer()
-                            Button("取消") { session.cancel() }
-                        }
-                        if let progress = session.progress { ProgressView(progress).labelsHidden() }
-                    }
-                }
             }
             .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if session.importIssue != nil {
+                ImportNotice(message: $session.importIssue)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.regularMaterial)
+            }
+        }
+        .toolboxBottomBar(visible: session.busy) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(session.status).font(.subheadline.weight(.medium))
+                    if let progress = session.progress { ProgressView(progress).labelsHidden() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)
+            }
         }
         .background(ToolboxBackdrop())
         .tint(Color.toolboxTint)
@@ -56,15 +64,15 @@ struct MarkdownTools: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    editing = false
-                    showResources = true
-                } label: {
-                    Label("本机 AI 与语音包", systemImage: "cpu")
-                }
-                .disabled(session.busy)
-                .accessibilityIdentifier("notes-resources")
                 if !session.title.isEmpty {
+                    Button {
+                        editing = false
+                        showResources = true
+                    } label: {
+                        Label("本机 AI 与语音包", systemImage: "cpu")
+                    }
+                    .disabled(session.busy)
+                    .accessibilityIdentifier("notes-resources")
                     Button("新建") { clearing = true }.disabled(session.busy)
                 }
             }
@@ -102,7 +110,7 @@ struct MarkdownTools: View {
             Button("恢复原文", role: .destructive) { session.restore() }
             Button("取消", role: .cancel) {}
         }
-        .onDisappear { session.cancel() }
+        .onExitTool { session.cancel() }
         .onAppear {
             resources.summary = .current
             #if DEBUG && targetEnvironment(simulator)
@@ -140,14 +148,22 @@ struct MarkdownTools: View {
         return url
     }
 
-    @ViewBuilder private var inputs: some View {
+    private var modePicker: some View {
         Picker("笔记来源", selection: $mode) {
             ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
-        .pickerStyle(.segmented)
         .onChange(of: mode) { _, _ in
             editing = false
             session.importIssue = nil
+        }
+    }
+
+    @ViewBuilder private var inputs: some View {
+        if typeSize.isAccessibilitySize {
+            modePicker.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 44)
+        } else {
+            modePicker.pickerStyle(.segmented)
         }
 
         Panel {
@@ -182,7 +198,7 @@ struct MarkdownTools: View {
                         link = strings.joined(separator: "\n")
                         editing = false
                     }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
                 }
                 TextField("粘贴视频地址或分享文案", text: $link, axis: .vertical)
                     .focused($editing)
@@ -201,6 +217,30 @@ struct MarkdownTools: View {
                 Divider()
                 ImportAlternatives(format: format, route: $picking, receive: receive)
             }
+        }
+        if mode == .documents || mode == .subtitles {
+            Button {
+                editing = false
+                showResources = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "cpu").font(.title2).foregroundStyle(Color.toolboxTint)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("本机 AI 与语音包").font(.headline)
+                        Text("摘要 · \(resources.summary.title)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                }
+                .multilineTextAlignment(.leading)
+                .padding(18)
+                .panelSurface()
+            }
+            .buttonStyle(PanelButtonStyle())
+            .accessibilityLabel("本机 AI 与语音包")
+            .accessibilityValue(resources.summary.title)
+            .accessibilityIdentifier("notes-resources")
         }
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: "lock").accessibilityHidden(true)
@@ -238,8 +278,8 @@ struct MarkdownTools: View {
 
     @ViewBuilder private var editor: some View {
         Panel {
-            HStack {
-                Text(verbatim: session.title).font(.headline).lineLimit(1).truncationMode(.middle)
+            ResponsiveRow {
+                Text(verbatim: session.title).font(.headline).lineLimit(2).truncationMode(.middle)
                 Spacer()
                 Text("\(session.draft.count) 字符").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -248,7 +288,7 @@ struct MarkdownTools: View {
                 .font(.system(.subheadline, design: .monospaced))
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .scrollContentBackground(.hidden)
-                .frame(height: 300).padding(10)
+                .frame(height: min(max(editorHeight, 280), 460)).padding(10)
                 .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 15))
                 .privacySensitive()
                 .accessibilityIdentifier("notes-editor")
@@ -276,7 +316,7 @@ struct MarkdownTools: View {
                 .disabled(session.draft.isEmpty)
                 .accessibilityIdentifier("notes-export")
         }
-        hint("当前笔记只在本页保留。返回工具页前，请先存到「文件」或分享。")
+        hint("返回文件列表前，请先导出笔记，存到「文件」或分享。")
     }
 
     private func primary(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {

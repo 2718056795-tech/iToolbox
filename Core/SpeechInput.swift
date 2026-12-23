@@ -38,6 +38,14 @@ enum SpeechInput {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         guard let first = segments.first else { throw InvalidTime() }
         let formatted = text as NSString
+        // Range(_:in:) may admit indices inside a surrogate pair on Darwin.
+        // Validate both UTF-16 boundaries against complete graphemes explicitly.
+        var boundaries: Set<Int> = [0]
+        var units = 0
+        for character in text {
+            units += character.utf16.count
+            boundaries.insert(units)
+        }
         var output = [NoteCue]()
         var start = first.timestamp
         var previousStart = start
@@ -59,7 +67,8 @@ enum SpeechInput {
                   segment.timestamp >= previousStart, segment.duration >= 0,
                   (segment.timestamp + segment.duration).isFinite,
                   next >= previousLimit, next < formatted.length, range.length > 0,
-                  range.length <= formatted.length - next, Range(range, in: text) != nil
+                  range.length <= formatted.length - next,
+                  boundaries.contains(next), boundaries.contains(next + range.length)
             else { throw InvalidTime() }
             if next > offset, segment.timestamp - start >= 7 || segment.timestamp - previousEnd >= 1.2 {
                 try emit(until: next)

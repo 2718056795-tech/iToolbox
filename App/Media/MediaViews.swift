@@ -284,7 +284,7 @@ struct MediaWorkbench<Header: View>: View {
         .modifier(DocumentImport(route: $documents, format: mode.fileFormat, multiple: mode.multi,
                                  issue: $session.failure, receive: receive))
         .sheet(isPresented: $share) { MediaShare(files: session.outputs.map(\.url)) }
-        .onDisappear { session.cancel() }
+        .onExitTool { session.cancel() }
     }
 
     private func receive(_ items: [ImportItem]) {

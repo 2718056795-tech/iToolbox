@@ -243,6 +243,7 @@ struct ImportAlternatives: View {
                     accept(providers)
                 }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("import-paste")
             }
             HStack(spacing: 6) {

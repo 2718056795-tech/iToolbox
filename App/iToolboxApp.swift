@@ -29,24 +29,60 @@ struct ToolboxApp: App {
     }
 }
 
+private enum ToolboxTab: String {
+    case charge = "充电", files = "文件", tools = "工具"
+}
+
+private struct TabActivityKey: EnvironmentKey {
+    static let defaultValue: () -> Bool = { true }
+}
+
+private extension EnvironmentValues {
+    var tabIsActive: () -> Bool {
+        get { self[TabActivityKey.self] }
+        set { self[TabActivityKey.self] = newValue }
+    }
+}
+
+/// Leaving a tab hides its stack. Only a real exit should stop the local
+/// conversion. Hardware scans and LAN sharing deliberately always stop.
+private struct ExitTool: ViewModifier {
+    @Environment(\.tabIsActive) private var isActive
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onDisappear { if isActive() { action() } }
+    }
+}
+
+extension View {
+    func onExitTool(_ action: @escaping () -> Void) -> some View {
+        modifier(ExitTool(action: action))
+    }
+}
+
 private struct ToolboxTabs: View {
     // Only the panels that show live readings observe the one-second sampling updates.
     let monitor: Monitor
+    @State private var selection = ToolboxTab.charge
     @State private var settings = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
-        TabView {
-            page("充电", icon: "bolt.fill") {
+        TabView(selection: $selection) {
+            page(.charge, icon: "bolt.fill") {
                 PowerPanel(monitor: monitor)
                 AdapterPanel(monitor: monitor, history: monitor.history)
                 HardwareView(monitor: monitor)
                 HistorySection(history: monitor.history)
                 TemperatureMap(monitor: monitor)
             }
-            page("工具", icon: "briefcase.fill") {
+            page(.files, icon: "folder.fill") {
+                FileToolsView()
+            }
+            page(.tools, icon: "briefcase.fill") {
                 ToolsView()
             }
         }
@@ -59,7 +95,7 @@ private struct ToolboxTabs: View {
     }
 
     // Each tab owns a persistent stack. A fixed-height bar keeps its top inset stable on return.
-    private func page<Content: View>(_ title: String, icon: String,
+    private func page<Content: View>(_ tab: ToolboxTab, icon: String,
                                      @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             ScrollView {
@@ -68,7 +104,7 @@ private struct ToolboxTabs: View {
             }
             .scrollBounceBehavior(.basedOnSize, axes: .vertical)
             .background(ToolboxBackdrop())
-            .navigationTitle(title)
+            .navigationTitle(tab.rawValue)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -78,6 +114,8 @@ private struct ToolboxTabs: View {
                 }
             }
         }
-        .tabItem { Label(title, systemImage: icon) }
+        .environment(\.tabIsActive, { selection == tab })
+        .tabItem { Label(tab.rawValue, systemImage: icon) }
+        .tag(tab)
     }
 }

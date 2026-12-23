@@ -30,9 +30,9 @@ final class PDFTests: XCTestCase {
             add(attachment)
         }
 
-        let tools = app.tabBars.buttons["工具"].firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 12))
-        tools.tap()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 12))
+        filesTab.tap()
         tap(find("tool-PDF 工具"))
         let second = find("pdf-page-2")
         tap(second)
