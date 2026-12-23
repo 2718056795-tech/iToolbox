@@ -65,8 +65,7 @@ final class PDFProcessorTests: XCTestCase {
         XCTAssertEqual(PDFDocument(url: parts[0])?.page(at: 0)?.rotation, 180)
     }
 
-    func testImageOnlyPageBecomesReadableMarkdownAndTextWithoutChangingPDF() throws {
-        let folder = try workspace()
+    private func scan(in folder: URL) throws -> URL {
         let url = folder.appendingPathComponent("扫描件.pdf")
         let pixels = try XCTUnwrap(CGContext(
             data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
@@ -87,6 +86,12 @@ final class PDFProcessorTests: XCTestCase {
         document.draw(bitmap, in: box)
         document.endPDFPage()
         document.closePDF()
+        return url
+    }
+
+    func testImageOnlyPageBecomesReadableMarkdownAndTextWithoutChangingPDF() throws {
+        let folder = try workspace()
+        let url = try scan(in: folder)
         let original = try Data(contentsOf: url)
         let progress = Progress(totalUnitCount: -1)
         let markdown = try DocumentMarkdown.convert(url, title: "扫描件", progress: progress)
@@ -98,6 +103,74 @@ final class PDFProcessorTests: XCTestCase {
         let plain = try String(contentsOf: XCTUnwrap(output.first), encoding: .utf8)
         XCTAssertTrue(plain.contains(PDFPageText.notice) && plain.uppercased().contains("OCEAN"))
         XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
+    func testSearchablePDFReopensWithNativeTextScanBlankAndRepeatedPagesInOrder() throws {
+        let folder = try workspace()
+        let image = try scan(in: folder)
+        let original = try Data(contentsOf: image)
+        let input = try makePDF(in: folder, labels: ["ALPHA ALPHA", ""])
+        let pages = try PDFProcessor.inspect(input, name: "原件")
+        let scan = try PDFProcessor.inspect(image, name: "扫描")[0]
+        let copy = PDFLeaf(file: input, name: "原件", index: 0, rotation: 90)
+        let progress = Progress(totalUnitCount: 0)
+        let files = try PDFProcessor.export([pages[0], scan, pages[1], copy], as: .searchable,
+                                            to: folder, progress: progress)
+        XCTAssertEqual(files.map(\.lastPathComponent), ["可搜索.pdf"])
+        XCTAssertEqual(progress.fractionCompleted, 1)
+        let document = try XCTUnwrap(PDFDocument(url: files[0]))
+        XCTAssertEqual(document.pageCount, 4)
+        XCTAssertEqual(document.page(at: 3)?.rotation, 90)
+        XCTAssertEqual(document.findString("ALPHA", withOptions: []).count, 4)
+        let matches = document.findString("GARDEN", withOptions: .caseInsensitive)
+        XCTAssertEqual(matches.count, 1)
+        let match = try XCTUnwrap(matches.first?.pages.first)
+        XCTAssertEqual(document.index(for: match), 1)
+        XCTAssertNil(PDFSearch.sample(document.page(at: 2)?.string))
+        XCTAssertEqual(try Data(contentsOf: image), original)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)),
+                       Set([image.lastPathComponent, input.lastPathComponent, "可搜索.pdf"]))
+        // A hit on the following page cannot stand in for the missing layer on page 3.
+        XCTAssertThrowsError(try PDFSearch.verify(files[0], samples: ["ALPHA", "GARDEN", "ALPHA", nil],
+                                                 progress: progress)) {
+            XCTAssertTrue($0.localizedDescription.contains("第 3 页"))
+        }
+    }
+
+    func testSearchOverlayIsInvisibleAndSearchableInEnglishAndChinese() throws {
+        let folder = try workspace()
+        let original = try makePDF(in: folder, labels: [""])
+        let input = try XCTUnwrap(PDFDocument(url: original))
+        let source = try XCTUnwrap(input.page(at: 0))
+        let lines = [
+            PDFPageText.Line(text: "GARDEN", bounds: CGRect(x: 0.1, y: 0.65, width: 0.65, height: 0.15)),
+            PDFPageText.Line(text: "查询文字", bounds: CGRect(x: 0.1, y: 0.25, width: 0.65, height: 0.15))
+        ]
+        let output = try PDFSearch.overlay(lines, on: source, rotation: 0,
+                                           to: folder.appendingPathComponent("layer.pdf"), position: 1,
+                                           progress: Progress(totalUnitCount: 1))
+        let assembled = PDFDocument()
+        assembled.insert(output, at: 0)
+        let file = folder.appendingPathComponent("final.pdf")
+        XCTAssertTrue(assembled.write(to: file))
+        let reopened = try XCTUnwrap(PDFDocument(url: file))
+        let page = try XCTUnwrap(reopened.page(at: 0))
+        for line in lines {
+            let found = try XCTUnwrap(reopened.findString(line.text, withOptions: []).first)
+            let bounds = found.bounds(for: page)
+            XCTAssertEqual(bounds.midX, line.bounds.midX * 240, accuracy: 8)
+            XCTAssertEqual(bounds.midY, line.bounds.midY * 300, accuracy: 8)
+        }
+        func pixels(_ page: PDFPage) throws -> Data {
+            let rendered = try XCTUnwrap(PDFRaster.thumbnail.render(XCTUnwrap(page.pageRef)))
+            let context = try XCTUnwrap(CGContext(data: nil, width: rendered.width, height: rendered.height,
+                                                  bitsPerComponent: 8, bytesPerRow: rendered.width,
+                                                  space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(rendered, in: CGRect(x: 0, y: 0, width: rendered.width, height: rendered.height))
+            return Data(bytes: try XCTUnwrap(context.data), count: context.bytesPerRow * context.height)
+        }
+        XCTAssertEqual(try pixels(source), try pixels(page))
     }
 
     func testSplitAndExtractFollowSelectedOrder() throws {
@@ -249,6 +322,13 @@ final class PDFProcessorTests: XCTestCase {
         XCTAssertThrowsError(try PDFProcessor.export(pages, as: .text, to: folder, progress: Progress(totalUnitCount: 1))) {
             XCTAssertTrue($0.localizedDescription.contains("文字层"))
         }
+        for leaf in [PDFLeaf(file: locked, name: "加密", index: 0), pages[0]] {
+            XCTAssertThrowsError(try PDFProcessor.export([leaf], as: .searchable, to: folder, progress: Progress(totalUnitCount: 1))) {
+                XCTAssertTrue($0.localizedDescription.contains(leaf.file == locked ? "已锁定" : "文字层"))
+            }
+        }
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)),
+                       Set([invalid.lastPathComponent, locked.lastPathComponent, scan.lastPathComponent]))
     }
 
     func testReadableProtectedPDFAllowsMarkdownButCannotBeRewritten() throws {
@@ -299,13 +379,13 @@ final class PDFProcessorTests: XCTestCase {
         let pages = try PDFProcessor.inspect(input, name: "示例")
         let progress = Progress(totalUnitCount: 1)
         progress.cancel()
-        for mode in [PDFOutput.combined, .images] {
+        for mode in [PDFOutput.combined, .images, .searchable] {
             XCTAssertThrowsError(try PDFProcessor.export(pages, as: mode, to: folder, progress: progress)) {
                 XCTAssertTrue($0 is CancellationError)
             }
         }
         let missing = PDFLeaf(file: input, name: "示例", index: 1)
-        for mode in [PDFOutput.split, .images] {
+        for mode in [PDFOutput.split, .images, .searchable] {
             XCTAssertThrowsError(try PDFProcessor.export(pages + [missing], as: mode, to: folder,
                                                         progress: Progress(totalUnitCount: 2)))
         }

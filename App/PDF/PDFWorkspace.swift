@@ -112,7 +112,7 @@ struct PDFWorkspace: View {
                     .padding(.vertical, 8)
                     .accessibilityHidden(true)
                 Text("整理 PDF").font(.title2.bold())
-                Text("选取一份或多份 PDF，调整页面顺序、旋转或提取指定页。也可以合并、拆分、压缩或提取文字。")
+                Text("合并、拆分、旋转或压缩 PDF，也可以提取文字，给扫描件添加可搜索的文字层。")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 5)
@@ -177,7 +177,7 @@ struct PDFWorkspace: View {
                 }
                 .font(.subheadline.weight(.medium))
             }
-            Text("点选页面，拖动排序，长按可放大预览。拆分、压缩和提取文字在下方「更多」里。")
+            Text("点选页面，拖动排序，长按预览。展开下方「更多」可拆分、压缩或生成可搜索 PDF。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
@@ -278,6 +278,10 @@ struct PDFWorkspace: View {
                                 Label(PDFOutput.images.rawValue, systemImage: "photo.stack")
                             }
                             .accessibilityIdentifier("pdf-export-images")
+                            Button { session.export(.searchable) } label: {
+                                Label(PDFOutput.searchable.rawValue, systemImage: "doc.text.magnifyingglass")
+                            }
+                            .accessibilityIdentifier("pdf-export-searchable")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
                         }
                     } label: {
@@ -335,6 +339,10 @@ private struct PDFOutputView: View {
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
                     if export.mode == .images {
                         SaveImagesButton(files: export.files, folder: export.folder)
+                    }
+                    if export.mode == .searchable {
+                        Text("保留已有文字，扫描页在本机识别。空白或未识别出文字的页面仍保留原样，请核对结果。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     if export.mode == .text {
                         Text("没有文字层的页面会在本机识别，请核对标记的页面。")

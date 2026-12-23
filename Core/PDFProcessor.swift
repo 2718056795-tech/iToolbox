@@ -6,6 +6,7 @@ enum PDFOutput: String, CaseIterable, Sendable {
     case images = "PDF 转图片"
     case compressed = "压缩 PDF"
     case text = "提取文字"
+    case searchable = "可搜索 PDF"
 }
 
 #if canImport(PDFKit)
@@ -13,9 +14,9 @@ import PDFKit
 
 /// Called by the serial document worker. Only local file URLs and page descriptions leave it.
 enum PDFProcessor {
-    private enum Failure: LocalizedError {
+    enum Failure: LocalizedError {
         case invalid, locked, copyRestricted, encrypted, assemblyRestricted, changesRestricted
-        case empty, limit, missingPage(Int), render(Int), noText, recognition, write
+        case empty, limit, missingPage(Int), render(Int), noText, recognition, textLayer(Int), write
 
         var errorDescription: String? {
             switch self {
@@ -31,6 +32,7 @@ enum PDFProcessor {
             case .render(let page): return "无法将第 \(page) 页转为图片，请检查页面尺寸或可用内存。"
             case .noText: return "所选页面没有可提取的文字层，本机文字识别也没有找到清晰的文字。"
             case .recognition: return "页面没有可提取的文字层，未能完成本机文字识别，请选择少量页面重试。"
+            case .textLayer(let page): return "第 \(page) 页的文字层未能通过搜索验证，未导出文件。请检查页面或选择其他页面重试。"
             case .write: return "未能写出完整文件，请检查可用空间或更换 PDF。"
             }
         }
@@ -123,6 +125,7 @@ enum PDFProcessor {
         var text = ""
         var foundText = false
         var failedRecognition = false
+        var searchSamples: [String?] = []
         progress.totalUnitCount = Int64(pages.count + 1)
         progress.completedUnitCount = 0
         for (position, leaf) in pages.enumerated() {
@@ -157,6 +160,13 @@ enum PDFProcessor {
                     text += "（第 \(position + 1) 页未能完成文字识别。）"
                     failedRecognition = true
                 }
+            } else if mode == .searchable {
+                let (page, sample) = try autoreleasepool {
+                    try PDFSearch.page(source, rotation: leaf.rotation, position: position + 1,
+                                       in: folder, progress: progress)
+                }
+                combined.insert(page, at: combined.pageCount)
+                searchSamples.append(sample)
             } else {
                 // A new page per occurrence keeps independently rotated duplicates independent.
                 guard let page = source.copy() as? PDFPage else { throw Failure.missingPage(position + 1) }
@@ -185,6 +195,12 @@ enum PDFProcessor {
         case .combined:
             let file = folder.appendingPathComponent("合并.pdf")
             guard try write(combined, to: file, progress: progress) else { throw Failure.write }
+            return [file]
+        case .searchable:
+            guard searchSamples.contains(where: { $0 != nil }) else { throw Failure.noText }
+            let file = folder.appendingPathComponent("可搜索.pdf")
+            guard try write(combined, to: file, progress: progress) else { throw Failure.write }
+            try PDFSearch.verify(file, samples: searchSamples, progress: progress)
             return [file]
         case .compressed:
             let original = pages[0].file
@@ -235,7 +251,7 @@ enum PDFProcessor {
         return true
     }
 
-    private static func check(_ progress: Progress) throws {
+    static func check(_ progress: Progress) throws {
         try Task.checkCancellation()
         if progress.isCancelled { throw CancellationError() }
     }
