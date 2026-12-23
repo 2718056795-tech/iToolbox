@@ -84,6 +84,8 @@ for attempt in range(120):
 else:
     raise SystemExit("The sample publisher didn't write all documents")
 PYTHON
+    # System Files vends these documents independently of the source app.
+    xcrun simctl terminate "$phone" "$providerID" || true
 fi
 if [[ "$suite" == imports ]]; then
     filter_args=(-only-testing:NavigationTests/FileImportTests -only-testing:NavigationTests/DeviceSummaryTests)
@@ -92,7 +94,20 @@ elif [[ "$suite" == navigation ]]; then
 fi
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
-xcodebuild "${test_args[@]}" test-without-building ${filter_args[@]+"${filter_args[@]}"} || test_status=$?
+run_suite() {
+    xcodebuild "${test_args[@]}" test-without-building ${filter_args[@]+"${filter_args[@]}"}
+}
+run_suite 2>&1 | tee build/ui-attempt.log || test_status=$?
+# Retry one known simulator bootstrap failure, only if no test case started.
+# Never retry a failed assertion or a test that timed out after launch.
+if [[ $test_status -ne 0 ]] && grep -Fq 'Timed out waiting for AX loaded notification' build/ui-attempt.log &&
+        ! grep -q '^Test Case ' build/ui-attempt.log; then
+    echo 'Accessibility service was unavailable before any test ran. Rebooting the test simulator once.'
+    xcrun simctl shutdown "$phone"
+    xcrun simctl bootstatus "$phone" -b
+    test_status=0
+    run_suite || test_status=$?
+fi
 
 # Read only this disposable simulator and test interval before the EXIT trap.
 # Keep raw system messages in memory. File services may include paths, tokens
