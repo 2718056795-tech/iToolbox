@@ -22,9 +22,9 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.6（10）兼容版开发构建（aa7ac06）](https://github.com/2718056795-tech/iToolbox/actions/runs/51327834247)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `3e5b3d1154e6af4dcbce6f9bdf25ffe45cb7e574bc03b175e0518f91d3af9382`。
+这是 [0.3.7（11）兼容版开发构建（b744ebd）](https://github.com/2718056795-tech/iToolbox/actions/runs/51336815228)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `4ad980a51686d3e0fc0dd86f6ac04959eb89cfa7536c34e1a979a34fa8154126`。
 
-本次开发包通过了 Mac 核心测试。充电头可原地展开，系统模型不可用时可直接生成离线摘要。模拟器已验证三栏切换、选图、相册写入、PDF 整理、文件夹列表过滤和笔记导出。系统直接选取双页 PDF、Word 和 GBK 中文文本已在模拟器上打开并核对内容。首次选文件时如果「最近项目」为空，请点右下角「浏览」进入文件夹。[查看导入说明](#导入文件与筛选格式) · [回退到 0.3.5](https://raw.githubusercontent.com/2718056795-tech/iToolbox/636e82f8dba6fe29e26d9dd54f3af0673f6afd77/Downloads/iToolbox-compatible.ipa)
+本次开发包通过了 Mac 核心测试。充电头可原地展开，系统模型不可用时可直接生成离线摘要。模拟器已验证三栏切换、选图、相册写入、PDF 整理、文件夹列表过滤和笔记导出。系统直接选取双页 PDF、Word 和 GBK 中文文本已在模拟器上打开并核对内容。首次选文件时如果「最近项目」为空，请点右下角「浏览」进入文件夹。[查看导入说明](#导入文件与筛选格式) · [回退到 0.3.6](https://raw.githubusercontent.com/2718056795-tech/iToolbox/ddd66e952baee32ce04abae021cec3ce8cd76c40/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
