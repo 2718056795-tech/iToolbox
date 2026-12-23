@@ -1,17 +1,34 @@
 # iToolbox 功能取舍
 
-以单台 iPhone 能否完成常用任务为准。优先解决系统转写中断、扫描件无法搜索、视频字幕难导出和拍完照片要换底色这四件事。无需账号，不上传文档、照片和录音。下载公开媒体、云盘原件和可选模型时需要网络。
+以单台 iPhone 能否完成常用任务为准。本轮处理了本地转写、扫描页搜索、导出字幕、批量抠图换底和视频截取动图。无需账号，不上传文档、照片和录音。下载公开媒体、云盘原件和可选模型时需要网络。
+
+## 项目与代码对照
+
+截图所列的开源项目中，直接编译进应用的是 **whisper.cpp 和它的 ggml 后端**。另外，充电模块改写了 MiniWatts 的部分代码。其余项目用于评估功能和交互，没有随安装包分发。系统语音包与 Whisper 模型可分别使用，后者由用户按需安装。
+
+| 用户关心的功能 | 已接入的实现 | 对应代码 |
+|---|---|---|
+| 供电读数、充电头握手 | 裁剪并改写 [MiniWatts](https://github.com/ResistanceTo/MiniWatts) 的电源和传感器读取。按系统提供的字段显示，不推测厂商和型号 | [读取](../App/Power/PowerReader.swift) · [握手信息](../Core/AdapterHandshake.swift) · [归属与改动](../Resources/Legal/NOTICE.txt) |
+| 离线语音识别 | 静态编译 whisper.cpp 和 ggml，按需安装 Whisper Small 多语种模型 | [版本和编译选项](../scripts/build-whisper.sh) · [C++ 接口](../Native/ITBWhisper.cpp) · [读取音轨](../Core/SpeechAssetReader.swift) · [Swift 调用](../App/Notes/WhisperEngine.swift) |
+| 视频转时间轴笔记、导出 SRT | 参考 [BiliNote](https://github.com/JefferyHcool/BiliNote) 的时间轴，使用本机引擎取得片段，Swift 编排字幕。尚不支持把字幕压入画面 | [时间轴](../Core/TimelineNotes.swift) · [SRT 导出](../Core/SRTExport.swift) |
+| PDF 扫描件转搜索版 | Apple PDFKit、Vision、Core Text。借鉴 BentoPDF 和 Stirling-PDF 的页面操作与导出流程 | [页面识别](../Core/PDFPageText.swift) · [透明文字层](../Core/PDFSearch.swift) |
+| 文档转 Markdown 或 TXT | 参考 [MarkItDown](https://github.com/microsoft/markitdown) 的文件分类，Swift 本机转换。支持读取 DOCX 正文，暂不生成可编辑的 Office 文件 | [文档转换](../Core/DocumentMarkdown.swift) · [离线摘录](../Core/NoteHighlights.swift) |
+| 主体抠图、换背景 | Apple Vision 前景分割和 Core Image 合成。支持批量导出 PNG，暂不自动裁成证件照 | [前景与背景](../Core/SubjectCutout.swift) |
+| 普通视频、实况照片及 X 动图转 GIF | 系统 AVFoundation 和 Image I/O，本机编码并检查输出 | [选段计划](../Core/VideoGIF.swift) · [编解码](../App/Media/MediaVideo.swift) · [播放](../App/Media/GIFPlayback.swift) |
 
 ## 本轮采用
 
+选好本机文件且转写模型或系统语音包已就绪时，下列操作都可离线完成。[许可和改动](../Resources/Legal/NOTICE.txt)随应用一同提供。
+
 | 任务 | 入口 | 实现与限制 |
 |---|---|---|
-| 转写中断时继续 | 文件 → 笔记与转写 → 音视频或链接 → Whisper | 直接使用 [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990)。系统和 Whisper 可单独选用，自动模式优先已安装的系统语音包。只需重试未完成时段，保留已经完成的内容。长视频请在前台处理 |
+| 视频选段转 GIF | 工具 → 媒体转换 → 视频转 GIF | 由 AVFoundation 按视频轨定位，Image I/O 编码无声循环 GIF。选段最长 12 秒，6、10 或 15 帧每秒。保留旋转方向，按单帧长边 720 像素、全部帧约 1600 万像素的上限自适应缩小。导出后核对帧数、帧间隔和循环标志，再显示可暂停的预览。可用 [4 秒竖屏测试视频](Orbit.mov) 试用 |
+| 转写中断时继续 | 文件 → 笔记与转写 → 音视频或链接 → Whisper | 直接使用 [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990)。系统和 Whisper 可单独选用，自动模式优先已安装的系统语音包。选用 Whisper 时直接读取音轨。视频和长录音按最长 45 秒分段，先合并左右声道，再检查解码时长。直接读取失败时尝试提取该段音频。只需重试未完成时段，保留已经完成的内容。长视频请在前台处理 |
 | 原始时间轴导出 | 笔记与转写 → 字幕 SRT → 导出 SRT | 支持 SRT、WebVTT、公开字幕与语音转写。保留原有起止时间和多行字幕。缺少结束时间时，默认取下个时间点或三秒内的较早者。不会把摘要混入字幕。转写生成的时间戳和人名需要校对 |
-| 扫描件加文字层 | 文件 → PDF 工具 → 更多 → 可搜索 PDF | 参考 [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) 的处理流程。已有文字的页面直接保留。扫描页使用 [PDFKit](https://developer.apple.com/documentation/pdfkit/pdfdocumentwriteoption/savetextfromocroption) 和 Vision，必要时将识别文字按位置写成不可见文字层。重新打开文件检查搜索结果。混合图文、复杂表格、手写和低对比度页面需人工复核 |
+| 扫描件加文字层 | 文件 → PDF 工具 → 更多 → 可搜索 PDF | 参考 [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) 的处理流程。已有文字的页面直接保留。扫描页用 Vision 识别，用 Core Text 在原图上写入不可见文字层。用 [PDFKit](https://developer.apple.com/documentation/pdfkit/pdfdocumentwriteoption/savetextfromocroption) 重开副本，检查各行识别结果和重复行次数，并按页搜索开头和结尾的词。校验针对已识别文字，系统漏识或误识的内容仍需人工核对。混合图文、复杂表格、手写和低对比度页面需人工复核 |
 | 批量抠图换底 | 工具 → 媒体转换 → 主体抠图 | 用 [Apple Vision 前景识别](https://developer.apple.com/documentation/vision/vngenerateforegroundinstancemaskrequest) 生成透明、白、蓝、红底 PNG。保留原图，逐图反馈。输出最长边 4096 像素，最多 1200 万像素。不会自动校验官方证件照规格 |
 
-用[离线样本包](ImportCheck.zip)里的 08、09 可检查深浅背景、灰度和彩色照片。两张样片来自 scikit-image 0.25.2，均为 CC0。相机由 [Lav Varshney](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L339-L358) 拍摄，咖啡杯由 [Rachel Michetti](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L912-L926) 拍摄，鸣谢 Pikolo Espresso Bar。样片不随应用分发。
+用[离线样本包](ImportCheck.zip)里的 08、09 可检查深浅背景、灰度和彩色照片。在 [Mac 的 Vision 测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795172/job/158687233231)中，相机和咖啡杯样片分别生成了 176,355 和 124,422 个透明像素，两张图都保留了不透明的主体像素。这个检查能发现全透明或原图未处理的情况，边缘质量还需目视检查。两张样片来自 scikit-image 0.25.2，均为 CC0。相机由 [Lav Varshney](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L339-L358) 拍摄，咖啡杯由 [Rachel Michetti](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L912-L926) 拍摄，鸣谢 Pikolo Espresso Bar。样片不随应用分发。
 
 ### 为什么选择可选的 Small 模型
 
@@ -40,8 +57,8 @@
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/tree/master/swift-api-examples) | 分辨讲话人、降噪、目标人声提取 | 给不同说话人标号和单独提取某人的音轨需要不同模型。提取特定人声还需经授权的参考语音与串音测试 |
 | 视频内嵌字幕 | 把已校对的 SRT 写入画面 | 先开放可复用的字幕文件。烧录前需要验证旋转、竖屏、HDR、字体、音画同步和重新编码后的清晰度 |
 
-## 电量显示为什么可能有差异
+## 为什么移除电量显示
 
 [Apple 的 powerd 实现](https://github.com/apple-oss-distributions/PowerManagement/blob/d415e45501842834a280930c3eed9186544a67f0/pmconfigd/BatteryTimeRemaining.m#L5087-L5104)在启用低精度模式时会将电量四舍五入至 5 的倍数，再限制在 1 到 100 之间。[MiniWatts 的 iOS 27 样本](https://github.com/ResistanceTo/MiniWatts/blob/f39623f3bc4c7dc6ea436c2392499ee51a4d657e/CLAUDE.md#L240-L244)也观察到了这种现象。例如，68% 可能报告成约 70%。
 
-应用只读取本机电池。电源服务、注册表和设备接口返回的精度不一致时，尽量选取同一档内更细的有效读数。处在可能经过取整的档位时保守地标「约」。点充电卡片右上角查看来源。记录同一时刻返回相同电量的接口，只有起止读数存在共同来源时才计算增量，防止换来源导致虚假的掉电提示。拔线时功率立即清空。若设备接口暂时只报同档近似值，会沿用两秒内的较细电量，等下一次刷新。系统只提供粗略值时，准确电量仍以状态栏为准。
+从 0.3.9 起，功率卡、记录对比、分享报告和独立版系统显示都不再展示电量。剩余电量请看系统状态栏。已移除百分比查询及由此推算的增幅和掉电提示。旧记录在本机保留原始归档，读取时隐藏相关字段和事件。拔线时仍立即清除输入功率。
