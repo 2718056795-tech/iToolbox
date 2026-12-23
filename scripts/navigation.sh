@@ -19,7 +19,10 @@ if not phone:
 print(phone or candidates[0]["udid"])
 ')
 xcrun simctl list devices | grep "$phone"
+# Keep simulator boot and Swift compilation from competing for the runner's memory.
+test_args=(-project iToolbox.xcodeproj -scheme Navigation
+    -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO
+    -derivedDataPath build/navigation)
+xcodebuild "${test_args[@]}" build-for-testing
 xcrun simctl boot "$phone" || xcrun simctl bootstatus "$phone" -b
-xcodebuild -project iToolbox.xcodeproj -scheme Navigation \
-  -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO \
-  -derivedDataPath build/navigation test
+xcodebuild "${test_args[@]}" test-without-building
