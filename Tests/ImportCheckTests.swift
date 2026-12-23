@@ -61,5 +61,68 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertGreaterThan(try Data(contentsOf: audio).count, 20000)
         #endif
     }
+
+    func testFilesWithTemporaryNamesAreValidatedAndOpenedFromTheCapturedData() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pdf = try extract("01-Pages.pdf", into: folder)
+        let data = try Data(contentsOf: pdf)
+        try FileManager.default.removeItem(at: pdf)
+        for name in ["记录", "记录.tmp", "记录.PDF.TEMP"] {
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url)
+            XCTAssertTrue(try FilteredFolder(url: folder).files(matching: .pdf).isEmpty)
+            let page = ImportItem.picked(url, format: .pdf)
+            let note = ImportItem.picked(url, format: .documents)
+            try FileManager.default.removeItem(at: url)
+            for item in [page, note] {
+                let copy = try await item.copy(into: folder)
+                XCTAssertEqual(copy.name.lowercased(), "记录.pdf")
+                XCTAssertEqual(copy.url.pathExtension, "pdf")
+                XCTAssertEqual(try Data(contentsOf: copy.url), data)
+                #if canImport(PDFKit)
+                XCTAssertEqual(try PDFProcessor.inspect(copy.url, name: copy.name).count, 2)
+                XCTAssertTrue(try DocumentMarkdown.convert(copy.url, title: "").contains("LIGHTHOUSE"))
+                #endif
+                try FileManager.default.removeItem(at: copy.url)
+            }
+        }
+        for name in ["03-Word.docx", "04-Windows.txt"] {
+            let source = try extract(name, into: folder)
+            let temp = source.appendingPathExtension("tmp")
+            try FileManager.default.moveItem(at: source, to: temp)
+            let item = ImportItem.picked(temp, format: .documents)
+            let copy = try await item.copy(into: folder)
+            XCTAssertEqual(copy.name, name)
+            let note = try DocumentMarkdown.convert(copy.url, title: "")
+            XCTAssertTrue(note.contains(name.hasSuffix(".txt") ? "中文文档导入成功。" : "海岸观察记录"))
+        }
+    }
+
+    func testTemporarySuffixDoesNotTurnArbitraryFilesIntoPDF() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("文件.tmp")
+        for sample in ["text", "PK\u{3}\u{4}%PDF-1.7", "%PDF-fake"] {
+            try Data(sample.utf8).write(to: file)
+            let opened = try OpenedImport(file, format: .pdf)
+            XCTAssertThrowsError(try opened.copy(into: folder))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["文件.tmp"])
+        }
+        let docx = try extract("03-Word.docx", into: folder)
+        try Data(contentsOf: docx).write(to: file)
+        XCTAssertThrowsError(try OpenedImport(file, format: .pdf).copy(into: folder))
+        #if canImport(PDFKit)
+        try Data("%PDF-1.7\nIncomplete".utf8).write(to: file)
+        let truncated = try OpenedImport(file, format: .pdf).copy(into: folder)
+        XCTAssertThrowsError(try PDFProcessor.inspect(truncated, name: "文件.pdf"))
+        XCTAssertThrowsError(try DocumentMarkdown.convert(truncated, title: ""))
+        #endif
+        XCTAssertThrowsError(try ImportFormat.pdf.importName(for: folder.appendingPathComponent("会议.txt.tmp")))
+        XCTAssertThrowsError(try ImportFormat.subtitles.importName(for: file))
+        XCTAssertEqual(try ImportFormat.drive.importName(for: file), file)
+    }
 }
 #endif

@@ -86,6 +86,24 @@ enum ImportFormat: Sendable, Equatable {
         }
     }
 
+    /// Only a document the user explicitly chose may be probed. Folder
+    /// listings remain name-only and never open unrelated files.
+    func importName(for url: URL) throws -> URL {
+        guard url.isFileURL else { throw ImportFailure.unavailable }
+        if requestDocumentCopy, !url.hasDirectoryPath {
+            let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
+            let candidate = temporary ? url.deletingPathExtension() : url
+            if temporary, accepts(candidate) { return candidate }
+            if candidate.pathExtension.isEmpty, self == .pdf || self == .documents {
+                // OpenedImport checks the actual header before writing even
+                // one byte. PDFKit must still validate the complete document.
+                return candidate.appendingPathExtension("pdf")
+            }
+        }
+        try validate(url)
+        return url
+    }
+
     /// Limit the temporary copy as well as the subsequent parser. PDF editing
     /// and media processing have their own page / duration limits.
     func megabyteLimit(for file: URL) -> Int? {

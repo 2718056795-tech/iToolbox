@@ -70,7 +70,7 @@ struct ImportItem {
             // Retain the granted URL and keep the read coordinated through
             // the last byte. iCloud only needs to fetch the chosen documents.
             defer { withExtendedLifetime(access) {} }
-            try format.validate(url)
+            _ = try format.importName(for: url)
             let coordinator = NSFileCoordinator()
             let cancellation = ReadCancellation(coordinator)
             return try await withTaskCancellationHandler {

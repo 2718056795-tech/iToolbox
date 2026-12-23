@@ -68,17 +68,21 @@ jobs:
       matrix:
         include:
           - suite: navigation
+            runner: macos-15
+            fallback: macos-15-intel
             screens: simulator-screens
             log: navigation-log
           - suite: imports
+            runner: macos-15-intel
+            fallback: macos-15
             screens: import-screens
             log: import-log
     concurrency:
-      group: itoolbox-${{ matrix.suite }}-${{ github.ref }}
+      group: itoolbox-${{ matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
       cancel-in-progress: false
     # Spread retries across runner pools if GitHub cannot allocate the first Mac.
-    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 45
+    runs-on: ${{ github.run_attempt == 1 && matrix.runner || github.run_attempt == 2 && 'macos-26' || matrix.fallback }}
+    timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -93,7 +97,7 @@ jobs:
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
         # Includes cold boot, the Files picker and both document workspaces.
-        timeout-minutes: 35
+        timeout-minutes: 50
         run: ./scripts/navigation.sh "${{ matrix.suite }}"
       - name: Export simulator screenshots
         if: ${{ !cancelled() }}

@@ -89,15 +89,14 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
             #endif
 
-            // Only open a directory in place. Importing a document as a copy
-            // lets Files finish downloading it before delivering the URL.
+            // A directory is always opened in place. For documents ask
+            // Files to materialize a copy and use its own presentation style.
             let copy = !folder && configuration.format.requestDocumentCopy
             let picker = UIDocumentPickerViewController(
                 forOpeningContentTypes: folder ? [.folder] : configuration.format.contentTypes, asCopy: copy)
             picker.allowsMultipleSelection = !folder && configuration.multiple
             picker.shouldShowFileExtensions = true
             picker.delegate = self
-            picker.modalPresentationStyle = .pageSheet
             active = picker
             ImportTrace.mark(folder ? "present-folder" : copy ? "present-copy" : "present-open")
             presenter.present(picker, animated: true) {

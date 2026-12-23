@@ -118,8 +118,8 @@ except (OSError, subprocess.SubprocessError):
 print("Simulator import events (tech.itoolbox.dev.import / Flow):")
 events = 0
 failures = collections.Counter()
-domains = re.compile(r"\b(NSCocoaErrorDomain|NSFileProviderErrorDomain|NSPOSIXErrorDomain|"
-                     r"NSURLErrorDomain|NSOSStatusErrorDomain)\s+Code=(-?\d{1,7})\b")
+domains = re.compile(r"\b(NSCocoaErrorDomain|NSFileProviderErrorDomain|NSFileProviderResolverErrorDomain|"
+                     r"NSPOSIXErrorDomain|NSURLErrorDomain|NSOSStatusErrorDomain)\s+Code=(-?\d{1,7})\b")
 causes = {"timeout": r"timed?\s*out", "permission": r"denied|permission|not permitted|sandbox",
           "interrupted": r"invalidat|interrupt|disconnect|terminat|crash",
           "missing": r"no such file|not found|does not exist", "unavailable": r"unavailable|offline"}
@@ -138,14 +138,19 @@ for line in logs.stdout.splitlines():
         print(stamp.group() if stamp else "-", message)
         events += 1
     elif item.get("messageType") in ("Error", "Fault"):
-        code = domains.search(message)
-        if code:
-            reason = ":".join(code.groups())
+        codes = domains.findall(message)
+        if codes:
+            reason = "/".join(":".join(pair) for pair in codes[:3])
         else:
             reason = next((key for key, pattern in causes.items() if re.search(pattern, message, re.I)), "other")
+        if "bookmark" in message.lower():
+            reason = "bookmark/" + reason
         if reason != "other" and failures[reason] < 8:
             stamp = re.search(r"\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?", str(item.get("timestamp", "")))
-            print(stamp.group() if stamp else "-", "File service event", reason)
+            service = item.get("process")
+            if service not in ("fileproviderd", "DocumentManagerService"):
+                service = "Files"
+            print(stamp.group() if stamp else "-", service, "event", reason)
         failures[reason] += 1
 print("Import event count:", events)
 print("File service errors:", dict(failures.most_common(8)))

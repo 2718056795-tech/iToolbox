@@ -10,16 +10,18 @@ import Glibc
 final class OpenedImport {
     let name: String
     private let fileExtension: String
+    private let checkPDFHeader: Bool
     private let handle: FileHandle
     private let length: Int64
     private let access: FileAccess
 
     init(_ url: URL, format: ImportFormat, suggestedName: String? = nil, access: FileAccess? = nil) throws {
         guard url.isFileURL else { throw ImportFailure.unavailable }
-        let file = suggestedName.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? url
-        try format.validate(file)
+        let supplied = suggestedName.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? url
+        let file = try format.importName(for: supplied)
         name = file.lastPathComponent
         fileExtension = format == .drive ? "" : file.pathExtension.lowercased()
+        checkPDFHeader = fileExtension == "pdf" && supplied.lastPathComponent != file.lastPathComponent
 
         self.access = access ?? FileAccess(url: url)
         let fd = url.withUnsafeFileSystemRepresentation { path -> Int32 in
@@ -44,6 +46,16 @@ final class OpenedImport {
     func copy(into directory: URL) throws -> URL {
         defer { try? handle.close() }
         try Task.checkCancellation()
+        if checkPDFHeader {
+            // Read the already-open handle on the worker, never reopen the
+            // provider's path or consume the first bytes of the output.
+            guard let header = try handle.read(upToCount: 8), header.count == 8,
+                  header.starts(with: "%PDF-".utf8), (49...50).contains(header[5]),
+                  header[6] == 46, (48...57).contains(header[7]) else {
+                throw ImportFailure.message("临时文件缺少可识别的 PDF 文件头，请重新选择带有原扩展名的文档。")
+            }
+            try handle.seek(toOffset: 0)
+        }
         let base = directory.appendingPathComponent(UUID().uuidString)
         let target = fileExtension.isEmpty ? base : base.appendingPathExtension(fileExtension)
         var complete = false
