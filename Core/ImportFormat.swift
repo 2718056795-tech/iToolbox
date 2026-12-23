@@ -8,6 +8,16 @@ import UniformTypeIdentifiers
 enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive
 
+    // Ask Files to materialize documents before handing off to us. The app
+    // never edits the source. Large media/drive transfers keep in-place access
+    // to avoid an additional system copy of the whole batch.
+    var requestDocumentCopy: Bool {
+        switch self {
+        case .pdf, .documents, .subtitles: return true
+        case .audiovisual, .images, .movies, .drive: return false
+        }
+    }
+
     var label: String {
         switch self {
         case .pdf: return "PDF"

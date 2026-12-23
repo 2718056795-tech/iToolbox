@@ -6,6 +6,15 @@ import UniformTypeIdentifiers
 @testable import ToolboxCore
 
 final class ImportItemTests: XCTestCase {
+    func testDocumentImportsMaterializeBeforeHandoff() {
+        for format in [ImportFormat.pdf, .documents, .subtitles] {
+            XCTAssertTrue(format.requestDocumentCopy)
+        }
+        for format in [ImportFormat.audiovisual, .images, .movies, .drive] {
+            XCTAssertFalse(format.requestDocumentCopy)
+        }
+    }
+
     private func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

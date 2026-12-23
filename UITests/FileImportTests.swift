@@ -8,8 +8,18 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testPDFThroughSystemFolderGrant() {
+        checkImport("01-Pages", selectDirectory: true)
+    }
+
+    @MainActor
     func testNotesFromTextThroughFiles() {
         checkImport("04-Windows", expectedText: ["中文文档导入成功。"])
+    }
+
+    @MainActor
+    func testNotesFromTextThroughSystemFolderGrant() {
+        checkImport("04-Windows", expectedText: ["中文文档导入成功。"], selectDirectory: true)
     }
 
     @MainActor
@@ -23,7 +33,7 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
-    private func checkImport(_ filename: String, expectedText: [String]? = nil) {
+    private func checkImport(_ filename: String, expectedText: [String]? = nil, selectDirectory: Bool = false) {
         continueAfterFailure = false
         let notes = expectedText != nil
         let app = XCUIApplication()
@@ -32,7 +42,8 @@ final class FileImportTests: XCTestCase {
 
         func capture(_ stage: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            attachment.name = "iToolbox-Files-\(notes ? "Notes" : "PDF")-\(filename)-\(stage)"
+            let screen = selectDirectory ? "Folder" : notes ? "Notes" : "PDF"
+            attachment.name = "iToolbox-Files-\(screen)-\(filename)-\(stage)"
             attachment.lifetime = .keepAlways
             add(attachment)
         }
@@ -54,12 +65,12 @@ final class FileImportTests: XCTestCase {
         tap(element(notes ? "tool-Markdown 笔记" : "tool-PDF 工具"))
         let result = element(notes ? "notes-editor" : "pdf-page-2")
         XCTAssertFalse(result.exists, "导入前工作区必须为空")
-        let importer = element(notes ? "notes-import" : "pdf-import")
+        let importer = element(selectDirectory ? "import-folder" : notes ? "notes-import" : "pdf-import")
         let error = element("import-error")
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
         // Match only the system picker's navigation control, never an app action.
         let open = app.navigationBars.buttons.matching(NSPredicate(
-            format: "label MATCHES[c] %@", #"^(打开|Open|选取|Choose|添加|Add)(\s*[（(]?[0-9]+.*)?$"#))
+            format: "label MATCHES[c] %@", #"^(打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)(\s*[（(]?[0-9]+.*)?$"#))
             .firstMatch
 
         func ready(_ item: XCUIElement, timeout: TimeInterval) -> Bool {
@@ -78,6 +89,9 @@ final class FileImportTests: XCTestCase {
 
         func showFile() -> Bool {
             let deadline = Date(timeIntervalSinceNow: 60)
+            let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
+            let currentFolder = app.navigationBars.descendants(matching: .any).matching(folderPredicate).firstMatch
+            if selectDirectory && currentFolder.waitForExistence(timeout: 4) { return true }
             if ready(file, timeout: 5) { return true }
             // Allow for the first-run Files introduction. The picker may use
             // the simulator language instead of the host app's language.
@@ -85,8 +99,6 @@ final class FileImportTests: XCTestCase {
                 guard choose(["继续", "Continue", "开始使用", "Get Started"], in: app.buttons) else { break }
                 if ready(file, timeout: 3) { return true }
             }
-            let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
-            let currentFolder = app.navigationBars.buttons.matching(folderPredicate).firstMatch
             let folder = app.cells.matching(folderPredicate).firstMatch
             if !file.exists && !currentFolder.exists {
                 // The samples belong to another app. Do not provide a path,
@@ -103,6 +115,7 @@ final class FileImportTests: XCTestCase {
                 }
                 if !file.exists && ready(folder, timeout: 8) { folder.tap() }
             }
+            if selectDirectory && currentFolder.waitForExistence(timeout: 8) { return true }
             return ready(file, timeout: max(1, deadline.timeIntervalSinceNow))
         }
 
@@ -124,6 +137,36 @@ final class FileImportTests: XCTestCase {
             guard showFile() else { return fail("重试后系统选取器仍未显示 \(filename)") }
         }
         capture("Picker")
+        if selectDirectory {
+            guard ready(open, timeout: 10) else { return fail("系统未提供选取当前目录的操作") }
+            open.tap()
+            // Scope any system permission prompt to this synthetic directory.
+            let alert = app.alerts.firstMatch
+            if alert.waitForExistence(timeout: 3),
+               alert.staticTexts.allElementsBoundByIndex.contains(where: { $0.label.contains("ITBFiles") }) {
+                choose(["允许", "Allow", "打开", "Open"], in: alert.buttons)
+            }
+            func row(_ name: String) -> XCUIElement {
+                app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            }
+            let document = row(filename + (notes ? ".txt" : ".pdf"))
+            guard ready(document, timeout: 25) else { return fail("系统文件夹选择后未进入应用内筛选列表") }
+            XCTAssertEqual(row("03-Word.docx").exists, notes)
+            XCTAssertEqual(row("04-Windows.txt").exists, notes)
+            capture("Filtered")
+            document.tap()
+            if !notes { tap(app.buttons["导入已选的 1 项"].firstMatch) }
+            guard ready(result, timeout: 20) else { return fail("从外部目录选择后未读到文件") }
+            if let expectedText {
+                let text = result.value as? String ?? ""
+                for marker in expectedText { XCTAssertTrue(text.contains(marker)) }
+            } else {
+                XCTAssertTrue(element("pdf-page-1").exists)
+            }
+            XCTAssertFalse(error.exists)
+            capture("Imported")
+            return
+        }
         file.tap()
         // Some hosts force multi-select for all formats. Prefer the picker
         // confirmation over tapping an already selected cell a second time.
@@ -136,7 +179,7 @@ final class FileImportTests: XCTestCase {
 
         // A visible document in the system sheet is never an import result.
         // Retry the actual user action only if that sheet is still active.
-        if !ready(result, timeout: 50) {
+        if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             guard !retried, file.exists, file.isHittable else {
                 return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
@@ -149,7 +192,7 @@ final class FileImportTests: XCTestCase {
             } else {
                 return fail("系统未保留选中状态或「打开」按钮不可用")
             }
-            guard ready(result, timeout: 50) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
+            guard ready(result, timeout: 25) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
         }
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         capture("Imported")

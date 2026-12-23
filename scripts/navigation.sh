@@ -9,7 +9,11 @@ case "$suite" in
     *) echo "Unknown simulator suite" >&2; exit 2 ;;
 esac
 # Only the sample publisher exposes its synthetic Documents folder.
-mkdir -p build
+mkdir -p build/ImportSamples
+for file in 01-Pages.pdf 03-Word.docx 04-Windows.txt; do
+    unzip -p Docs/ImportCheck.zip "$file" > "build/ImportSamples/$file"
+    test -s "build/ImportSamples/$file"
+done
 cp Config/App.plist build/FilesSource.plist
 plutil -replace CFBundleDisplayName -string ITBFiles build/FilesSource.plist
 plutil -insert UIFileSharingEnabled -bool true build/FilesSource.plist
@@ -61,13 +65,25 @@ if [[ "$suite" != navigation ]]; then
     providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
     [[ "$providerID" == *.fixtures ]]
     xcrun simctl install "$phone" "$provider"
+    xcrun simctl launch "$phone" "$providerID"
     container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
     [[ -n "$container" && -d "$container/Documents" ]]
-    for file in 01-Pages.pdf 03-Word.docx 04-Windows.txt; do
-        unzip -p Docs/ImportCheck.zip "$file" > "$container/Documents/$file"
-        test -s "$container/Documents/$file"
-    done
-    xcrun simctl launch "$phone" "$providerID"
+    python3 - "$container/Documents" <<'PYTHON'
+from pathlib import Path
+import sys, time
+files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
+assert len(files) == 3
+for attempt in range(120):
+    try:
+        if all((Path(sys.argv[1]) / key).read_bytes() == data for key, data in files.items()):
+            print("Independent Files provider published three verified documents")
+            break
+    except FileNotFoundError:
+        pass
+    time.sleep(.5)
+else:
+    raise SystemExit("The sample publisher didn't write all documents")
+PYTHON
 fi
 if [[ "$suite" == imports ]]; then
     filter_args=(-only-testing:NavigationTests/FileImportTests -only-testing:NavigationTests/DeviceSummaryTests)

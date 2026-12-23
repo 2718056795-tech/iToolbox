@@ -89,16 +89,17 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
             #endif
 
-            // In-place selection avoids a dependency on the host's Inbox.
-            // We make our own coordinated, read-only working copy afterwards.
+            // Only open a directory in place. Importing a document as a copy
+            // lets Files finish downloading it before delivering the URL.
+            let copy = !folder && configuration.format.requestDocumentCopy
             let picker = UIDocumentPickerViewController(
-                forOpeningContentTypes: folder ? [.folder] : configuration.format.contentTypes, asCopy: false)
+                forOpeningContentTypes: folder ? [.folder] : configuration.format.contentTypes, asCopy: copy)
             picker.allowsMultipleSelection = !folder && configuration.multiple
             picker.shouldShowFileExtensions = true
             picker.delegate = self
             picker.modalPresentationStyle = .pageSheet
             active = picker
-            ImportTrace.mark("present")
+            ImportTrace.mark(folder ? "present-folder" : copy ? "present-copy" : "present-open")
             presenter.present(picker, animated: true) {
                 ImportTrace.mark("presented")
             }
@@ -123,8 +124,9 @@ private struct ImportPicker: UIViewControllerRepresentable {
             } else if !configuration.multiple && urls.count > 1 {
                 finish(.invalid("这里一次只能导入一份文件，请重新选择。"))
             } else {
-                // Retain every scope inside the delegate. Opening, coordinating
-                // and reading the contents happen on the document worker.
+                // Capture transient files before the provider releases them.
+                // Always validate the *returned* path: a host can override
+                // the requested transfer mode in either direction.
                 finish(.files(ImportItem.documents(urls, format: configuration.format)))
             }
         }

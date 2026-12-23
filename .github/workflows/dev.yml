@@ -77,7 +77,7 @@ jobs:
       group: itoolbox-${{ matrix.suite }}-${{ github.ref }}
       cancel-in-progress: false
     # Spread retries across runner pools if GitHub cannot allocate the first Mac.
-    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-26' }}
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'

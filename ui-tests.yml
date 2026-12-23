@@ -22,6 +22,9 @@ targets:
     platform: iOS
     sources:
       - path: UITestSupport/FilesSource.swift
+      - path: build/ImportSamples
+        type: folder
+        buildPhase: resources
     settings:
       base:
         SUPPORTED_PLATFORMS: iphonesimulator
