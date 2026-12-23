@@ -11,6 +11,10 @@ struct ToolsView: View {
                 PDFWorkspace()
             }
             separator
+            tool("Markdown 笔记", "文档转换、字幕时间轴与本机转写", "note.text") {
+                MarkdownTools()
+            }
+            separator
             tool("无线 U 盘", "与同一网络的电脑互传文件", "externaldrive.connected.to.line.below") {
                 DriveView()
             }

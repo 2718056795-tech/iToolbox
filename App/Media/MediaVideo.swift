@@ -61,9 +61,14 @@ enum MediaVideo {
         let asset = AVURLAsset(url: source)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard !tracks.isEmpty else { throw MediaFailure("所选视频没有音轨。") }
+        try await audio(asset, to: url)
+    }
+
+    static func audio(_ asset: AVAsset, to url: URL, range: CMTimeRange? = nil) async throws {
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
             throw MediaFailure("此音轨不支持 M4A 导出。")
         }
+        if let range { session.timeRange = range }
         try await export(session, to: url, type: .m4a)
     }
 

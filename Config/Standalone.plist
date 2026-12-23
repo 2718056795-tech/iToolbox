@@ -28,6 +28,8 @@
 	<string>仅在开始扫描后查找附近的低功耗蓝牙设备，显示信号强度及变化。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>通过同一局域网的浏览器发送和接收你选择的文件。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>将你选择的音视频在本机转成带时间戳的笔记。仅使用设备端识别，不录音。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>仅在你选择存入相册时添加下载或转换的照片与视频。</string>
 	<key>NSSupportsLiveActivities</key>
