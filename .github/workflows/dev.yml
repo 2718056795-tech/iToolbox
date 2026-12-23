@@ -13,7 +13,8 @@ jobs:
       cancel-in-progress: true
     # A retry can obtain a different standard runner after a capacity timeout.
     # Keep simulator jobs in their own run so a queue cannot block IPA retries.
-    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 5) && 'macos-15' || (github.run_attempt == 3 || github.run_attempt == 6) && 'macos-26' || 'macos-15-intel' }}
+    # Use Apple silicon first for the real Vision foreground-mask test.
+    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 5) && 'macos-26' || (github.run_attempt == 3 || github.run_attempt == 6) && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'

@@ -11,6 +11,8 @@
 | 扫描件加文字层 | 文件 → PDF 工具 → 更多 → 可搜索 PDF | 参考 [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) 的处理流程。已有文字的页面直接保留。扫描页使用 [PDFKit](https://developer.apple.com/documentation/pdfkit/pdfdocumentwriteoption/savetextfromocroption) 和 Vision，必要时将识别文字按位置写成不可见文字层。重新打开文件检查搜索结果。混合图文、复杂表格、手写和低对比度页面需人工复核 |
 | 批量抠图换底 | 工具 → 媒体转换 → 主体抠图 | 用 [Apple Vision 前景识别](https://developer.apple.com/documentation/vision/vngenerateforegroundinstancemaskrequest) 生成透明、白、蓝、红底 PNG。保留原图，逐图反馈。输出最长边 4096 像素，最多 1200 万像素。不会自动校验官方证件照规格 |
 
+用[离线样本包](ImportCheck.zip)里的 08、09 可检查深浅背景、灰度和彩色照片。两张样片来自 scikit-image 0.25.2，均为 CC0。相机由 [Lav Varshney](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L339-L358) 拍摄，咖啡杯由 [Rachel Michetti](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L912-L926) 拍摄，鸣谢 Pikolo Espresso Bar。样片不随应用分发。
+
 ### 为什么选择可选的 Small 模型
 
 同一台 Linux 构建机、3 个 CPU 线程，使用 [whisper.cpp 的命令行工具](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990/examples/cli)、默认搜索参数和多语种 Q5_1 模型。输入为约 5.6 秒的[公开普通话样音](https://huggingface.co/FunAudioLLM/SenseVoiceSmall/blob/a55fe714873a85f65ef41d6d89072995b95d13b0/example/zh.mp3)及仓库中的 4 秒合成英语录音，均解码为 16 kHz 单声道。
@@ -42,4 +44,4 @@
 
 [Apple 的 powerd 实现](https://github.com/apple-oss-distributions/PowerManagement/blob/d415e45501842834a280930c3eed9186544a67f0/pmconfigd/BatteryTimeRemaining.m#L5087-L5104)在启用低精度模式时会将电量四舍五入至 5 的倍数，再限制在 1 到 100 之间。[MiniWatts 的 iOS 27 样本](https://github.com/ResistanceTo/MiniWatts/blob/f39623f3bc4c7dc6ea436c2392499ee51a4d657e/CLAUDE.md#L240-L244)也观察到了这种现象。例如，68% 可能报告成约 70%。
 
-应用只读取本机电池。电源服务、注册表和设备接口返回的精度不一致时，尽量选取同一档内更细的有效读数。仅有可能经过取整的值时标「约」，点充电卡片右上角查看来源。两次读数来自不同接口时，避免直接相减或误报插电掉电。系统只提供粗略值时，准确电量仍以状态栏为准。
+应用只读取本机电池。电源服务、注册表和设备接口返回的精度不一致时，尽量选取同一档内更细的有效读数。处在可能经过取整的档位时保守地标「约」。点充电卡片右上角查看来源。记录同一时刻返回相同电量的接口，只有起止读数存在共同来源时才计算增量，防止换来源导致虚假的掉电提示。拔线时功率立即清空。若设备接口暂时只报同档近似值，会沿用两秒内的较细电量，等下一次刷新。系统只提供粗略值时，准确电量仍以状态栏为准。

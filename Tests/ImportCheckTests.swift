@@ -4,6 +4,11 @@ import XCTest
 #if canImport(AVFoundation)
 import AVFoundation
 #endif
+#if canImport(Vision)
+import CoreGraphics
+import ImageIO
+import Vision
+#endif
 @testable import ToolboxCore
 
 /// Exercise the exact same documents provided to iPhone users. Only read
@@ -30,7 +35,19 @@ final class ImportCheckTests: XCTestCase {
         let subtitle = try extract("05-Subtitles.srt", into: folder)
         let table = try extract("06-Table.csv", into: folder)
         let audio = try extract("07-Speech.m4a", into: folder)
+        let photos = try ["08-Camera.png", "09-Coffee.png"].map { try extract($0, into: folder) }
         let list = FilteredFolder(url: folder)
+        #if canImport(UniformTypeIdentifiers)
+        XCTAssertEqual(try list.files(matching: .images).map(\.lastPathComponent), photos.map(\.lastPathComponent))
+        #endif
+        for photo in photos {
+            let bytes = try Data(contentsOf: photo)
+            #if canImport(UniformTypeIdentifiers)
+            let copy = try await ImportItem.picked(photo, format: .images).copy(into: folder)
+            XCTAssertEqual(bytes, try Data(contentsOf: copy.url))
+            #endif
+            XCTAssertTrue(bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        }
         XCTAssertEqual(try list.files(matching: .pdf).map(\.lastPathComponent), ["01-Pages.pdf", "02-Scan.pdf"])
         XCTAssertEqual(try list.files(matching: .documents).count, 5)
         XCTAssertEqual(try list.files(matching: .subtitles).map(\.lastPathComponent), [subtitle.lastPathComponent])
@@ -43,6 +60,9 @@ final class ImportCheckTests: XCTestCase {
         }
         let captions = try TimelineNotes.parse(Data(contentsOf: subtitle))
         XCTAssertEqual(captions.map(\.start), [2, 86])
+        let srt = try await SRTExport.write(captions, title: "样本", into: folder)
+        XCTAssertEqual(try TimelineNotes.parse(Data(contentsOf: srt)), captions)
+        XCTAssertEqual(captions.map(\.end), [5, 89])
         #if canImport(PDFKit)
         XCTAssertEqual(try PDFProcessor.inspect(pages, name: "文档").count, 2)
         let text = try DocumentMarkdown.convert(pages, title: "")
@@ -61,6 +81,67 @@ final class ImportCheckTests: XCTestCase {
         XCTAssertGreaterThan(try Data(contentsOf: audio).count, 20000)
         #endif
     }
+
+    #if canImport(Vision)
+    func testVisionSeparatesRealSubjectsInPublishedPhotos() throws {
+        guard #available(macOS 14.0, *) else { throw XCTSkip("macOS 14 or later required") }
+        guard !VNGenerateForegroundInstanceMaskRequest.supportedRevisions.isEmpty else {
+            throw XCTSkip("No foreground mask revision available")
+        }
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        var successes = 0
+        for (name, w, h) in [("09-Coffee.png", 600, 400), ("08-Camera.png", 512, 512)] {
+            let input = try extract(name, into: folder)
+            let original = try Data(contentsOf: input)
+            let output = folder.appendingPathComponent("cutout-" + name)
+            do {
+                try SubjectCutout.write(input, background: .clear, to: output)
+            } catch SubjectCutout.Failure.recognition {
+                XCTAssertFalse(files.fileExists(atPath: output.path))
+                // Distinguish a hosted machine with no working Vision backend
+                // from a failure of the app's decode or composition logic.
+                let request = VNGenerateForegroundInstanceMaskRequest()
+                let handler = VNImageRequestHandler(url: input, options: [:])
+                do {
+                    try handler.perform([request])
+                    if let mask = request.results?.first, !mask.allInstances.isEmpty {
+                        _ = try mask.generateScaledMaskForImage(forInstances: mask.allInstances, from: handler)
+                    }
+                } catch {
+                    let reason = error as NSError
+                    throw XCTSkip("System Vision also failed on the original PNG: \(reason.domain) \(reason.code)")
+                }
+                throw SubjectCutout.Failure.recognition
+            } catch SubjectCutout.Failure.noSubject {
+                XCTAssertFalse(files.fileExists(atPath: output.path))
+                XCTAssertEqual(original, try Data(contentsOf: input))
+                print("Vision did not isolate a subject in \(name)")
+                continue
+            }
+            XCTAssertEqual(original, try Data(contentsOf: input))
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(image.width, w)
+            XCTAssertEqual(image.height, h)
+            let bitmap = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: 4 * w, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo:
+                    CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            bitmap.setBlendMode(.copy)
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let bytes = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            let alphas = withExtendedLifetime(bitmap) { stride(from: 3, to: w * h * 4, by: 4).map { bytes[$0] } }
+            let erased = alphas.filter { $0 <= 16 }.count, solid = alphas.filter { $0 >= 239 }.count
+            XCTAssertGreaterThan(erased, w * h / 100)
+            XCTAssertGreaterThan(solid, w * h / 100)
+            print("Vision \(name) cleared \(erased) pixels and retained \(solid) opaque pixels")
+            successes += 1
+        }
+        XCTAssertGreaterThan(successes, 0)
+    }
+    #endif
 
     func testFilesWithTemporaryNamesAreValidatedAndOpenedFromTheCapturedData() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

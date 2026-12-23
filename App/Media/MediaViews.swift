@@ -130,24 +130,55 @@ final class MediaFolder {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
+/// Keep the directory alive for every displayed batch and any active share sheet.
+private struct MediaResult: Identifiable {
+    let folder: MediaFolder
+    let inputDirectory: URL?
+    let background: SubjectBackground?
+    var files: [MediaFile]
+    var id: URL { folder.url }
+}
+
 @MainActor
 private final class MediaSession: ObservableObject {
     @Published var inputs = [MediaFile]()
-    @Published var outputs = [MediaFile]()
+    @Published private(set) var results = [MediaResult]()
     @Published var busy = false
     @Published var failure: String?
     @Published var status = "正在处理…"
     @Published var importIssues = [String]()
     @Published var outputIssues = [String]()
     private var originals: MediaFolder?
-    private(set) var exports: MediaFolder?
+    private(set) var latestResultID: URL?
     private var work: Task<Void, Never>?
 
     func resetResults() {
-        outputs = []
-        exports = nil
+        guard !busy else { return }
+        results = []
+        latestResultID = nil
         failure = nil
         outputIssues = []
+    }
+
+    private func publish(_ batch: MediaResult, partial: Bool) {
+        latestResultID = batch.id
+        guard partial else {
+            results = [batch]
+            return
+        }
+        // A partial retry supersedes only the files it actually regenerated.
+        // Do not mix the previous background or a different selection with it.
+        let replaced = Set(batch.files.compactMap(\.selectionNumber))
+        let kept = results.compactMap { previous -> MediaResult? in
+            guard previous.inputDirectory == batch.inputDirectory,
+                  previous.background == batch.background else { return previous }
+            var remaining = previous
+            remaining.files.removeAll { file in
+                file.selectionNumber.map(replaced.contains) == true
+            }
+            return remaining.files.isEmpty ? nil : remaining
+        }
+        results = [batch] + kept
     }
 
     struct Item {
@@ -155,15 +186,23 @@ private final class MediaSession: ObservableObject {
         let number: Int
     }
 
-    func perform(importing: Bool, individually count: Int? = nil,
+    func perform(importing: Bool, individually count: Int? = nil, background: SubjectBackground? = nil,
                  operation: @escaping (URL, Item?) async throws -> [URL]) {
         guard !busy else { return }
-        resetResults()
-        if importing {
-            inputs = []
-            originals = nil
-            importIssues = []
+        if count == nil {
+            resetResults()
+            if importing {
+                inputs = []
+                originals = nil
+            }
+        } else {
+            // Cutouts use a fresh staging folder. The last successful selection
+            // and results survive an empty, failed or cancelled replacement.
+            latestResultID = nil
+            failure = nil
+            outputIssues = []
         }
+        if importing { importIssues = [] }
         status = "正在处理…"
         busy = true
         work = Task {
@@ -203,18 +242,28 @@ private final class MediaSession: ObservableObject {
                         }
                     }
                     if importing { importIssues = issues } else { outputIssues = issues }
-                    if Task.isCancelled { failure = importing ? "已停止导入。" : "已停止抠图。" }
+                    let action = importing ? "导入" : "抠图"
+                    if files.isEmpty {
+                        let reason = Task.isCancelled ? "已停止\(action)。" : "本次\(action)未成功。"
+                        let retained = importing && !inputs.isEmpty ? "仍选用之前的图片。" :
+                            (!results.isEmpty ? "已保留之前的结果。" : "")
+                        failure = reason + retained
+                        return
+                    }
+                    if Task.isCancelled { failure = "已停止\(action)，已完成 \(files.count) 张。" }
                 } else {
                     let paths = try await operation(folder.url, nil)
                     try Task.checkCancellation()
                     files = try paths.map(MediaFile.init)
                 }
+                guard !files.isEmpty else { throw MediaFailure("没有生成文件。") }
                 if importing {
                     inputs = files
                     originals = folder
                 } else {
-                    outputs = files
-                    exports = folder
+                    let result = MediaResult(folder: folder, inputDirectory: originals?.url,
+                                             background: background, files: files)
+                    publish(result, partial: count.map { files.count < $0 } ?? false)
                 }
             } catch {
                 if !Task.isCancelled {
@@ -233,12 +282,12 @@ struct MediaWorkbench<Header: View>: View {
     @StateObject private var session = MediaSession()
     @State private var photos = false
     @State private var documents: ImportRoute?
-    @State private var share = false
+    @State private var share: MediaResult?
+    @State private var confirmingClear = false
     @State private var size = ""
     @State private var multiplier = 1_000_000
     @State private var prefix = "图片"
     @State private var background = SubjectBackground.clear
-    @State private var lastBackground = SubjectBackground.clear
     @FocusState private var editing: Bool
 
     private var bytes: Int64? {
@@ -299,38 +348,24 @@ struct MediaWorkbench<Header: View>: View {
                     Text(failure).foregroundStyle(.red)
                 }
             } footer: {
-                Text(mode == .cutout ? "原件不会改动。离开此页前，请将结果保存到相册或“文件”。" : "原件不会改动。离开此页前，请将需要的副本保存到“文件”。")
+                Text(mode == .cutout ? "整批抠图成功后会替换之前的结果。请在重新抠图或离开此页前保存需要的图片。" : "原件不会改动。离开此页前，请将需要的副本保存到“文件”。")
             }
             if !session.outputIssues.isEmpty {
                 CutoutIssues(title: "未能抠图", items: session.outputIssues)
             }
-            if !session.outputs.isEmpty {
-                Section("实际输出") {
-                    MediaSuccessLabel("已生成 \(session.outputs.count) 个文件")
-                    if mode == .cutout, lastBackground != background {
-                        Text("以下图片仍为\(lastBackground.rawValue)背景。再次抠图即可应用新背景。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let folder = session.exports, [.jpg, .png, .fromPDF, .cutout].contains(mode) {
-                        SaveImagesButton(files: session.outputs, folder: folder)
-                            .id(folder.url)
-                    }
-                    Button { share = true } label: { Label("保存或分享全部", systemImage: "square.and.arrow.up") }
-                    ForEach(session.outputs) { output in
-                        ShareLink(item: output.url) {
-                            ResponsiveRow {
-                                if mode == .cutout { CutoutThumbnail(url: output.url) }
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(output.url.lastPathComponent)
-                                    Text("\(output.size) · \(output.bytes) 字节")
-                                        .monospacedDigit()
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(minHeight: 44)
+            ForEach(session.results) { batch in
+                outputSection(batch).disabled(session.busy)
+            }
+            if mode == .cutout, !session.results.isEmpty {
+                Section {
+                    Button("清除抠图结果", role: .destructive) { confirmingClear = true }
+                        .disabled(session.busy)
+                        .accessibilityIdentifier("cutout-clear")
+                        .confirmationDialog("清除本页全部临时抠图结果？原件和已保存的图片会保留。",
+                                            isPresented: $confirmingClear, titleVisibility: .visible) {
+                            Button("清除结果", role: .destructive) { session.resetResults() }
+                            Button("取消", role: .cancel) {}
                         }
-                    }
                 }
             }
         }
@@ -345,8 +380,49 @@ struct MediaWorkbench<Header: View>: View {
         }
         .modifier(DocumentImport(route: $documents, format: mode.fileFormat, multiple: mode.multi,
                                  issue: $session.failure, receive: receive))
-        .sheet(isPresented: $share) { MediaShare(files: session.outputs.map(\.url)) }
+        .sheet(item: $share) { batch in MediaShare(files: batch.files.map(\.url)) }
         .onExitTool { session.cancel() }
+    }
+
+    private func outputSection(_ batch: MediaResult) -> some View {
+        let previous = batch.id != session.latestResultID
+        return Section {
+            if previous, let fill = batch.background {
+                Label("已保留 \(batch.files.count) 张 · \(fill.rawValue)背景", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityIdentifier("cutout-retained")
+            } else {
+                MediaSuccessLabel("已生成 \(batch.files.count) 个文件")
+                if let fill = batch.background, fill != background {
+                    Text("以下图片仍为\(fill.rawValue)背景。再次抠图即可应用新背景。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if [.jpg, .png, .fromPDF, .cutout].contains(mode) {
+                SaveImagesButton(files: batch.files, folder: batch.folder)
+                    .id(batch.id)
+            }
+            Button { share = batch } label: {
+                Label(session.results.count > 1 ? "保存或分享本组" : "保存或分享全部", systemImage: "square.and.arrow.up")
+            }
+            ForEach(batch.files) { output in
+                ShareLink(item: output.url) {
+                    ResponsiveRow {
+                        if mode == .cutout { CutoutThumbnail(url: output.url) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(output.url.lastPathComponent)
+                            Text("\(output.size) · \(output.bytes) 字节")
+                                .monospacedDigit()
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+        } header: {
+            Text(previous ? "先前的结果" : "实际输出")
+        }
     }
 
     private func generate() {
@@ -356,8 +432,8 @@ struct MediaWorkbench<Header: View>: View {
         let name = safeName
         let job = mode
         let fill = background
-        if job == .cutout { lastBackground = fill }
-        session.perform(importing: false, individually: job == .cutout ? files.count : nil) { folder, item in
+        session.perform(importing: false, individually: job == .cutout ? files.count : nil,
+                        background: job == .cutout ? fill : nil) { folder, item in
             let selection = item.map { [files[$0.index]] } ?? files
             return try await MediaProcessor.run(job, selection, budget, name, folder, background: fill)
         }
