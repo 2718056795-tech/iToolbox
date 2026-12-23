@@ -60,13 +60,17 @@ final class NavigationTests: XCTestCase {
             }
         }
         capture("Tools")
-        for title in ["链接下载", "无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
+        for title in ["链接下载", "PDF 工具", "无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
             tap("tool-" + title)
             checkPage(title)
             if title == "链接下载" {
                 XCTAssertTrue(app.descendants(matching: .any)["link-input"].firstMatch.waitForExistence(timeout: 4))
                 XCTAssertFalse(app.buttons["link-resolve"].firstMatch.isEnabled)
                 capture("Download")
+            }
+            if title == "PDF 工具" {
+                XCTAssertTrue(app.buttons["pdf-import"].firstMatch.waitForExistence(timeout: 4))
+                capture("PDFTools")
             }
             goBack(title)
             checkPage("工具")

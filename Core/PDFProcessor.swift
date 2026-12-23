@@ -1,0 +1,186 @@
+import Foundation
+
+enum PDFOutput: String, CaseIterable, Sendable {
+    case combined = "合并为 PDF"
+    case split = "逐页拆分"
+    case compressed = "压缩 PDF"
+    case text = "提取文字"
+}
+
+#if canImport(PDFKit)
+import PDFKit
+
+/// Called by the serial document worker. Only local file URLs and page descriptions leave it.
+enum PDFProcessor {
+    private enum Failure: LocalizedError {
+        case invalid, protectedDocument, empty, limit, missingPage(Int), noText, write
+
+        var errorDescription: String? {
+            switch self {
+            case .invalid: return "无法读取 PDF，请检查文件是否完整且可访问。"
+            case .protectedDocument: return "此 PDF 已加密或限制复制与编辑，请使用有权处理的未受保护文件。"
+            case .empty: return "请至少选择一页 PDF。"
+            case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
+            case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
+            case .noText: return "所选页面没有可提取的文字层。扫描件或纯图片 PDF 需要先进行文字识别。"
+            case .write: return "未能写出完整文件，请检查可用空间或更换 PDF。"
+            }
+        }
+    }
+
+    private static func open(_ file: URL) throws -> PDFDocument {
+        guard file.isFileURL, let document = PDFDocument(url: file) else { throw Failure.invalid }
+        guard !document.isEncrypted, !document.isLocked, document.allowsCopying,
+              document.allowsDocumentAssembly, document.allowsDocumentChanges else { throw Failure.protectedDocument }
+        guard document.pageCount > 0 else { throw Failure.invalid }
+        return document
+    }
+
+    static func inspect(_ file: URL, name: String) throws -> [PDFLeaf] {
+        try Task.checkCancellation()
+        let document = try open(file)
+        guard document.pageCount <= PDFBook.limit else { throw Failure.limit }
+        return try (0..<document.pageCount).map { index in
+            try Task.checkCancellation()
+            guard document.page(at: index) != nil else { throw Failure.missingPage(index + 1) }
+            return PDFLeaf(file: file, name: name, index: index)
+        }
+    }
+
+    static func export(_ pages: [PDFLeaf], as mode: PDFOutput, to folder: URL, progress: Progress) throws -> [URL] {
+        guard !pages.isEmpty else { throw Failure.empty }
+        guard pages.count <= PDFBook.limit else { throw Failure.limit }
+        guard folder.isFileURL else { throw Failure.write }
+        try check(progress)
+        // Never expose a partly written document or overwrite a source with the same name.
+        let files = FileManager.default
+        let staging = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        var published: [URL] = []
+        var complete = false
+        defer {
+            try? files.removeItem(at: staging)
+            if !complete { for file in published { try? files.removeItem(at: file) } }
+        }
+        do {
+            try files.createDirectory(at: staging, withIntermediateDirectories: true)
+            let outputs = try build(pages, mode: mode, in: staging, progress: progress)
+            for file in outputs {
+                try check(progress)
+                let target = folder.appendingPathComponent(file.lastPathComponent)
+                try files.moveItem(at: file, to: target)
+                published.append(target)
+            }
+            try check(progress)
+            complete = true
+            progress.completedUnitCount = progress.totalUnitCount
+            return published
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            throw Failure.write
+        }
+    }
+
+    private static func build(_ pages: [PDFLeaf], mode: PDFOutput, in folder: URL, progress: Progress) throws -> [URL] {
+        var sources = [URL: PDFDocument]()
+        let combined = PDFDocument()
+        var results: [URL] = []
+        var text = ""
+        progress.totalUnitCount = Int64(pages.count + 1)
+        progress.completedUnitCount = 0
+        for (position, leaf) in pages.enumerated() {
+            try check(progress)
+            let document = try sources[leaf.file] ?? open(leaf.file)
+            sources[leaf.file] = document
+            guard (0..<document.pageCount).contains(leaf.index), let source = document.page(at: leaf.index) else {
+                throw Failure.missingPage(position + 1)
+            }
+            if mode == .text {
+                if position > 0 { text += "\n\n" }
+                text += source.string ?? ""
+            } else {
+                // A new page per occurrence keeps independently rotated duplicates independent.
+                guard let page = source.copy() as? PDFPage else { throw Failure.missingPage(position + 1) }
+                page.rotation = ((source.rotation % 360) + leaf.rotation + 360) % 360
+                if mode == .split {
+                    let single = PDFDocument()
+                    single.insert(page, at: 0)
+                    let file = folder.appendingPathComponent(String(format: "第%03d页.pdf", position + 1))
+                    guard try write(single, to: file, progress: progress) else { throw Failure.write }
+                    results.append(file)
+                } else {
+                    combined.insert(page, at: combined.pageCount)
+                }
+            }
+            progress.completedUnitCount = Int64(position + 1)
+        }
+        try check(progress)
+        switch mode {
+        case .split:
+            return results
+        case .text:
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.noText }
+            let file = folder.appendingPathComponent("提取文字.txt")
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            return [file]
+        case .combined:
+            let file = folder.appendingPathComponent("合并.pdf")
+            guard try write(combined, to: file, progress: progress) else { throw Failure.write }
+            return [file]
+        case .compressed:
+            let original = pages[0].file
+            let intact = sources[original]?.pageCount == pages.count && pages.enumerated().allSatisfy {
+                $0.element.file == original && $0.element.index == $0.offset && $0.element.rotation == 0
+            }
+            return [try compress(combined, original: intact ? original : nil, in: folder, progress: progress)]
+        }
+    }
+
+    private static func compress(_ document: PDFDocument, original: URL?, in folder: URL, progress: Progress) throws -> URL {
+        func size(_ file: URL) throws -> Int {
+            guard let value = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, value > 0 else { throw Failure.write }
+            return value
+        }
+        let regular = folder.appendingPathComponent("整理.pdf")
+        guard try write(document, to: regular, progress: progress) else { throw Failure.write }
+        var best = regular
+        if #available(iOS 16.4, macOS 13.4, *) {
+            let optimized = folder.appendingPathComponent("图像优化.pdf")
+            let options: [PDFDocumentWriteOption: Any] = [
+                .optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true
+            ]
+            if try write(document, to: optimized, options: options, progress: progress),
+               try size(optimized) < size(best) { best = optimized }
+        }
+        try check(progress)
+        let output = folder.appendingPathComponent("优化.pdf")
+        // Only an unedited whole document can fall back to its source without dropping edits.
+        if let original, try size(original) <= size(best) {
+            try FileManager.default.copyItem(at: original, to: output)
+        } else {
+            try FileManager.default.moveItem(at: best, to: output)
+        }
+        return output
+    }
+
+    private static func write(_ document: PDFDocument, to file: URL, options: [PDFDocumentWriteOption: Any]? = nil,
+                              progress: Progress) throws -> Bool {
+        try check(progress)
+        guard document.write(to: file, withOptions: options),
+              let result = PDFDocument(url: file), result.pageCount == document.pageCount else { return false }
+        for index in 0..<result.pageCount {
+            try check(progress)
+            guard let before = document.page(at: index), let after = result.page(at: index),
+                  before.numberOfCharacters == 0 || after.numberOfCharacters > 0 else { return false }
+        }
+        return true
+    }
+
+    private static func check(_ progress: Progress) throws {
+        try Task.checkCancellation()
+        if progress.isCancelled { throw CancellationError() }
+    }
+}
+#endif

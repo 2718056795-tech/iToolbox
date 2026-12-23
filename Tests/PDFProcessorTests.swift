@@ -1,0 +1,122 @@
+#if canImport(PDFKit)
+import CoreGraphics
+import CoreText
+import Foundation
+import PDFKit
+import XCTest
+@testable import ToolboxCore
+
+final class PDFProcessorTests: XCTestCase {
+    private func workspace() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    /// Generate local vector pages with actual selectable text, or just a rectangle for a scan.
+    private func makePDF(in folder: URL, labels: [String], protected: Bool = false) throws -> URL {
+        let url = folder.appendingPathComponent(UUID().uuidString + ".pdf")
+        var box = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let options: [String: Any] = protected ? [
+            kCGPDFContextOwnerPassword as String: "owner", kCGPDFContextUserPassword as String: "reader"
+        ] : [:]
+        let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, options as CFDictionary))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 16, nil)
+        for label in labels {
+            context.beginPDFPage(nil)
+            if label.isEmpty {
+                context.fill(CGRect(x: 10, y: 10, width: 20, height: 20))
+            } else {
+                let text = NSAttributedString(string: label, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+                context.textPosition = CGPoint(x: 20, y: 150)
+                CTLineDraw(CTLineCreateWithAttributedString(text as CFAttributedString), context)
+            }
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return url
+    }
+
+    private func labels(_ document: PDFDocument) -> [String] {
+        (0..<document.pageCount).map { document.page(at: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    }
+
+    func testMergePreservesOrderTextAndIndependentRotations() throws {
+        let folder = try workspace()
+        let a = try makePDF(in: folder, labels: ["A", "B"])
+        let b = try makePDF(in: folder, labels: ["C"])
+        let original = try Data(contentsOf: a)
+        let pages = try PDFProcessor.inspect(a, name: "第一份")
+        XCTAssertEqual(pages.map(\.index), [0, 1])
+        let other = try PDFProcessor.inspect(b, name: "第二份")
+        var first = pages[1]
+        first.rotation = 90
+        let copy = PDFLeaf(file: a, name: first.name, index: 1, rotation: 270)
+        let progress = Progress(totalUnitCount: 0)
+        let urls = try PDFProcessor.export([first, other[0], copy, pages[0]], as: .combined, to: folder, progress: progress)
+        XCTAssertEqual(urls.count, 1)
+        let merged = try XCTUnwrap(PDFDocument(url: urls[0]))
+        XCTAssertEqual(labels(merged), ["B", "C", "B", "A"])
+        XCTAssertEqual((0..<merged.pageCount).compactMap { merged.page(at: $0)?.rotation }, [90, 0, 270, 0])
+        XCTAssertEqual(try Data(contentsOf: a), original)
+        XCTAssertEqual(progress.fractionCompleted, 1)
+        var reimported = try PDFProcessor.inspect(urls[0], name: "合并")[0]
+        reimported.rotation = 90
+        let parts = try PDFProcessor.export([reimported], as: .split, to: folder, progress: Progress(totalUnitCount: 1))
+        XCTAssertEqual(PDFDocument(url: parts[0])?.page(at: 0)?.rotation, 180)
+    }
+
+    func testSplitAndExtractFollowSelectedOrder() throws {
+        let folder = try workspace()
+        let input = try makePDF(in: folder, labels: ["ALPHA", "BETA", "GAMMA"])
+        let pages = try PDFProcessor.inspect(input, name: "示例")
+        let selection = [pages[2], pages[0]]
+        let parts = try PDFProcessor.export(selection, as: .split, to: folder, progress: Progress(totalUnitCount: 2))
+        XCTAssertEqual(parts.count, 2)
+        XCTAssertEqual(try parts.map { labels(try XCTUnwrap(PDFDocument(url: $0))) }, [["GAMMA"], ["ALPHA"]])
+        let files = try PDFProcessor.export(selection, as: .text, to: folder, progress: Progress(totalUnitCount: 2))
+        let text = try String(contentsOf: XCTUnwrap(files.first), encoding: .utf8)
+        XCTAssertEqual(text.split(whereSeparator: \.isWhitespace), ["GAMMA", "ALPHA"])
+    }
+
+    func testCompressionKeepsTextAndOnlyUsesSourceForUneditedWholeDocument() throws {
+        let folder = try workspace()
+        let input = try makePDF(in: folder, labels: ["A", "B"])
+        let pages = try PDFProcessor.inspect(input, name: "示例")
+        let whole = try PDFProcessor.export(pages, as: .compressed, to: folder, progress: Progress(totalUnitCount: 2))
+        XCTAssertLessThanOrEqual(try Data(contentsOf: whole[0]).count, try Data(contentsOf: input).count)
+        XCTAssertEqual(labels(try XCTUnwrap(PDFDocument(url: whole[0]))), ["A", "B"])
+        let edited = try PDFProcessor.export([pages[1], pages[0]], as: .compressed, to: workspace(), progress: Progress(totalUnitCount: 2))
+        XCTAssertEqual(labels(try XCTUnwrap(PDFDocument(url: edited[0]))), ["B", "A"])
+    }
+
+    func testRejectsInvalidEncryptedAndTextlessInput() throws {
+        let folder = try workspace()
+        let invalid = folder.appendingPathComponent("invalid.pdf")
+        try Data("invalid".utf8).write(to: invalid)
+        XCTAssertThrowsError(try PDFProcessor.inspect(invalid, name: "损坏"))
+        let locked = try makePDF(in: folder, labels: ["A"], protected: true)
+        XCTAssertThrowsError(try PDFProcessor.inspect(locked, name: "加密"))
+        let scan = try makePDF(in: folder, labels: [""])
+        let pages = try PDFProcessor.inspect(scan, name: "扫描")
+        XCTAssertThrowsError(try PDFProcessor.export(pages, as: .text, to: folder, progress: Progress(totalUnitCount: 1))) {
+            XCTAssertTrue($0.localizedDescription.contains("文字层"))
+        }
+    }
+
+    func testCancelAndFailedSplitLeaveNoPartialFiles() throws {
+        let folder = try workspace()
+        let input = try makePDF(in: folder, labels: ["A"])
+        let pages = try PDFProcessor.inspect(input, name: "示例")
+        let progress = Progress(totalUnitCount: 1)
+        progress.cancel()
+        XCTAssertThrowsError(try PDFProcessor.export(pages, as: .combined, to: folder, progress: progress)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        let missing = PDFLeaf(file: input, name: "示例", index: 1)
+        XCTAssertThrowsError(try PDFProcessor.export(pages + [missing], as: .split, to: folder, progress: Progress(totalUnitCount: 2)))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [input.lastPathComponent])
+    }
+}
+#endif

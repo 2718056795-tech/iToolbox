@@ -1,0 +1,334 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct PDFWorkspace: View {
+    @StateObject private var session = PDFSession()
+    @State private var importing = false
+    @State private var confirmingReset = false
+    @State private var choosingRange = false
+    @State private var range = ""
+    @State private var preview: PDFLeaf?
+    @State private var dropTarget: UUID?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var book: PDFBook { session.book }
+    private var empty: Bool { book.pages.isEmpty }
+    private var count: Int { book.selected.isEmpty ? book.pages.count : book.selected.count }
+    private var selected: Bool { !book.selected.isEmpty }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if empty {
+                    welcome
+                    conversions
+                } else {
+                    pageControls
+                    pages
+                }
+                Label("文件仅在本机处理。导出会创建副本，原文件保持不变。", systemImage: "lock")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 5)
+            }
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 20)
+            .disabled(session.busy)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if session.busy || !empty {
+                actionBar
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial)
+            }
+        }
+        .background(ToolboxBackdrop())
+        .navigationTitle("PDF 工具")
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(Color.toolboxTint)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if session.book.canUndo || !empty {
+                    Button { session.edit { $0.undo() } } label: {
+                        Label("撤销", systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(!book.canUndo || session.busy)
+                    .accessibilityIdentifier("pdf-undo")
+                    Menu {
+                        Button { importing = true } label: { Label("添加 PDF", systemImage: "doc.badge.plus") }
+                            .disabled(book.pages.count >= PDFBook.limit)
+                        Button { session.edit { $0.reverse() } } label: {
+                            Label("全部倒序", systemImage: "arrow.up.arrow.down")
+                        }.disabled(book.pages.count < 2)
+                        Divider()
+                        Button(role: .destructive) { confirmingReset = true } label: {
+                            Label("清空工作区", systemImage: "trash")
+                        }
+                    } label: { Label("更多", systemImage: "ellipsis.circle") }
+                    .disabled(session.busy)
+                }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): session.add(urls)
+            case .failure(let error): session.failure = error.localizedDescription
+            }
+        }
+        .confirmationDialog("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset,
+                            titleVisibility: .visible) {
+            Button("清空工作区", role: .destructive) { session.reset() }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("按页码选择", isPresented: $choosingRange) {
+            TextField("1, 3-5, 8", text: $range).keyboardType(.numbersAndPunctuation)
+            Button("选择") { session.edit { try $0.select(range) } }
+            Button("取消", role: .cancel) {}
+        } message: { Text("使用当前页码，输入 1 到 \(book.pages.count) 之间的页码或范围。") }
+        .alert("无法完成操作", isPresented: Binding(get: { session.failure != nil },
+                                                     set: { if !$0 { session.failure = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(session.failure ?? "") }
+        .sheet(item: $preview) { PDFPreview(leaf: $0) }
+        .sheet(item: $session.output) { PDFOutputView(export: $0) }
+        .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            PDFSample.startIfRequested(session)
+            #endif
+        }
+        .onDisappear { session.cancel() }
+    }
+
+    private var welcome: some View {
+        Panel {
+            VStack(spacing: 12) {
+                Image(systemName: "doc.on.doc.fill")
+                    .font(.system(size: 34, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.toolboxTint)
+                    .padding(.vertical, 8)
+                    .accessibilityHidden(true)
+                Text("整理 PDF").font(.title2.bold())
+                Text("选取一份或多份 PDF，调整页面顺序、旋转或提取指定页。也可以合并、拆分、压缩或提取文字。")
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 5)
+                Button { importing = true } label: {
+                    Label("选择 PDF", systemImage: "folder")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.black.opacity(0.85))
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .tint(Color.toolboxGlow).controlSize(.large)
+                .accessibilityIdentifier("pdf-import")
+                Text("最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 4)
+        }
+    }
+
+    private var conversions: some View {
+        Panel {
+            conversion(.toPDF, icon: "photo.stack")
+            Divider()
+            conversion(.fromPDF, icon: "doc.richtext")
+        }
+    }
+
+    private func conversion(_ mode: MediaJob, icon: String) -> some View {
+        NavigationLink {
+            MediaWorkbench(mode: mode) { EmptyView() }.navigationTitle(mode.rawValue)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 28).foregroundStyle(Color.toolboxTint)
+                Text(mode.rawValue).fontWeight(.medium)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pageControls: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ResponsiveRow {
+                Text(selected ? "已选 \(book.selected.count) / \(book.pages.count) 页" : "共 \(book.pages.count) 页")
+                    .font(.headline).monospacedDigit()
+                Spacer(minLength: 0)
+                HStack(spacing: 16) {
+                    Button { range = ""; choosingRange = true } label: {
+                        Text("按页码").frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    Button { session.edit { $0.selectAll() } } label: {
+                        Text(book.selected.count == book.pages.count ? "取消全选" : "全选")
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("pdf-all")
+                }
+                .font(.subheadline.weight(.medium))
+            }
+            Text("点选页面，拖动排序，长按可放大预览。拆分、压缩和提取文字在下方「更多」里。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var pages: some View {
+        let minimum: CGFloat = typeSize.isAccessibilitySize ? 145 : 98
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12)], spacing: 16) {
+            ForEach(Array(book.pages.enumerated()), id: \.element.id) { offset, leaf in
+                tile(leaf, number: offset + 1)
+            }
+            if book.pages.count < PDFBook.limit {
+                Button { importing = true } label: {
+                    VStack(spacing: 8) {
+                        Image(systemName: "plus").font(.title2)
+                        Text("添加 PDF").font(.subheadline.weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 110)
+                    .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .accessibilityIdentifier("pdf-add")
+            }
+        }
+    }
+
+    private func tile(_ leaf: PDFLeaf, number: Int) -> some View {
+        let isSelected = book.selected.contains(leaf.id)
+        return Button { session.edit { $0.toggle(leaf.id) } } label: {
+            PDFPageTile(leaf: leaf, number: number, selected: isSelected)
+                .opacity(dropTarget == leaf.id ? 0.55 : 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("第 \(number) 页，\(leaf.name)，原第 \(leaf.index + 1) 页")
+        .accessibilityValue((isSelected ? "已选" : "未选") + "，旋转 \(leaf.rotation) 度")
+        .accessibilityIdentifier("pdf-page-\(number)")
+        .contextMenu {
+            Button { preview = leaf } label: { Label("放大预览", systemImage: "magnifyingglass") }
+            Button { move(leaf, index: number - 2) } label: { Label("前移一页", systemImage: "arrow.left") }
+                .disabled(number == 1)
+            Button { move(leaf, index: number) } label: { Label("后移一页", systemImage: "arrow.right") }
+                .disabled(number == book.pages.count)
+        }
+        .draggable(leaf.id.uuidString)
+        .dropDestination(for: String.self) { tokens, _ in
+            guard !session.busy, let token = tokens.first, let id = UUID(uuidString: token),
+                  book.pages.contains(where: { $0.id == id }), id != leaf.id else { return false }
+            session.edit { $0.move(id, to: leaf.id) }
+            return true
+        } isTargeted: { targeted in
+            if targeted { dropTarget = leaf.id }
+            else if dropTarget == leaf.id { dropTarget = nil }
+        }
+    }
+
+    private func move(_ leaf: PDFLeaf, index: Int) {
+        guard book.pages.indices.contains(index) else { return }
+        let destination = book.pages[index].id
+        session.edit { $0.move(leaf.id, to: destination) }
+    }
+
+    @ViewBuilder private var actionBar: some View {
+        if session.busy {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(session.status).font(.subheadline).monospacedDigit()
+                    if let progress = session.progress { ProgressView(progress).labelsHidden() }
+                }
+                Spacer()
+                Button("取消") { session.cancel() }.frame(minHeight: 44)
+            }
+        } else {
+            ResponsiveRow {
+                HStack(spacing: 2) {
+                    iconButton("顺时针旋转", "rotate.right", "pdf-rotate") { session.edit { $0.rotate() } }
+                    iconButton("复制所选", "plus.square.on.square", "pdf-copy") { session.edit { try $0.duplicate() } }
+                    iconButton("移除所选", "trash", "pdf-remove") { session.edit { $0.remove() } }
+                }
+                .disabled(!selected)
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    Button { session.export(.combined) } label: {
+                        Text(selected ? "导出所选" : "导出全部")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                            .foregroundStyle(Color.black.opacity(0.85))
+                    }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .tint(Color.toolboxGlow)
+                    .accessibilityIdentifier("pdf-export")
+                    Menu {
+                        Section("按当前顺序导出 \(count) 页") {
+                            Button { session.export(.combined) } label: { Label("合并为 PDF", systemImage: "doc.on.doc") }
+                            Button { session.export(.split) } label: { Label("逐页拆分", systemImage: "scissors") }
+                            Button { session.export(.compressed) } label: {
+                                Label("压缩 PDF", systemImage: "arrow.down.right.and.arrow.up.left")
+                            }
+                            Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("更多")
+                            Image(systemName: "chevron.down").font(.caption.bold())
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("更多导出方式")
+                    .accessibilityIdentifier("pdf-export-options")
+                }
+            }
+        }
+    }
+
+    private func iconButton(_ title: String, _ icon: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).labelStyle(.iconOnly)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier(id)
+    }
+}
+
+private struct PDFOutputView: View {
+    let export: PDFExport
+    @Environment(\.dismiss) private var dismiss
+    @State private var share = false
+
+    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(Color.toolboxTint)
+                    Text("已生成 \(export.files.count) 个文件").font(.title3.bold())
+                    Text(export.files.count == 1 ? export.files[0].url.lastPathComponent : "每页一个 PDF")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if let original = export.originalBytes {
+                        Text("原件 \(size(original))  →  输出 \(size(export.bytes))")
+                        if export.bytes >= original { Text("文件未变小，已保留原件副本。").foregroundStyle(.secondary) }
+                    } else {
+                        Text(size(export.bytes)).monospacedDigit()
+                    }
+                    Button { share = true } label: {
+                        Label("存到文件或分享", systemImage: "square.and.arrow.up")
+                            .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 24)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
+                    Text("导出结果是临时文件，请在关闭前保存。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center).padding(22)
+            }
+            .navigationTitle(export.mode.rawValue).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url)) }
+    }
+}

@@ -167,7 +167,7 @@ private final class MediaSession: ObservableObject {
     func cancel() { work?.cancel() }
 }
 
-private struct MediaWorkbench<Header: View>: View {
+struct MediaWorkbench<Header: View>: View {
     let mode: MediaJob
     @ViewBuilder var header: () -> Header
     @StateObject private var session = MediaSession()

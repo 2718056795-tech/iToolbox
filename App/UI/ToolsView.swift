@@ -7,6 +7,10 @@ struct ToolsView: View {
                 LinkDownloadView()
             }
             separator
+            tool("PDF 工具", "合并、拆分、整理页面与压缩", "doc.on.doc") {
+                PDFWorkspace()
+            }
+            separator
             tool("无线 U 盘", "与同一网络的电脑互传文件", "externaldrive.connected.to.line.below") {
                 DriveView()
             }
