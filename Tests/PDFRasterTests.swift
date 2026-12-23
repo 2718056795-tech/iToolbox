@@ -17,6 +17,17 @@ final class PDFRasterTests: XCTestCase {
         }
     }
 
+    func testGridAndPreviewKeepTheSameVisibleAreaAsPNG() throws {
+        let media = CGRect(x: 20, y: 20, width: 240, height: 300)
+        let crop = CGRect(x: 0, y: 60, width: 120, height: 150)
+        for (mode, edge) in [(PDFRaster.thumbnail, 384), (.preview, 2880), (.png, 450), (.recognition, 600)] {
+            let size = CGFloat(edge)
+            let page = try XCTUnwrap(mode.layout(mediaBox: media, cropBox: crop, sourceRotation: 270, rotation: 90))
+            XCTAssertEqual(page.crop, CGRect(x: 20, y: 60, width: 100, height: 150))
+            XCTAssertEqual(page.target.size, CGSize(width: size * 2 / 3, height: size))
+        }
+    }
+
     func testBoundsAndScaleLimits() {
         let tall = CGRect(x: 0, y: 0, width: 500, height: 1101)
         XCTAssertEqual(PDFRaster.png.layout(mediaBox: tall, cropBox: tall, sourceRotation: 0,

@@ -56,13 +56,26 @@ enum PlainNoteText {
                         line = line.dropFirst(hashes + 1)
                     }
                 } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") || line.hasPrefix("> ") {
-                    line = line.dropFirst(2)
+                    // A spaced sign or comparison can change a measurement.
+                    // Keep it in ambiguous numeric lines, including pasted TXT.
+                    let body = line.dropFirst(2)
+                    if line.first == "*" || !startsWithNumber(body) { line = body }
                 }
             }
             try inline(line, table: table, into: &output)
             if newline { output.append("\n") }
         }
         return output
+    }
+
+    private static func startsWithNumber(_ body: Substring) -> Bool {
+        var token = body.drop(while: \.isWhitespace)
+        if let sign = token.first, "+-−".contains(sign) {
+            token = token.dropFirst().drop(while: \.isWhitespace)
+        }
+        if token.first == "." || token.first == "," { token = token.dropFirst() }
+        // "一" also satisfies Character.isNumber in list items like "一周计划".
+        return token.unicodeScalars.first?.properties.generalCategory == .decimalNumber
     }
 
     private static func inline(_ line: Substring, table: Bool, into output: inout String) throws {

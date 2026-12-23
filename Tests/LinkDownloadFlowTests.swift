@@ -16,6 +16,20 @@ final class LinkDownloadFlowTests: XCTestCase {
         }
     }
 
+    func testTranscriptionSkipsPhotoAndSilentAnimationInMixedPost() async throws {
+        let data = Data("""
+        {"tweet":{"media":{"all":[
+          {"type":"photo","url":"https://pbs.twimg.com/media/sample.jpg"},
+          {"type":"animated_gif","url":"https://video.twimg.com/video/animation.mp4"},
+          {"type":"video","url":"https://video.twimg.com/video/talk.mp4"}
+        ]}}}
+        """.utf8)
+        let links = try await MediaResolver.resolve("https://x.com/i/status/123") { _,_,_ in .page(data) }
+        XCTAssertEqual(links.count, 3)
+        XCTAssertEqual(links.filter(\.canTranscribe).map(\.url.lastPathComponent), ["talk.mp4"])
+        XCTAssertTrue(MediaLink(url: page, kind: .hls, referer: nil).canTranscribe)
+    }
+
     func testPlaylistDetectionFromPageAndDirectWithoutExtension() async throws {
         let html = #"<video><source src="content/master.m3u8?v=42"></video>"#
         let embedded = WebMediaParser.parse(html, pageURL: page)

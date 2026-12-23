@@ -77,7 +77,7 @@ enum MediaJob: String {
         case .jpg: return "支持 HEIC 等图片。导出首帧为 JPG，透明区域填白。长边最多 6144 像素。"
         case .png: return "支持 HEIC 等图片。导出首帧为 PNG，保留透明区域。长边最多 6144 像素。"
         case .toPDF: return "按选择顺序生成 PDF，每张图片一页。"
-        case .fromPDF: return "按页导出 PNG，长边最多 2400 像素。只需部分页面时，在「PDF 工具」中选页后点「更多 → PDF 转图片」。"
+        case .fromPDF: return "按页导出 PNG，长边最多 2400 像素。只需部分页面时，在「PDF 工具」中选页后点底部的「更多 → PDF 转图片」。"
         case .rename: return "按选择顺序编号，保留原格式与文件元数据。"
         case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。"
         case .liveGIF: return "提取实况照片的动态画面，生成无声 GIF。"

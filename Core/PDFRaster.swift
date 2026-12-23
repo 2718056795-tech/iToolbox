@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// Keep the standalone converter, PDF workspace and text recognition on the
 /// same visible page bounds. The caller checks the source's permissions first.
 enum PDFRaster {
-    case png, recognition
+    case png, recognition, thumbnail, preview
 
     func layout(mediaBox: CGRect, cropBox: CGRect, sourceRotation: Int,
                 rotation: Int) -> (crop: CGRect, target: CGRect)? {
@@ -19,8 +19,15 @@ enum PDFRaster {
         }
         let crop = cropBox.intersection(mediaBox)
         guard !crop.isNull, !crop.isEmpty else { return nil }
-        let edge: CGFloat = self == .png ? 2400 : 2048
-        let scale = min(self == .png ? 3 : 4, edge / max(crop.width, crop.height))
+        let edge: CGFloat
+        let limit: CGFloat
+        switch self {
+        case .png:       (edge, limit) = (2400, 3)
+        case .recognition: (edge, limit) = (2048, 4)
+        case .thumbnail: (edge, limit) = (384, .greatestFiniteMagnitude)
+        case .preview:   (edge, limit) = (2880, .greatestFiniteMagnitude)
+        }
+        let scale = min(limit, edge / max(crop.width, crop.height))
         let swapped = (sourceRotation % 360 + rotation % 360) % 180 != 0
         // Clamp after rounding as e.g. 1101 * (2400 / 1101) can exceed 2400.
         let width = min(edge, ceil((swapped ? crop.height : crop.width) * scale))

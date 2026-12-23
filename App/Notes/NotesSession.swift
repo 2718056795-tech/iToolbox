@@ -148,8 +148,8 @@ final class NotesSession: ObservableObject {
                 draft = note
             } else {
                 let links = try await MediaResolver.resolve(link)
-                guard let item = links.first(where: { $0.kind != .image }) else {
-                    throw MediaFailure("没有找到可转写的视频。可以改用本机视频或字幕。")
+                guard let item = links.first(where: \.canTranscribe) else {
+                    throw MediaFailure("图片和动图没有可转写的音轨，请选择带声音的视频或导入字幕。")
                 }
                 let folder = try MediaFolder()
                 defer { withExtendedLifetime(folder) {} }

@@ -10,27 +10,6 @@ enum LocalTranscription {
         guard url.isFileURL, !["m3u", "m3u8"].contains(url.pathExtension.lowercased()) else {
             throw MediaFailure("请选择已下载到本机的音频或视频文件。")
         }
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-itb-interrupted-fixture"),
-           Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true {
-            // Exercise the complete recovery screen without a real speech pack.
-            // Validate that the imported temporary media survived the failed run.
-            guard FileManager.default.isReadableFile(atPath: url.path) else {
-                throw MediaFailure("转写临时文件已失效。")
-            }
-            let sample = try SpeechBatch(start: 0, duration: 90)
-            return try await (previous ?? sample).processing(progress: progress) { part, _ in
-                if part.index == 0 {
-                    guard previous == nil else { throw SpeechPartFailure("重复处理已完成片段。") }
-                    return [NoteCue(start: 2, text: "第一段已完成。")]
-                }
-                if previous == nil {
-                    throw SpeechPartFailure("模拟本机识别中断。", recovered: [NoteCue(start: 47, text: "第二段临时内容。")])
-                }
-                return [NoteCue(start: 47, text: "第二段已补齐。")]
-            }
-        }
-        #endif
         let asset = AVURLAsset(url: url, options: [
             AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
         ])
@@ -57,6 +36,35 @@ enum LocalTranscription {
                 throw SpeechPartFailure("无法提取第 \(part.index + 1) 段音频，请检查文件格式和可用空间。")
             }
             try Task.checkCancellation()
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-itb-interrupted-fixture"),
+               Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true {
+                // Only recognition itself is simulated. The real export must
+                // produce 45 seconds of audible PCM for every pending range.
+                let pcm = folder.url.appendingPathComponent("\(part.index).caf")
+                guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1) else {
+                    throw MediaFailure("模拟器无法创建测试音频格式。")
+                }
+                let audio = try SpeechPCM.convert(AVAudioFile(forReading: file), to: format, at: pcm)
+                guard abs(Double(audio.length) / format.sampleRate - part.duration) < 0.15,
+                      let samples = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 8192),
+                      let channel = samples.floatChannelData?[0] else {
+                    throw MediaFailure("模拟器音轨长度异常。")
+                }
+                try audio.read(into: samples)
+                guard (0..<Int(samples.frameLength)).contains(where: { abs(channel[$0]) > 0.03 }) else {
+                    throw MediaFailure("模拟器音轨没有混入右声道。")
+                }
+                if part.index == 0 {
+                    guard previous == nil else { throw SpeechPartFailure("重复处理已完成片段。") }
+                    return [NoteCue(start: 2, text: "第一段已完成。")]
+                }
+                if previous == nil {
+                    throw SpeechPartFailure("模拟本机识别中断。", recovered: [NoteCue(start: 47, text: "第二段临时内容。")])
+                }
+                return [NoteCue(start: 47, text: "第二段已补齐。")]
+            }
+            #endif
             return try await transcribePart(file, part: part, range: range, locale: locale, progress: child)
         }
     }
@@ -206,7 +214,7 @@ enum LocalTranscription {
                 case ("kAFAssistantErrorDomain", 1700):
                     sink.finish(throwing: MediaFailure("应用或容器未获语音识别权限，请改用字幕。"))
                 default:
-                    sink.finish(throwing: MediaFailure("本机识别中断，请保持应用在前台重试，或导入字幕。"))
+                    sink.finish(throwing: MediaFailure("离线听写中断（代码 \(error.code)），请保持应用在前台重试，或导入字幕。"))
                 }
             }
         }

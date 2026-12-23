@@ -1,4 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
+import AVFoundation
 import UIKit
 import UniformTypeIdentifiers
 
@@ -87,7 +88,12 @@ enum FileImportSample {
                     }
                     try data.write(to: image, options: .withoutOverwriting)
                 }
-                if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture") {
+                if ProcessInfo.processInfo.arguments.contains("-itb-interrupted-fixture") {
+                    let stereo = directory.appendingPathComponent("ITBSpeechStereo.wav")
+                    if !FileManager.default.fileExists(atPath: stereo.path) {
+                        try makeRecoveryAudio(at: stereo)
+                    }
+                } else if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture") {
                     guard let source = Bundle.main.url(forResource: "ITBSpeech", withExtension: "m4a") else {
                         throw CocoaError(.fileNoSuchFile)
                     }
@@ -102,6 +108,23 @@ enum FileImportSample {
             assertionFailure("Cannot create document picker samples: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    // 90 seconds of stereo PCM, with a tone only on the right. Use the
+    // normal picker, copy, asset export and downmix before fault injection.
+    private static func makeRecoveryAudio(at url: URL) throws {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 44_100,
+                                         channels: 2, interleaved: true) else { throw CocoaError(.fileWriteUnknown) }
+        let writer = try AVAudioFile(forWriting: url, settings: format.settings)
+        defer { if #available(iOS 18, *) { writer.close() } }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 44_100),
+              let data = buffer.floatChannelData else { throw CocoaError(.fileWriteUnknown) }
+        buffer.frameLength = 44_100
+        for frame in 0..<44_100 {
+            data[0][frame] = 0
+            data[1][frame] = Float(0.6 * sin(Double(frame) * 2 * .pi * 440 / 44_100))
+        }
+        for _ in 0..<90 { try writer.write(from: buffer) }
     }
 
     // Minimal OOXML package: content types, root relationship, one paragraph

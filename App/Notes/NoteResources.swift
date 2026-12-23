@@ -69,6 +69,8 @@ final class NoteResources: ObservableObject {
     private var queryID: UUID?
     private var lastCheck = ContinuousClock.now
     var locale: Locale { Locale(identifier: language) }
+    static let languages = [("zh-CN", "普通话"), ("zh-HK", "粤语"), ("en-US", "英语"), ("ja-JP", "日语")]
+    var languageTitle: String { Self.languages.first { $0.0 == language }?.1 ?? language }
 
     var speechTitle: String {
         if installing { return "正在安装" }
@@ -159,10 +161,9 @@ struct NoteLanguagePicker: View {
             Text("识别语言").font(.subheadline)
             Spacer()
             Picker("识别语言", selection: $resources.language) {
-                Text("普通话").tag("zh-CN")
-                Text("粤语").tag("zh-HK")
-                Text("英语").tag("en-US")
-                Text("日语").tag("ja-JP")
+                ForEach(NoteResources.languages, id: \.0) { item in
+                    Text(item.1).tag(item.0)
+                }
             }
             .labelsHidden()
             .disabled(resources.installing)
@@ -177,6 +178,7 @@ struct NoteLanguagePicker: View {
 struct NoteResourcesView: View {
     @ObservedObject var resources: NoteResources
     let extract: (() -> Void)?
+    let resuming: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var check = 0
@@ -212,6 +214,11 @@ struct NoteResourcesView: View {
                         status("离线语音包", "waveform", resources.speechTitle,
                                ready: resources.speech == .installed, id: "notes-speech-status")
                         NoteLanguagePicker(resources: resources)
+                            .disabled(resuming)
+                        if resuming {
+                            Text("重试仍使用\(resources.languageTitle)。切换语言请先保存已有内容，再新建笔记。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Text(resources.speechHelp).font(.subheadline).foregroundStyle(.secondary)
                         if resources.installing {
                             Group {

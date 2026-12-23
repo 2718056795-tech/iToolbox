@@ -51,6 +51,25 @@ final class MarkdownExportTests: XCTestCase {
         XCTAssertEqual(literal, escaped)
     }
 
+    func testPlainExportPreservesNumericSignsAndComparisons() async throws {
+        let input = "- 12 ℃\n+ 3 ℃\n> 80%\n< 20%\n> -2.5\n-  .75\n+ ３.５"
+        let typed = try await plain(input)
+        XCTAssertEqual(typed, input)
+
+        let source = try directory().appendingPathComponent("读数.txt")
+        try Data(input.utf8).write(to: source)
+        let imported = try DocumentMarkdown.convert(source, title: "读数")
+        let text = try await plain(imported)
+        XCTAssertEqual(text, "读数\n\n" + input)
+        XCTAssertEqual(try Data(contentsOf: source), Data(input.utf8))
+    }
+
+    func testNumericSignsDoNotChangeMarkdownListOrTableHandling() async throws {
+        let draft = "- 一周计划\n+ 另一项\n> 引文\n- **00:02** - 12 ℃\n- [00:11](https://example.invalid) > 80%\n\n| 读数 | 变化 |\n| --- | --- |\n| - 12 | + 3 |"
+        let result = try await plain(draft)
+        XCTAssertEqual(result, "一周计划\n另一项\n引文\n00:02 - 12 ℃\n00:11 > 80%\n\n读数\t变化\n- 12\t+ 3")
+    }
+
     func testDoesNotEmitHiddenPrivateTargetsOrDuplicateSuffixes() async throws {
         let folder = try directory()
         let draft = "## **原文要点**\r\n- [01:12](https://example.invalid/t(old)?token=hidden) 测试\r\n---\r\n[文件](file:///private/secret) [用户](https://user:pass@example.invalid) [参考](https://example.invalid/article(1))"

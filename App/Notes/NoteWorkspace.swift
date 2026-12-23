@@ -87,7 +87,7 @@ struct NoteWorkspace: View {
         .modifier(DocumentImport(route: $picking, format: format, multiple: false,
                                  issue: $session.importIssue, receive: receive))
         .sheet(isPresented: $showResources) {
-            NoteResourcesView(resources: resources, extract: offlineExtraction)
+            NoteResourcesView(resources: resources, extract: offlineExtraction, resuming: session.unfinished != nil)
         }
         .onChange(of: phase) { _, newPhase in
             if newPhase == .active { resources.summary = .current }
@@ -107,7 +107,7 @@ struct NoteWorkspace: View {
         } message: { Text(session.message ?? "") }
         .confirmationDialog("新建后会清除当前笔记，请先导出需要的内容。", isPresented: $clearing,
                             titleVisibility: .visible) {
-            Button("清除并新建", role: .destructive) { session.clear() }
+            Button("清除并新建", role: .destructive) { startNewNote() }
             Button("取消", role: .cancel) {}
         }
         .confirmationDialog("恢复到整理前的内容？整理后的修改也会移除。", isPresented: $undoSummary,
@@ -128,6 +128,14 @@ struct NoteWorkspace: View {
             }
             #endif
         }
+    }
+
+    private func startNewNote() {
+        guard !session.busy else { return }
+        editing = false
+        reference = ""
+        link = ""
+        session.clear()
     }
 
     private var offlineExtraction: (() -> Void)? {
@@ -164,6 +172,7 @@ struct NoteWorkspace: View {
         }
         .onChange(of: mode) { _, _ in
             editing = false
+            reference = ""
             session.importIssue = nil
         }
     }
@@ -305,6 +314,8 @@ struct NoteWorkspace: View {
                     Text("已完成 \(count) / \(batch.parts.count) 段")
                         .font(.subheadline).monospacedDigit()
                 }
+                Text("识别语言  \(resources.languageTitle)")
+                    .font(.subheadline)
                 Text("待转写时段  \(batch.missingTimes)")
                     .font(.subheadline).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
@@ -316,7 +327,7 @@ struct NoteWorkspace: View {
                 .accessibilityIdentifier("notes-retry")
                 hint("在本页保留临时音视频，重试无需再次下载。仅列出前三处未完成时段。")
                 if session.draft.isEmpty {
-                    Button("返回选择来源") { session.clear() }
+                    Button("返回选择来源") { startNewNote() }
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
             }

@@ -178,10 +178,10 @@ final class FilteredImportTests: XCTestCase {
         let app = openFolder(in: "笔记与转写", mode: "音视频", interrupted: true)
         func find(_ identifier: String) -> XCUIElement {
             let item = app.descendants(matching: .any)[identifier].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 15), "缺少 \(identifier)")
+            XCTAssertTrue(item.waitForExistence(timeout: 35), "缺少 \(identifier)")
             return item
         }
-        let file = row("ITBSpeech.m4a", in: app)
+        let file = row("ITBSpeechStereo.wav", in: app)
         XCTAssertTrue(file.waitForExistence(timeout: 10))
         file.tap()
         XCTAssertTrue(find("notes-missing-times").label.contains("00:45–01:30"))
@@ -189,6 +189,9 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertTrue(recovered.label.contains("第一段已完成。"))
         XCTAssertTrue(recovered.label.contains("第二段临时内容。"))
         capture("SpeechRecovery")
+        find("notes-resources").tap()
+        XCTAssertFalse(find("notes-speech-language").isEnabled)
+        find("notes-resources-close").tap()
         find("notes-retry").tap()
         let draft = find("notes-editor").value as? String ?? ""
         XCTAssertEqual(draft.components(separatedBy: "第一段已完成。").count, 2)

@@ -83,11 +83,11 @@ struct PDFPageTile: View {
 // Independent serial queues keep a full-page preview responsive during grid scrolling.
 // Only inert bitmaps leave the renderer. PDF links and actions are never interactive.
 actor PDFPageRenderer {
-    static let thumbnails = PDFPageRenderer(longEdge: 384)
-    static let preview = PDFPageRenderer(longEdge: 2880)
-    private let longEdge: CGFloat
+    static let thumbnails = PDFPageRenderer(.thumbnail)
+    static let preview = PDFPageRenderer(.preview)
+    private let raster: PDFRaster
 
-    private init(longEdge: CGFloat) { self.longEdge = longEdge }
+    private init(_ raster: PDFRaster) { self.raster = raster }
 
     func render(_ leaf: PDFLeaf) throws -> CGImage {
         try Task.checkCancellation()
@@ -102,30 +102,11 @@ actor PDFPageRenderer {
                   let page = document.page(at: leaf.index)?.pageRef else {
                 throw MediaFailure("无法读取此页，请检查原始 PDF。")
             }
-            let box = page.getBoxRect(.cropBox).standardized
-            guard !box.isEmpty, box.width.isFinite, box.height.isFinite,
-                  box.origin.x.isFinite, box.origin.y.isFinite else {
-                throw MediaFailure("此页的显示范围无效。")
-            }
-            let swapped = (Int(page.rotationAngle) + leaf.rotation) % 180 != 0
-            let longest = max(box.width, box.height)
-            let width = max(1, Int(((swapped ? box.height : box.width) / longest * longEdge).rounded()))
-            let height = max(1, Int(((swapped ? box.width : box.height) / longest * longEdge).rounded()))
-            let rect = CGRect(x: 0, y: 0, width: width, height: height)
             try Task.checkCancellation()
-            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-                throw MediaFailure("内存不足，无法生成预览。")
+            guard let image = raster.render(page, rotation: leaf.rotation) else {
+                throw MediaFailure("无法生成预览，请检查页面尺寸或可用内存。")
             }
-            context.setFillColor(gray: 1, alpha: 1)
-            context.fill(rect)
-            // Core Graphics includes the source page's /Rotate in this transform.
-            context.concatenate(page.getDrawingTransform(.cropBox, rect: rect,
-                                                         rotate: Int32(leaf.rotation), preserveAspectRatio: true))
-            context.drawPDFPage(page)
             try Task.checkCancellation()
-            guard let image = context.makeImage() else { throw MediaFailure("无法生成此页的预览。") }
             return image
         }
     }

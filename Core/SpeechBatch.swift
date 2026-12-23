@@ -24,6 +24,7 @@ struct SpeechBatch: Sendable {
     let parts: [Part]
     private var completed = Set<Int>()
     private var transcripts = [Int: [NoteCue]]()
+    private var retryStart = 0
     private(set) var lastIssue: String?
 
     init(start: Double, duration: Double) throws {
@@ -73,11 +74,16 @@ struct SpeechBatch: Sendable {
             if progress.isCancelled || child?.isCancelled == true { throw CancellationError() }
         }
         try checkCancellation()
-        let remaining = pending
+        // A damaged span must not block every later part on each retry.
+        // Rotate the work queue only. Public ranges and cues stay chronological.
+        let outstanding = pending
+        let pivot = outstanding.firstIndex { $0.index >= retryStart } ?? 0
+        let remaining = outstanding[pivot...] + outstanding[..<pivot]
         progress.totalUnitCount = Int64(max(remaining.count, 1))
         progress.completedUnitCount = remaining.isEmpty ? 1 : 0
         var next = self
         next.lastIssue = nil
+        next.retryStart = 0
         var failures = 0
         for part in remaining {
             try checkCancellation()
@@ -87,6 +93,9 @@ struct SpeechBatch: Sendable {
             do {
                 let output = try await recognize(part, child)
                 try checkCancellation(child)
+                if output.isEmpty, next.transcripts[part.index]?.isEmpty == false {
+                    throw SpeechPartFailure("重试时未识别到此前确认的语音，已保留原有文字。")
+                }
                 next.transcripts[part.index] = output
                 next.completed.insert(part.index)
                 failures = 0
@@ -110,7 +119,11 @@ struct SpeechBatch: Sendable {
             }
             if child.totalUnitCount <= 0 { child.totalUnitCount = 1 }
             child.completedUnitCount = child.totalUnitCount
-            if stop || failures >= 3 { break }
+            if stop { break }
+            if failures >= 3 {
+                next.retryStart = part.index + 1
+                break
+            }
         }
         try checkCancellation()
         return next

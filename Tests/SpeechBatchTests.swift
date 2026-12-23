@@ -68,6 +68,56 @@ final class SpeechBatchTests: XCTestCase {
         XCTAssertEqual(unchanged.cues, final.cues)
     }
 
+    func testSilentRetryPreservesConfirmedCuesUntilSuccessfulReplacement() async throws {
+        let original = try SpeechBatch(start: 0, duration: 90)
+        let interrupted = try await original.processing(progress: Progress(totalUnitCount: 0)) { part, _ in
+            if part.index == 0 { return [NoteCue(start: 2, text: "第一段")] }
+            throw SpeechPartFailure("中断", recovered: [NoteCue(start: 47, text: "第二段开头")])
+        }
+        let silent = try await interrupted.processing(progress: Progress(totalUnitCount: 0)) { part, _ in
+            XCTAssertEqual(part.index, 1)
+            return []
+        }
+        XCTAssertEqual(silent.cues, interrupted.cues)
+        XCTAssertEqual(silent.pending.map(\.index), [1])
+        XCTAssertEqual(silent.missingTimes, "00:45–01:30")
+        XCTAssertNotNil(silent.lastIssue)
+        let completed = try await silent.processing(progress: Progress(totalUnitCount: 0)) { part, _ in
+            XCTAssertEqual(part.index, 1)
+            return [NoteCue(start: 47, text: "第二段完整内容")]
+        }
+        XCTAssertTrue(completed.pending.isEmpty)
+        XCTAssertNil(completed.lastIssue)
+        XCTAssertEqual(completed.cues.map(\.text), ["第一段", "第二段完整内容"])
+    }
+
+    func testRetryAfterThreeErrorsReachesLaterAudioThenWrapsInDocumentOrder() async throws {
+        let source = try SpeechBatch(start: 0, duration: 501.668)
+        var attempts = [Int]()
+        func recognize(_ part: SpeechBatch.Part, _: Progress) throws -> [NoteCue] {
+            attempts.append(part.index)
+            if part.index < 3 { throw SpeechPartFailure("片头中断") }
+            return [NoteCue(start: part.start, text: String(part.index))]
+        }
+        let failed = try await source.processing(progress: Progress(totalUnitCount: 0), recognize: recognize)
+        XCTAssertEqual(attempts, [0, 1, 2])
+        attempts = []
+        let tracker = Progress(totalUnitCount: 0)
+        let partial = try await failed.processing(progress: tracker, recognize: recognize)
+        XCTAssertEqual(attempts, Array(3..<12) + [0, 1, 2])
+        XCTAssertEqual(tracker.fractionCompleted, 1)
+        XCTAssertEqual(partial.pending.map(\.index), [0, 1, 2])
+        XCTAssertEqual(partial.cues.map(\.start), source.parts.dropFirst(3).map(\.start))
+        attempts = []
+        let complete = try await partial.processing(progress: Progress(totalUnitCount: 0)) { part, _ in
+            attempts.append(part.index)
+            return [NoteCue(start: part.start, text: String(part.index))]
+        }
+        XCTAssertEqual(attempts, [0, 1, 2])
+        XCTAssertEqual(complete.cues.map(\.start), source.parts.map(\.start))
+        XCTAssertTrue(complete.pending.isEmpty)
+    }
+
     func testThreeConsecutiveErrorsStopButSilenceResetsCount() async throws {
         let input = try SpeechBatch(start: 0, duration: 320)
         var attempts = [Int]()
@@ -83,11 +133,18 @@ final class SpeechBatchTests: XCTestCase {
         XCTAssertEqual(batch.pending.map(\.index), [0, 1, 3, 4, 5, 6, 7])
         XCTAssertEqual(batch.missingTimes, "00:00–01:20、02:00–05:20")
         let again = try await batch.processing(progress: Progress(totalUnitCount: 0)) { part, _ in
-            XCTAssertEqual(part.index, 0)
+            XCTAssertEqual(part.index, 6)
             throw SpeechPartFailure("请检查权限", stop: true)
         }
         XCTAssertEqual(again.pending, batch.pending)
         XCTAssertEqual(again.lastIssue, "请检查权限")
+        attempts = []
+        let authorized = try await again.processing(progress: Progress(totalUnitCount: 0)) { part, _ in
+            attempts.append(part.index)
+            return []
+        }
+        XCTAssertEqual(attempts, [0, 1, 3, 4, 5, 6, 7])
+        XCTAssertTrue(authorized.pending.isEmpty)
     }
 
     func testShowFirstThreeGroupsOnly() async throws {
