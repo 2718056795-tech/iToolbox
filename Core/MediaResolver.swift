@@ -16,6 +16,9 @@ enum MediaResolver {
             return [MediaLink(url: url, kind: format.kind, referer: nil)]
         case .redirect: throw LinkError.redirect
         case .page(let data):
+            if HLSDownloader.isPlaylist(data) {
+                return [MediaLink(url: url, kind: .hls, referer: nil)]
+            }
             var links: [MediaLink]
             let name: String
             if url.host?.lowercased() == "api.fxtwitter.com" {
@@ -30,7 +33,7 @@ enum MediaResolver {
                     links = ChineseMediaParser.parse(html, pageURL: url)
                     if links.isEmpty {
                         // Unavailable posts often have an og:image containing a generic logo or cover.
-                        links = WebMediaParser.parse(html, pageURL: url).filter { $0.kind == .video }
+                        links = WebMediaParser.parse(html, pageURL: url).filter { $0.kind != .image }
                     }
                 } else {
                     name = "此网页"
@@ -41,7 +44,7 @@ enum MediaResolver {
             var seen = Set<URL>()
             let valid = links.compactMap { item -> MediaLink? in
                 guard let url = try? ShareURL.secure(item.url), seen.insert(url).inserted else { return nil }
-                return MediaLink(url: url, kind: item.kind, referer: item.referer.flatMap(ShareURL.origin))
+                return MediaLink(url: url, kind: item.kind, referer: item.referer.flatMap(ShareURL.origin), isAnimated: item.isAnimated)
             }
             guard !valid.isEmpty else { throw LinkError.noMedia(name) }
             return Array(valid.prefix(100))
@@ -50,6 +53,9 @@ enum MediaResolver {
 
     static func download(_ item: MediaLink, to directory: URL, index: Int, progress: Progress? = nil,
                          fetch: Fetch? = nil) async throws -> URL {
+        if item.kind == .hls {
+            return try await HLSDownloader.save(item, to: directory, index: index, progress: progress, fetch: fetch)
+        }
         let transfer: Fetch = fetch ?? { url, origin, path in
             try await MediaTransfer.get(url, referer: origin, destination: path, progress: progress)
         }
@@ -83,7 +89,7 @@ enum MediaResolver {
         return file
     }
 
-    private static func follow(_ url: URL, referer: URL? = nil, destination: URL? = nil,
+    static func follow(_ url: URL, referer: URL? = nil, destination: URL? = nil,
                                fetch: Fetch) async throws -> (MediaResponse, URL) {
         var next = url
         var visited = Set<URL>()

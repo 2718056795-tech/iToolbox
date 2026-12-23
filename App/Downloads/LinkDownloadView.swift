@@ -46,7 +46,7 @@ struct LinkDownloadView: View {
                 }
             }
         }
-        .sheet(isPresented: $sharing) { MediaShare(files: session.files.map(\.url)) }
+        .sheet(isPresented: $sharing) { MediaShare(files: session.shareURLs) }
         .onDisappear { session.cancel() }
     }
 
@@ -74,8 +74,11 @@ struct LinkDownloadView: View {
                     Button("清空") { text = "" }.buttonStyle(.borderless)
                 }
             }
-            Text("仅下载你有权保存的公开内容，无需登录。解析会访问来源网站，X 帖子会通过 FxTwitter 查询公开帖子编号。")
-                .font(.footnote).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("仅下载你有权保存的公开内容，无需登录。解析会访问来源网站，X 帖子会通过 FxTwitter 查询公开帖子编号。")
+                Text("X 动图先保存为 MP4，可另存为 GIF。M3U8 仅支持公开、未加密的点播，不支持直播。TS 文件仅可导出或分享。")
+            }
+            .font(.footnote).foregroundStyle(.secondary)
             Button {
                 editing = false
                 session.resolve(text)
@@ -88,15 +91,19 @@ struct LinkDownloadView: View {
         } header: {
             Text("公开图片与视频")
         } footer: {
-            Text("只读取第一条链接。单个文件直接下载，多项可勾选。每个文件最多 512 MB，请留意流量。")
+            Text("只读取第一条链接。单个文件直接下载，多项可勾选。每个文件最多 512 MB，请留意流量。M3U8 最多 3000 个分片，暂不支持音画分离、分片不连续或按字节范围读取。")
         }
     }
 
     private var progress: some View {
         Section {
             if let progress = session.transferProgress {
-                Text("正在下载 · 第 \(min(session.finished + 1, session.total)) / \(session.total) 项")
-                    .monospacedDigit()
+                if session.total > 0 {
+                    Text("正在下载 · 第 \(min(session.finished + 1, session.total)) / \(session.total) 项")
+                        .monospacedDigit()
+                } else {
+                    Text(session.status)
+                }
                 ProgressView(progress)
             } else if session.total > 0 {
                 ProgressView(value: Double(session.finished), total: Double(session.total)) {
@@ -114,13 +121,17 @@ struct LinkDownloadView: View {
     private var exports: some View {
         Section {
             MediaSuccessLabel("已下载 \(session.files.count) 个文件")
+            if session.shareURLs.count > session.files.count {
+                Text("另已生成 \(session.shareURLs.count - session.files.count) 个 GIF 副本，分享全部时一并导出。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Button { sharing = true } label: {
                 Label("存储到文件或分享全部", systemImage: "square.and.arrow.up")
             }
             .accessibilityIdentifier("link-share")
             if session.unsavedCount > 0 {
                 Button { session.addToPhotos() } label: {
-                    Label("存入相册（\(session.unsavedCount)）", systemImage: "photo.badge.plus")
+                    Label("原件存入相册（\(session.unsavedCount)）", systemImage: "photo.badge.plus")
                 }
                 .accessibilityIdentifier("link-photos")
             }
@@ -159,6 +170,9 @@ struct LinkDownloadView: View {
                     }
                     .accessibilityHint("单独分享这个文件")
                     .disabled(session.busy)
+                    if item.link.isAnimated && !item.isTS && !session.busy {
+                        gifControls(item)
+                    }
                 } else {
                     Button { session.toggle(item.id) } label: {
                         row(item, icon: item.selected ? "checkmark.circle.fill" : "circle")
@@ -177,16 +191,51 @@ struct LinkDownloadView: View {
         }
     }
 
+    @ViewBuilder
+    private func gifControls(_ item: DownloadChoice) -> some View {
+        if let gif = item.gif {
+            ShareLink(item: gif.url) {
+                Label("分享 GIF · \(gif.size)", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("link-gif-share-\(item.id)")
+            if item.gifSaved {
+                Label("GIF 已存入相册", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Button { session.addToPhotos(gifID: item.id) } label: {
+                    Label("将 GIF 存入相册", systemImage: "photo.badge.plus")
+                }
+                .accessibilityIdentifier("link-gif-photos-\(item.id)")
+            }
+        } else {
+            Button { session.makeGIF(item.id) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("另存为 GIF", systemImage: "rectangle.stack.badge.plus")
+                    Text("保留 MP4，按完整时长抽取最多 80 帧生成无声 GIF，分辨率随帧数调整。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("link-gif-\(item.id)")
+        }
+        if let issue = item.gifIssue {
+            Text(verbatim: issue).font(.footnote).foregroundStyle(.red)
+        }
+    }
+
     private func row(_ item: DownloadChoice, icon: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: item.video ? "film" : "photo")
                 .font(.title3).frame(width: 36, height: 36)
                 .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.video ? "视频 \(item.id)" : "图片 \(item.id)").foregroundStyle(.primary)
+                Text(item.title).foregroundStyle(.primary)
                 if let file = item.file {
                     Text(item.saved ? "\(file.size) · 已存入相册" : "\(file.size) · 已下载")
                         .font(.caption).foregroundStyle(.secondary)
+                    if item.isTS {
+                        Text("TS 仅支持存储到文件或分享，无法存入相册。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 } else if let host = item.link.url.host {
                     Text(verbatim: host).font(.caption).foregroundStyle(.secondary)
                 }
@@ -210,10 +259,26 @@ private struct DownloadChoice: Identifiable {
     // Retain the batch while at least one of its files is still shown.
     var folder: MediaFolder?
     var saved = false
+    var gif: MediaFile?
+    var gifFolder: MediaFolder?
+    var gifSaved = false
+    var gifIssue: String?
+
+    var isTS: Bool { file?.url.pathExtension.lowercased() == "ts" }
+    var needsPhotoSave: Bool { file != nil && !isTS && !saved }
+
+    var title: String {
+        if link.isAnimated { return "X 动图 \(id) · MP4" }
+        if link.kind == .hls {
+            guard let file else { return "M3U8 点播 \(id)" }
+            return "M3U8 点播 \(id) · \(file.url.pathExtension.uppercased())"
+        }
+        return video ? "视频 \(id)" : "图片 \(id)"
+    }
 
     var video: Bool {
         switch link.kind {
-        case .video: return true
+        case .video, .hls: return true
         case .image: return false
         }
     }
@@ -231,8 +296,9 @@ private final class LinkSession: ObservableObject {
 
     var busy: Bool { !status.isEmpty }
     var files: [MediaFile] { items.compactMap(\.file) }
-    var savedCount: Int { items.filter(\.saved).count }
-    var unsavedCount: Int { files.count - savedCount }
+    var shareURLs: [URL] { items.flatMap { [$0.file?.url, $0.gif?.url].compactMap { $0 } } }
+    var savedCount: Int { items.filter(\.saved).count + items.filter(\.gifSaved).count }
+    var unsavedCount: Int { items.filter(\.needsPhotoSave).count }
     var remaining: Int { items.count - files.count }
     var selectedCount: Int { items.filter(\.selected).count }
 
@@ -286,7 +352,7 @@ private final class LinkSession: ObservableObject {
             items[index].issue = nil
             do {
                 let progress = Progress(totalUnitCount: -1)
-                progress.kind = .file
+                if items[index].link.kind != .hls { progress.kind = .file }
                 transferProgress = progress
                 defer { transferProgress = nil }
                 let url = try await MediaResolver.download(items[index].link, to: folder.url, index: items[index].id, progress: progress)
@@ -302,8 +368,36 @@ private final class LinkSession: ObservableObject {
         if selectedCount > 0 { message = "有 \(selectedCount) 项下载失败，已保留选择，可重试。" }
     }
 
-    func addToPhotos() {
-        let pending = items.indices.filter { items[$0].file != nil && !items[$0].saved }
+    func makeGIF(_ id: Int) {
+        guard let index = items.firstIndex(where: { $0.id == id }),
+              items[index].link.isAnimated, !items[index].isTS,
+              let source = items[index].file, items[index].gif == nil else { return }
+        begin("正在生成 GIF…") { [self] in
+            items[index].gifIssue = nil
+            let progress = Progress(totalUnitCount: -1)
+            transferProgress = progress
+            defer { transferProgress = nil }
+            // A failed or cancelled conversion never leaves a partial file beside the MP4.
+            do {
+                let folder = try MediaFolder()
+                let url = folder.url.appendingPathComponent("动图-\(id).gif")
+                try await MediaVideo.gif(source.url, to: url, progress: progress)
+                try Task.checkCancellation()
+                items[index].gif = try MediaFile(url)
+                items[index].gifFolder = folder
+            } catch {
+                try Task.checkCancellation()
+                items[index].gifIssue = "GIF 转换失败，MP4 已保留。\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func addToPhotos(gifID: Int? = nil) {
+        let pending = items.indices.filter { index in
+            let item = items[index]
+            if let gifID { return item.id == gifID && item.gif != nil && !item.gifSaved }
+            return item.needsPhotoSave
+        }
         guard !pending.isEmpty else { return }
         begin("正在存入相册", total: pending.count) { [self] in
             let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -312,21 +406,30 @@ private final class LinkSession: ObservableObject {
             }
             for index in pending {
                 try Task.checkCancellation()
-                guard let file = items[index].file else { continue }
-                let type: PHAssetResourceType = items[index].video ? .video : .photo
+                guard let file = gifID == nil ? items[index].file : items[index].gif else { continue }
+                let type: PHAssetResourceType = gifID == nil && items[index].video ? .video : .photo
                 do {
                     try await PHPhotoLibrary.shared().performChanges {
                         PHAssetCreationRequest.forAsset().addResource(with: type, fileURL: file.url, options: nil)
                     }
-                    items[index].saved = true
-                    items[index].issue = nil
+                    if gifID == nil {
+                        items[index].saved = true
+                        items[index].issue = nil
+                    } else {
+                        items[index].gifSaved = true
+                        items[index].gifIssue = nil
+                    }
                 } catch {
                     try Task.checkCancellation()
-                    items[index].issue = "未能存入相册。\(error.localizedDescription)"
+                    let issue = "未能存入相册。\(error.localizedDescription)"
+                    if gifID == nil { items[index].issue = issue }
+                    else { items[index].gifIssue = issue }
                 }
                 finished += 1
             }
-            if unsavedCount > 0 { message = "有 \(unsavedCount) 项未能存入相册，可存储到文件。" }
+            if gifID == nil && unsavedCount > 0 {
+                message = "有 \(unsavedCount) 项未能存入相册，可存储到文件。"
+            }
         }
     }
 

@@ -57,7 +57,7 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
         try await get(url, referer: referer, destination: destination, progress: nil)
     }
 
-    static func get(_ url: URL, referer: URL?, destination: URL?, progress: Progress?) async throws -> MediaResponse {
+    static func get(_ url: URL, referer: URL?, destination: URL?, progress: Progress?, segment: Bool = false) async throws -> MediaResponse {
         try Task.checkCancellation()
         var request = URLRequest(url: try ShareURL.secure(url))
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
@@ -71,7 +71,7 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
             try await withCheckedThrowingContinuation { continuation in
                 // Cancellation may arrive before registration. Recheck after enqueuing the start.
                 queue.addOperation {
-                    shared.active[task.taskIdentifier] = Transfer(destination: destination, progress: progress, continuation: continuation)
+                    shared.active[task.taskIdentifier] = Transfer(destination: destination, progress: progress, segment: segment, continuation: continuation)
                     task.resume()
                 }
                 if Task.isCancelled { queue.addOperation { task.cancel() } }
@@ -100,7 +100,7 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
         }
         if http.value(forHTTPHeaderField: "Content-Encoding") == nil { transfer.expected = response.expectedContentLength }
         if transfer.expected > transfer.fileLimit {
-            transfer.result = .failure(LinkError.tooLarge)
+            transfer.result = .failure(transfer.sizeError)
             return completionHandler(.cancel)
         }
         if transfer.expected > 0 { transfer.progress?.totalUnitCount = transfer.expected }
@@ -127,10 +127,13 @@ private final class Transfer {
     var expected: Int64 = -1
     private var format: MediaFormat?
     private let pageLimit = 6 * 1024 * 1024
-    let fileLimit = 512_000_000
+    let segment: Bool
+    var fileLimit: Int { segment ? 32_000_000 : 512_000_000 }
+    var sizeError: Error { segment ? HLSDownloadError.largeSegment : LinkError.tooLarge }
 
-    init(destination: URL?, progress: Progress?, continuation: CheckedContinuation<MediaResponse, Error>) {
+    init(destination: URL?, progress: Progress?, segment: Bool, continuation: CheckedContinuation<MediaResponse, Error>) {
         self.progress = progress
+        self.segment = segment
         self.destination = destination
         self.continuation = continuation
     }
@@ -139,7 +142,11 @@ private final class Transfer {
         guard result == nil else { return }
         received += data.count
         do {
-            guard received <= fileLimit else { throw LinkError.tooLarge }
+            guard received <= fileLimit else { throw sizeError }
+            if segment {
+                buffer.append(data)
+                return
+            }
             if let progress, received == expected || Int64(received) - progress.completedUnitCount >= 256_000 {
                 progress.completedUnitCount = Int64(received)
             }
@@ -166,7 +173,7 @@ private final class Transfer {
                 throw LinkError.oversized
             }
         } catch {
-            result = .failure(error as? LinkError ?? LinkError.storage)
+            result = .failure(error is LinkError || error is HLSDownloadError ? error : LinkError.storage)
             dataTask.cancel()
         }
     }
@@ -180,6 +187,8 @@ private final class Transfer {
                 throw error
             } else if received == 0 || (expected >= 0 && received != expected) {
                 throw LinkError.invalidFile
+            } else if segment {
+                continuation.resume(returning: .page(buffer))
             } else if let detected = format ?? MediaFormat.detect(buffer) {
                 if let destination, handle == nil {
                     try buffer.write(to: destination, options: .withoutOverwriting)

@@ -1,12 +1,20 @@
 import Foundation
 
-enum MediaKind: Hashable, Sendable { case image, video }
+enum MediaKind: Hashable, Sendable { case image, video, hls }
 
 struct MediaLink: Identifiable, Hashable, Sendable {
     let url: URL
     let kind: MediaKind
     let referer: URL?
+    let isAnimated: Bool
     var id: URL { url }
+
+    init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false) {
+        self.url = url
+        self.kind = kind
+        self.referer = referer
+        self.isAnimated = isAnimated
+    }
 }
 
 enum LinkError: Error, LocalizedError {
@@ -128,7 +136,8 @@ enum TweetMedia {
             case "video", "gif", "animated_gif":
                 let variants = (item["variants"] as? [Object] ?? []).filter { $0["content_type"] as? String == "video/mp4" }
                 let ordered = variants.sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
-                return (ordered + [item]).compactMap { link($0, .video) }.first
+                guard let file = (ordered + [item]).compactMap({ link($0, .video) }).first else { return nil }
+                return MediaLink(url: file.url, kind: file.kind, referer: nil, isAnimated: type != "video")
             default: return nil
             }
         }

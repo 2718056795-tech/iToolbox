@@ -21,9 +21,14 @@ enum WebMediaParser {
             let ext = url.pathExtension.lowercased()
             let video = ["mp4", "mov", "m4v", "webm"].contains(ext)
             let image = ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif"].contains(ext)
-            guard !["m3u8", "mpd", "m4s", "ts", "html", "htm", "swf", "svg"].contains(ext),
+            guard !["mpd", "m4s", "ts", "html", "htm", "swf", "svg"].contains(ext),
                   video || image || !url.pathComponents.contains(where: { ["embed", "player"].contains($0.lowercased()) })
             else { return }
+            if ext == "m3u8", kind != .image {
+                let link = MediaLink(url: url, kind: .hls, referer: pageURL)
+                if videos.count < 100, seen.insert(link).inserted { videos.append(link) }
+                return
+            }
             let inferred: MediaKind? = video ? .video : image ? .image : nil
             guard let format = kind ?? inferred, inferred == nil || inferred == format else { return }
             let link = MediaLink(url: url, kind: format, referer: pageURL)
@@ -70,7 +75,7 @@ enum WebMediaParser {
             case "/video": inVideo = false
             case "source":
                 let mime = attributes["type"]?.lowercased()
-                if mime?.hasPrefix("video/") ?? inVideo { add(attributes["src"], as: .video) }
+                if inVideo || mime?.hasPrefix("video/") == true || mime?.contains("mpegurl") == true { add(attributes["src"], as: .video) }
             case "script":
                 let body = cursor.through("</script")
                 if attributes["type"]?.lowercased().hasPrefix("application/ld+json") == true,
@@ -79,6 +84,9 @@ enum WebMediaParser {
             default: break
             }
         }
+        // Prefer the direct files when a page also advertises HLS renditions.
+        let direct = videos.filter { $0.kind == .video }
+        if !direct.isEmpty { return direct }
         return hasVideo || !videos.isEmpty ? videos : images
     }
 

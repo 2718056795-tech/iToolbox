@@ -86,28 +86,45 @@ enum MediaVideo {
         }
     }
 
-    static func gif(_ source: URL, to url: URL) async throws {
+    static func gif(_ source: URL, to url: URL, progress: Progress? = nil) async throws {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, duration > 0 else { throw MediaFailure("无法读取实况照片的时长。") }
-        let count = Int(max(1, min(80, ceil(duration * 10))))
+        guard duration.isFinite, duration > 0 else { throw MediaFailure("无法读取视频时长。") }
+        // GIF encodes each frame's duration as an unsigned 16-bit number of hundredths.
+        guard duration <= 80 * 655.35 else { throw MediaFailure("时长超出 GIF 的帧间隔范围。") }
+        let count = Int(max(duration < 0.04 ? 1 : 2, min(80, (duration * 10).rounded())))
+        progress?.totalUnitCount = Int64(count + 1)
+        // Even if ImageIO retains every frame, bound their total area to 16 megapixels.
+        let edge = min(720, floor(sqrt(16_000_000 / Double(count))))
         let generator = AVAssetImageGenerator(asset: asset)
-        generator.maximumSize = CGSize(width: 720, height: 720)
+        generator.maximumSize = CGSize(width: edge, height: edge)
         generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 20)
-        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 20)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
         guard let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, count, nil) else {
             throw MediaFailure("无法创建 GIF。")
         }
         let loop: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]]
-        let frame: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: duration / Double(count)]]
         CGImageDestinationSetProperties(gif, loop as CFDictionary)
+        // Sample the entire clip. Round cumulative timestamps to avoid timing drift.
+        var previousTick = 0
         for index in 0..<count {
             try Task.checkCancellation()
             let time = CMTime(seconds: duration * Double(index) / Double(count), preferredTimescale: 600)
             let (image, _) = try await generator.image(at: time)
-            CGImageDestinationAddImage(gif, image, frame as CFDictionary)
+            try Task.checkCancellation()
+            let tick = Int((duration * 100 * Double(index + 1) / Double(count)).rounded())
+            let delay = Double(max(2, tick - previousTick)) / 100
+            previousTick = tick
+            autoreleasepool {
+                let frame: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]]
+                CGImageDestinationAddImage(gif, image, frame as CFDictionary)
+            }
+            progress?.completedUnitCount = Int64(index + 1)
         }
+        try Task.checkCancellation()
         guard CGImageDestinationFinalize(gif) else { throw MediaFailure("GIF 写入失败，请检查可用空间。") }
+        progress?.completedUnitCount = Int64(count + 1)
     }
 }
