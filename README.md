@@ -22,15 +22,21 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.4（8）兼容版开发构建（d8f92ef）](https://github.com/2718056795-tech/iToolbox/actions/runs/51289335145)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `b38ad0179d483a5a20f817b254fbe67947c376099e643184d6d6072391669f5f`。
+这是 [0.3.5（9）兼容版开发构建（28a5f43）](https://github.com/2718056795-tech/iToolbox/actions/runs/51319809007)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `e70326d47682fac8ad288a78d40d42f0e78e96b1e63cf3243a7d4f7621a1b282`。
+
+本次开发包通过 172 项 Mac 核心测试。模拟器已验证三栏切换、选图、相册写入、PDF 整理、文件夹列表过滤和笔记导出。系统直接选取文件的跨应用流程还在复测。遇到问题可用「按文件夹筛选」或拷贝原件后点「粘贴」。[查看导入说明](#导入文件与筛选格式) · [回退到 0.3.4](https://raw.githubusercontent.com/2718056795-tech/iToolbox/5e1e425e380390340c48a2f808ec4584f74fa6e1/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-[0.3.4 测试记录](https://github.com/2718056795-tech/iToolbox/actions/runs/51289335145)中，122 项核心测试和 4 项界面测试通过。下图来自 iPhone 15 Pro Max 模拟器（iOS 26.5）。模拟器无充电传感器，图集、PDF 和字幕使用测试样本。点击图片可查看原图。
+下图来自 [iPhone 15 Pro Max 模拟器的界面验收](https://github.com/2718056795-tech/iToolbox/actions/runs/51316831263)（iOS 26.2）。模拟器没有充电传感器，未返回的数值留空。图集、PDF 和字幕使用测试样本，均不随安装包发布。点击图片可查看原尺寸截图。
 
-| 充电与温度 | 图集选图 | PDF 页面整理 | 时间轴笔记 |
-|:---:|:---:|:---:|:---:|
-| [![充电与温度](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![选中第二张图片](Docs/Screens/Gallery.png)](Docs/Screens/Gallery.png) | [![旋转第二页](Docs/Screens/PDF.png)](Docs/Screens/PDF.png) | [![Markdown 时间轴](Docs/Screens/Timeline.png)](Docs/Screens/Timeline.png) |
+| 充电 | 文件 | 工具 |
+|:---:|:---:|:---:|
+| [![充电](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![文件](Docs/Screens/FileTools.png)](Docs/Screens/FileTools.png) | [![工具](Docs/Screens/Tools.png)](Docs/Screens/Tools.png) |
+
+| 选图保存 | 整理 PDF | 时间轴笔记 |
+|:---:|:---:|:---:|
+| [![选图保存](Docs/Screens/Gallery.png)](Docs/Screens/Gallery.png) | [![整理 PDF](Docs/Screens/PDF.png)](Docs/Screens/PDF.png) | [![时间轴笔记](Docs/Screens/Timeline.png)](Docs/Screens/Timeline.png) |
 
 ## 用 Windows 下载并侧载
 
