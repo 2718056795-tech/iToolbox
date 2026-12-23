@@ -18,7 +18,8 @@ enum PDFPageText {
             return .text(text, recognized: false)
         }
         let result: Self = autoreleasepool {
-            guard let raster = render(page, rotation: rotation) else { return .unavailable }
+            guard let ref = page.pageRef,
+                  let raster = PDFRaster.recognition.render(ref, rotation: rotation) else { return .unavailable }
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
@@ -41,31 +42,6 @@ enum PDFPageText {
         }
         try Task.checkCancellation()
         return result
-    }
-
-    private static func render(_ page: PDFPage, rotation: Int) -> CGImage? {
-        guard let ref = page.pageRef else { return nil }
-        let crop = ref.getBoxRect(.cropBox).intersection(ref.getBoxRect(.mediaBox))
-        guard !crop.isNull, !crop.isEmpty, !crop.isInfinite,
-              crop.width.isFinite, crop.height.isFinite,
-              crop.origin.x.isFinite, crop.origin.y.isFinite else { return nil }
-        let edge = max(crop.width, crop.height)
-        let scale = min(4, 2048 / edge)
-        let rotated = (Int(ref.rotationAngle) + rotation % 360) % 180 != 0
-        let w = Int(min(2048, ceil((rotated ? crop.height : crop.width) * scale)))
-        let h = Int(min(2048, ceil((rotated ? crop.width : crop.height) * scale)))
-        guard w > 0, h > 0, let context = CGContext(
-            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { return nil }
-        let target = CGRect(x: 0, y: 0, width: w, height: h)
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(target)
-        context.concatenate(ref.getDrawingTransform(.cropBox, rect: target,
-                                                     rotate: Int32(rotation % 360), preserveAspectRatio: true))
-        context.clip(to: crop)
-        context.drawPDFPage(ref)
-        return context.makeImage()
     }
 }
 #endif

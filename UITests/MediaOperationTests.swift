@@ -11,7 +11,7 @@ final class MediaOperationTests: XCTestCase {
         let tools = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(tools.waitForExistence(timeout: 15))
         tools.tap()
-        let entry = app.descendants(matching: .any)["tool-格式转换"].firstMatch
+        let entry = app.descendants(matching: .any)["tool-媒体转换"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         if !entry.isHittable { app.swipeUp() }
         entry.tap()

@@ -167,29 +167,16 @@ enum MediaProcessor {
             try Task.checkCancellation()
             return try autoreleasepool {
                 guard let page = pdf.page(at: number) else { throw MediaFailure("无法读取第 \(number) 页。") }
-                let box = page.getBoxRect(.cropBox)
-                guard !box.isEmpty, box.width.isFinite, box.height.isFinite,
-                      box.origin.x.isFinite, box.origin.y.isFinite else {
-                    throw MediaFailure("第 \(number) 页的页面尺寸无效。")
+                try Task.checkCancellation()
+                guard let image = PDFRaster.png.render(page) else {
+                    throw MediaFailure("无法渲染第 \(number) 页，请检查页面尺寸。")
                 }
-                let rotate = page.rotationAngle % 180 != 0
-                let scale = min(3, 2400 / max(box.width, box.height))
-                // Rounding 1101 * (2400 / 1101) upwards would otherwise create 2401 pixels.
-                let size = CGSize(width: min(2400, ceil((rotate ? box.height : box.width) * scale)),
-                                  height: min(2400, ceil((rotate ? box.width : box.height) * scale)))
-                guard size.width.isFinite, size.height.isFinite, size.width >= 1, size.height >= 1 else {
-                    throw MediaFailure("第 \(number) 页的页面尺寸无效。")
-                }
-                let image = whiteCanvas(size) { context in
-                    context.translateBy(x: 0, y: size.height)
-                    context.scaleBy(x: 1, y: -1)
-                    context.concatenate(page.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: size),
-                                                                  rotate: 0, preserveAspectRatio: true))
-                    context.drawPDFPage(page)
-                }
+                try Task.checkCancellation()
                 let url = folder.appendingPathComponent(String(format: "第%03d页.png", number))
-                guard let data = image.pngData() else { throw MediaFailure("无法导出第 \(number) 页。") }
-                try data.write(to: url, options: .atomic)
+                guard PDFRaster.writePNG(image, to: url) else {
+                    throw MediaFailure("无法导出第 \(number) 页，请检查可用空间。")
+                }
+                try Task.checkCancellation()
                 return url
             }
         }

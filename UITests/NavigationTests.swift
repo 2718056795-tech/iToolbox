@@ -90,13 +90,17 @@ final class NavigationTests: XCTestCase {
         }
         capture("FileTools")
         XCTAssertFalse(app.descendants(matching: .any)["tool-按大小压缩"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tool-媒体转换"].firstMatch.exists)
         var parent = "文件"
-        for title in ["链接下载", "PDF 工具", "Markdown 笔记", "无线 U 盘", "按大小压缩", "格式转换", "蓝牙扫描", "NFC 标签"] {
+        for title in ["链接下载", "PDF 工具", "Markdown 笔记", "无线 U 盘", "多图转 PDF", "PDF 转图片",
+                      "按大小压缩", "媒体转换", "蓝牙扫描", "NFC 标签"] {
             if title == "按大小压缩" {
                 parent = "工具"
                 tabs[parent].firstMatch.tap()
                 checkPage(parent)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-PDF 转图片"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-多图转 PDF"].firstMatch.exists)
                 capture("Tools")
             }
             tap("tool-" + title)
@@ -109,6 +113,30 @@ final class NavigationTests: XCTestCase {
             if title == "PDF 工具" {
                 XCTAssertTrue(app.buttons["pdf-import"].firstMatch.waitForExistence(timeout: 4))
                 capture("PDFTools")
+            }
+            if title == "多图转 PDF" || title == "PDF 转图片" {
+                let toPDF = title == "多图转 PDF"
+                let files = app.descendants(matching: .any)["media-files"].firstMatch
+                XCTAssertTrue(files.waitForExistence(timeout: 6))
+                XCTAssertEqual(files.value as? String, toPDF ? "图片" : "PDF")
+                XCTAssertEqual(app.descendants(matching: .any)["media-photos"].firstMatch.exists, toPDF)
+                XCTAssertFalse(app.descendants(matching: .any)["media-generate"].firstMatch.isEnabled)
+                capture(toPDF ? "PhotosToPDF" : "PDFToImages")
+            }
+            if title == "媒体转换" {
+                for job in ["多图转 PDF", "PDF 转图片"] {
+                    XCTAssertFalse(app.descendants(matching: .any)["media-" + job].firstMatch.exists)
+                }
+                capture("MediaConversions")
+                for job in ["图片转 JPG", "图片转 PNG", "批量重命名图片", "实况照片转视频", "实况照片转 GIF", "视频提取音频"] {
+                    tap("media-" + job)
+                    checkPage(job)
+                    XCTAssertTrue(app.descendants(matching: .any)["media-photos"].firstMatch.waitForExistence(timeout: 5))
+                    let files = app.descendants(matching: .any)["media-files"].firstMatch
+                    XCTAssertEqual(files.exists, !job.hasPrefix("实况照片"))
+                    goBack(job)
+                    checkPage(title)
+                }
             }
             if title == "Markdown 笔记" {
                 XCTAssertTrue(app.buttons["notes-import"].firstMatch.waitForExistence(timeout: 4))

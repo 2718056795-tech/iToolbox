@@ -28,7 +28,7 @@ final class AdaptiveLayoutTests: XCTestCase {
             add(image)
         }
 
-        for (tab, first, second) in [("工具", "按大小压缩", "格式转换"), ("文件", "链接下载", "无线 U 盘")] {
+        for (tab, first, second) in [("工具", "按大小压缩", "媒体转换"), ("文件", "链接下载", "无线 U 盘")] {
             let bar = app.tabBars.buttons[tab].firstMatch
             XCTAssertTrue(bar.waitForExistence(timeout: 15))
             bar.tap()

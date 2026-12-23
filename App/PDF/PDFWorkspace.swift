@@ -145,7 +145,7 @@ struct PDFWorkspace: View {
 
     private func conversion(_ mode: MediaJob, icon: String) -> some View {
         NavigationLink {
-            MediaWorkbench(mode: mode) { EmptyView() }.navigationTitle(mode.rawValue)
+            mode.destination
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).frame(width: 28).foregroundStyle(Color.toolboxTint)
@@ -156,6 +156,7 @@ struct PDFWorkspace: View {
             .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("pdf-" + mode.rawValue)
     }
 
     private var pageControls: some View {
@@ -273,6 +274,10 @@ struct PDFWorkspace: View {
                             Button { session.export(.compressed) } label: {
                                 Label("压缩 PDF", systemImage: "arrow.down.right.and.arrow.up.left")
                             }
+                            Button { session.export(.images) } label: {
+                                Label(PDFOutput.images.rawValue, systemImage: "photo.stack")
+                            }
+                            .accessibilityIdentifier("pdf-export-images")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
                         }
                     } label: {
@@ -312,8 +317,10 @@ private struct PDFOutputView: View {
                 VStack(spacing: 14) {
                     Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(Color.toolboxTint)
                     Text("已生成 \(export.files.count) 个文件").font(.title3.bold())
-                    Text(export.files.count == 1 ? export.files[0].url.lastPathComponent : "每页一个 PDF")
+                    Text(export.files.count == 1 ? export.files[0].url.lastPathComponent
+                         : (export.mode == .images ? "每页一张 PNG 图片" : "每页一个 PDF"))
                         .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("pdf-output-detail")
                     if let original = export.originalBytes {
                         Text("原件 \(size(original))  →  输出 \(size(export.bytes))")
                         if export.bytes >= original { Text("文件未变小，已保留原件副本。").foregroundStyle(.secondary) }
@@ -326,6 +333,9 @@ private struct PDFOutputView: View {
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
+                    if export.mode == .images {
+                        SaveImagesButton(files: export.files, folder: export.folder)
+                    }
                     if export.mode == .text {
                         Text("没有文字层的页面会在本机识别，请核对标记的页面。")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -336,7 +346,7 @@ private struct PDFOutputView: View {
                 .multilineTextAlignment(.center).padding(22)
             }
             .navigationTitle(export.mode.rawValue).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.accessibilityIdentifier("pdf-output-close") } }
         }
         .presentationDetents([.medium, .large])
         .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url)) }

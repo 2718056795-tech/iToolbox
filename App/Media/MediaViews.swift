@@ -17,7 +17,7 @@ struct CompressionView: View {
     }
 }
 
-struct ConversionView: View {
+struct MediaConversionView: View {
     var body: some View {
         List {
             #if DEBUG && targetEnvironment(simulator)
@@ -25,34 +25,39 @@ struct ConversionView: View {
                 MediaOperationSample()
             }
             #endif
-            Section("图片与文档") {
-                links([.jpg, .png, .toPDF, .fromPDF, .rename])
+            Section("图片") {
+                links([.jpg, .png, .rename])
             }
             Section("实况照片与视频") {
                 links([.liveMovie, .liveGIF, .audio])
             }
         }
         .toolboxList()
-        .navigationTitle("格式转换")
+        .navigationTitle("媒体转换")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func links(_ jobs: [MediaJob]) -> some View {
         ForEach(jobs, id: \.self) { job in
             NavigationLink {
-                MediaWorkbench(mode: job) { EmptyView() }
-                    .navigationTitle(job.rawValue)
+                job.destination
             } label: {
                 Label(job.rawValue, systemImage: job.icon)
             }
+            .accessibilityIdentifier("media-" + job.rawValue)
         }
     }
 }
 
 enum MediaJob: String {
     case imageSize = "压缩图片", movieSize = "压缩视频"
-    case jpg = "HEIC 转 JPG", png = "HEIC 转 PNG"
-    case toPDF = "多图转 PDF", fromPDF = "PDF 转图片", rename = "批量重命名"
+    case jpg = "图片转 JPG", png = "图片转 PNG"
+    case toPDF = "多图转 PDF", fromPDF = "PDF 转图片", rename = "批量重命名图片"
     case liveMovie = "实况照片转视频", liveGIF = "实况照片转 GIF", audio = "视频提取音频"
+
+    @MainActor var destination: some View {
+        MediaWorkbench(mode: self) { EmptyView() }.navigationTitle(rawValue)
+    }
 
     var icon: String {
         switch self {
@@ -69,10 +74,10 @@ enum MediaJob: String {
         switch self {
         case .imageSize: return "逐步降低 JPG 质量和分辨率。动图只取首帧，透明区域填白。"
         case .movieSize: return "尝试将完整视频转为 MP4，必要时降低分辨率。耗时取决于视频长度，请保持前台。"
-        case .jpg: return "导出首帧为 JPG，透明区域填白。长边最多 6144 像素。"
-        case .png: return "导出首帧为 PNG，保留透明区域。长边最多 6144 像素。"
+        case .jpg: return "支持 HEIC 等图片。导出首帧为 JPG，透明区域填白。长边最多 6144 像素。"
+        case .png: return "支持 HEIC 等图片。导出首帧为 PNG，保留透明区域。长边最多 6144 像素。"
         case .toPDF: return "按选择顺序生成 PDF，每张图片一页。"
-        case .fromPDF: return "按页导出 PNG，长边最多 2400 像素。"
+        case .fromPDF: return "按页导出 PNG，长边最多 2400 像素。只需部分页面时，在「PDF 工具」中选页后点「更多 → PDF 转图片」。"
         case .rename: return "按选择顺序编号，保留原格式与文件元数据。"
         case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。"
         case .liveGIF: return "提取实况照片的动态画面，生成无声 GIF。"
@@ -128,7 +133,7 @@ private final class MediaSession: ObservableObject {
     @Published var busy = false
     @Published var failure: String?
     private var originals: MediaFolder?
-    private var exports: MediaFolder?
+    private(set) var exports: MediaFolder?
     private var work: Task<Void, Never>?
 
     func resetResults() {
@@ -205,9 +210,12 @@ struct MediaWorkbench<Header: View>: View {
                 header()
                 if mode != .fromPDF {
                     Button { photos = true } label: { Label("从相册选择", systemImage: "photo.on.rectangle") }
+                        .accessibilityIdentifier("media-photos")
                 }
                 if !mode.isLive {
                     Button { documents = .files } label: { Label("从文件选择", systemImage: "folder") }
+                        .accessibilityValue(mode.fileFormat.label)
+                        .accessibilityIdentifier("media-files")
                     ImportAlternatives(format: mode.fileFormat, route: $documents, receive: receive)
                 }
                 if !session.inputs.isEmpty {
@@ -240,6 +248,7 @@ struct MediaWorkbench<Header: View>: View {
                     }
                     .disabled(session.inputs.isEmpty || (mode.compresses && bytes == nil) ||
                               (mode == .rename && safeName.isEmpty))
+                    .accessibilityIdentifier("media-generate")
                 }
                 if let failure = session.failure {
                     Text(failure).foregroundStyle(.red)
@@ -250,6 +259,10 @@ struct MediaWorkbench<Header: View>: View {
             if !session.outputs.isEmpty {
                 Section("实际输出") {
                     MediaSuccessLabel("已生成 \(session.outputs.count) 个文件")
+                    if let folder = session.exports, [.jpg, .png, .fromPDF].contains(mode) {
+                        SaveImagesButton(files: session.outputs, folder: folder)
+                            .id(folder.url)
+                    }
                     Button { share = true } label: { Label("保存或分享全部", systemImage: "square.and.arrow.up") }
                     ForEach(session.outputs) { output in
                         ShareLink(item: output.url) {

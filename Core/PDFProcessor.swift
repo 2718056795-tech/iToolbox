@@ -3,6 +3,7 @@ import Foundation
 enum PDFOutput: String, CaseIterable, Sendable {
     case combined = "合并为 PDF"
     case split = "逐页拆分"
+    case images = "PDF 转图片"
     case compressed = "压缩 PDF"
     case text = "提取文字"
 }
@@ -14,7 +15,7 @@ import PDFKit
 enum PDFProcessor {
     private enum Failure: LocalizedError {
         case invalid, locked, copyRestricted, encrypted, assemblyRestricted, changesRestricted
-        case empty, limit, missingPage(Int), noText, recognition, write
+        case empty, limit, missingPage(Int), render(Int), noText, recognition, write
 
         var errorDescription: String? {
             switch self {
@@ -27,6 +28,7 @@ enum PDFProcessor {
             case .empty: return "请至少选择一页 PDF。"
             case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
             case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
+            case .render(let page): return "无法将第 \(page) 页转为图片，请检查页面尺寸或可用内存。"
             case .noText: return "所选页面没有可提取的文字层，本机文字识别也没有找到清晰的文字。"
             case .recognition: return "页面没有可提取的文字层，未能完成本机文字识别，请选择少量页面重试。"
             case .write: return "未能写出完整文件，请检查可用空间或更换 PDF。"
@@ -130,7 +132,19 @@ enum PDFProcessor {
             guard (0..<document.pageCount).contains(leaf.index), let source = document.page(at: leaf.index) else {
                 throw Failure.missingPage(position + 1)
             }
-            if mode == .text {
+            if mode == .images {
+                let file = folder.appendingPathComponent(String(format: "第%03d页.png", position + 1))
+                try autoreleasepool {
+                    guard let ref = source.pageRef,
+                          let image = PDFRaster.png.render(ref, rotation: leaf.rotation) else {
+                        throw Failure.render(position + 1)
+                    }
+                    try check(progress)
+                    guard PDFRaster.writePNG(image, to: file) else { throw Failure.write }
+                }
+                try check(progress)
+                results.append(file)
+            } else if mode == .text {
                 if position > 0 { text += "\n\n" }
                 switch try PDFPageText.read(source, rotation: leaf.rotation) {
                 case let .text(body, recognized):
@@ -161,7 +175,7 @@ enum PDFProcessor {
         }
         try check(progress)
         switch mode {
-        case .split:
+        case .split, .images:
             return results
         case .text:
             guard foundText else { throw failedRecognition ? Failure.recognition : Failure.noText }

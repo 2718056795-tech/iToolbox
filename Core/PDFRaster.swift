@@ -1,0 +1,69 @@
+import Foundation
+#if canImport(PDFKit)
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+#endif
+
+/// Keep the standalone converter, PDF workspace and text recognition on the
+/// same visible page bounds. The caller checks the source's permissions first.
+enum PDFRaster {
+    case png, recognition
+
+    func layout(mediaBox: CGRect, cropBox: CGRect, sourceRotation: Int,
+                rotation: Int) -> (crop: CGRect, target: CGRect)? {
+        for box in [mediaBox, cropBox] {
+            guard !box.isEmpty, !box.isNull, !box.isInfinite,
+                  box.origin.x.isFinite, box.origin.y.isFinite,
+                  box.width.isFinite, box.height.isFinite else { return nil }
+        }
+        let crop = cropBox.intersection(mediaBox)
+        guard !crop.isNull, !crop.isEmpty else { return nil }
+        let edge: CGFloat = self == .png ? 2400 : 2048
+        let scale = min(self == .png ? 3 : 4, edge / max(crop.width, crop.height))
+        let swapped = (sourceRotation % 360 + rotation % 360) % 180 != 0
+        // Clamp after rounding as e.g. 1101 * (2400 / 1101) can exceed 2400.
+        let width = min(edge, ceil((swapped ? crop.height : crop.width) * scale))
+        let height = min(edge, ceil((swapped ? crop.width : crop.height) * scale))
+        guard width >= 1, height >= 1 else { return nil }
+        return (crop, CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    #if canImport(PDFKit)
+    func render(_ page: CGPDFPage, rotation: Int = 0) -> CGImage? {
+        guard let (crop, target) = layout(mediaBox: page.getBoxRect(.mediaBox),
+                                          cropBox: page.getBoxRect(.cropBox),
+                                          sourceRotation: Int(page.rotationAngle), rotation: rotation),
+              let context = CGContext(data: nil, width: Int(target.width), height: Int(target.height),
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(target)
+        // Core Graphics already includes /Rotate. Only add the user's edit.
+        context.concatenate(page.getDrawingTransform(.cropBox, rect: target,
+                                                      rotate: Int32(rotation % 360), preserveAspectRatio: true))
+        context.clip(to: crop)
+        context.drawPDFPage(page)
+        return context.makeImage()
+    }
+
+    static func writePNG(_ image: CGImage, to file: URL) -> Bool {
+        guard file.isFileURL else { return false }
+        let temporary = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".png")
+        let files = FileManager.default
+        defer { try? files.removeItem(at: temporary) }
+        guard let destination = CGImageDestinationCreateWithURL(
+            temporary as CFURL, UTType.png.identifier as CFString, 1, nil
+        ) else { return false }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return false }
+        do {
+            try files.moveItem(at: temporary, to: file)
+            return true
+        } catch {
+            return false
+        }
+    }
+    #endif
+}

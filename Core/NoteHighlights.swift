@@ -8,7 +8,7 @@ enum NoteHighlights {
 
         var errorDescription: String? {
             switch self {
-            case .empty: return "没有可提取的正文，请添加文字或带内容的时间轴。"
+            case .empty: return "没有可提取的正文。标题、表头、页码、代码块和 JSON 会被跳过，请添加正文或带文字的时间轴。"
             case .limit: return "原文要点最多处理 2 MB 文本，请先拆分文档。"
             }
         }
@@ -26,12 +26,19 @@ enum NoteHighlights {
     private static let brackets = CharacterSet(charactersIn: "\\[]()（）【】")
     private static let timestamp = try? NSRegularExpression(pattern:
         #"^(?:\*\*|\[)?(\d{1,3}:\d{2}(?::\d{2})?)(?:\*\*|\](?:\([^)]*\))?)?(?=\s|$)"#)
+    private static let tableDivider = try? NSRegularExpression(pattern: #"^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+$"#)
+    private static let escapedHeading = try? NSRegularExpression(pattern: ##"^(?:\\#){1,6}(?:\s|$)"##)
+    private static let fences = ["```", "~~~", "\\`\\`\\`", "\\~\\~\\~"]
+    private static let pageNotices: Set<String> = [
+        "> 本机文字识别，结果请核对。", "（此页没有可提取的文字层。）",
+        "（此页没有可提取的文字层。）（本机文字识别未完成。）"
+    ]
 
     // Match only bounded excerpts. Compile these once for long transcripts.
     private static let informative = try? NSRegularExpression(pattern:
         #"结论|关键|建议|决定|需要|目标|结果|必须|截止|负责|下一步|风险|已完成|预计|原因|因此|降低|提高|增长|下降|\b(goals?|results?|decisions?|decided|must|should|important|because|therefore|deadlines?|next steps?|action items?|risks?|agreed|completed|reduced|increased|decreased|due by)\b"#)
     private static let metadata = try? NSRegularExpression(pattern:
-        #"^(?:(?:标题|题目|作者|来源|title|author|source)\s*[:：]|(?:第\s*\d+\s*页|page\s+\d+(?:\s*(?:of|/)\s*\d+)?|目录|时间轴|table of contents|transcript)$)"#)
+        #"^(?:(?:标题|题目|作者|来源|title|author|source)\s*[:：]|(?:第\s*\d+(?:\s*/\s*\d+)?\s*页(?:[，, ]*共\s*\d+\s*页)?|page\s+\d+(?:\s*(?:of|/)\s*\d+)?|目录|时间轴|table of contents|transcript)$)"#)
     private static let preamble = try? NSRegularExpression(pattern:
         #"^(?:(?:speaker|说话人)\s*\d+\s*[:：]\s*)?(?:(?:嗯+|呃+|啊+|额+|那个|就是说|然后呢|大家好|um+|uh+|erm+|okay|ok|well|you know|hello everyone)(?:[，,、 ]++|$))+"#)
     private static let noise: Set<String> = [
@@ -44,6 +51,16 @@ enum NoteHighlights {
         pattern?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
     }
 
+    // Keep the entire row together, including leading zeros, decimals and
+    // literal escaped pipes in the cell contents. Ignore empty edge cells.
+    private static func tableValues(_ line: String) -> String {
+        var values = line.drop { $0.isWhitespace || $0 == "|" }
+        while let last = values.last, last.isWhitespace || (last == "|" && values.dropLast().last != "\\") {
+            values.removeLast()
+        }
+        return String(values)
+    }
+
     static func make(_ text: String, progress: Progress) async throws -> String {
         func check() throws {
             try Task.checkCancellation()
@@ -52,6 +69,14 @@ enum NoteHighlights {
         try check()
         let bytes = text.utf8.count
         guard bytes <= DocumentMarkdown.outputLimit else { throw Failure.limit }
+        // Converted JSON is fenced. A pasted object/array may arrive bare.
+        // Require valid JSON so a timestamp or Markdown link isn't discarded.
+        if let first = text.first(where: { !$0.isWhitespace }), first == "{" || first == "[",
+           text.last(where: { !$0.isWhitespace }) == (first == "{" ? "}" : "]"),
+           (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil {
+            try check()
+            throw Failure.empty
+        }
         progress.totalUnitCount = Int64(bytes)
         progress.completedUnitCount = 0
         var best = [Excerpt]()
@@ -132,22 +157,36 @@ enum NoteHighlights {
                 if line.hasPrefix(marker) { fence = nil }
                 continue
             }
-            if line.hasPrefix("~~~") || line.hasPrefix("```") {
-                fence = String(line.prefix(3))
+            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            if let marker = fences.first(where: { line.hasPrefix($0) }) {
+                fence = marker
                 continue
             }
-            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            // TXT/PDF conversion escapes each '#' separately. A literal issue
+            // number like \#42 is still text, not an escaped Markdown heading.
+            if line.hasPrefix("\\#"), matches(escapedHeading, line) { continue }
+            if pageNotices.contains(line) { continue }
+            let tableRow = line.hasPrefix("|") && line.hasSuffix("|")
+            if tableRow {
+                // DocumentMarkdown puts a divider immediately below the header.
+                // Its 256-column limit keeps this lookahead small.
+                if rest.first == "|" {
+                    let next = rest.prefix { !$0.isNewline }
+                    if next.utf8.count <= 4096, matches(tableDivider, String(next)) { continue }
+                }
+                line = tableValues(line)
+            }
             // Markdown also permits headings underlined with === or ---.
-            if let marker = rest.first, marker == "=" || marker == "-",
+            if !tableRow, let marker = rest.first, marker == "=" || marker == "-",
                line.last?.isLetter == true || line.last?.isNumber == true {
                 let underline = rest.prefix { !$0.isNewline }
                 if underline.count >= 3, underline.allSatisfy({ $0 == marker }) { continue }
             }
-            if let first = line.first, "-*+>•".contains(first), line.dropFirst().first?.isWhitespace == true {
+            if !tableRow, let first = line.first, "-*+>•".contains(first), line.dropFirst().first?.isWhitespace == true {
                 line = line.dropFirst().trimmingCharacters(in: .whitespaces)
             }
             var stamp = ""
-            if line.hasPrefix("**") || line.hasPrefix("[") || line.first?.isNumber == true,
+            if !tableRow, line.hasPrefix("**") || line.hasPrefix("[") || line.first?.isNumber == true,
                let match = timestamp?.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
                let time = Range(match.range, in: line),
                let clock = Range(match.range(at: 1), in: line) {
@@ -163,7 +202,7 @@ enum NoteHighlights {
             // A timestamp belongs to the whole caption. Split prose at
             // sentence boundaries, keeping decimal points inside numbers.
             var start = line.startIndex
-            if stamp.isEmpty {
+            if stamp.isEmpty && !tableRow {
                 for (offset, index) in line.indices.enumerated() {
                     if offset > 0 && offset.isMultiple(of: 16_384) {
                         try report(processed + line.utf8.distance(from: line.startIndex, to: index))

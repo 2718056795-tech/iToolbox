@@ -3,6 +3,41 @@ import XCTest
 
 final class NotesTests: XCTestCase {
     @MainActor
+    func testTypePlainTextAndSummarizeWithoutAppleIntelligence() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // Type ASCII on an English keyboard. This path does not inject a note.
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-itb-ineligible-fixture"]
+        app.launch()
+        func find(_ id: String) -> XCUIElement {
+            let control = app.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(control.waitForExistence(timeout: 12), "未显示 " + id)
+            return control
+        }
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        files.tap()
+        find("tool-Markdown 笔记").tap()
+        find("notes-new-text").tap()
+        let editor = find("notes-editor")
+        let generate = find("notes-generate-summary")
+        XCTAssertFalse(generate.isEnabled)
+        editor.tap()
+        let original = "We agreed to deliver on Friday."
+        editor.typeText(original)
+        let close = app.buttons["收起"].firstMatch
+        if close.exists && close.isHittable { close.tap() }
+        XCTAssertEqual(try XCTUnwrap(editor.value as? String), original)
+        if !generate.isHittable { app.swipeUp() }
+        XCTAssertTrue(generate.isHittable && generate.isEnabled)
+        generate.tap()
+        let expected = "## 原文要点\n\n- " + original + "\n\n---\n\n" + original
+        let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: editor)
+        wait(for: [result], timeout: 15)
+        XCTAssertTrue(find("notes-export").isEnabled)
+    }
+
+    @MainActor
     func testEditableTimeline() {
         continueAfterFailure = false
         let app = XCUIApplication()

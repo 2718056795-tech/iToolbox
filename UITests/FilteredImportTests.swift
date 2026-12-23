@@ -55,6 +55,56 @@ final class FilteredImportTests: XCTestCase {
     }
 
     @MainActor
+    func testConvertImagesFromFileTabToPDF() {
+        let app = openFolder(in: "多图转 PDF")
+        let image = row("ITBPickerWrong.png", in: app)
+        XCTAssertTrue(image.waitForExistence(timeout: 12))
+        XCTAssertFalse(row("ITBPickerPages.pdf", in: app).exists)
+        XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
+        image.tap()
+        let confirm = app.buttons["导入已选的 1 项"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        confirm.tap()
+        generateCopy(in: app)
+        XCTAssertTrue(row("图片合集.pdf", in: app).waitForExistence(timeout: 25))
+        XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
+        capture("ImagesToPDF")
+    }
+
+    @MainActor
+    func testConvertPDFToImagesFromFileTabAndSaveBoth() {
+        let app = openFolder(in: "PDF 转图片")
+        let pdf = row("ITBPickerPages.pdf", in: app)
+        XCTAssertTrue(pdf.waitForExistence(timeout: 12))
+        XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
+        XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
+        pdf.tap()
+        generateCopy(in: app)
+        let save = app.descendants(matching: .any)["images-save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 25))
+        if !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.isHittable)
+        save.tap()
+        XCTAssertTrue(row("已保存 2 张图片到相册", in: app).waitForExistence(timeout: 35))
+        if !row("第002页.png", in: app).exists { app.swipeUp() }
+        XCTAssertTrue(row("第001页.png", in: app).waitForExistence(timeout: 8))
+        XCTAssertTrue(row("第002页.png", in: app).exists)
+        XCTAssertFalse(save.exists)
+        capture("PDFToImages")
+    }
+
+    @MainActor
+    private func generateCopy(in app: XCUIApplication) {
+        let button = app.descendants(matching: .any)["media-generate"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 20))
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: button)
+        wait(for: [enabled], timeout: 18)
+        if !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+    }
+
+    @MainActor
     func testDriveShareListOnlyContainsSelectedFiles() {
         let app = openFolder(in: "无线 U 盘")
         let plain = row("ITBPickerText.txt", in: app)

@@ -100,28 +100,6 @@ final class LinkSession: ObservableObject {
         return file
     }
 
-    private func photoPermission() async throws {
-        guard PermissionPurpose.has("NSPhotoLibraryAddUsageDescription", or: "NSPhotoLibraryUsageDescription") else {
-            throw MediaFailure("当前应用或容器缺少相册权限说明，请点分享按钮存储到“文件”。")
-        }
-        let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard permission == .authorized || permission == .limited else {
-            throw MediaFailure("未获相册添加权限。可在系统设置中允许，或点分享按钮存储到“文件”。")
-        }
-        try Task.checkCancellation()
-    }
-
-    private func save(_ file: MediaFile, as type: PHAssetResourceType) async throws {
-        try Task.checkCancellation()
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: type, fileURL: file.url, options: nil)
-            }
-        } catch {
-            throw MediaFailure("未能存入相册。\(error.localizedDescription) 也可点分享按钮存到“文件”。")
-        }
-    }
-
     func processSelection(saveToPhotos: Bool) {
         let chosen = items.indices.filter { index in
             let item = items[index]
@@ -129,7 +107,7 @@ final class LinkSession: ObservableObject {
         }
         guard !chosen.isEmpty else { return }
         begin(saveToPhotos ? "正在检查相册权限…" : "正在准备分享…") { [self] in
-            if saveToPhotos { try await photoPermission() }
+            if saveToPhotos { try await PhotoExport.requestAccess() }
             var ready = [URL]()
             var failures = 0
             for (offset, index) in chosen.enumerated() {
@@ -145,7 +123,7 @@ final class LinkSession: ObservableObject {
                             throw MediaFailure("已合并为 TS，请点分享按钮存到“文件”。")
                         }
                         status = "正在保存到相册 · " + count
-                        try await save(file, as: items[index].link.kind == .image ? .photo : .video)
+                        try await PhotoExport.save([file], as: items[index].link.kind == .image ? .photo : .video)
                         items[index].saved = true
                     } else {
                         ready.append(file.url)
@@ -185,8 +163,8 @@ final class LinkSession: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == id && !$0.gifSaved }),
               let file = items[index].gif else { return }
         begin("正在保存 GIF…") { [self] in
-            try await photoPermission()
-            try await save(file, as: .photo)
+            try await PhotoExport.requestAccess()
+            try await PhotoExport.save([file], as: .photo)
             items[index].gifSaved = true
         }
     }

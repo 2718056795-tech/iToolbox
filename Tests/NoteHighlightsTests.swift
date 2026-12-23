@@ -7,6 +7,71 @@ final class NoteHighlightsTests: XCTestCase {
         try await NoteHighlights.make(text, progress: Progress(totalUnitCount: -1))
     }
 
+    private func converted(_ text: String, as ext: String) throws -> String {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext)
+        try Data(text.utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try DocumentMarkdown.convert(file, title: "样本文档")
+    }
+
+    func testConvertedTextOmitsEscapedHeadingsAndKeepsIssueNumbers() async throws {
+        let original = "# 测试周报\n## 本周目标\n第 2 页\n#42 修复了 3 个问题。\n周五完成测试。"
+        let text = try converted(original, as: "txt")
+        XCTAssertTrue(text.hasPrefix("# 样本文档\n\n\\# 测试周报\n\\#\\# 本周目标"))
+        let result = try await highlights(text)
+        XCTAssertEqual(result, "## 原文要点\n\n- \\#42 修复了 3 个问题。\n- 周五完成测试。\n\n---\n\n")
+        XCTAssertEqual(text, "# 样本文档\n\n" + DocumentMarkdown.escape(original))
+    }
+
+    func testConvertedTableOmitsHeadersAndPreservesValues() async throws {
+        for (ext, separator) in [("csv", ","), ("tsv", "\t")] {
+            let input = [
+                ["序号", "地点", "记录"],
+                ["001", "海岸", "晴"],
+                ["002", "灯塔", "日落。步行 1.5 km。"],
+                ["", "南岸|", ""],
+                ["14:30", "北岸", "13.20"],
+                ["003", "41", "90.00"],
+                ["", "", ""]
+            ].map { $0.joined(separator: separator) }.joined(separator: "\n")
+            let text = try converted(input, as: ext)
+            XCTAssertTrue(text.contains("| 序号 | 地点 | 记录 |\n| --- | --- | --- |"))
+            let result = try await highlights(text)
+            XCTAssertEqual(result, """
+            ## 原文要点
+
+            - 001 | 海岸 | 晴
+            - 002 | 灯塔 | 日落。步行 1.5 km。
+            - 南岸\\|
+            - 14:30 | 北岸 | 13.20
+
+            ---
+
+
+            """)
+        }
+    }
+
+    func testOnlyHeadersPageNumbersAndCodeDoNotProduceHighlights() async throws {
+        let inputs = [
+            try converted("序号,地点,记录\n100,2026,3.14", as: "csv"),
+            try converted(#"{"目标":"测试","record":123.5}"#, as: "json"),
+            #"{"目标":"测试","record":123.5}"#, #"[{"title":"Example"}]"#,
+            try converted("```swift\nlet answer = 42\n```", as: "txt"),
+            "| 列一 | 列二 |\n| :--- | ---: |\n| | |\n---\n第 1 / 8 页\nPage 3 of 5\n11",
+            "## 第 1 页\n（此页没有可提取的文字层。）\n> 本机文字识别，结果请核对。"
+        ]
+        for input in inputs {
+            do {
+                _ = try await highlights(input)
+                XCTFail("不能将表头、代码或页码当作正文")
+            } catch NoteHighlights.Failure.empty {
+                XCTAssertTrue(NoteHighlights.Failure.empty.localizedDescription.contains("代码块和 JSON"))
+            }
+        }
+    }
+
     func testTimestampedNotesKeepSpeechAndOmitSourceURLs() async throws {
         let cues = [
             NoteCue(start: 2, text: "沿海岸步道向北。"),
