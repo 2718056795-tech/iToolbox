@@ -4,7 +4,9 @@ import Darwin
 
 private actor Sensors {
     private lazy var reader = PowerReader()
-    func read(connected: Bool?) -> PowerReading { reader.read(fallbackConnected: connected) }
+    func read(connected: Bool?, deviceLevel: Float) -> PowerReading {
+        reader.read(fallbackConnected: connected, deviceLevel: deviceLevel)
+    }
 }
 
 @MainActor
@@ -26,7 +28,7 @@ final class Monitor: ObservableObject {
     let history = ChargeHistory()
     let display = DisplayBridge()
     @Published private(set) var reading = PowerReading()
-    @Published private(set) var percent: Int?
+    var percent: Int? { reading.level?.percent }
     @Published private(set) var connected: Bool?
     @Published private(set) var now = Date()
     private(set) var hasSample = false
@@ -78,7 +80,8 @@ final class Monitor: ObservableObject {
             let start = ContinuousClock.now
             let token = generation
             let state = UIDevice.current.batteryState
-            let next = await sensors.read(connected: state == .unknown ? nil : state != .unplugged)
+            let next = await sensors.read(connected: state == .unknown ? nil : state != .unplugged,
+                                          deviceLevel: UIDevice.current.batteryLevel)
             guard !Task.isCancelled else { return }
             guard token == generation else { continue }
             if start.duration(to: .now) > .seconds(2) {
@@ -92,9 +95,6 @@ final class Monitor: ObservableObject {
     }
 
     private func record(_ next: PowerReading) {
-        let device = UIDevice.current
-        let charge = device.batteryLevel
-        percent = charge < 0 ? nil : Int((charge * 100).rounded())
         let live = next.externalConnected
         let date = Date()
         // Compare in memory only. A same-model replacement may advertise
@@ -117,8 +117,9 @@ final class Monitor: ObservableObject {
             hardwareCheckpoint = date
         }
         history.record(at: date, connected: live, percent: percent, watts: watts,
-                       temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey)
-        display.update(watts: watts, percent: percent, paused: false)
+                       temperature: next.batteryCelsius, identity: next.identity, adapterKey: next.adapterKey,
+                       levelSource: next.level?.source)
+        display.update(watts: watts, level: reading.level, paused: false)
         now = date
         hasSample = true
     }
@@ -130,11 +131,12 @@ final class Monitor: ObservableObject {
         guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
         path.reset()
         connected = false
-        reading = PowerReading(externalConnected: false)
+        let unplugged = BatteryLevel.resolve(sources: [], registry: nil, device: UIDevice.current.batteryLevel)
+        reading = PowerReading(externalConnected: false, level: unplugged)
         hardware.disconnect()
         // A background transition can happen before the next sensor tick.
         // Clear the published input now so pause() cannot freeze the old watts.
-        display.update(watts: nil, percent: percent, paused: false)
+        display.update(watts: nil, level: reading.level, paused: false)
         history.record(at: Date(), connected: false, percent: percent, watts: nil,
                        temperature: nil, identity: nil, adapterKey: nil)
     }
@@ -143,12 +145,11 @@ final class Monitor: ObservableObject {
         generation += 1
         path.reset()
         hasSample = false
-        display.update(watts: connected == true ? reading.watts : nil, percent: percent, paused: true)
+        display.update(watts: connected == true ? reading.watts : nil, level: reading.level, paused: true)
         history.pause()
         hardware.pause()
         saveHardware(immediately: true)
         reading = PowerReading()
         connected = nil
-        percent = nil
     }
 }

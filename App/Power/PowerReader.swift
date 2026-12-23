@@ -9,6 +9,7 @@ import Darwin
 final class PowerReader {
     private typealias CopyDetails = @convention(c) () -> Unmanaged<CFDictionary>?
     private let copyDetails: CopyDetails?
+    private let levels = PowerSources()
     private let registry: PowerRegistry?
     private let hid: PowerSensors?
     private var previousConnection: Bool?
@@ -20,7 +21,16 @@ final class PowerReader {
         hid = PowerSensors()
     }
 
-    func read(fallbackConnected: Bool?) -> PowerReading {
+    func read(fallbackConnected: Bool?, deviceLevel: Float = -1) -> PowerReading {
+        #if DEBUG && targetEnvironment(simulator)
+        if Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true,
+           ProcessInfo.processInfo.arguments.contains("-itb-level-fixture") {
+            let coarse = ProcessInfo.processInfo.arguments.contains("-itb-coarse-fixture")
+            let level = BatteryLevel.resolve(sources: [["Type": "InternalBattery", "Current Capacity": 70]],
+                                             registry: coarse ? nil : ["CurrentCapacity": 68], device: 0.70)
+            return PowerReading(level: level)
+        }
+        #endif
         let values = registry?.read()
         let connected = PowerReading.connectionFlag(values?["ExternalConnected"]) ?? fallbackConnected
         if readsSinceScan == 0 || connected != previousConnection {
@@ -47,9 +57,10 @@ final class PowerReader {
                 }
             }
         }
+        let level = BatteryLevel.resolve(sources: levels?.snapshot() ?? [], registry: values, device: deviceLevel)
         return PowerReading(externalConnected: connected, details: details, sensors: hid?.read() ?? [],
                             source: source, hasAdapterAPI: copyDetails != nil,
-                            hidServices: hid?.serviceCount)
+                            hidServices: hid?.serviceCount, level: level)
     }
 }
 
@@ -66,6 +77,37 @@ private enum PowerLibrary {
     static func symbol<T>(_ name: String, _ type: T.Type) -> T? {
         guard let handle, let address = dlsym(handle, name) else { return nil }
         return unsafeBitCast(address, to: type)
+    }
+}
+
+// The registry is frequently filtered on a sandboxed iPhone. Resolve the
+// ordinary power source functions independently of adapter and HID access.
+private struct PowerSources {
+    private typealias Info = @convention(c) () -> Unmanaged<CFTypeRef>?
+    private typealias List = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
+    private typealias Description = @convention(c) (CFTypeRef, CFTypeRef) -> Unmanaged<CFDictionary>?
+    private let info: Info
+    private let list: List
+    private let description: Description
+
+    init?() {
+        guard let info = PowerLibrary.symbol("IOPSCopyPowerSourcesInfo", Info.self),
+              let list = PowerLibrary.symbol("IOPSCopyPowerSourcesList", List.self),
+              let description = PowerLibrary.symbol("IOPSGetPowerSourceDescription", Description.self)
+        else { return nil }
+        self.info = info
+        self.list = list
+        self.description = description
+    }
+
+    func snapshot() -> [[String: Any]] {
+        guard let blob = info()?.takeRetainedValue(),
+              let items = list(blob)?.takeRetainedValue() as? [CFTypeRef] else { return [] }
+        // Descriptions are borrowed. Preserve missing entries so the parser
+        // can distinguish one untyped source from a failed multi-source read.
+        return items.map { item in
+            (description(blob, item)?.takeUnretainedValue() as? [String: Any]) ?? [:]
+        }
     }
 }
 

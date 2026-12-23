@@ -44,10 +44,12 @@ final class ChargeHistory: ObservableObject {
     }
 
     func record(at time: Date, connected: Bool?, percent: Int?, watts: Double?,
-                temperature: Double?, identity: String?, adapterKey: String?) {
+                temperature: Double?, identity: String?, adapterKey: String?,
+                levelSource: BatteryLevel.Source? = nil) {
         let previousID = current?.id
         book.record(at: time, connected: connected, percent: percent, watts: watts,
-                    temperature: temperature, identity: identity, adapterKey: adapterKey)
+                    temperature: temperature, identity: identity, adapterKey: adapterKey,
+                    levelSource: levelSource)
         if previousID != current?.id || (hasCurrent && time.timeIntervalSince(lastCheckpoint ?? .distantPast) >= 30) {
             save()
             lastCheckpoint = time

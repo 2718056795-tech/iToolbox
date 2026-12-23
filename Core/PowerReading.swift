@@ -27,6 +27,7 @@ struct PowerProfile: Equatable, Sendable {
 /// No dictionary or identifier beyond the allowlisted adapter fields escapes the parser.
 struct PowerReading: Sendable {
     let externalConnected: Bool?
+    let level: BatteryLevel?
     let volts: Double?
     let amps: Double?
     let usbVolts: Double?
@@ -73,7 +74,8 @@ struct PowerReading: Sendable {
 
     init(externalConnected: Bool? = nil, details: [String: Any]? = nil,
          sensors: [PowerSensor] = [], source: String? = nil,
-         hasAdapterAPI: Bool = false, hidServices: Int? = nil) {
+         hasAdapterAPI: Bool = false, hidServices: Int? = nil, level: BatteryLevel? = nil) {
+        self.level = level
         self.externalConnected = externalConnected
         self.hasAdapterAPI = hasAdapterAPI
         self.hidServices = hidServices
@@ -152,7 +154,7 @@ struct PowerReading: Sendable {
         return clean
     }
 
-    private static func integer(_ value: Any?) -> Int? {
+    static func integer(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return Int(exactly: number.doubleValue)
     }

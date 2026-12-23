@@ -14,8 +14,17 @@ enum HistoryText {
         return String(format: "%02d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
     }
 
-    static func gain(_ points: Int?) -> String {
-        points.map { ($0 > 0 ? "+" : "") + String($0) + " 个百分点" } ?? "—"
+    static func gain(_ entry: ChargeEntry) -> String {
+        if entry.levelSourceChanged { return "来源不同，未计算" }
+        guard let points = entry.gain else { return "—" }
+        let sign = points > 0 ? "+" : ""
+        return (entry.approximateLevels ? "约 " : "") + sign + "\(points) 个百分点"
+    }
+
+    static func levels(from: Int, to: Int, source: BatteryLevel.Source?) -> String {
+        let start = BatteryLevel(percent: from, source: source ?? .device)
+        let end = BatteryLevel(percent: to, source: source ?? .device)
+        return "\(start.text) → \(end.text)"
     }
 
     static func span(_ start: Date, _ end: Date) -> String {
@@ -74,7 +83,8 @@ struct ChargeSummary: View {
     var body: some View {
         Group {
             LabeledContent("监测时长", value: HistoryText.clock(entry.duration))
-            LabeledContent("电量变化", value: HistoryText.gain(entry.gain))
+            LabeledContent(entry.delayedLevelStart == nil ? "电量变化" : "电量变化（首次读数起）",
+                           value: HistoryText.gain(entry))
             LabeledContent("峰值输入功率", value: HistoryText.watts(entry.input.peak))
             LabeledContent("平均输入功率", value: HistoryText.watts(entry.input.mean))
             LabeledContent("手机端输入能量", value: HistoryText.energy(entry.input.wattHours))
@@ -171,7 +181,7 @@ private struct SessionDetail: View {
                                 Text(event.kind.rawValue).fontWeight(.medium)
                                 if let from = event.previous, let to = event.value {
                                     Text(event.kind == .levelDrop
-                                         ? "\(Int(from))% → \(Int(to))%"
+                                         ? HistoryText.levels(from: Int(from), to: Int(to), source: event.levelSource)
                                          : "\(HistoryText.watts(from)) → \(HistoryText.watts(to))")
                                 }
                                 Text(event.time.formatted(date: .abbreviated, time: .standard))

@@ -35,6 +35,7 @@ struct ChargeEvent: Identifiable, Codable {
     let kind: Kind
     let previous: Double?
     let value: Double?
+    var levelSource: BatteryLevel.Source? = nil
 }
 
 struct ChargeEntry: Identifiable, Codable {
@@ -48,11 +49,16 @@ struct ChargeEntry: Identifiable, Codable {
     let id: UUID
     let start: Date
     var end: Date
-    let initialLevel: Int?
+    var initialLevel: Int?
     var finalLevel: Int?
     let initialTemperature: Double?
     var finalTemperature: Double?
     var identity: String?
+    // Older archives only used UIDevice. Keep the new fields optional so
+    // those records and their events still decode without a migration.
+    var initialLevelSource: BatteryLevel.Source? = nil
+    var finalLevelSource: BatteryLevel.Source? = nil
+    var delayedLevelStart: Date? = nil
     var note = ""
     var cable = ""
     var load = Load.unknown
@@ -61,8 +67,21 @@ struct ChargeEntry: Identifiable, Codable {
     private(set) var eventCount = 0
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
+    var initialBattery: BatteryLevel? {
+        initialLevel.map { BatteryLevel(percent: $0, source: initialLevelSource ?? .device) }
+    }
+    var finalBattery: BatteryLevel? {
+        finalLevel.map { BatteryLevel(percent: $0, source: finalLevelSource ?? .device) }
+    }
+    var levelSourceChanged: Bool {
+        guard let initialBattery, let finalBattery else { return false }
+        return initialBattery.source != finalBattery.source
+    }
+    var approximateLevels: Bool {
+        initialBattery?.approximate == true || finalBattery?.approximate == true
+    }
     var gain: Int? {
-        guard let initialLevel, let finalLevel else { return nil }
+        guard let initialLevel, let finalLevel, !levelSourceChanged, delayedLevelStart != end else { return nil }
         return finalLevel - initialLevel
     }
 
@@ -71,9 +90,11 @@ struct ChargeEntry: Identifiable, Codable {
         return label.isEmpty ? (identity ?? "未识别品牌与型号") : "手动备注 · \(label)"
     }
 
-    mutating func record(_ kind: ChargeEvent.Kind, at time: Date, from: Double? = nil, to: Double? = nil) {
+    mutating func record(_ kind: ChargeEvent.Kind, at time: Date, from: Double? = nil, to: Double? = nil,
+                         levelSource: BatteryLevel.Source? = nil) {
         eventCount += 1
-        events.append(ChargeEvent(id: UUID(), time: time, kind: kind, previous: from, value: to))
+        events.append(ChargeEvent(id: UUID(), time: time, kind: kind, previous: from, value: to,
+                                  levelSource: levelSource))
         if events.count > 100 { events.removeFirst() }
     }
 }
@@ -122,7 +143,8 @@ struct HistoryBook {
     }
 
     mutating func record(at time: Date, connected: Bool?, percent: Int?, watts: Double?,
-                         temperature: Double?, identity: String?, adapterKey: String?) {
+                         temperature: Double?, identity: String?, adapterKey: String?,
+                         levelSource: BatteryLevel.Source? = nil) {
         let level = percent.flatMap { (0...100).contains($0) ? $0 : nil }
         let celsius = temperature.flatMap { $0.isFinite ? $0 : nil }
         let elapsed = current.map { time.timeIntervalSince($0.end) } ?? 0
@@ -146,15 +168,25 @@ struct HistoryBook {
             pause()
         }
         lastKey = adapterKey
-        var entry = current ?? ChargeEntry(id: UUID(), start: time, end: time, initialLevel: level,
-                                           finalLevel: level, initialTemperature: celsius,
+        var entry = current ?? ChargeEntry(id: UUID(), start: time, end: time, initialLevel: nil,
+                                           finalLevel: nil, initialTemperature: celsius,
                                            finalTemperature: celsius, identity: identity)
         if let identity { entry.identity = identity }
-        if let before = entry.finalLevel, let level, level < before {
-            entry.record(.levelDrop, at: time, from: Double(before), to: Double(level))
+        // A missing or alternate source interrupts adjacent drop detection,
+        // not the power interval or the first valid charge measurement.
+        if let level, entry.initialLevel == nil {
+            entry.initialLevel = level
+            entry.initialLevelSource = levelSource
+            if time > entry.start { entry.delayedLevelStart = time }
+        }
+        if let before = entry.finalBattery, let level, before.source == (levelSource ?? .device),
+           level < before.percent {
+            entry.record(.levelDrop, at: time, from: Double(before.percent), to: Double(level),
+                         levelSource: levelSource)
         }
         entry.end = time
         entry.finalLevel = level
+        entry.finalLevelSource = level == nil ? nil : levelSource
         entry.finalTemperature = celsius
 
         let valid = watts.flatMap { (0...240).contains($0) ? $0 : nil }

@@ -90,7 +90,8 @@ private struct ReportCard: View {
             Divider()
             VStack(spacing: 12) {
                 LabeledContent("监测时长", value: HistoryText.clock(entry.duration))
-                LabeledContent("电量变化", value: HistoryText.gain(entry.gain))
+                LabeledContent(entry.delayedLevelStart == nil ? "电量变化" : "电量变化（首次读数起）",
+                               value: HistoryText.gain(entry))
                 LabeledContent("峰值输入功率", value: HistoryText.watts(entry.input.peak))
                 LabeledContent("平均输入功率", value: HistoryText.watts(entry.input.mean))
                 LabeledContent("有效功率时长", value: HistoryText.clock(entry.input.seconds))

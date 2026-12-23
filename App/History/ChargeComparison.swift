@@ -80,8 +80,8 @@ private struct PairDetail: View {
     }
 
     private func metrics(_ entry: ChargeEntry, title: String) -> some View {
-        let start = entry.initialLevel.map { "\($0)%" } ?? "—"
-        let end = entry.finalLevel.map { "\($0)%" } ?? "—"
+        let start = entry.initialBattery?.text ?? "—"
+        let end = entry.finalBattery?.text ?? "—"
         let t1 = entry.initialTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
         let t2 = entry.finalTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
         return Section {
@@ -91,7 +91,8 @@ private struct PairDetail: View {
             LabeledContent("功率波动", value: HistoryText.watts(entry.input.deviation))
             LabeledContent("峰值功率", value: HistoryText.watts(entry.input.peak))
             LabeledContent("有效时长", value: HistoryText.clock(entry.input.seconds))
-            LabeledContent("电量", value: "\(start) → \(end)")
+            LabeledContent(entry.delayedLevelStart == nil ? "电量" : "电量（首次读数起）",
+                           value: entry.levelSourceChanged ? "来源不同，未比较" : "\(start) → \(end)")
             LabeledContent("电池温度", value: "\(t1) → \(t2)")
             LabeledContent("负载标注", value: entry.load.rawValue)
         } header: {

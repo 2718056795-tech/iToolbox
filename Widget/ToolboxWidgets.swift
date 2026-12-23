@@ -16,7 +16,10 @@ private extension DisplaySnapshot {
         return watts.formatted(.number.precision(.fractionLength(1)))
     }
 
-    var batteryText: String { percent.map { "\($0)%" } ?? "—" }
+    var batteryText: String {
+        guard let percent else { return "—" }
+        return (approximate == false ? "" : "约 ") + "\(percent)%"
+    }
 
     var timeText: String {
         if Calendar.current.isDateInToday(updatedAt) {

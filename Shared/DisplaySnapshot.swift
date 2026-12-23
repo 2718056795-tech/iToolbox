@@ -6,6 +6,8 @@ struct DisplaySnapshot: Codable, Hashable {
     let watts: Double?
     let percent: Int?
     var paused: Bool
+    // Optional so installed widgets can still open pre-0.3.8 snapshots.
+    var approximate: Bool? = nil
 
     var activityExpiry: Date { updatedAt.addingTimeInterval(45) }
     var widgetExpiry: Date { updatedAt.addingTimeInterval(180) }

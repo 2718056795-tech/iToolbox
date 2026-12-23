@@ -28,9 +28,20 @@ struct ChargeMatch: Identifiable {
                       !a.isEmpty || (base.identity != nil && base.identity == other.identity) else { return nil }
             }
             var differences: [String] = []
-            if let s1 = base.initialLevel, let s2 = other.initialLevel,
-               let e1 = base.finalLevel, let e2 = other.finalLevel {
-                if abs(s1 - s2) > 5 || abs(e1 - e2) > 5 { differences.append("电量差异较大") }
+            if let s1 = base.initialBattery, let s2 = other.initialBattery,
+               let e1 = base.finalBattery, let e2 = other.finalBattery {
+                if base.levelSourceChanged || other.levelSourceChanged || s1.source != s2.source {
+                    differences.append("电量来源不同，未比较")
+                } else if base.delayedLevelStart != nil || other.delayedLevelStart != nil {
+                    differences.append("缺少起始电量")
+                } else {
+                    if base.approximateLevels || other.approximateLevels {
+                        differences.append("电量为约数")
+                    }
+                    if abs(s1.percent - s2.percent) > 5 || abs(e1.percent - e2.percent) > 5 {
+                        differences.append("电量差异较大")
+                    }
+                }
             } else {
                 differences.append("电量未知")
             }

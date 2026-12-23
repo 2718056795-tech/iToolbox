@@ -31,19 +31,21 @@ final class DisplayBridge: ObservableObject {
         #endif
     }
 
-    func update(watts: Double?, percent: Int?, paused: Bool) {
+    func update(watts: Double?, level: BatteryLevel?, paused: Bool) {
         #if STANDALONE
         guard extensionInstalled else { return }
         let now = Date()
         // Losing or regaining input while the app is open must also bypass
         // throttling. Otherwise a disconnected adapter can keep showing watts.
         let availabilityChanged = !paused && (sample?.watts == nil) != (watts == nil)
-        let transition = sample?.paused != paused || availabilityChanged
+        let chargeChanged = !paused && (sample?.percent != level?.percent || sample?.approximate != level?.approximate)
+        let transition = sample?.paused != paused || availabilityChanged || chargeChanged
         if paused {
             // Do not refresh the measurement time when monitoring stops.
             sample?.paused = true
         } else {
-            sample = DisplaySnapshot(updatedAt: now, watts: watts, percent: percent, paused: false)
+            sample = DisplaySnapshot(updatedAt: now, watts: watts, percent: level?.percent, paused: false,
+                                     approximate: level?.approximate)
         }
         guard let sample else { return }
         if let live {
