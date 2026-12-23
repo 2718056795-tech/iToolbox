@@ -18,6 +18,14 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.4（8）兼容版开发构建（d8f92ef）](https://github.com/2718056795-tech/iToolbox/actions/runs/51289335145)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `b38ad0179d483a5a20f817b254fbe67947c376099e643184d6d6072391669f5f`。
 
+## 界面预览
+
+[0.3.4 测试记录](https://github.com/2718056795-tech/iToolbox/actions/runs/51289335145)中，122 项核心测试和 4 项界面测试通过。下图来自 iPhone 15 Pro Max 模拟器（iOS 26.5）。模拟器无充电传感器，图集、PDF 和字幕使用测试样本。点击图片可查看原图。
+
+| 充电与温度 | 图集选图 | PDF 页面整理 | 时间轴笔记 |
+|:---:|:---:|:---:|:---:|
+| [![充电与温度](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![选中第二张图片](Docs/Screens/Gallery.png)](Docs/Screens/Gallery.png) | [![旋转第二页](Docs/Screens/PDF.png)](Docs/Screens/PDF.png) | [![Markdown 时间轴](Docs/Screens/Timeline.png)](Docs/Screens/Timeline.png) |
+
 ## 用 Windows 下载并侧载
 
 1. 在浏览器登录 GitHub，打开上面的开发构建，选中 dev 分支对应提交的成功任务。在页面下方的 Artifacts 下载所需 ZIP。构建有保留期，过期后需要重新构建。应用本身无需 GitHub 账号。
