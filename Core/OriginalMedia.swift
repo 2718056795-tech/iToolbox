@@ -49,7 +49,7 @@ extension ChineseMediaParser {
         }
     }
 
-    private static func isRedPreview(_ url: URL) -> Bool {
+    static func isRedPreview(_ url: URL) -> Bool {
         guard ShareURL.matches(url, "xhscdn.com", "rednotecdn.com", "xiaohongshu.com", "rednote.com"),
               let host = url.host?.lowercased() else { return false }
         return host.hasPrefix("sns-web") || host.hasPrefix("sns-img") && url.path.contains("!")

@@ -9,7 +9,15 @@ enum MediaResolver {
 
     static func resolve(_ text: String, fetch: Fetch = MediaTransfer.get) async throws -> [MediaLink] {
         let initial = try ShareURL.extract(text)
-        // Direct platform CDN links can be previews too. Probing never exports any bytes.
+        // A pasted preview identifies the source without probing a single CDN. Keep the
+        // lightweight preview for the grid and all source hosts for download retries.
+        if ChineseMediaParser.isRedPreview(initial) || TweetMedia.isThumbnail(initial) {
+            let candidates = ChineseMediaParser.originalLinks(for: initial, kind: .image)
+            guard let item = source(candidates, kind: .image, referer: nil, preview: initial) else {
+                throw LinkError.watermarked
+            }
+            return [item]
+        }
         let (response, url) = try await follow(initial, fetch: fetch)
         try Task.checkCancellation()
         switch response {
@@ -68,7 +76,7 @@ enum MediaResolver {
         let all = (original.map { [$0] } ?? []) + candidates
         var seen = Set<URL>()
         let safe = all.compactMap { try? ShareURL.secure($0) }.filter {
-            !ChineseMediaParser.isWatermarked($0) && seen.insert($0).inserted
+            !ChineseMediaParser.isWatermarked($0) && !TweetMedia.isThumbnail($0) && seen.insert($0).inserted
         }
         guard let first = safe.first else { return nil }
         return MediaLink(url: first, kind: kind, referer: referer.flatMap(ShareURL.origin),
@@ -162,6 +170,7 @@ enum MediaResolver {
         for _ in 0..<9 {
             try Task.checkCancellation()
             var target = try ShareURL.secure(next)
+            if destination != nil && TweetMedia.isThumbnail(target) { throw LinkError.invalidFile }
             if !preview && ChineseMediaParser.isWatermarked(target) {
                 // A CDN can redirect a clean-looking URL to a marked rendition. Never save that.
                 guard destination == nil else { throw LinkError.watermarked }

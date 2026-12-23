@@ -27,16 +27,12 @@ struct LinkDownloadView: View {
         ScrollView {
             VStack(spacing: 14) {
                 composer
-                if let message = session.message {
-                    Text(verbatim: message).font(.subheadline).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 6)
-                        .accessibilityIdentifier("link-message")
-                }
                 if !session.items.isEmpty {
                     gallery
                 } else if session.busy {
                     Panel { progress }
+                } else {
+                    feedback.padding(.horizontal, 6)
                 }
                 privacy
                 limits
@@ -46,7 +42,11 @@ struct LinkDownloadView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if dockActions {
-                actions.padding(.horizontal, 16).padding(.vertical, 10)
+                VStack(spacing: 7) {
+                    feedback
+                    actions
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(.regularMaterial)
             }
         }
@@ -135,6 +135,16 @@ struct LinkDownloadView: View {
         .disabled(session.busy)
     }
 
+    @ViewBuilder private var feedback: some View {
+        if let message = session.message {
+            Text(verbatim: message).font(.subheadline).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("link-message")
+        } else if session.savedCount > 0 && !session.busy {
+            MediaSuccessLabel("已保存 \(session.savedCount) 项到相册")
+        }
+    }
+
     private var gallery: some View {
         Panel {
             HStack {
@@ -151,7 +161,17 @@ struct LinkDownloadView: View {
                 }
             }
             if stale {
-                Text("链接已修改，请重新解析。").font(.subheadline).foregroundStyle(.secondary)
+                HStack {
+                    Text("链接已修改，请重新解析。").foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("恢复上一条") {
+                        editing = false
+                        text = session.restoreSource()
+                    }
+                    .disabled(session.busy)
+                    .accessibilityIdentifier("link-restore")
+                }
+                .font(.subheadline)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: columnCount), spacing: 7) {
                 ForEach(session.items) { item in
@@ -161,14 +181,15 @@ struct LinkDownloadView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.title)
-                    .accessibilityValue(item.saved ? "已保存" : (item.selected ? "已选" : "未选"))
+                    .accessibilityValue((item.saved ? "已保存，" : "") + (item.selected ? "已选" : "未选"))
                     .accessibilityIdentifier("link-item-\(item.id)")
                 }
             }
+            .id(session.batch)
             .disabled(session.busy || stale)
-            if !dockActions { actions }
-            if session.savedCount > 0 {
-                MediaSuccessLabel("已保存 \(session.savedCount) 项到相册")
+            if !dockActions {
+                actions
+                feedback
             }
             ForEach(session.items) { item in
                 if let reason = item.issue {

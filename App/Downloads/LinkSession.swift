@@ -30,6 +30,7 @@ struct LinkExport: Identifiable {
 @MainActor
 final class LinkSession: ObservableObject {
     @Published private(set) var items: [DownloadChoice] = []
+    private(set) var batch = UUID()
     @Published private(set) var source = ""
     @Published private(set) var message: String?
     @Published private(set) var status = ""
@@ -65,12 +66,18 @@ final class LinkSession: ObservableObject {
         message = nil
     }
 
+    func restoreSource() -> String {
+        message = nil
+        return source
+    }
+
     func resolve(_ text: String) {
         begin("正在解析链接…") { [self] in
             let links = try await MediaResolver.resolve(text)
             try Task.checkCancellation()
             guard !links.isEmpty else { throw MediaFailure("未找到可下载的公开图片或视频。") }
             source = text
+            batch = UUID()
             items = links.enumerated().map { index, link in
                 DownloadChoice(id: index + 1, link: link, selected: links.count == 1)
             }
@@ -108,7 +115,7 @@ final class LinkSession: ObservableObject {
                 PHAssetCreationRequest.forAsset().addResource(with: type, fileURL: file.url, options: nil)
             }
         } catch {
-            throw MediaFailure("相册未能接收此格式，可点分享按钮存储到“文件”。")
+            throw MediaFailure("未能存入相册。\(error.localizedDescription) 也可点分享按钮存到“文件”。")
         }
     }
 

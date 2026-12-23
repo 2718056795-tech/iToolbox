@@ -162,6 +162,16 @@ enum TweetMedia {
         return MediaLink(url: url, kind: kind, referer: nil)
     }
 
+    static func isThumbnail(_ url: URL) -> Bool {
+        guard url.host?.lowercased() == "pbs.twimg.com", url.path.hasPrefix("/media/"),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        let path = parts.path.lowercased()
+        if path.hasSuffix(":small") || path.hasSuffix(":thumb") { return true }
+        return parts.queryItems?.contains {
+            $0.name == "name" && ["small", "thumb"].contains($0.value?.lowercased() ?? "")
+        } == true
+    }
+
     // Ask X's public image CDN for the uploaded size instead of the feed thumbnail.
     static func photo(_ url: URL, size: String) -> URL? {
         guard url.host?.lowercased() == "pbs.twimg.com", url.path.hasPrefix("/media/"),

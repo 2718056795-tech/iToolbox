@@ -6,7 +6,8 @@ final class GalleryTests: XCTestCase {
     func testSelectSecondImageWithLinkFieldStillVisible() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-gallery-fixture"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-appearance", "2", "-itb-gallery-fixture"]
         app.launch()
 
         func find(_ identifier: String) -> XCUIElement {
@@ -41,6 +42,11 @@ final class GalleryTests: XCTestCase {
         screenshot.name = "iToolbox-Gallery"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+        let selectAll = find("link-select-all")
+        selectAll.tap()
+        XCTAssertTrue(save.isEnabled)
+        selectAll.tap()
+        XCTAssertFalse(save.isEnabled, "取消全选后应停用保存按钮")
         // Never launch Photos or request authorization in the simulator.
     }
 }

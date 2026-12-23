@@ -44,7 +44,7 @@ final class OriginalDownloadTests: XCTestCase {
 
     func testDirectVideoStartsAtPlaybackEndpoint() async throws {
         let items = try await MediaResolver.resolve("https://aweme.snssdk.com/aweme/v1/playwm/?video_id=test") { url,_,_ in
-            XCTAssertEqual(url.pathComponents.last, "play")
+            XCTAssertEqual(url.lastPathComponent, "play")
             return .media(.init(kind: .video, ext: "mp4"))
         }
         XCTAssertTrue(items.allSatisfy { !ChineseMediaParser.isWatermarked($0.url) })
@@ -57,6 +57,54 @@ final class OriginalDownloadTests: XCTestCase {
         XCTAssertEqual(media.first?.url.query, "format=jpg&name=orig")
         XCTAssertEqual(media.first?.previewURL?.query, "format=jpg&name=small")
         XCTAssertEqual(media.first?.alternatives.first?.query, "format=jpg&name=large")
+    }
+
+    func testDirectRedPreviewRetainsAllPublicSourcesAndUsesOnlyPreviewForGrid() async throws {
+        let items = try await MediaResolver.resolve(preview.absoluteString) { _, _, _ in
+            XCTFail("A direct preview should not depend on the first source host")
+            throw LinkError.http(404)
+        }
+        let item = try XCTUnwrap(items.first)
+        XCTAssertEqual(item.previewURL, preview)
+        XCTAssertEqual(item.url.host, "sns-img-bd.xhscdn.com")
+        XCTAssertEqual(item.alternatives.map(\.host), ["sns-img-qc.xhscdn.com", "ci.xiaohongshu.com"])
+        XCTAssertFalse(item.alternatives.contains(preview))
+        let bytes = try await MediaResolver.previewData(item) { url, _, _ in
+            XCTAssertEqual(url, self.preview)
+            return .page(self.png)
+        }
+        XCTAssertEqual(bytes, png)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = try await MediaResolver.download(item, to: dir, index: 1) { url, _, output in
+            if url == item.url { throw LinkError.http(404) }
+            XCTAssertEqual(url, self.clean)
+            try self.png.write(to: XCTUnwrap(output))
+            return .media(try XCTUnwrap(MediaFormat.detect(self.png)))
+        }
+        XCTAssertEqual(try Data(contentsOf: file), png)
+    }
+
+    func testDirectXThumbnailNeverBecomesExportAlternative() async throws {
+        for suffix in ["?format=jpg&name=small", "?name=thumb", ".jpg:small", ".jpg:thumb"] {
+            let url = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/example" + suffix))
+            let items = try await MediaResolver.resolve(url.absoluteString) { _, _, _ in
+                XCTFail("Do not probe a thumbnail as an export")
+                throw LinkError.invalidFile
+            }
+            let item = try XCTUnwrap(items.first)
+            XCTAssertEqual(item.previewURL, url)
+            XCTAssertTrue(item.alternatives.isEmpty)
+            XCTAssertTrue(item.url.query?.contains("name=orig") == true)
+            do {
+                _ = try await MediaResolver.download(item, to: FileManager.default.temporaryDirectory, index: 1) { target, _, _ in
+                    XCTAssertEqual(target, item.url)
+                    return .redirect(url)
+                }
+                XCTFail("An X thumbnail must never be saved")
+            } catch LinkError.invalidFile {}
+        }
     }
 
     func testPreviewRejectsPrivateRedirectAndNeverFetchesVideoBytes() async throws {

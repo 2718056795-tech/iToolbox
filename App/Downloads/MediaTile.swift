@@ -15,7 +15,8 @@ struct MediaTile: View {
     var body: some View {
         let request = TileRequest(link: link, file: localFile, single: single)
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let current = result?.request == request ? result : nil
+        // Keep the remote cover visible while a local video frame is decoded.
+        let current = result?.request.link == request.link ? result : nil
         Color.toolboxWell
             .aspectRatio(single ? 16.0 / 9.0 : 1, contentMode: .fit)
             .overlay {
@@ -53,10 +54,10 @@ struct MediaTile: View {
             .accessibilityLabel("\(link.kind == .image ? "图片" : "视频") \(index)\(saved ? "，已存" : "")")
             .accessibilityValue(selected ? "已选" : "未选")
             .task(id: request) {
-                guard result?.request != request else { return }
+                guard result?.request != request || result?.thumbnail == nil else { return }
                 let image = try? await ThumbnailReader.shared.load(request)
                 guard !Task.isCancelled else { return }
-                result = TileResult(request: request, thumbnail: image)
+                result = TileResult(request: request, thumbnail: image ?? current?.thumbnail)
             }
     }
 
