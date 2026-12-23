@@ -24,7 +24,7 @@ enum SummaryAvailability: Equatable {
 
     var title: String {
         switch self {
-        case .ready: return "已就绪"
+        case .ready: return "系统报告可用"
         case .system: return "需要 iOS 26 或更高版本"
         case .device: return "当前设备不支持"
         case .disabled: return "Apple 智能未开启"
@@ -36,7 +36,7 @@ enum SummaryAvailability: Equatable {
 
     var help: String {
         switch self {
-        case .ready: return "打开一份笔记，点「生成本机摘要」。模型在设备上运行，摘要会添加在原文上方。"
+        case .ready: return "点「生成本机摘要」使用设备端模型。若生成失败，仍可直接从原文提取要点。"
         case .system: return "本机摘要需要 iOS 26 或更高版本，以及支持 Apple 智能的 iPhone。"
         case .device: return "系统未向此设备提供 Apple 智能。你仍可以离线转换、编辑和导出 Markdown。"
         case .disabled: return "前往「设置 → Apple 智能与 Siri」开启 Apple 智能。能否开启取决于机型、语言和地区。"
@@ -217,7 +217,7 @@ struct NoteResourcesView: View {
                                 .font(.subheadline).foregroundStyle(.orange)
                         }
                     }
-                    Label("整理 PDF、文档转 Markdown 和导入字幕都可以离线完成，无需 AI 或语音包。", systemImage: "lock")
+                    Label("整理 PDF、转换文档、导入字幕和提取原文要点都可离线完成，无需 AI 或语音包。", systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                     Button { check += 1 } label: {

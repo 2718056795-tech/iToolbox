@@ -144,6 +144,22 @@ final class ImportItemTests: XCTestCase {
     }
 
     #if canImport(UniformTypeIdentifiers)
+    func testLargeHostBatchKeepsTemporaryCopiesOpen() async throws {
+        let folder = try temporaryFolder()
+        let files = try (1...32).map { index in
+            let file = folder.appendingPathComponent("第\(index)份.txt")
+            try Data("\(index)".utf8).write(to: file)
+            return file
+        }
+        let batch = ImportItem.documents(files, format: .documents)
+        for file in files { try FileManager.default.removeItem(at: file) }
+        for (index, item) in batch.enumerated() {
+            let result = try await item.copy(into: folder)
+            XCTAssertEqual(result.name, files[index].lastPathComponent)
+            XCTAssertEqual(try Data(contentsOf: result.url), Data("\(index + 1)".utf8))
+        }
+    }
+
     func testHostCopySurvivesRemovalAfterDelegation() async throws {
         let folder = try temporaryFolder()
         let url = folder.appendingPathComponent("文稿.txt")

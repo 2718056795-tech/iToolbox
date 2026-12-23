@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 import OSLog
 #endif
 
-enum ImportRoute: String, Identifiable {
-    case files, folder
-    var id: String { rawValue }
+struct ImportRoute: Identifiable {
+    let id = UUID()
+    let isFolder: Bool
+    static var files: Self { Self(isFolder: false) }
+    static var folder: Self { Self(isFolder: true) }
 }
 
 enum ImportTrace {
@@ -38,13 +40,12 @@ private struct ImportPicker: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ controller: Host, coordinator: ()) {
-        controller.invalidate()
+        controller.invalidate(dismantling: true)
     }
 
-    final class Host: UIViewController, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    final class Host: UIViewController, UIDocumentPickerDelegate {
         private var configuration: ImportPicker?
         private var active: UIDocumentPickerViewController?
-        private var observation: Task<Void, Never>?
         private var handingOffFolder = false
 
         override func loadView() {
@@ -60,17 +61,29 @@ private struct ImportPicker: UIViewControllerRepresentable {
         }
 
         func request(_ request: ImportPicker) {
-            guard configuration == nil, !handingOffFolder else { return }
+            // Files can be displayed out of process with a nil presentingViewController
+            // and no local window. Never expire the delegate based on either.
+            // A new user tap can replace a request whose service exited silently.
+            guard configuration?.route?.id != request.route?.id, !handingOffFolder else { return }
+            if active != nil { invalidate() }
             configuration = request
             DispatchQueue.main.async { [weak self] in self?.presentIfReady() }
         }
 
         private func presentIfReady() {
-            guard let configuration, active == nil, viewIfLoaded?.window != nil else { return }
-            let folder = configuration.route == .folder
+            guard let configuration, active == nil, let route = configuration.route,
+                  var presenter = viewIfLoaded?.window?.rootViewController else { return }
+            while let modal = presenter.presentedViewController {
+                guard !modal.isBeingDismissed, !(modal is UIDocumentPickerViewController) else {
+                    finish(.invalid("请等当前窗口关闭后再选择文件。"))
+                    return
+                }
+                presenter = modal
+            }
+            let folder = route.isFolder
             #if DEBUG && targetEnvironment(simulator)
-            let directory = FileImportSample.directoryIfRequested()
-            if folder, let directory, ProcessInfo.processInfo.arguments.contains("-itb-folder-fixture") {
+            if folder, ProcessInfo.processInfo.arguments.contains("-itb-folder-fixture"),
+               let directory = FileImportSample.directoryIfRequested() {
                 finish(.folder(FilteredFolder(url: directory)))
                 return
             }
@@ -84,24 +97,24 @@ private struct ImportPicker: UIViewControllerRepresentable {
             picker.shouldShowFileExtensions = true
             picker.delegate = self
             picker.modalPresentationStyle = .pageSheet
-            picker.presentationController?.delegate = self
-            #if DEBUG && targetEnvironment(simulator)
-            if let directory { picker.directoryURL = directory }
-            #endif
             active = picker
             ImportTrace.mark("present")
-            present(picker, animated: true)
-            observeDismissal(of: picker)
+            presenter.present(picker, animated: true) {
+                ImportTrace.mark("presented")
+            }
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard controller === active, let configuration else { return }
+            guard controller === active, let configuration else {
+                ImportTrace.mark("stale-picked")
+                return
+            }
             ImportTrace.mark("picked")
             guard !urls.isEmpty else {
                 finish(.invalid("系统没有返回文件，请重新选择或从「文件」拷贝后粘贴。"))
                 return
             }
-            if configuration.route == .folder {
+            if configuration.route?.isFolder == true {
                 guard urls.count == 1, let first = urls.first, first.isFileURL else {
                     finish(.invalid("请一次选择一个文件夹。"))
                     return
@@ -112,9 +125,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
             } else {
                 // Retain every scope inside the delegate. Opening, coordinating
                 // and reading the contents happen on the document worker.
-                finish(.files(urls.map {
-                    .document($0, format: configuration.format, captureCopyNow: urls.count <= 16)
-                }))
+                finish(.files(ImportItem.documents(urls, format: configuration.format)))
             }
         }
 
@@ -124,37 +135,8 @@ private struct ImportPicker: UIViewControllerRepresentable {
             finish(.cancelled)
         }
 
-        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            guard presentationController.presentedViewController === active else { return }
-            ImportTrace.mark("swipe")
-            finish(.cancelled)
-        }
-
-        // Some hosts lose the delegate callback if the Files service exits.
-        // Never time out an open picker or an iCloud transfer still on screen.
-        private func observeDismissal(of picker: UIDocumentPickerViewController) {
-            observation = Task { [weak self, weak picker] in
-                var gone = 0
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-                    guard let self, let picker, self.active === picker else { return }
-                    if UIApplication.shared.applicationState == .active,
-                       picker.presentingViewController == nil, picker.viewIfLoaded?.window == nil,
-                       !picker.isBeingDismissed, !picker.isBeingPresented {
-                        gone += 1
-                        if gone >= 3 {
-                            ImportTrace.mark("missing-callback")
-                            self.finish(.invalid("未收到「文件」的选择结果。请重试或在「文件」中拷贝后粘贴。"))
-                            return
-                        }
-                    } else { gone = 0 }
-                }
-            }
-        }
-
-        func invalidate() {
-            observation?.cancel()
-            observation = nil
+        func invalidate(dismantling: Bool = false) {
+            if dismantling, active != nil { ImportTrace.mark("host-dismantled") }
             active?.delegate = nil
             active = nil
             configuration = nil

@@ -59,10 +59,22 @@ jobs:
           path: dist/*.log
 
   navigation:
+    name: ${{ matrix.suite }}
     if: github.ref == 'refs/heads/dev'
-    # Finish an active simulator test without delaying a newer IPA build.
+    # Keep the cold Files session on its own fresh simulator and report its
+    # result independently of gallery, conversion, sharing and layout tests.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: navigation
+            screens: simulator-screens
+            log: navigation-log
+          - suite: imports
+            screens: import-screens
+            log: import-log
     concurrency:
-      group: itoolbox-navigation-${{ github.ref }}
+      group: itoolbox-${{ matrix.suite }}-${{ github.ref }}
       cancel-in-progress: false
     # Spread retries across runner pools if GitHub cannot allocate the first Mac.
     runs-on: ${{ github.run_attempt == 1 && 'macos-15' || github.run_attempt == 2 && 'macos-15-intel' || 'macos-26' }}
@@ -82,7 +94,7 @@ jobs:
       - name: Test navigation on iPhone Simulator
         # Includes cold boot, the Files picker and both document workspaces.
         timeout-minutes: 35
-        run: ./scripts/navigation.sh
+        run: ./scripts/navigation.sh "${{ matrix.suite }}"
       - name: Export simulator screenshots
         if: ${{ !cancelled() }}
         run: |
@@ -93,7 +105,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-screens
+          name: ${{ matrix.screens }}
           path: |
             ${{ runner.temp }}/screens/*.png
             ${{ runner.temp }}/screens/*.jpg
@@ -104,5 +116,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: navigation-log
+          name: ${{ matrix.log }}
           path: dist/navigation.log

@@ -46,8 +46,20 @@ private enum NoteBuilder {
                     case .unsupportedLanguageOrLocale: throw MediaFailure("本机模型尚不支持这段文字的语言，原文已保留。")
                     case .rateLimited, .concurrentRequests: throw MediaFailure("本机模型正忙，请稍后重试。")
                     case .guardrailViolation, .refusal: throw MediaFailure("本机模型无法为这段内容生成摘要，原文已保留。")
-                    default: throw MediaFailure("生成本机摘要失败，原文已保留。请稍后再试。")
+                    default: throw MediaFailure("生成本机摘要失败，原文已保留。请稍后再试或点「提取原文要点」。")
                     }
+                } catch {
+                    try Task.checkCancellation()
+                    // A cross-process error need not bridge back to the Swift
+                    // GenerationError enum. Don't expose a domain/code as UI
+                    // or infer that a language or asset is missing from -1.
+                    let status = SummaryAvailability.current
+                    guard status == .ready else { throw MediaFailure(status.help) }
+                    let failure = error as NSError
+                    if failure.domain == "FoundationModels.LanguageModelSession.GenerationError" && failure.code == -1 {
+                        throw MediaFailure("系统报告模型可用，但设备端模型没有完成这次请求。原文已保留。请稍后重试，或点「提取原文要点」离线摘录。")
+                    }
+                    throw MediaFailure("本机摘要生成失败，原文已保留。请检查 Apple 智能设置，或点「提取原文要点」。")
                 }
             }
         }
@@ -58,6 +70,7 @@ private enum NoteBuilder {
 
 @MainActor
 final class NotesSession: ObservableObject {
+    enum Digest { case highlights, model }
     @Published var draft = ""
     @Published var title = ""
     @Published var message: String?
@@ -65,7 +78,7 @@ final class NotesSession: ObservableObject {
     @Published var share: NoteExport?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
-    @Published private(set) var beforeSummary: String?
+    @Published private(set) var beforeSummary: (original: String, kind: Digest)?
     private var task: Task<Void, Never>?
     var busy: Bool { !status.isEmpty }
 
@@ -171,19 +184,23 @@ final class NotesSession: ObservableObject {
         draft = note
     }
 
-    func summarize() {
+    func summarize(_ kind: Digest) {
         guard beforeSummary == nil, !draft.isEmpty else { return }
         let original = draft
-        run("正在本机整理要点…") { [self] tracker in
-            let heading = try await NoteBuilder.summarize(original, progress: tracker)
+        run(kind == .model ? "正在生成本机摘要…" : "正在提取原文要点…") { [self] tracker in
+            let heading: String
+            switch kind {
+            case .model: heading = try await NoteBuilder.summarize(original, progress: tracker)
+            case .highlights: heading = try await NoteHighlights.make(original, progress: tracker)
+            }
             try Task.checkCancellation()
-            beforeSummary = original
+            beforeSummary = (original, kind)
             draft = heading + original
         }
     }
 
     func restore() {
-        if let beforeSummary { draft = beforeSummary }
+        if let beforeSummary { draft = beforeSummary.original }
         beforeSummary = nil
     }
 

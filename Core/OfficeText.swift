@@ -11,10 +11,9 @@ import Compression
 enum OfficeText {
     private static let invalid = DocumentMarkdown.Failure("无法读取 DOCX 正文。请使用完整、未加密的标准 Word 文档。")
     private static let limit = DocumentMarkdown.Failure("DOCX 正文过大或结构过于复杂，请先拆分文档。")
-    private static let part = Data("word/document.xml".utf8)
 
     static func convert(_ archive: Data, into writer: inout DocumentMarkdown.Writer) throws {
-        let xml = try documentPart(archive)
+        let xml = try archiveMember(archive, name: "word/document.xml")
         try Task.checkCancellation()
         // Reject DTDs before XMLParser can expand internal entities. Only accept UTF-8 XML.
         guard !xml.contains(0), String(data: xml, encoding: .utf8) != nil,
@@ -36,7 +35,10 @@ enum OfficeText {
         writer = reader.writer
     }
 
-    private static func documentPart(_ data: Data) throws -> Data {
+    /// Only read one exact member into memory. Never follow a path or use
+    /// any archive-provided name as a destination in the filesystem.
+    static func archiveMember(_ data: Data, name: String) throws -> Data {
+        let part = Data(name.utf8)
         // Bounds are checked on the whole fixed header before reading any fields within it.
         func u16(_ p: Int) -> Int { Int(data[p]) | Int(data[p + 1]) << 8 }
         func u32(_ p: Int) -> Int { u16(p) | u16(p + 2) << 16 }

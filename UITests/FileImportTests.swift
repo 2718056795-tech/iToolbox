@@ -4,22 +4,22 @@ import XCTest
 final class FileImportTests: XCTestCase {
     @MainActor
     func testPDFThroughFiles() {
-        checkImport("ITBPickerPages")
+        checkImport("01-Pages")
     }
 
     @MainActor
     func testNotesFromTextThroughFiles() {
-        checkImport("ITBPickerText", expectedText: ["ITBTEXTPROOF", "中文文档导入成功。"])
+        checkImport("04-Windows", expectedText: ["中文文档导入成功。"])
     }
 
     @MainActor
     func testNotesFromWordThroughFiles() {
-        checkImport("ITBPickerWord", expectedText: ["ITBWORDPROOF"])
+        checkImport("03-Word", expectedText: ["海岸观察记录"])
     }
 
     @MainActor
     func testNotesFromPDFThroughFiles() {
-        checkImport("ITBPickerPages", expectedText: ["ITBPDFFIRST", "ITBPDFSECOND"])
+        checkImport("01-Pages", expectedText: ["NORTH COAST", "LIGHTHOUSE"])
     }
 
     @MainActor
@@ -78,28 +78,30 @@ final class FileImportTests: XCTestCase {
 
         func showFile() -> Bool {
             let deadline = Date(timeIntervalSinceNow: 60)
-            if ready(file, timeout: 12) { return true }
+            if ready(file, timeout: 5) { return true }
             // Allow for the first-run Files introduction. The picker may use
             // the simulator language instead of the host app's language.
             for _ in 0..<2 {
                 guard choose(["继续", "Continue", "开始使用", "Get Started"], in: app.buttons) else { break }
                 if ready(file, timeout: 3) { return true }
             }
-            let currentFolder = app.navigationBars.buttons
-                .matching(NSPredicate(format: "label BEGINSWITH[c] %@", "iToolbox")).firstMatch
+            let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
+            let currentFolder = app.navigationBars.buttons.matching(folderPredicate).firstMatch
+            let folder = app.cells.matching(folderPredicate).firstMatch
             if !file.exists && !currentFolder.exists {
-                // directoryURL is a hint. Navigate explicitly if opened in Recents.
+                // The samples belong to another app. Do not provide a path,
+                // pre-authorize the directory or bypass the remote picker.
                 let browse = ["浏览", "Browse"]
                 let local = ["我的iPhone", "我的 iPhone", "On My iPhone"]
-                choose(browse, in: app.tabBars.buttons)
-                if !file.exists && !currentFolder.exists {
+                if !ready(folder, timeout: 1) { choose(browse, in: app.tabBars.buttons) }
+                if !file.exists && !currentFolder.exists && !ready(folder, timeout: 3) {
                     let items = app.descendants(matching: .any)
                     if !choose(local, in: items) {
                         choose(browse, in: app.navigationBars.buttons)
                         choose(local, in: items)
                     }
-                    choose(["iToolbox"], in: app.cells)
                 }
+                if !file.exists && ready(folder, timeout: 8) { folder.tap() }
             }
             return ready(file, timeout: max(1, deadline.timeIntervalSinceNow))
         }
@@ -123,10 +125,13 @@ final class FileImportTests: XCTestCase {
         }
         capture("Picker")
         file.tap()
-        if !notes {
-            guard ready(open, timeout: 20) else { return fail("选中 PDF 后系统「打开」按钮不可操作") }
+        // Some hosts force multi-select for all formats. Prefer the picker
+        // confirmation over tapping an already selected cell a second time.
+        if ready(open, timeout: notes ? 3 : 20) {
             capture("Selected")
             open.tap()
+        } else if !notes && !result.exists {
+            return fail("选中 PDF 后系统「打开」按钮不可操作")
         }
 
         // A visible document in the system sheet is never an import result.
@@ -137,13 +142,12 @@ final class FileImportTests: XCTestCase {
                 return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
             }
             capture("Retry")
-            if notes {
+            if ready(open, timeout: 5) {
+                open.tap()
+            } else if notes && !file.isSelected {
                 file.tap()
             } else {
-                guard file.isSelected, ready(open, timeout: 8) else {
-                    return fail("系统未保留 PDF 选中状态或「打开」按钮不可用")
-                }
-                open.tap()
+                return fail("系统未保留选中状态或「打开」按钮不可用")
             }
             guard ready(result, timeout: 50) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
         }

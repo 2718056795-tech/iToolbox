@@ -21,21 +21,41 @@ struct ImportItem {
     static func picked(_ url: URL, format: ImportFormat, captureNow: Bool = true) -> Self {
         // Keep handles for transient host files. Large batches use the picker's
         // copy-on-import lifetime and open one at a time to avoid exhausting FDs.
-        let captured = captureNow ? Result { try OpenedImport(url, format: format) } : nil
+        let access = FileAccess(url: url)
+        let captured = captureNow ? Result { try OpenedImport(url, format: format, access: access) } : nil
         return Self(name: url.lastPathComponent) { directory in
-            let input = try captured?.get() ?? OpenedImport(url, format: format)
+            let input = try captured?.get() ?? OpenedImport(url, format: format, access: access)
             return (try input.copy(into: directory), input.name)
         }
     }
 
     #if canImport(UniformTypeIdentifiers)
+    // Some hosts map HOME/Inbox to a per-app subdirectory of TMPDIR. Only
+    // resolve aliases of our known roots, never the selected file itself.
+    private static let transientRoots: (inboxes: Set<String>, temporary: Set<String>) = {
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        func aliases(_ roots: [URL]) -> Set<String> {
+            Set(roots.flatMap { [$0.standardizedFileURL.path, $0.resolvingSymlinksInPath().path] }
+                .filter { !$0.isEmpty && $0 != "/" })
+        }
+        return (aliases([URL.documentsDirectory, home].map { $0.appendingPathComponent("Inbox", isDirectory: true) }),
+                aliases([FileManager.default.temporaryDirectory, home.appendingPathComponent("tmp", isDirectory: true)]))
+    }()
+
+    static func documents(_ urls: [URL], format: ImportFormat) -> [Self] {
+        // Never lose the first file's immediate handle just because the user
+        // selected another one. Keep bounded descriptors plus *all* grants.
+        urls.enumerated().map { index, url in
+            document(url, format: format, captureCopyNow: index < 64)
+        }
+    }
+
     static func document(_ url: URL, format: ImportFormat, captureCopyNow: Bool = true) -> Self {
         // Some containers force copy mode for every document picker. Avoid
         // coordinating the container's own transient Inbox or tmp files.
-        let inbox = URL.documentsDirectory.appendingPathComponent("Inbox", isDirectory: true)
-        let parent = url.deletingLastPathComponent().standardizedFileURL
-        if parent == inbox.standardizedFileURL ||
-            url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.path + "/") {
+        let parent = url.deletingLastPathComponent().standardizedFileURL.path
+        if transientRoots.inboxes.contains(parent) ||
+            transientRoots.temporary.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) {
             return .picked(url, format: format, captureNow: captureCopyNow)
         }
         return coordinated(url, access: FileAccess(url: url), format: format)

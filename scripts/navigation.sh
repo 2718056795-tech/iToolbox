@@ -3,11 +3,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist
 exec > >(tee dist/navigation.log) 2>&1
-# Only the isolated simulator test app exposes its synthetic Documents folder.
+suite=${1:-all}
+case "$suite" in
+    imports|navigation|all) ;;
+    *) echo "Unknown simulator suite" >&2; exit 2 ;;
+esac
+# Only the sample publisher exposes its synthetic Documents folder.
 mkdir -p build
-cp Config/App.plist build/PickerSim.plist
-plutil -insert UIFileSharingEnabled -bool true build/PickerSim.plist
-plutil -insert LSSupportsOpeningDocumentsInPlace -bool true build/PickerSim.plist
+cp Config/App.plist build/FilesSource.plist
+plutil -replace CFBundleDisplayName -string ITBFiles build/FilesSource.plist
+plutil -insert UIFileSharingEnabled -bool true build/FilesSource.plist
+plutil -insert LSSupportsOpeningDocumentsInPlace -bool true build/FilesSource.plist
 xcodegen generate --spec ui-tests.yml
 
 # A dedicated phone avoids stale Files locations, existing documents and other
@@ -35,7 +41,11 @@ import plistlib
 with open("build/navigation/Build/Products/Debug-iphonesimulator/iToolbox.app/Info.plist", "rb") as source:
     app = plistlib.load(source)
 assert app["CFBundleIdentifier"].endswith(".picker"), "Expected a separate test container"
-assert app["UIFileSharingEnabled"] and app["LSSupportsOpeningDocumentsInPlace"]
+assert not app.get("UIFileSharingEnabled")
+with open("build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app/Info.plist", "rb") as source:
+    publisher = plistlib.load(source)
+assert publisher["CFBundleIdentifier"].endswith(".fixtures")
+assert publisher["UIFileSharingEnabled"] and publisher["LSSupportsOpeningDocumentsInPlace"]
 PYTHON
 xcrun simctl bootstatus "$phone" -b
 # Grant add-only Photos access solely to this test bundle on the fresh phone.
@@ -45,9 +55,28 @@ bid=$(plutil -extract CFBundleIdentifier raw -o - "$appPath/Info.plist")
 [[ "$bid" == *.picker ]]
 xcrun simctl install "$phone" "$appPath"
 xcrun simctl privacy "$phone" grant photos-add "$bid"
+filter_args=()
+if [[ "$suite" != navigation ]]; then
+    provider=build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app
+    providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
+    [[ "$providerID" == *.fixtures ]]
+    xcrun simctl install "$phone" "$provider"
+    container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
+    [[ -n "$container" && -d "$container/Documents" ]]
+    for file in 01-Pages.pdf 03-Word.docx 04-Windows.txt; do
+        unzip -p Docs/ImportCheck.zip "$file" > "$container/Documents/$file"
+        test -s "$container/Documents/$file"
+    done
+    xcrun simctl launch "$phone" "$providerID"
+fi
+if [[ "$suite" == imports ]]; then
+    filter_args=(-only-testing:NavigationTests/FileImportTests -only-testing:NavigationTests/DeviceSummaryTests)
+elif [[ "$suite" == navigation ]]; then
+    filter_args=(-skip-testing:NavigationTests/FileImportTests -skip-testing:NavigationTests/DeviceSummaryTests)
+fi
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
-xcodebuild "${test_args[@]}" test-without-building || test_status=$?
+xcodebuild "${test_args[@]}" test-without-building ${filter_args[@]+"${filter_args[@]}"} || test_status=$?
 
 # Read only this disposable simulator and test interval before the EXIT trap.
 # Keep raw system messages in memory. File services may include paths, tokens
@@ -98,6 +127,9 @@ for line in logs.stdout.splitlines():
             reason = ":".join(code.groups())
         else:
             reason = next((key for key, pattern in causes.items() if re.search(pattern, message, re.I)), "other")
+        if reason != "other" and failures[reason] < 8:
+            stamp = re.search(r"\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?", str(item.get("timestamp", "")))
+            print(stamp.group() if stamp else "-", "File service event", reason)
         failures[reason] += 1
 print("Import event count:", events)
 print("File service errors:", dict(failures.most_common(8)))

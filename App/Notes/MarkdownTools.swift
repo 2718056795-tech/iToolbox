@@ -105,7 +105,7 @@ struct MarkdownTools: View {
             Button("清除并新建", role: .destructive) { session.clear() }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("恢复到生成摘要前的内容？生成后的修改也会移除。", isPresented: $undoSummary,
+        .confirmationDialog("恢复到整理前的内容？整理后的修改也会移除。", isPresented: $undoSummary,
                             titleVisibility: .visible) {
             Button("恢复原文", role: .destructive) { session.restore() }
             Button("取消", role: .cancel) {}
@@ -292,25 +292,31 @@ struct MarkdownTools: View {
                 .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 15))
                 .privacySensitive()
                 .accessibilityIdentifier("notes-editor")
-            if session.beforeSummary != nil {
-                Button("恢复生成前的原文") { undoSummary = true }
-                hint("摘要由设备端模型生成，可能有误。请与原文核对。")
-            } else if resources.summary == .ready {
-                Button { editing = false; session.summarize() } label: {
-                    Label("生成本机摘要", systemImage: "sparkles").frame(minHeight: 44)
-                }
-                .disabled(session.draft.isEmpty)
-                .accessibilityIdentifier("notes-generate-summary")
+            if let saved = session.beforeSummary {
+                Button("恢复生成前的原文") { editing = false; undoSummary = true }.frame(minHeight: 44)
+                hint(saved.kind == .model ? "摘要由设备端模型生成，可能有误。请与原文核对。"
+                     : "已按原文顺序列出最多 5 条摘录。未使用 AI。")
             } else {
-                Button { editing = false; showResources = true } label: {
-                    HStack {
-                        Label("本机摘要", systemImage: "sparkles")
-                        Spacer()
-                        Text(resources.summary.title).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                ResponsiveRow {
+                    if resources.summary == .ready {
+                        Button { editing = false; session.summarize(.model) } label: {
+                            Label("生成本机摘要", systemImage: "sparkles").frame(minHeight: 44)
+                        }
+                        .disabled(session.draft.isEmpty)
+                        .accessibilityIdentifier("notes-generate-summary")
+                    } else {
+                        Button { editing = false; showResources = true } label: {
+                            Label("本机 AI 设置", systemImage: "cpu").frame(minHeight: 44)
+                        }
                     }
-                    .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                    Spacer(minLength: 0)
+                    Button { editing = false; session.summarize(.highlights) } label: {
+                        Label("提取原文要点", systemImage: "text.quote").frame(minHeight: 44)
+                    }
+                    .disabled(session.draft.isEmpty)
+                    .accessibilityIdentifier("notes-extract-highlights")
                 }
+                .font(.subheadline.weight(.medium))
             }
             primary("导出 Markdown", "square.and.arrow.up") { editing = false; session.export() }
                 .disabled(session.draft.isEmpty)

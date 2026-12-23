@@ -16,8 +16,18 @@ targets:
         Release:
           EXCLUDED_SOURCE_FILE_NAMES: ITBSpeech.m4a
         Debug:
-          "INFOPLIST_FILE[sdk=iphonesimulator*]": build/PickerSim.plist
           "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
+  ITBFiles:
+    type: application
+    platform: iOS
+    sources:
+      - path: UITestSupport/FilesSource.swift
+    settings:
+      base:
+        SUPPORTED_PLATFORMS: iphonesimulator
+        SKIP_INSTALL: YES
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).fixtures"
+        INFOPLIST_FILE: build/FilesSource.plist
   NavigationTests:
     type: bundle.ui-testing
     platform: iOS
@@ -37,6 +47,7 @@ schemes:
     build:
       targets:
         iToolbox: all
+        ITBFiles: [test]
         NavigationTests: [test]
     test:
       targets: [NavigationTests]
