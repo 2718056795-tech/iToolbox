@@ -19,14 +19,13 @@ actor WhisperEngine {
 
     private let modelURL: URL
     private var model: Model?
-    enum OriginalAudioError: Error { case needsExport }
 
     init(modelURL: URL) {
         self.modelURL = modelURL
     }
 
-    func transcribe(_ url: URL, part: SpeechBatch.Part, locale: Locale,
-                    progress: Progress, readingOriginal: Bool = false) async throws -> [NoteCue] {
+    func transcribe(_ buffer: AVAudioPCMBuffer, part: SpeechBatch.Part, locale: Locale,
+                    progress: Progress) async throws -> [NoteCue] {
         try await withTaskCancellationHandler {
             try checkCancellation(progress)
             guard let language = locale.language.languageCode?.identifier,
@@ -38,18 +37,9 @@ actor WhisperEngine {
             // Reset the numerator before switching units, or the parent could finish twice.
             progress.completedUnitCount = 0
             progress.totalUnitCount = 100
-            let buffer: AVAudioPCMBuffer
-            do {
-                buffer = try SpeechPCM.whisperAudio(url, duration: part.duration)
-                ImportTrace.mark("whisper-pcm-ready")
-            } catch {
-                try checkCancellation(progress)
-                ImportTrace.mark("whisper-pcm-failed")
-                if readingOriginal { throw OriginalAudioError.needsExport }
-                throw SpeechPartFailure("音频未能完整转换为 Whisper 需要的单声道格式。")
-            }
-            try checkCancellation(progress)
-            guard let channel = buffer.floatChannelData?[0] else {
+            guard buffer.format.sampleRate == SpeechInput.whisperRate, buffer.format.channelCount == 1,
+                  buffer.format.commonFormat == .pcmFormatFloat32, buffer.frameLength > 0,
+                  let channel = buffer.floatChannelData?[0] else {
                 throw SpeechPartFailure("无法读取本段音频。")
             }
             let cues = try withExtendedLifetime(buffer) {

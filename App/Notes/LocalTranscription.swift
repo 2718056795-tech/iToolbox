@@ -11,6 +11,7 @@ enum LocalTranscription {
             throw MediaFailure("请选择已下载到本机的音频或视频文件。")
         }
         let asset = AVURLAsset(url: url, options: [
+            AVURLAssetPreferPreciseDurationAndTimingKey: true,
             AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
         ])
         let batch: SpeechBatch
@@ -23,25 +24,14 @@ enum LocalTranscription {
         let whisper = try await route.context()
         let folder = try MediaFolder()
         defer { withExtendedLifetime(folder) {} }
-        // A short voice memo already is the complete segment. Skip another
-        // lossy AAC export. Keep timed movie extraction and multi-track mixes
-        // on AVAssetExportSession, and retry it for unsupported file decoders.
-        var wholeRecording = false
-        if route.mode == .whisper, batch.parts.count == 1, batch.parts.first?.start == 0,
-           ["m4a", "aac", "mp3", "wav", "aiff", "caf", "flac"].contains(url.pathExtension.lowercased()),
-           let tracks = try? await asset.loadTracks(withMediaType: .audio), tracks.count == 1,
-           let video = try? await asset.loadTracks(withMediaType: .video), video.isEmpty {
-            wholeRecording = true
-        }
         try Task.checkCancellation()
         return try await batch.processing(progress: progress) { part, child in
-            if wholeRecording, let whisper {
-                do {
-                    ImportTrace.mark("whisper-original")
-                    return try await whisper.transcribe(url, part: part, locale: locale,
-                                                        progress: child, readingOriginal: true)
-                } catch WhisperEngine.OriginalAudioError.needsExport {
-                    try Task.checkCancellation()
+            // Read directly from the original movie timeline. Export only
+            // when Apple Speech needs a file or the asset reader cannot decode it.
+            if route.mode == .whisper {
+                guard let whisper else { throw SpeechPartFailure("请先安装 Whisper 模型。", stop: true) }
+                if let buffer = try await originalAudio(asset, part: part) {
+                    return try await whisper.transcribe(buffer, part: part, locale: locale, progress: child)
                 }
             }
             let file = folder.url.appendingPathComponent("\(part.index).m4a")
@@ -56,6 +46,9 @@ enum LocalTranscription {
             } catch {
                 try Task.checkCancellation()
                 ImportTrace.mark("audio-export-failed")
+                if route.mode == .automatic, let whisper, let buffer = try await originalAudio(asset, part: part) {
+                    return try await whisper.transcribe(buffer, part: part, locale: locale, progress: child)
+                }
                 throw SpeechPartFailure("无法提取第 \(part.index + 1) 段音频，请检查文件格式和可用空间。")
             }
             try Task.checkCancellation()
@@ -88,16 +81,58 @@ enum LocalTranscription {
                 return [NoteCue(start: 47, text: "第二段已补齐。")]
             }
             #endif
-            if route.mode == .whisper {
-                guard let whisper else { throw SpeechPartFailure("请先安装 Whisper 模型。", stop: true) }
-                return try await whisper.transcribe(file, part: part, locale: locale, progress: child)
+            if route.mode == .whisper, let whisper {
+                let buffer = try exportedAudio(file, part: part)
+                return try await whisper.transcribe(buffer, part: part, locale: locale, progress: child)
             }
-            return try await transcribePart(file, part: part, range: range, locale: locale, progress: child,
+            return try await transcribePart(file, asset: asset, part: part, range: range, locale: locale, progress: child,
                                             backup: whisper)
         }
     }
 
-    private static func transcribePart(_ file: URL, part: SpeechBatch.Part, range: CMTimeRange,
+    private static func originalAudio(_ asset: AVAsset, part: SpeechBatch.Part) async throws -> AVAudioPCMBuffer? {
+        do {
+            let audio = try await SpeechAssetReader.whisperAudio(asset, part: part)
+            ImportTrace.mark("whisper-track-ready")
+            return audio
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            switch error as? SpeechAssetReader.Failure {
+            case .range: ImportTrace.mark("whisper-track-range")
+            case .noAudio: ImportTrace.mark("whisper-track-empty")
+            case .reader: ImportTrace.mark("whisper-track-reader")
+            case .format: ImportTrace.mark("whisper-track-format")
+            case .incomplete: ImportTrace.mark("whisper-track-incomplete")
+            case nil: ImportTrace.mark("whisper-track-system")
+            }
+            return nil
+        }
+    }
+
+    private static func exportedAudio(_ file: URL, part: SpeechBatch.Part) throws -> AVAudioPCMBuffer {
+        do {
+            let audio = try SpeechPCM.whisperAudio(file, duration: part.duration)
+            ImportTrace.mark("whisper-pcm-ready")
+            return audio
+        } catch {
+            try Task.checkCancellation()
+            switch error as? SpeechPCM.Failure {
+            case .fileOpen: ImportTrace.mark("whisper-pcm-open")
+            case .empty: ImportTrace.mark("whisper-pcm-empty")
+            case .overrun: ImportTrace.mark("whisper-pcm-overrun")
+            case .truncated: ImportTrace.mark("whisper-pcm-truncated")
+            case .read: ImportTrace.mark("whisper-pcm-read")
+            case .conversion: ImportTrace.mark("whisper-pcm-conversion")
+            case .invalidFormat: ImportTrace.mark("whisper-pcm-format")
+            case nil: ImportTrace.mark("whisper-pcm-system")
+            }
+            throw SpeechPartFailure("音频未能完整转换为 Whisper 需要的单声道格式。")
+        }
+    }
+
+    private static func transcribePart(_ file: URL, asset: AVAsset, part: SpeechBatch.Part, range: CMTimeRange,
                                        locale: Locale, progress: Progress, backup: WhisperEngine?) async throws -> [NoteCue] {
         var primary: SpeechPartFailure?
         do {
@@ -115,7 +150,9 @@ enum LocalTranscription {
             // Once the user has installed the optional model, an interrupted
             // system analysis can recover locally without dictation permission.
             do {
-                let result = try await backup.transcribe(file, part: part, locale: locale, progress: progress)
+                let direct = try await originalAudio(asset, part: part)
+                let buffer = try direct ?? exportedAudio(file, part: part)
+                let result = try await backup.transcribe(buffer, part: part, locale: locale, progress: progress)
                 if let primary, !primary.recovered.isEmpty, result.isEmpty { throw primary }
                 return result
             } catch {

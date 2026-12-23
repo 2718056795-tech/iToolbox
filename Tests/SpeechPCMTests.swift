@@ -134,6 +134,7 @@ final class SpeechPCMTests: XCTestCase {
     func testWhisperReadsRecordingAfterSegmentExport() async throws {
         let url = try recording()
         let asset = AVURLAsset(url: url, options: [
+            AVURLAssetPreferPreciseDurationAndTimingKey: true,
             AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
         ])
         let tracks = try await asset.loadTracks(withMediaType: .audio)

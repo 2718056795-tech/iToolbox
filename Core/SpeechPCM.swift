@@ -3,14 +3,17 @@ import AVFoundation
 import Foundation
 
 enum SpeechPCM {
-    enum Failure: Error { case invalidFormat, conversion, empty }
+    enum Failure: Error { case invalidFormat, conversion, empty, fileOpen, read, overrun, truncated }
 
     /// Whisper needs contiguous mono Float32. A SpeechBatch part is at most
     /// 45 seconds, so even the longest decoded buffer stays below 3 MB.
     static func whisperAudio(_ url: URL, duration: TimeInterval) throws -> AVAudioPCMBuffer {
         try Task.checkCancellation()
         guard url.isFileURL, duration.isFinite, duration > 0, duration <= 45 else { throw Failure.invalidFormat }
-        let source = try AVAudioFile(forReading: url)
+        let source: AVAudioFile
+        do {
+            source = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        } catch { throw Failure.fileOpen }
         let format = source.processingFormat
         guard format.sampleRate.isFinite, format.sampleRate > 0, source.length > 0,
               Double(source.length) / format.sampleRate <= 46 else { throw Failure.conversion }
@@ -47,21 +50,23 @@ enum SpeechPCM {
             throw Failure.invalidFormat
         }
         var written = 0
-        while true {
+        let reported = input.length
+        while input.framePosition < reported {
             try Task.checkCancellation()
             block.frameLength = 0
-            try input.read(into: block)
+            do { try input.read(into: block, frameCount: block.frameCapacity) }
+            catch { throw Failure.read }
             let count = Int(block.frameLength)
             if count == 0 { break }
             guard count <= limit - written, let samples = block.floatChannelData?[0] else {
-                throw Failure.conversion
+                throw Failure.overrun
             }
             output.advanced(by: written).update(from: samples, count: count)
             written += count
         }
         try Task.checkCancellation()
         guard written > 0 else { throw Failure.empty }
-        guard abs(Double(written) / rate - duration) < tolerance else { throw Failure.conversion }
+        guard abs(Double(written) / rate - duration) < tolerance else { throw Failure.truncated }
         result.frameLength = AVAudioFrameCount(written)
         return result
     }

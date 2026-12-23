@@ -21,8 +21,8 @@ jobs:
             screens: simulator-screens
             log: navigation-log
           - suite: imports
-            runner: macos-26
-            fallback: macos-15
+            runner: macos-15
+            fallback: macos-26
             screens: import-screens
             log: import-log
           - suite: media
