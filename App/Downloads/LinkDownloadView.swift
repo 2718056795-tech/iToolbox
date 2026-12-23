@@ -83,7 +83,7 @@ struct LinkDownloadView: View {
 
     private var composer: some View {
         Panel {
-            HStack(spacing: 10) {
+            ResponsiveRow {
                 Label {
                     Text("分享链接").font(.headline)
                 } icon: {
@@ -122,7 +122,8 @@ struct LinkDownloadView: View {
             .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
             let enabled = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             Button { request(.resolve) } label: {
-                Label(session.items.isEmpty || stale ? "解析链接" : "重新解析", systemImage: "link")
+                Label(session.items.isEmpty || stale ? "解析链接" : "重新解析",
+                      systemImage: session.items.isEmpty || stale ? "magnifyingglass" : "arrow.clockwise")
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 22)
             }
@@ -147,13 +148,15 @@ struct LinkDownloadView: View {
 
     private var gallery: some View {
         Panel {
-            HStack {
+            ResponsiveRow {
                 Text("已选 \(session.selectedCount) / \(session.items.count)")
                     .font(.headline).monospacedDigit()
                 Spacer()
                 if session.items.count > 1 {
-                    Button(session.selectedCount == session.items.count ? "取消全选" : "全选") {
-                        session.selectAll()
+                    Button { session.selectAll() } label: {
+                        Text(session.selectedCount == session.items.count ? "取消全选" : "全选")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .font(.subheadline.weight(.medium))
                     .disabled(session.busy || stale)
@@ -161,12 +164,14 @@ struct LinkDownloadView: View {
                 }
             }
             if stale {
-                HStack {
+                ResponsiveRow {
                     Text("链接已修改，请重新解析。").foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Button("恢复上一条") {
+                    Button {
                         editing = false
                         text = session.restoreSource()
+                    } label: {
+                        Text("恢复上一条").frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .disabled(session.busy)
                     .accessibilityIdentifier("link-restore")
@@ -253,7 +258,10 @@ struct LinkDownloadView: View {
                 if let transfer = session.transferProgress { ProgressView(transfer).labelsHidden() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button("取消") { session.cancel() }.accessibilityIdentifier("link-cancel")
+            Button { session.cancel() } label: {
+                Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("link-cancel")
         }
         .font(.subheadline).frame(minHeight: 46)
     }
