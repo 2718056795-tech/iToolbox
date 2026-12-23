@@ -49,28 +49,27 @@ enum ModernSpeech {
         }
     }
 
-    /// A nil result selects the legacy on-device recognizer. Analysis itself
-    /// never requests downloads or sends the media to a remote recognizer.
-    static func transcribeIfInstalled(_ asset: AVURLAsset, interval: CMTimeRange, locale: Locale,
+    /// Supply the analyzer with a short, local, explicitly matched PCM file.
+    /// Downloads are only ever requested by install(), never by transcription.
+    static func transcribeIfInstalled(_ url: URL, part: SpeechBatch.Part, locale: Locale,
                                       progress: Progress) async throws -> [NoteCue]? {
         guard #available(iOS 26.0, *), let module = await transcriber(for: locale),
               await status(of: module) == .installed else { return nil }
         try Task.checkCancellation()
-        let folder = try MediaFolder()
-        defer { withExtendedLifetime(folder) {} }
-        let file = folder.url.appendingPathComponent("audio.m4a")
-        let audio: AVAudioFile
+        let file = try AVAudioFile(forReading: url)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(
+            compatibleWith: [module], considering: file.processingFormat
+        ) else { throw SpeechPartFailure("语音包未提供兼容的识别格式。") }
+        let pcm = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: pcm) }
+        let input: AVAudioFile
         do {
-            // Use the same checked audio range for movies and audio-only inputs.
-            // A single continuous file preserves speech across sentence boundaries.
-            try await MediaVideo.audio(asset, to: file, range: interval)
-            try Task.checkCancellation()
-            audio = try AVAudioFile(forReading: file)
+            input = try SpeechPCM.convert(file, to: format, at: pcm)
         } catch {
             try Task.checkCancellation()
-            throw MediaFailure("无法提取音轨，请检查音视频格式和可用空间。")
+            throw SpeechPartFailure("音轨未能转换为识别器支持的声音格式。")
         }
-        return try await analyze(audio, using: module, interval: interval, progress: progress)
+        return try await analyze(input, using: module, part: part, progress: progress)
     }
 
     @available(iOS 26.0, *)
@@ -100,14 +99,23 @@ enum ModernSpeech {
 
     @available(iOS 26.0, *)
     private static func analyze(_ file: AVAudioFile, using module: SpeechTranscriber,
-                                interval: CMTimeRange, progress: Progress) async throws -> [NoteCue] {
+                                part: SpeechBatch.Part, progress: Progress) async throws -> [NoteCue] {
         let analyzer = SpeechAnalyzer(modules: [module])
-        let duration = interval.duration.seconds
+        let duration = part.duration
         progress.totalUnitCount = Int64(ceil(duration * 1000))
         progress.completedUnitCount = 0
         var cues = [NoteCue]()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
+        let timeout = Task {
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return }
+            if !Task.isCancelled { await analyzer.cancelAndFinishNow() }
+        }
+        defer { timeout.cancel() }
         do {
             try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await analyzer.prepareToAnalyze(in: file.processingFormat)
                 try Task.checkCancellation()
                 let results = module.results
                 try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
@@ -120,7 +128,7 @@ enum ModernSpeech {
                     }
                     if let cue = try SpeechInput.cue(String(result.text.characters),
                                                      start: result.range.start.seconds, duration: duration,
-                                                     audioOffset: interval.start.seconds) {
+                                                     audioOffset: part.start) {
                         cues.append(cue)
                     }
                 }
@@ -131,13 +139,22 @@ enum ModernSpeech {
         } catch {
             await analyzer.cancelAndFinishNow()
             try Task.checkCancellation()
-            if let failure = error as? SpeechInput.InvalidTime { throw failure }
-            throw MediaFailure("本机语音转写中断。请检查语音包状态并保持应用在前台重试。")
+            if ContinuousClock.now >= deadline { throw SpeechPartFailure("本段语音识别超时。", recovered: cues) }
+            if let failure = error as? SpeechInput.InvalidTime {
+                throw SpeechPartFailure(failure.localizedDescription, recovered: cues)
+            }
+            // Do not expose framework error descriptions. They may include
+            // local filenames, or contain fragments from an untrusted link.
+            let issue = error as NSError
+            if issue.domain == "kAFAssistantErrorDomain", issue.code == 1110, cues.isEmpty { return [] }
+            throw SpeechPartFailure("系统转写服务中断（代码 \(issue.code)）。", recovered: cues)
         }
-        guard !cues.isEmpty else {
-            throw MediaFailure("没有识别出人声，请检查所选语言和音轨，或改用字幕。")
+        guard ContinuousClock.now < deadline else {
+            throw SpeechPartFailure("本段语音识别超时。", recovered: cues)
         }
         progress.completedUnitCount = progress.totalUnitCount
+        // A clip may legitimately contain silence. Only the complete set
+        // of clips can establish that the entire media file has no speech.
         return cues
     }
 }

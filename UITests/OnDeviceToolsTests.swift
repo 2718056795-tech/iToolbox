@@ -79,9 +79,9 @@ final class OnDeviceToolsTests: XCTestCase {
         let filesTab = app.tabBars.buttons["文件"].firstMatch
         XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
         filesTab.tap()
-        find("tool-Markdown 笔记", in: app).tap()
+        find("tool-笔记与转写", in: app).tap()
         let resources = find("notes-resources", in: app)
-        XCTAssertEqual(resources.label, "本机 AI 与语音包")
+        XCTAssertEqual(resources.label, "摘要与语音包")
         resources.tap()
         return app
     }

@@ -12,8 +12,8 @@ struct NoteExport: Identifiable {
 }
 
 private enum NoteBuilder {
-    static func make(_ file: URL, title: String, source: URL?, locale: Locale,
-                     progress: Progress) async throws -> String {
+    static func document(_ file: URL, title: String, source: URL?,
+                         progress: Progress) async throws -> String? {
         let ext = file.pathExtension.lowercased()
         if ["srt", "vtt"].contains(ext) {
             guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
@@ -24,8 +24,7 @@ private enum NoteBuilder {
         if ["txt", "md", "markdown", "csv", "tsv", "json", "docx", "pdf"].contains(ext) {
             return try DocumentMarkdown.convert(file, title: title, progress: progress)
         }
-        let cues = try await LocalTranscription.transcribe(file, locale: locale, progress: progress)
-        return try TimelineNotes.markdown(cues, title: title, source: source)
+        return nil
     }
 
     static func summarize(_ draft: String, progress: Progress) async throws -> String {
@@ -52,6 +51,17 @@ private enum NoteBuilder {
 
 @MainActor
 final class NotesSession: ObservableObject {
+    private struct VoiceSource {
+        let file: URL
+        let folder: MediaFolder
+        let title: String
+        let reference: URL?
+        let locale: Locale
+    }
+
+    // Only keep the local original while a failed batch can still be resumed.
+    private var voiceSource: VoiceSource?
+    @Published private(set) var unfinished: SpeechBatch?
     @Published var draft = ""
     @Published var title = ""
     @Published var message: String?
@@ -65,6 +75,8 @@ final class NotesSession: ObservableObject {
 
     func clear() {
         guard !busy else { return }
+        voiceSource = nil
+        unfinished = nil
         title = ""
         draft = ""
         importIssue = nil
@@ -99,7 +111,7 @@ final class NotesSession: ObservableObject {
                 ImportTrace.mark("note-convert")
                 let name = (copy.name as NSString).deletingPathExtension
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                try await build(copy.url, name: name.isEmpty ? "未命名笔记" : name,
+                try await build(copy.url, folder: folder, name: name.isEmpty ? "未命名笔记" : name,
                                 reference: reference, locale: locale, tracker: tracker)
                 ImportTrace.mark("note-ready")
             } catch {
@@ -117,7 +129,7 @@ final class NotesSession: ObservableObject {
             guard let file = try await MediaSources.photos(results, job: .audio, in: folder.url).first else {
                 throw MediaFailure("没能读取这段视频。")
             }
-            try await build(file, name: "视频笔记", reference: reference, locale: locale, tracker: tracker)
+            try await build(file, folder: folder, name: "视频笔记", reference: reference, locale: locale, tracker: tracker)
         }
     }
 
@@ -150,23 +162,59 @@ final class NotesSession: ObservableObject {
                 guard file.pathExtension.lowercased() != "ts" else {
                     throw MediaFailure("此链接只能合并为 TS，请先转换为可播放的 MP4 再转写。")
                 }
-                try await build(file, name: "视频笔记", reference: nil, locale: locale, tracker: tracker)
+                try await build(file, folder: folder, name: "视频笔记", reference: nil, locale: locale, tracker: tracker)
             }
         }
     }
 
-    private func build(_ file: URL, name: String, reference: URL?, locale: Locale, tracker: Progress) async throws {
+    private func build(_ file: URL, folder: MediaFolder, name: String, reference: URL?,
+                       locale: Locale, tracker: Progress) async throws {
         try Task.checkCancellation()
-        status = ["mov","mp4","m4a","mp3","wav","aac","caf","m4v"].contains(file.pathExtension.lowercased())
-            ? "正在本机转写…" : "正在生成 Markdown…"
-        let note = try await NoteBuilder.make(file, title: name, source: reference, locale: locale, progress: tracker)
+        status = "正在整理笔记…"
+        if let note = try await NoteBuilder.document(file, title: name, source: reference, progress: tracker) {
+            try Task.checkCancellation()
+            title = name
+            draft = note
+            return
+        }
+        let source = VoiceSource(file: file, folder: folder, title: name, reference: reference, locale: locale)
+        try await transcribe(source, tracker: tracker)
+    }
+
+    private func transcribe(_ source: VoiceSource, tracker: Progress, previous: SpeechBatch? = nil) async throws {
+        status = previous == nil ? "正在本机分段转写…" : "正在重试未完成片段…"
+        let batch = try await LocalTranscription.transcribe(source.file, locale: source.locale,
+                                                            progress: tracker, resuming: previous)
         try Task.checkCancellation()
-        title = name
+        let cues = batch.cues
+        let complete = batch.pending.isEmpty
+        guard !cues.isEmpty || !complete else {
+            throw MediaFailure("没有识别出人声，请检查所选语言和音轨，或改用字幕。")
+        }
+        let note = cues.isEmpty ? "" : try TimelineNotes.markdown(cues, title: source.title, source: source.reference)
+        try Task.checkCancellation()
+        title = source.title
         draft = note
+        voiceSource = complete ? nil : source
+        unfinished = complete ? nil : batch
+    }
+
+    func retryUnfinished() {
+        guard let unfinished, let voiceSource else { return }
+        run("正在重试未完成片段…") { [self] tracker in
+            try await transcribe(voiceSource, tracker: tracker, previous: unfinished)
+        }
+    }
+
+    func keepPartial() {
+        guard !busy, let unfinished, !draft.isEmpty else { return }
+        draft = "> 转写未完成，以下时段可能缺少内容（最多列出三处） \(unfinished.missingTimes)\n\n" + draft
+        self.unfinished = nil
+        voiceSource = nil
     }
 
     func summarize(offlineOnly: Bool = false) {
-        guard beforeSummary == nil, !draft.isEmpty else { return }
+        guard unfinished == nil, beforeSummary == nil, !draft.isEmpty else { return }
         let original = draft
         let model: NoteDigest.Generator? = !offlineOnly && SummaryAvailability.current == .ready
             ? NoteBuilder.summarize : nil
@@ -184,12 +232,13 @@ final class NotesSession: ObservableObject {
         beforeSummary = nil
     }
 
-    func export() {
+    func export(as format: MarkdownExport.Format) {
+        guard unfinished == nil else { return }
         let text = draft
         let name = title
-        run("正在导出 Markdown…") { [self] _ in
+        run(format == .markdown ? "正在导出 Markdown…" : "正在导出纯文本…") { [self] _ in
             let folder = try MediaFolder()
-            let url = try await MarkdownExport.write(text, title: name, into: folder.url)
+            let url = try await MarkdownExport.write(text, title: name, into: folder.url, format: format)
             try Task.checkCancellation()
             share = NoteExport(folder: folder, url: url)
         }

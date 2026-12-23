@@ -2,18 +2,24 @@ import Foundation
 
 /// Write and check a complete UTF-8 document before presenting it to Files.
 enum MarkdownExport {
-    static func write(_ draft: String, title: String, into folder: URL) async throws -> URL {
+    enum Format: String, CaseIterable, Sendable {
+        case markdown = "md", plainText = "txt"
+    }
+
+    static func write(_ draft: String, title: String, into folder: URL, format: Format = .markdown) async throws -> URL {
         try Task.checkCancellation()
-        guard draft.contains(where: { !$0.isWhitespace }) else {
+        guard folder.isFileURL else { throw ImportFailure.writing }
+        let content = format == .markdown ? draft : try PlainNoteText.render(draft)
+        try Task.checkCancellation()
+        guard content.contains(where: { !$0.isWhitespace }) else {
             throw DocumentMarkdown.Failure("笔记内容为空，请先输入文字。")
         }
-        guard folder.isFileURL else { throw ImportFailure.writing }
-        let output = folder.appendingPathComponent(filename(title), isDirectory: false)
+        let output = folder.appendingPathComponent(filename(title, format: format), isDirectory: false)
         guard !FileManager.default.fileExists(atPath: output.path) else {
             throw DocumentMarkdown.Failure("已存在同名文件，原件已保留。")
         }
         let temporary = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
-        let bytes = Data(draft.utf8)
+        let bytes = Data(content.utf8)
         var options: Data.WritingOptions = [.withoutOverwriting]
         #if os(iOS)
         options.insert(.completeFileProtection)
@@ -31,14 +37,18 @@ enum MarkdownExport {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw DocumentMarkdown.Failure("无法生成完整的 Markdown 文件，请检查本机可用空间后重试。")
+            let kind = format == .markdown ? "Markdown" : "TXT"
+            throw DocumentMarkdown.Failure("无法生成完整的 \(kind) 文件，请检查本机可用空间后重试。")
         }
     }
 
-    private static func filename(_ title: String) -> String {
+    private static func filename(_ title: String, format: Format) -> String {
         let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
-        let source = title.components(separatedBy: forbidden).joined().trimmingCharacters(in: trim)
+        var source = title.components(separatedBy: forbidden).joined().trimmingCharacters(in: trim)
+        if let dot = source.lastIndex(of: "."), ["md", "markdown", "txt"].contains(source[source.index(after: dot)...].lowercased()) {
+            source.removeSubrange(dot...)
+        }
         // One visible character can include many scalars. Bound both the
         // display length and the encoded path component, without splitting it.
         var stem = ""
@@ -47,6 +57,6 @@ enum MarkdownExport {
             stem.append(character)
         }
         stem = stem.trimmingCharacters(in: trim)
-        return (stem.isEmpty ? "笔记" : stem) + ".md"
+        return (stem.isEmpty ? "笔记" : stem) + "." + format.rawValue
     }
 }

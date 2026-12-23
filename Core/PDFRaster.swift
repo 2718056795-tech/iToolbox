@@ -40,9 +40,18 @@ enum PDFRaster {
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(target)
-        // Core Graphics already includes /Rotate. Only add the user's edit.
-        context.concatenate(page.getDrawingTransform(.cropBox, rect: target,
-                                                      rotate: Int32(rotation % 360), preserveAspectRatio: true))
+        // Fit the document's own /Rotate and crop first, in the page's
+        // original viewport. Apply the extra clockwise edit around its center
+        // so an offset crop cannot be moved out of the bitmap.
+        let edit = rotation % 360
+        let swapped = edit % 180 != 0
+        let beforeEdit = CGRect(x: 0, y: 0, width: swapped ? target.height : target.width,
+                                height: swapped ? target.width : target.height)
+        context.translateBy(x: target.midX, y: target.midY)
+        context.rotate(by: -CGFloat(edit) * .pi / 180)
+        context.translateBy(x: -beforeEdit.midX, y: -beforeEdit.midY)
+        context.concatenate(page.getDrawingTransform(.cropBox, rect: beforeEdit,
+                                                      rotate: 0, preserveAspectRatio: true))
         context.clip(to: crop)
         context.drawPDFPage(page)
         return context.makeImage()

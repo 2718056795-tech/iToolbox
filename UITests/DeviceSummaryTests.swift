@@ -44,7 +44,7 @@ final class DeviceSummaryTests: XCTestCase {
         let filesTab = app.tabBars.buttons["文件"].firstMatch
         XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
         filesTab.tap()
-        find("tool-Markdown 笔记").tap()
+        find("tool-笔记与转写").tap()
         let editor = find("notes-editor")
         let original = try XCTUnwrap(editor.value as? String)
         XCTAssertTrue(original.contains("沿海岸步道向北。"))

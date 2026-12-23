@@ -39,7 +39,7 @@ final class AdaptiveLayoutTests: XCTestCase {
             XCTAssertGreaterThan(upper.width, app.frame.width * 0.7)
             capture(tab)
         }
-        let notes = find("tool-Markdown 笔记")
+        let notes = find("tool-笔记与转写")
         if !notes.isHittable { app.swipeUp() }
         XCTAssertTrue(notes.isHittable)
         notes.tap()

@@ -62,7 +62,7 @@ final class FileImportTests: XCTestCase {
         }
 
         tap(app.tabBars.buttons["文件"].firstMatch)
-        tap(element(notes ? "tool-Markdown 笔记" : "tool-PDF 工具"))
+        tap(element(notes ? "tool-笔记与转写" : "tool-PDF 工具"))
         let result = element(notes ? "notes-editor" : "pdf-page-2")
         XCTAssertFalse(result.exists, "导入前工作区必须为空")
         let importer = element(selectDirectory ? "import-folder" : notes ? "notes-import" : "pdf-import")

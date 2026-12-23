@@ -2,68 +2,112 @@ import AVFoundation
 import Speech
 
 enum LocalTranscription {
-    static func transcribe(_ url: URL, locale: Locale, progress: Progress) async throws -> [NoteCue] {
+    /// An unfinished run keeps its own temporary source in NotesSession.
+    /// Retry reads just the affected time ranges from that same local file.
+    static func transcribe(_ url: URL, locale: Locale, progress: Progress,
+                           resuming previous: SpeechBatch? = nil) async throws -> SpeechBatch {
         try Task.checkCancellation()
         guard url.isFileURL, !["m3u", "m3u8"].contains(url.pathExtension.lowercased()) else {
             throw MediaFailure("请选择已下载到本机的音频或视频文件。")
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-itb-interrupted-fixture"),
+           Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true {
+            // Exercise the complete recovery screen without a real speech pack.
+            // Validate that the imported temporary media survived the failed run.
+            guard FileManager.default.isReadableFile(atPath: url.path) else {
+                throw MediaFailure("转写临时文件已失效。")
+            }
+            let sample = try SpeechBatch(start: 0, duration: 90)
+            return try await (previous ?? sample).processing(progress: progress) { part, _ in
+                if part.index == 0 {
+                    guard previous == nil else { throw SpeechPartFailure("重复处理已完成片段。") }
+                    return [NoteCue(start: 2, text: "第一段已完成。")]
+                }
+                if previous == nil {
+                    throw SpeechPartFailure("模拟本机识别中断。", recovered: [NoteCue(start: 47, text: "第二段临时内容。")])
+                }
+                return [NoteCue(start: 47, text: "第二段已补齐。")]
+            }
+        }
+        #endif
         let asset = AVURLAsset(url: url, options: [
             AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
         ])
-        let interval = try await audioInterval(asset)
-        try Task.checkCancellation()
-        if let cues = try await ModernSpeech.transcribeIfInstalled(asset, interval: interval,
-                                                                   locale: locale, progress: progress) {
-            return cues
+        let batch: SpeechBatch
+        if let previous {
+            batch = previous
+        } else {
+            let interval = try await audioInterval(asset)
+            batch = try SpeechBatch(start: interval.start.seconds, duration: interval.duration.seconds)
         }
-        // Authorization applies only to the legacy SFSpeechRecognizer path.
-        try Task.checkCancellation()
-        #if DEBUG && targetEnvironment(simulator)
-        // A system asset might disappear between a UI test's check and import.
-        // Never ask for legacy speech consent during the isolated asset test.
-        if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture"),
-           Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true {
-            throw MediaFailure("英语语音包在转写前已不可用。")
-        }
-        #endif
-        try await authorize()
-        try Task.checkCancellation()
-        guard let recognizer = SFSpeechRecognizer(locale: locale), SpeechInput.accepts(recognizer.locale, for: locale) else {
-            throw MediaFailure("系统不支持所选语音语言，请换一种语言或导入字幕。")
-        }
-        try checkAvailability(recognizer)
-
-        // Balance chunks to stay below Speech's one-minute limit without a tiny final clip.
-        let count = Int(ceil(interval.duration.seconds / 45))
         let folder = try MediaFolder()
         defer { withExtendedLifetime(folder) {} }
-        var cues = [NoteCue]()
-        progress.totalUnitCount = Int64(count * 2)
-        progress.completedUnitCount = 0
-        for index in 0..<count {
-            try Task.checkCancellation()
-            let file = folder.url.appendingPathComponent("\(index).m4a")
+        return try await batch.processing(progress: progress) { part, child in
+            let file = folder.url.appendingPathComponent("\(part.index).m4a")
             defer { try? FileManager.default.removeItem(at: file) }
-            let start = CMTimeMultiplyByRatio(interval.duration, multiplier: Int32(index), divisor: Int32(count))
-            let end = CMTimeMultiplyByRatio(interval.duration, multiplier: Int32(index + 1), divisor: Int32(count))
-            let range = CMTimeRange(start: interval.start + start, duration: end - start)
+            let range = CMTimeRange(
+                start: CMTime(seconds: part.start, preferredTimescale: 600_000),
+                end: CMTime(seconds: part.start + part.duration, preferredTimescale: 600_000)
+            )
             do {
                 try await MediaVideo.audio(asset, to: file, range: range)
             } catch {
                 try Task.checkCancellation()
-                throw MediaFailure("无法提取第 \(index + 1) 段音频，请检查文件格式和剩余空间。")
+                throw SpeechPartFailure("无法提取第 \(part.index + 1) 段音频，请检查文件格式和可用空间。")
             }
             try Task.checkCancellation()
-            progress.completedUnitCount += 1
-            let part = try await recognize(file, using: recognizer, range: range)
+            return try await transcribePart(file, part: part, range: range, locale: locale, progress: child)
+        }
+    }
+
+    private static func transcribePart(_ file: URL, part: SpeechBatch.Part, range: CMTimeRange,
+                                       locale: Locale, progress: Progress) async throws -> [NoteCue] {
+        var primary: SpeechPartFailure?
+        do {
+            if let cues = try await ModernSpeech.transcribeIfInstalled(file, part: part, locale: locale,
+                                                                       progress: progress) {
+                return cues
+            }
+        } catch {
             try Task.checkCancellation()
-            cues.append(contentsOf: part)
-            progress.completedUnitCount += 1
+            primary = (error as? SpeechPartFailure) ?? SpeechPartFailure("系统无法读取本段音频。")
         }
-        guard !cues.isEmpty else {
-            throw MediaFailure("没有识别出人声，请检查所选语言和音轨，或改用字幕。")
+        try Task.checkCancellation()
+        #if DEBUG && targetEnvironment(simulator)
+        // Isolated tests must not prompt for new permissions.
+        if ProcessInfo.processInfo.arguments.contains("-itb-speech-fixture"),
+           Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true {
+            throw primary ?? SpeechPartFailure("英语语音包在转写前已不可用。", stop: true)
         }
-        return cues
+        #endif
+        // The fallback is also local. Never try a remote recognizer when a
+        // speech pack is missing, an analyzer failed, or permissions changed.
+        let recognizer: SFSpeechRecognizer
+        do {
+            guard let local = SFSpeechRecognizer(locale: locale), SpeechInput.accepts(local.locale, for: locale),
+                  local.supportsOnDeviceRecognition else {
+                throw MediaFailure("所选语言没有可用的离线听写。可检查系统听写设置或导入字幕。")
+            }
+            try await authorize()
+            try Task.checkCancellation()
+            try checkAvailability(local)
+            recognizer = local
+        } catch {
+            try Task.checkCancellation()
+            let message = (primary?.errorDescription ?? "") + error.localizedDescription
+            throw SpeechPartFailure(message, recovered: primary?.recovered ?? [], stop: primary == nil)
+        }
+        let result: [NoteCue]
+        do {
+            result = try await recognize(file, using: recognizer, range: range)
+        } catch {
+            try Task.checkCancellation()
+            throw SpeechPartFailure((primary?.errorDescription ?? "") + error.localizedDescription,
+                                    recovered: primary?.recovered ?? [])
+        }
+        if let primary, !primary.recovered.isEmpty, result.isEmpty { throw primary }
+        return result
     }
 
     private static func audioInterval(_ asset: AVURLAsset) async throws -> CMTimeRange {

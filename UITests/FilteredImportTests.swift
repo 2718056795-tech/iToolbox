@@ -127,7 +127,7 @@ final class FilteredImportTests: XCTestCase {
 
     @MainActor
     func testImageOnlyPDFThroughOfflineRecognition() {
-        let app = openFolder(in: "Markdown 笔记", scan: true)
+        let app = openFolder(in: "笔记与转写", scan: true)
         let scan = row("ITBPickerScan.pdf", in: app)
         XCTAssertTrue(scan.waitForExistence(timeout: 12))
         scan.tap()
@@ -142,7 +142,7 @@ final class FilteredImportTests: XCTestCase {
 
     @MainActor
     func testSubtitlesAreFilteredAndProduceTimestampedNotes() {
-        let app = openFolder(in: "Markdown 笔记", mode: "字幕")
+        let app = openFolder(in: "笔记与转写", mode: "字幕")
         let title = row("ITBPickerCues.srt", in: app)
         XCTAssertTrue(title.waitForExistence(timeout: 12))
         for filename in ["ITBPickerPages.pdf", "ITBPickerText.txt", "ITBPickerWrong.png"] {
@@ -158,7 +158,7 @@ final class FilteredImportTests: XCTestCase {
 
     @MainActor
     func testMarkdownFolderShowsDocumentsAndReadsWord() {
-        let app = openFolder(in: "Markdown 笔记")
+        let app = openFolder(in: "笔记与转写")
         let word = row("ITBPickerWord.docx", in: app)
         XCTAssertTrue(word.waitForExistence(timeout: 10))
         XCTAssertTrue(row("ITBPickerPages.pdf", in: app).exists)
@@ -174,12 +174,39 @@ final class FilteredImportTests: XCTestCase {
     }
 
     @MainActor
-    private func openFolder(in tool: String, mode: String? = nil, scan: Bool = false) -> XCUIApplication {
+    func testRetryOnlyInterruptedSpeechAndKeepCompletedCues() {
+        let app = openFolder(in: "笔记与转写", mode: "音视频", interrupted: true)
+        func find(_ identifier: String) -> XCUIElement {
+            let item = app.descendants(matching: .any)[identifier].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 15), "缺少 \(identifier)")
+            return item
+        }
+        let file = row("ITBSpeech.m4a", in: app)
+        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        file.tap()
+        XCTAssertTrue(find("notes-missing-times").label.contains("00:45–01:30"))
+        let recovered = find("notes-recovered-text")
+        XCTAssertTrue(recovered.label.contains("第一段已完成。"))
+        XCTAssertTrue(recovered.label.contains("第二段临时内容。"))
+        capture("SpeechRecovery")
+        find("notes-retry").tap()
+        let draft = find("notes-editor").value as? String ?? ""
+        XCTAssertEqual(draft.components(separatedBy: "第一段已完成。").count, 2)
+        XCTAssertTrue(draft.contains("**00:47** 第二段已补齐。"))
+        XCTAssertFalse(draft.contains("临时内容"))
+        XCTAssertTrue(find("notes-export").isEnabled)
+        capture("SpeechResumed")
+    }
+
+    @MainActor
+    private func openFolder(in tool: String, mode: String? = nil,
+                            scan: Bool = false, interrupted: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-itb-picker-fixture", "-itb-folder-fixture"]
         if scan { app.launchArguments.append("-itb-scan-fixture") }
+        if interrupted { app.launchArguments += ["-itb-speech-fixture", "-itb-interrupted-fixture"] }
         app.launch()
         let filesTab = app.tabBars.buttons["文件"].firstMatch
         XCTAssertTrue(filesTab.waitForExistence(timeout: 15))

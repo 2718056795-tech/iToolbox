@@ -1,12 +1,13 @@
 import SwiftUI
 
-struct MarkdownTools: View {
+struct NoteWorkspace: View {
     private enum Mode: String, CaseIterable {
         case documents = "文档", subtitles = "字幕", video = "音视频", link = "链接"
     }
 
     @StateObject private var session = NotesSession()
     @State private var mode = Mode.documents
+    @State private var exportFormat = MarkdownExport.Format.markdown
     @State private var link = ""
     @State private var reference = ""
     @StateObject private var resources = NoteResources()
@@ -34,6 +35,8 @@ struct MarkdownTools: View {
             VStack(spacing: 14) {
                 if session.title.isEmpty {
                     inputs.disabled(session.busy)
+                } else if let batch = session.unfinished {
+                    recovery(batch).disabled(session.busy)
                 } else {
                     editor.disabled(session.busy)
                 }
@@ -60,7 +63,7 @@ struct MarkdownTools: View {
         .background(ToolboxBackdrop())
         .tint(Color.toolboxTint)
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Markdown 笔记")
+        .navigationTitle("笔记与转写")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -69,7 +72,7 @@ struct MarkdownTools: View {
                         editing = false
                         showResources = true
                     } label: {
-                        Label("本机 AI 与语音包", systemImage: "cpu")
+                        Label("摘要与语音包", systemImage: "cpu")
                     }
                     .disabled(session.busy)
                     .accessibilityIdentifier("notes-resources")
@@ -128,7 +131,7 @@ struct MarkdownTools: View {
     }
 
     private var offlineExtraction: (() -> Void)? {
-        guard !session.draft.isEmpty, session.beforeSummary == nil, !session.busy else { return nil }
+        guard session.unfinished == nil, !session.draft.isEmpty, session.beforeSummary == nil, !session.busy else { return nil }
         return { session.summarize(offlineOnly: true) }
     }
 
@@ -176,8 +179,8 @@ struct MarkdownTools: View {
         Panel {
             switch mode {
             case .documents:
-                Label("文档转 Markdown", systemImage: "doc.text").font(.headline)
-                Text("从 PDF 和 Word 文档提取正文，把 CSV 或 TSV 变成表格。也能打开 TXT、JSON 和 Markdown。")
+                Label("提取文档文字", systemImage: "doc.text").font(.headline)
+                Text("提取 PDF、Word 正文，整理 CSV 或 TSV 表格，也能打开 TXT、JSON 和 Markdown。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 primary("选择文档", "folder") { picking = .files }
                     .accessibilityIdentifier("notes-import")
@@ -197,17 +200,17 @@ struct MarkdownTools: View {
                 referenceField
                 primary("选择字幕", "folder") { picking = .files }
             case .video:
-                Label("本机转写", systemImage: "waveform").font(.headline)
+                Label("音视频转写", systemImage: "waveform").font(.headline)
                 languagePicker
                 referenceField
                 primary("从相册选视频", "photo.on.rectangle") { photos = true }
                 Button { picking = .files } label: {
                     Label("从文件选音频或视频", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
                 }
-                hint("限 30 分钟以内。使用系统听写时会按需申请语音识别权限。")
+                hint("支持 30 分钟以内的音视频。分段在本机转写，必要时会请求离线听写权限。")
             case .link:
                 HStack {
-                    Label("视频链接", systemImage: "link").font(.headline)
+                    Label("链接转笔记", systemImage: "link").font(.headline)
                     Spacer()
                     PasteButton(payloadType: String.self) { strings in
                         link = strings.joined(separator: "\n")
@@ -241,7 +244,7 @@ struct MarkdownTools: View {
                 HStack(spacing: 12) {
                     Image(systemName: "cpu").font(.title2).foregroundStyle(Color.toolboxTint)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("本机 AI 与语音包").font(.headline)
+                        Text("摘要与语音包").font(.headline)
                         Text(resources.summary == .ready ? "离线摘要可用 · Apple 智能已就绪" : "离线摘要可用，无需下载").font(.subheadline).foregroundStyle(.secondary)
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -253,7 +256,7 @@ struct MarkdownTools: View {
                 .panelSurface()
             }
             .buttonStyle(PanelButtonStyle())
-            .accessibilityLabel("本机 AI 与语音包")
+            .accessibilityLabel("摘要与语音包")
             .accessibilityValue("离线摘要可用。Apple 智能，" + resources.summary.title)
             .accessibilityIdentifier("notes-resources")
         }
@@ -289,6 +292,49 @@ struct MarkdownTools: View {
             hint("生成可跳转的时间戳。留空时只显示播放时间。")
         }
         .font(.subheadline)
+    }
+
+    private func recovery(_ batch: SpeechBatch) -> some View {
+        VStack(spacing: 14) {
+            Panel {
+                Label("转写未完成", systemImage: "exclamationmark.circle")
+                    .font(.headline)
+                    .accessibilityIdentifier("notes-interrupted")
+                let count = batch.parts.count - batch.pending.count
+                ProgressView(value: Double(count), total: Double(batch.parts.count)) {
+                    Text("已完成 \(count) / \(batch.parts.count) 段")
+                        .font(.subheadline).monospacedDigit()
+                }
+                Text("待转写时段  \(batch.missingTimes)")
+                    .font(.subheadline).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("notes-missing-times")
+                if let issue = batch.lastIssue { hint(issue) }
+                primary("重试未完成片段", "arrow.clockwise") {
+                    session.retryUnfinished()
+                }
+                .accessibilityIdentifier("notes-retry")
+                hint("在本页保留临时音视频，重试无需再次下载。仅列出前三处未完成时段。")
+                if session.draft.isEmpty {
+                    Button("返回选择来源") { session.clear() }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+            if !session.draft.isEmpty {
+                Panel {
+                    Text("已识别内容").font(.headline)
+                    Text(verbatim: session.draft).font(.subheadline).lineLimit(8)
+                        .foregroundStyle(.secondary).privacySensitive()
+                        .accessibilityIdentifier("notes-recovered-text")
+                    Button { session.keepPartial() } label: {
+                        Label("保留已有内容并编辑", systemImage: "square.and.pencil")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .accessibilityIdentifier("notes-keep-partial")
+                    hint("将标注未完成的时段并释放临时音视频，之后可编辑和导出笔记。")
+                }
+            }
+        }
     }
 
     @ViewBuilder private var editor: some View {
@@ -339,11 +385,22 @@ struct MarkdownTools: View {
                     hint("离线提取最多 5 条原文要点，无需 Apple 智能或语音包。")
                 }
             }
-            primary("导出 Markdown", "square.and.arrow.up") { editing = false; session.export() }
+            Picker("导出格式", selection: $exportFormat) {
+                Text("Markdown").tag(MarkdownExport.Format.markdown)
+                Text("纯文本 TXT").tag(MarkdownExport.Format.plainText)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("notes-export-format")
+            primary(exportFormat == .markdown ? "导出 Markdown" : "导出 TXT", "square.and.arrow.up") {
+                editing = false
+                session.export(as: exportFormat)
+            }
                 .disabled(session.draft.isEmpty)
                 .accessibilityIdentifier("notes-export")
         }
-        hint("返回文件列表前，请先导出笔记，存到「文件」或分享。")
+        hint(exportFormat == .markdown
+             ? "导出会保留编辑框中的标记和排版。返回文件列表前请先保存。"
+             : "导出为纯文本，保留正文和时间戳，移除常用排版标记。返回文件列表前请先保存。")
     }
 
     private func primary(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {

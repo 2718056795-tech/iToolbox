@@ -113,29 +113,42 @@ final class PDFProcessorTests: XCTestCase {
         XCTAssertEqual(text.split(whereSeparator: \.isWhitespace), ["GAMMA", "ALPHA"])
     }
 
+    /// Write native page dictionaries without asking PDFKit to reserialize an edited page.
+    /// The rectangle fills only the left half of page one's unrotated crop.
+    private func rotatedCropFixture() -> Data {
+        let paint = "0 g 40 70 50 150 re f"
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /Resources << >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1101 500] /CropBox [40 70 140 220] /Rotate 90 /Contents 6 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1101 500] /Contents 6 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+            "<< /Length \(paint.utf8.count) >>\nstream\n\(paint)\nendstream"
+        ]
+        var pdf = "%PDF-1.4\n"
+        var offsets = [Int]()
+        for (index, object) in objects.enumerated() {
+            offsets.append(pdf.utf8.count)
+            pdf += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let xref = pdf.utf8.count
+        pdf += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets { pdf += String(format: "%010d 00000 n \n", Int32(offset)) }
+        pdf += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        return Data(pdf.utf8)
+    }
+
     func testImagesUseSelectedOrderCropAndCombinedRotation() throws {
         let folder = try workspace()
-        let raw = folder.appendingPathComponent("raw.pdf")
         let source = folder.appendingPathComponent("source.pdf")
-        var media = CGRect(x: 0, y: 0, width: 1101, height: 500)
-        let crop = CGRect(x: 40, y: 70, width: 100, height: 150)
-        let writer = try XCTUnwrap(CGContext(raw as CFURL, mediaBox: &media, nil))
-        writer.beginPDFPage(nil)
-        writer.setFillColor(gray: 0, alpha: 1)
-        writer.fill(CGRect(x: crop.minX, y: crop.minY, width: crop.width / 2, height: crop.height))
-        writer.endPDFPage()
-        for _ in 0..<2 {
-            writer.beginPDFPage(nil)
-            writer.fill(CGRect(x: 10, y: 10, width: 10, height: 10))
-            writer.endPDFPage()
-        }
-        writer.closePDF()
-        let document = try XCTUnwrap(PDFDocument(url: raw))
-        let first = try XCTUnwrap(document.page(at: 0))
-        first.setBounds(crop, for: .cropBox)
-        first.rotation = 90
-        XCTAssertTrue(document.write(to: source))
-        let original = try Data(contentsOf: source)
+        let original = rotatedCropFixture()
+        try original.write(to: source)
+        let document = try XCTUnwrap(CGPDFDocument(source as CFURL))
+        XCTAssertEqual(document.numberOfPages, 3)
+        let first = try XCTUnwrap(document.page(at: 1))
+        XCTAssertEqual(first.getBoxRect(.mediaBox), CGRect(x: 0, y: 0, width: 1101, height: 500))
+        XCTAssertEqual(first.getBoxRect(.cropBox), CGRect(x: 40, y: 70, width: 100, height: 150))
+        XCTAssertEqual(first.rotationAngle, 90)
 
         var book = PDFBook()
         try book.append(PDFProcessor.inspect(source, name: "裁剪示例"))
@@ -157,18 +170,22 @@ final class PDFProcessorTests: XCTestCase {
         }
         XCTAssertEqual(images.map(\.width), [2400, 300, 450])
         XCTAssertEqual(images.map(\.height), [1090, 450, 300])
-        // Effective 180°: the black left half of the offset crop moves to the right.
-        let copy = try XCTUnwrap(images.dropFirst().first)
-        func brightness(x: Int) throws -> UInt8 {
-            let pixel = try XCTUnwrap(copy.cropping(to: CGRect(x: x, y: copy.height / 2, width: 1, height: 1)))
+        func brightness(_ image: CGImage, x: Int, y: Int) throws -> UInt8 {
+            let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
             let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
                                                   bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
                                                   bitmapInfo: CGImageAlphaInfo.none.rawValue))
             context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             return try XCTUnwrap(context.data).load(as: UInt8.self)
         }
-        XCTAssertGreaterThan(try brightness(x: 75), 240)
-        XCTAssertLessThan(try brightness(x: 225), 15)
+        // CGImage crop coordinates start at the upper left. The source /Rotate
+        // puts the black half on top, and the extra clockwise turn puts it on the right.
+        let single = try XCTUnwrap(images.dropFirst(2).first)
+        XCTAssertLessThan(try brightness(single, x: 225, y: 75), 15, "原页 90°，上半部应为黑色")
+        XCTAssertGreaterThan(try brightness(single, x: 225, y: 225), 240, "原页 90°，下半部应为白色")
+        let copy = try XCTUnwrap(images.dropFirst().first)
+        XCTAssertGreaterThan(try brightness(copy, x: 75, y: 225), 240, "副本 180°，左半部应为白色")
+        XCTAssertLessThan(try brightness(copy, x: 225, y: 225), 15, "副本 180°，右半部应为黑色")
     }
 
     func testImagesRollbackPublicationOnNameConflictAndRejectExcessPages() throws {

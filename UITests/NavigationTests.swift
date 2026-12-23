@@ -92,7 +92,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["tool-按大小压缩"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tool-媒体转换"].firstMatch.exists)
         var parent = "文件"
-        for title in ["链接下载", "PDF 工具", "Markdown 笔记", "无线 U 盘", "多图转 PDF", "PDF 转图片",
+        for title in ["链接下载", "PDF 工具", "笔记与转写", "无线 U 盘", "多图转 PDF", "PDF 转图片",
                       "按大小压缩", "媒体转换", "蓝牙扫描", "NFC 标签"] {
             if title == "按大小压缩" {
                 parent = "工具"
@@ -138,7 +138,7 @@ final class NavigationTests: XCTestCase {
                     checkPage(title)
                 }
             }
-            if title == "Markdown 笔记" {
+            if title == "笔记与转写" {
                 XCTAssertTrue(app.buttons["notes-import"].firstMatch.waitForExistence(timeout: 4))
                 capture("Notes")
             }

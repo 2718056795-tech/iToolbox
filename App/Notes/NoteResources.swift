@@ -86,7 +86,7 @@ final class NoteResources: ObservableObject {
             return "请保持网络连接，下载和安装由系统管理。"
         }
         switch speech {
-        case .installed: return "可离线转写本机音视频。语音包由系统管理，可与其他应用共享。"
+        case .installed: return "语音包已安装。转写在本机分段进行，系统识别中断时可尝试离线听写。语音包由系统管理。"
         case .supported: return "下载语音包需要网络，建议使用 Wi-Fi。安装后可离线转写，无需开启 Apple 智能。"
         case .unavailable:
             return "系统未提供可在此下载的语音包。请在「设置 → 通用 → 键盘」开启听写并选择相应语言。转写时会检查离线识别权限和语言支持。"
@@ -250,7 +250,7 @@ struct NoteResourcesView: View {
                 .padding(16)
             }
             .background(ToolboxBackdrop())
-            .navigationTitle("本机 AI 与语音包")
+            .navigationTitle("摘要与语音包")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

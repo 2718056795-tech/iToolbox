@@ -17,7 +17,7 @@ final class NotesTests: XCTestCase {
         let files = app.tabBars.buttons["文件"].firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 15))
         files.tap()
-        find("tool-Markdown 笔记").tap()
+        find("tool-笔记与转写").tap()
         find("notes-new-text").tap()
         let editor = find("notes-editor")
         let generate = find("notes-generate-summary")
@@ -34,7 +34,22 @@ final class NotesTests: XCTestCase {
         let expected = "## 原文要点\n\n- " + original + "\n\n---\n\n" + original
         let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: editor)
         wait(for: [result], timeout: 15)
-        XCTAssertTrue(find("notes-export").isEnabled)
+        let format = app.segmentedControls.buttons["纯文本 TXT"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout: 8))
+        if !format.isHittable { app.swipeUp() }
+        format.tap()
+        let export = find("notes-export")
+        XCTAssertEqual(export.label, "导出 TXT")
+        if !export.isHittable { app.swipeUp() }
+        export.tap()
+        let actions = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
+            "文字笔记.txt", "Save to Files", "Copy"))
+        XCTAssertTrue(actions.firstMatch.waitForExistence(timeout: 25))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "iToolbox-PlainTextShare"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     @MainActor
@@ -46,7 +61,7 @@ final class NotesTests: XCTestCase {
         let filesTab = app.tabBars.buttons["文件"].firstMatch
         XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
         filesTab.tap()
-        let entry = app.descendants(matching: .any)["tool-Markdown 笔记"].firstMatch
+        let entry = app.descendants(matching: .any)["tool-笔记与转写"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 6))
         entry.tap()
         let editor = app.descendants(matching: .any)["notes-editor"].firstMatch

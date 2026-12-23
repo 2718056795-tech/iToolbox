@@ -23,7 +23,7 @@ private enum Tool {
         case .download: return ("链接下载", "小红书、抖音、X 与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
         case .drive: return ("无线 U 盘", "在同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
         case .pdf: return ("PDF 工具", "整理页面、合并、拆分、压缩与提取文字", "doc.on.doc.fill", .red)
-        case .notes: return ("Markdown 笔记", "文档、字幕、音视频转写与离线摘要", "note.text", .indigo)
+        case .notes: return ("笔记与转写", "文档、字幕、音视频转写与离线摘要", "note.text", .indigo)
         case .toPDF: return (MediaJob.toPDF.rawValue, "按选择顺序将照片合成一份 PDF", "photo.stack.fill", .orange)
         case .fromPDF: return (MediaJob.fromPDF.rawValue, "将每页导出为一张 PNG 图片", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
@@ -43,7 +43,7 @@ private enum Tool {
         case .download: LinkDownloadView()
         case .drive: DriveView()
         case .pdf: PDFWorkspace()
-        case .notes: MarkdownTools()
+        case .notes: NoteWorkspace()
         case .toPDF: MediaJob.toPDF.destination
         case .fromPDF: MediaJob.fromPDF.destination
         case .compression: CompressionView()

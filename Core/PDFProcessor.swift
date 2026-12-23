@@ -22,7 +22,7 @@ enum PDFProcessor {
             case .invalid: return "无法读取 PDF，请检查文件是否完整且可访问。"
             case .locked: return "此 PDF 已锁定，需要密码才能打开。当前不支持输入 PDF 密码。"
             case .copyRestricted: return "此 PDF 不允许复制内容，无法提取文字或复制页面。"
-            case .encrypted: return "此 PDF 已加密，可以阅读，但不能在这里编辑。若只需文字，可使用「Markdown 笔记」。"
+            case .encrypted: return "此 PDF 已加密，可以阅读，但不能在这里编辑。若只需文字，可使用「笔记与转写」。"
             case .assemblyRestricted: return "此 PDF 不允许插入、删除或旋转页面，无法整理。"
             case .changesRestricted: return "此 PDF 不允许修改文档内容，无法编辑。"
             case .empty: return "请至少选择一页 PDF。"
