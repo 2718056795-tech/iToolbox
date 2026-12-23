@@ -3,7 +3,7 @@ import ImageIO
 
 enum MediaProcessor {
     static func run(_ job: MediaJob, _ inputs: [MediaFile], _ limit: Int64?,
-                    _ name: String, _ folder: URL) async throws -> [URL] {
+                    _ name: String, _ folder: URL, background: SubjectBackground = .clear) async throws -> [URL] {
         guard let input = inputs.first else { throw MediaFailure("请选择原件。") }
         try Task.checkCancellation()
         let source = input.url
@@ -31,6 +31,14 @@ enum MediaProcessor {
             return [url]
         }
         switch job {
+        case .cutout:
+            return try inputs.enumerated().map { index, file in
+                try Task.checkCancellation()
+                let number = String(format: "%03d", file.selectionNumber ?? (index + 1))
+                let url = folder.appendingPathComponent("主体_\(number)_\(background.rawValue).png")
+                try SubjectCutout.write(file.url, background: background, to: url)
+                return url
+            }
         case .jpg, .png:
             let url = folder.appendingPathComponent(job == .jpg ? "图片.jpg" : "图片.png")
             let image = try decode(source, edge: 6144)

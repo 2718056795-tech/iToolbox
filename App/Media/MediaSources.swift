@@ -40,34 +40,49 @@ enum MediaSources {
         return paths
     }
 
-    static func photos(_ results: [PHPickerResult], job: MediaJob, in folder: URL) async throws -> [URL] {
+    static func photos(_ results: [PHPickerResult], job: MediaJob, in folder: URL,
+                       startingAt: Int = 0) async throws -> [URL] {
         var files = [URL]()
         for result in results {
             try Task.checkCancellation()
             let provider = result.itemProvider
-            let path = folder.appendingPathComponent(String(files.count))
+            let path = folder.appendingPathComponent(String(startingAt + files.count))
+            let url: URL
             if job.isLive {
-                files.append(try await pairedMovie(of: provider, at: path))
+                url = try await pairedMovie(of: provider, at: path)
             } else {
                 guard let type = provider.registeredTypeIdentifiers.compactMap({ UTType($0) })
                     .first(where: { $0.conforms(to: job.inputType) }) else {
                     throw MediaFailure("无法读取所选媒体的文件类型。")
                 }
-                let url: URL = try await withCheckedThrowingContinuation { continuation in
-                    // The picker removes its temporary URL on return from this callback.
-                    provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { source, error in
-                        do {
-                            if let error { throw error }
-                            guard let source else { throw MediaFailure("未能载入原件，请检查 iCloud 下载状态。") }
-                            let ext = source.pathExtension.isEmpty ? type.preferredFilenameExtension ?? "dat" : source.pathExtension
-                            let target = path.appendingPathExtension(ext)
-                            try FileManager.default.copyItem(at: source, to: target)
-                            continuation.resume(returning: target)
-                        } catch { continuation.resume(throwing: error) }
-                    }
+                // A cancelled iCloud request need not call its completion handler.
+                let (stream, continuation) = AsyncThrowingStream<URL, Error>.makeStream()
+                let progress = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { source, error in
+                    do {
+                        if let error { throw error }
+                        guard let source else { throw MediaFailure("未能载入原件，请检查 iCloud 下载状态。") }
+                        // The picker removes the source on return from this callback.
+                        let ext = source.pathExtension.isEmpty ? type.preferredFilenameExtension ?? "dat" : source.pathExtension
+                        let target = path.appendingPathExtension(ext)
+                        try FileManager.default.copyItem(at: source, to: target)
+                        if case .terminated = continuation.yield(target) {
+                            try? FileManager.default.removeItem(at: target)
+                        }
+                        continuation.finish()
+                    } catch { continuation.finish(throwing: error) }
                 }
-                files.append(url)
+                continuation.onTermination = { reason in
+                    if case .cancelled = reason { progress.cancel() }
+                }
+                var iterator = stream.makeAsyncIterator()
+                guard let copy = try await iterator.next() else { throw CancellationError() }
+                url = copy
             }
+            guard !Task.isCancelled else {
+                try? FileManager.default.removeItem(at: url)
+                throw CancellationError()
+            }
+            files.append(url)
         }
         return files
     }
@@ -82,6 +97,7 @@ enum MediaSources {
                 }
             }
         }
+        try Task.checkCancellation()
         guard let resource = PHAssetResource.assetResources(for: live).first(where: {
             $0.type == .pairedVideo || $0.type == .fullSizePairedVideo
         }) else { throw MediaFailure("该实况照片缺少配对视频，请先在相册中下载完整原件。") }

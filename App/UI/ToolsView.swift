@@ -22,12 +22,12 @@ private enum Tool {
         switch self {
         case .download: return ("链接下载", "小红书、抖音、X 与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
         case .drive: return ("无线 U 盘", "在同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
-        case .pdf: return ("PDF 工具", "整理页面、合并、拆分、压缩与提取文字", "doc.on.doc.fill", .red)
+        case .pdf: return ("PDF 工具", "整理页面、压缩、提取文字与扫描件识别", "doc.on.doc.fill", .red)
         case .notes: return ("笔记与转写", "文档、字幕、音视频转写与离线摘要", "note.text", .indigo)
         case .toPDF: return (MediaJob.toPDF.rawValue, "按选择顺序将照片合成一份 PDF", "photo.stack.fill", .orange)
         case .fromPDF: return (MediaJob.fromPDF.rawValue, "将每页导出为一张 PNG 图片", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
-        case .conversion: return ("媒体转换", "转换图片、实况照片和视频", "photo.stack.fill", .orange)
+        case .conversion: return ("媒体转换", "主体抠图、图片转码和视频处理", "photo.stack.fill", .orange)
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
         case .nfc:
             #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
