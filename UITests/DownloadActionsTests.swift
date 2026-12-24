@@ -22,7 +22,8 @@ final class DownloadActionsTests: XCTestCase {
         tap("tool-链接下载")
         tap("link-resolve")
         tap("link-continue")
-        let action = app.buttons["提取画面字幕"].firstMatch
+        let action = controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "link-open-提取画面字幕", "提取画面字幕")).firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 8))
         action.tap()
         tap("screen-current")

@@ -36,6 +36,14 @@ struct PDFBook: Sendable {
     var canUndo: Bool { !history.isEmpty }
     var selectedPages: [PDFLeaf] { pages.filter { selected.contains($0.id) } }
 
+    /// Number the live workspace before filtering, including reordered copies.
+    var tablePages: [(number: Int, leaf: PDFLeaf)] {
+        pages.enumerated().compactMap { index, leaf in
+            guard selected.isEmpty || selected.contains(leaf.id) else { return nil }
+            return (index + 1, leaf)
+        }
+    }
+
     private enum Failure: LocalizedError {
         case tooMany, invalidPage, invalidRange(Int)
 

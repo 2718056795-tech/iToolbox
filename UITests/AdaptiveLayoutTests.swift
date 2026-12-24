@@ -47,6 +47,19 @@ final class AdaptiveLayoutTests: XCTestCase {
         if !choose.isHittable { app.swipeUp() }
         XCTAssertTrue(choose.isHittable)
         capture("Docs")
+
+        app.navigationBars["笔记与转写"].buttons.firstMatch.tap()
+        for (tool, primary) in [("批量识字", "ocr-photos"), ("提取表格", "table-import")] {
+            let entry = find("tool-" + tool)
+            for _ in 0..<4 where !entry.isHittable { app.swipeUp() }
+            XCTAssertTrue(entry.isHittable)
+            entry.tap()
+            let button = find(primary)
+            if !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.isEnabled && button.isHittable)
+            capture(tool)
+            app.navigationBars[tool].buttons.firstMatch.tap()
+        }
     }
 }
 #endif

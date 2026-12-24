@@ -20,10 +20,10 @@ private final class TableSession: ObservableObject {
 
     func cancel() { work?.cancel() }
 
-    func start(pages: [PDFLeaf]) {
+    func start(pages: [(number: Int, leaf: PDFLeaf)]) {
         run("正在打开 PDF") { [self] in
             try await reader.checkCount(pages.count)
-            try await recognize(pages.map { .page($0) })
+            try await recognize(pages.map { .page($0.leaf, number: $0.number) })
         }
     }
 
@@ -61,9 +61,9 @@ private final class TableSession: ObservableObject {
             status = "正在识别第 \(index + 1) / \(sources.count) 页"
             do {
                 try Task.checkCancellation()
-                let result = try await reader.read(source, page: index + 1)
+                let result = try await reader.read(source)
                 try Task.checkCancellation()
-                if result.isEmpty { skipped.append(String(index + 1)) }
+                if result.isEmpty { skipped.append(String(source.number)) }
                 found.append(contentsOf: result)
             } catch {
                 if Task.isCancelled {
@@ -71,7 +71,7 @@ private final class TableSession: ObservableObject {
                     break
                 }
                 if sources.count == 1 { throw error }
-                skipped.append(String(index + 1))
+                skipped.append(String(source.number))
             }
         }
         guard !found.isEmpty else {
@@ -81,7 +81,7 @@ private final class TableSession: ObservableObject {
         tables = found
         selection = 0
         if !skipped.isEmpty && !Task.isCancelled {
-            issue = "所选内容中第 \(skipped.joined(separator: "、")) 页未能提取表格。"
+            issue = "第 \(skipped.joined(separator: "、")) 页未能提取表格。"
         }
     }
 
@@ -98,7 +98,7 @@ private final class TableSession: ObservableObject {
 }
 
 struct TableExtractorView: View {
-    let pages: [PDFLeaf]
+    let pages: [(number: Int, leaf: PDFLeaf)]
     @StateObject private var session = TableSession()
     @State private var started = false
     @State private var format: ImportFormat = .images
@@ -106,7 +106,7 @@ struct TableExtractorView: View {
     @State private var photos = false
     @State private var clear = false
 
-    init(pages: [PDFLeaf] = []) { self.pages = pages }
+    init(pages: [(number: Int, leaf: PDFLeaf)] = []) { self.pages = pages }
 
     var body: some View {
         ScrollView {
@@ -119,7 +119,7 @@ struct TableExtractorView: View {
                 } else {
                     Panel {
                         Label("已选 \(pages.count) 页", systemImage: "doc.on.doc").font(.headline)
-                        Text("按所选页面的先后顺序编号。一次最多 \(TableReader.limit) 页。")
+                        Text("保留 PDF 工作区页码。一次最多 \(TableReader.limit) 页。")
                             .font(.subheadline).foregroundStyle(.secondary)
                         if !session.busy && pages.count <= TableReader.limit {
                             Button("重新识别") { session.start(pages: pages) }.frame(minHeight: 44)
@@ -222,6 +222,8 @@ struct TableExtractorView: View {
                 }
                 .pickerStyle(.menu)
                 .frame(minHeight: 44)
+            } else if !pages.isEmpty || format == .pdf {
+                Text(table.title).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             Label("\(table.rows.count) 行 × \(table.width) 列", systemImage: "tablecells")
                 .font(.headline).monospacedDigit().accessibilityIdentifier("table-size")

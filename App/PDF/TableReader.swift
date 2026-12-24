@@ -7,7 +7,12 @@ import Vision
 actor TableReader {
     enum Source {
         case image(URL)
-        case page(PDFLeaf)
+        case page(PDFLeaf, number: Int)
+
+        var number: Int {
+            if case .page(_, let number) = self { return number }
+            return 1
+        }
     }
 
     static let limit = 30
@@ -17,7 +22,7 @@ actor TableReader {
         if format == .images { return [.image(file)] }
         let count = try open(file).pageCount
         try checkCount(count)
-        return (0..<count).map { .page(PDFLeaf(file: file, name: file.lastPathComponent, index: $0)) }
+        return (0..<count).map { .page(PDFLeaf(file: file, name: file.lastPathComponent, index: $0), number: $0 + 1) }
     }
 
     func checkCount(_ count: Int) throws {
@@ -48,7 +53,7 @@ actor TableReader {
                 throw MediaFailure("无法读取图片，请换用 JPG、PNG 或 HEIC 原图。")
             }
             return image
-        case .page(let leaf):
+        case .page(let leaf, _):
             let document = try open(leaf.file)
             guard let page = document.page(at: leaf.index), let ref = page.pageRef,
                   let image = PDFRaster.recognition.render(ref, rotation: leaf.rotation) else {
@@ -58,7 +63,8 @@ actor TableReader {
         }
     }
 
-    func read(_ source: Source, page: Int) async throws -> [ExtractedTable] {
+    func read(_ source: Source) async throws -> [ExtractedTable] {
+        let page = source.number
         try Task.checkCancellation()
         let image = try autoreleasepool { try raster(source) }
         try Task.checkCancellation()

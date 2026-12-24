@@ -7,6 +7,19 @@ final class PDFBookTests: XCTestCase {
         return (0..<count).map { PDFLeaf(file: url, name: file, index: $0) }
     }
 
+    func testTableExportKeepsDisplayedPageNumbersAcrossSelectionAndCopies() throws {
+        var book = PDFBook()
+        try book.append(leaves(5))
+        book.reverse()
+        XCTAssertEqual(book.tablePages.map(\.number), [1, 2, 3, 4, 5])
+        try book.select("2,5")
+        XCTAssertEqual(book.tablePages.map(\.number), [2, 5])
+        XCTAssertEqual(book.tablePages.map(\.leaf.index), [3, 0])
+        try book.duplicate()
+        XCTAssertEqual(book.tablePages.map(\.number), [3, 7])
+        XCTAssertEqual(book.tablePages.map(\.leaf), book.selectedPages)
+    }
+
     func testSelectionUsesCurrentOrderAcrossFilesAndDeduplicatesRanges() throws {
         var book = PDFBook()
         let a = leaves(3)

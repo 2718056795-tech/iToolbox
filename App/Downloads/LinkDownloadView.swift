@@ -44,6 +44,7 @@ struct LinkDownloadView: View {
             VStack(spacing: 7) {
                 feedback
                 actions
+                if !stale && session.selectedCount > 0 && !session.busy { moreActions }
             }
         }
         .background(ToolboxBackdrop())
@@ -196,7 +197,11 @@ struct LinkDownloadView: View {
                 feedback
             }
             if !stale && session.selectedCount > 0 {
-                moreActions
+                if !dockActions { moreActions }
+                if session.actions.count <= 1 && session.selectedCount > 1 {
+                    Text("单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。无线 U 盘一次最多 32 项。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             ForEach(session.items) { item in
                 if let reason = item.issue {
@@ -235,10 +240,6 @@ struct LinkDownloadView: View {
             }
             .accessibilityIdentifier("link-continue")
             .disabled(session.busy)
-        }
-        if choices.count <= 1 && session.selectedCount > 1 {
-            Text("单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。无线 U 盘一次最多 32 项。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

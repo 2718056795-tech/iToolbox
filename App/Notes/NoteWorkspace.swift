@@ -508,7 +508,7 @@ struct NoteWorkspace: View {
         }
         if !session.captions.isEmpty {
             if #available(iOS 18.0, *) {
-                BilingualSubtitlePanel(session: session)
+                BilingualSubtitlePanel(session: session) { editing = false }
             } else {
                 hint("双语字幕需要 iOS 18 或更高版本。可在上方导出原文 SRT。")
             }

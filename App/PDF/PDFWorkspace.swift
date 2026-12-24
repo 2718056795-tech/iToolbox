@@ -94,7 +94,7 @@ struct PDFWorkspace: View {
         } message: { Text(session.failure ?? "") }
         .sheet(item: $preview) { PDFPreview(leaf: $0) }
         .navigationDestination(isPresented: $extractingTable) {
-            TableExtractorView(pages: selected ? book.selectedPages : book.pages)
+            TableExtractorView(pages: book.tablePages)
         }
         .sheet(item: $session.output) { PDFOutputView(export: $0) }
         .onAppear {
@@ -287,7 +287,13 @@ struct PDFWorkspace: View {
                             }
                             .accessibilityIdentifier("pdf-export-searchable")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
-                            Button { extractingTable = true } label: { Label("提取表格", systemImage: "tablecells") }
+                            Button {
+                                if count > TableReader.limit {
+                                    session.failure = "一次最多提取 \(TableReader.limit) 页。请先勾选需要的页面，或点「按页码」选择范围。"
+                                } else {
+                                    extractingTable = true
+                                }
+                            } label: { Label("提取表格", systemImage: "tablecells") }
                                 .accessibilityIdentifier("pdf-table")
                         }
                     } label: {

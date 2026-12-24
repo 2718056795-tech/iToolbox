@@ -4,8 +4,8 @@ struct FileToolsView: View {
     var body: some View {
         ToolGroup("下载与传输", .download, .drive, featured: true)
         ToolGroup("文档处理", .pdf, .notes)
-        ToolGroup("文字与表格", .imageText, .table)
         ToolGroup("文档转换", .toPDF, .fromPDF)
+        ToolGroup("文字与表格", .imageText, .table)
     }
 }
 

@@ -5,6 +5,7 @@ import Translation
 @available(iOS 18.0, *)
 struct BilingualSubtitlePanel: View {
     @ObservedObject var session: NotesSession
+    let dismissKeyboard: () -> Void
 
     private struct Job {
         let id = UUID()
@@ -57,6 +58,8 @@ struct BilingualSubtitlePanel: View {
         .translationTask(request?.configuration) { translator in
             if let request { await translate(using: translator, id: request.id) }
         }
+        .onChange(of: expanded) { if expanded { dismissKeyboard() } }
+        .onChange(of: pair) { issue = nil }
         .onDisappear { if job != nil { pause() } }
         .confirmationDialog("更换语言会清除本次译文。原字幕和笔记会保留。", isPresented: $confirmingReset,
                             titleVisibility: .visible) {
@@ -167,7 +170,7 @@ struct BilingualSubtitlePanel: View {
                  ? "原文在上，译文在下。请按原片核对时间和译文。"
                  : "仅导出已翻译的片段。文件名会标注「部分字幕」。")
                 .font(.footnote).foregroundStyle(.secondary)
-            Button { session.exportSubtitles(bilingual: result.cues) } label: {
+            Button { dismissKeyboard(); session.exportSubtitles(bilingual: result.cues) } label: {
                 Label("导出双语 SRT", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -180,7 +183,6 @@ struct BilingualSubtitlePanel: View {
         #if targetEnvironment(simulator)
         readiness = .simulator
         #else
-        issue = nil
         guard source != target else { readiness = .unsupported; return }
         readiness = .checking
         let availability = LanguageAvailability()
