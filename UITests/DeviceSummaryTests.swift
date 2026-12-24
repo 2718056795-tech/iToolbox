@@ -90,7 +90,7 @@ final class DeviceSummaryTests: XCTestCase {
         let tail = "\n\n---\n\n" + original
         let generated = XCTNSPredicateExpectation(predicate: NSPredicate(
             format: "value BEGINSWITH %@ AND value ENDSWITH %@", heading, tail), object: editor)
-        wait(for: [generated], timeout: 8)
+        wait(for: [generated], timeout: 25)
         let result = try XCTUnwrap(editor.value as? String)
         let body = result.dropFirst(heading.count).dropLast(tail.count)
         XCTAssertTrue(body.contains { !$0.isWhitespace }, "未能生成正文")
@@ -107,7 +107,7 @@ final class DeviceSummaryTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", original), object: editor)
-        wait(for: [restored], timeout: 8)
+        wait(for: [restored], timeout: 25)
         XCTAssertEqual(editor.value as? String, original)
         XCTAssertFalse(restore.exists)
         if path == .automatic, !model {

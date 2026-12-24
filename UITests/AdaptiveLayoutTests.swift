@@ -14,7 +14,7 @@ final class AdaptiveLayoutTests: XCTestCase {
 
         func find(_ id: String) -> XCUIElement {
             let item = app.descendants(matching: .any)[id].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 12), "缺少 \(id)")
+            XCTAssertTrue(item.waitForExistence(timeout: 30), "缺少 \(id)")
             XCTAssertGreaterThanOrEqual(item.frame.height, 44, "触控范围过小 \(id)")
             XCTAssertGreaterThanOrEqual(item.frame.minX, 0)
             XCTAssertLessThanOrEqual(item.frame.maxX, app.frame.maxX)

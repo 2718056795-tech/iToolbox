@@ -230,7 +230,7 @@ final class FileImportTests: XCTestCase {
         // The Files view menu is remote and can expose a non-actionable
         // "List" item. Stay in the user's layout. Hit the real thumbnail or
         // filename in the named cell, never a cached absolute screen point.
-        func tapDocument(retry: Bool) -> Bool {
+        func retrySingleFile() -> Bool {
             guard ready(file, timeout: 8) else { return false }
             let folder = app.navigationBars.descendants(matching: .any).matching(
                 NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")).firstMatch
@@ -239,8 +239,8 @@ final class FileImportTests: XCTestCase {
             guard app.frame.contains(frame), frame.width > 0, frame.height > 0,
                   !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }
             let listRow = frame.height <= 75
-            let point = listRow ? CGVector(dx: retry ? 0.36 : 0.13, dy: 0.50)
-                                : CGVector(dx: 0.50, dy: retry ? 0.70 : 0.34)
+            let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
+                                : CGVector(dx: 0.50, dy: 0.70)
             file.coordinate(withNormalizedOffset: point).tap()
             return true
         }
@@ -339,20 +339,18 @@ final class FileImportTests: XCTestCase {
             capture("Filtered")
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
-        if case .notes = destination {
-            guard tapDocument(retry: false) else { return fail("未定位到系统文件中的目标文档") }
-        } else {
-            file.tap()
+        file.tap()
+        let singleSelection: Bool
+        switch destination {
+        case .notes, .pdf: singleSelection = false
+        case .drive, .zemax: singleSelection = true
         }
-        // The default drive importer returns on the first tap, like Notes.
-        // Allow the app to finish copying even when Files has no Open button.
-        let singleSelection = destination != .pdf
         // Some hosts force multi-select for all formats. Prefer the picker
         // confirmation over tapping an already selected cell a second time.
         if ready(open, timeout: singleSelection ? 3 : 20) {
             capture("Selected")
             open.tap()
-        } else if !singleSelection && !result.exists {
+        } else if !singleSelection {
             return fail("选中 \(filename) 后系统「打开」按钮不可操作")
         }
 
@@ -370,7 +368,7 @@ final class FileImportTests: XCTestCase {
                     // locate the same named document again before retrying.
                     guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
                     capture("Reopened")
-                    guard tapDocument(retry: true) else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
+                    guard retrySingleFile() else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
                     if ready(open, timeout: 5) { open.tap() }
                 } else {
                     return fail("系统未保留选中状态或「打开」按钮不可用")

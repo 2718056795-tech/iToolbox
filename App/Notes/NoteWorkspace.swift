@@ -260,7 +260,7 @@ struct NoteWorkspace: View {
             switch mode {
             case .documents:
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
-                Text("提取 PDF、Word 正文，整理 CSV 或 TSV 表格，也能打开 TXT、JSON 和 Markdown。")
+                Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。在「文件」中勾选一份文档，点「打开」。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 primary("选择文档", "folder") { picking = .files }
                     .accessibilityIdentifier("notes-import")

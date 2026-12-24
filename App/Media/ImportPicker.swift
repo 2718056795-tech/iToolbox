@@ -132,8 +132,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
             #endif
 
-            // Directories and note documents use scoped access. Other
-            // workflows choose their own copy policy.
+            // A folder grant always opens in place.
             let copy = !folder && configuration.format.requestDocumentCopy
             let types = folder ? [UTType.folder] : configuration.format.contentTypes
             guard !types.isEmpty else {
@@ -141,7 +140,8 @@ private struct ImportPicker: UIViewControllerRepresentable {
                 return
             }
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
-            picker.allowsMultipleSelection = !folder && configuration.multiple && !route.singleTap
+            picker.allowsMultipleSelection = configuration.format.showsOpenButton(
+                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap)
             picker.shouldShowFileExtensions = true
             let proxy = RequestDelegate(self, id: route.id)
             callback = proxy

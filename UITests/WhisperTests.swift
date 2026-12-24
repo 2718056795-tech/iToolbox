@@ -19,7 +19,13 @@ final class WhisperTests: XCTestCase {
         }
         func tap(_ item: XCUIElement) {
             XCTAssertTrue(item.waitForExistence(timeout: 15))
-            if !item.isHittable { app.swipeUp() }
+            // A swipe while the system language menu animates dismisses it.
+            let ready = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: item)],
+                             timeout: 6) != .completed {
+                app.swipeUp()
+                wait(for: [XCTNSPredicateExpectation(predicate: ready, object: item)], timeout: 10)
+            }
             XCTAssertTrue(item.isHittable && item.isEnabled)
             item.tap()
         }

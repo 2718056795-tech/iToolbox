@@ -7,12 +7,20 @@ import UniformTypeIdentifiers
 
 final class ImportItemTests: XCTestCase {
     func testPickerCopyPolicyForEachTool() {
-        for format in [ImportFormat.pdf, .subtitles, .drive, .cad, .zemax, .codeV] {
+        for format in [ImportFormat.pdf, .documents, .subtitles, .drive, .cad, .zemax, .codeV] {
             XCTAssertTrue(format.requestDocumentCopy)
         }
-        for format in [ImportFormat.documents, .audiovisual, .images, .movies, .whisperModel] {
+        for format in [ImportFormat.audiovisual, .images, .movies, .whisperModel] {
             XCTAssertFalse(format.requestDocumentCopy)
         }
+    }
+
+    func testConfirmSingleNoteInFilesWithoutChangingFolderAndDriveSelection() {
+        XCTAssertTrue(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false))
+        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: true, multiple: false, singleTap: false))
+        XCTAssertFalse(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: true))
+        XCTAssertTrue(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: false))
+        XCTAssertFalse(ImportFormat.zemax.showsOpenButton(folder: false, multiple: false, singleTap: false))
     }
 
     func testNotesKeepTemporarySuffixRecoveryForCopyOnlyHosts() async throws {

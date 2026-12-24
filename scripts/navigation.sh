@@ -96,6 +96,11 @@ else:
 PYTHON
     # System Files vends these documents independently of the source app.
     xcrun simctl terminate "$phone" "$providerID" || true
+    # Test against an already installed file provider, as on a real device.
+    # Rebuild Files' view after it registers the new provider and its files.
+    # Do not open any document or grant folder access to the test target.
+    xcrun simctl shutdown "$phone"
+    xcrun simctl bootstatus "$phone" -b
 fi
 # Keep the seeded Whisper model and the Photos writes on a dedicated device.
 # The navigation suite still runs every test not explicitly assigned here.

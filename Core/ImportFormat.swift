@@ -8,14 +8,19 @@ import UniformTypeIdentifiers
 enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, zemax, codeV
 
-    // For Notes, request the selected URL directly. Files can stall while
-    // materializing an Inbox copy. ImportItem retains the grant and coordinates
-    // a read-only working copy off the main thread, just as for folder imports.
+    // Let Files prepare a temporary copy for a document. ImportItem also
+    // handles the scoped URLs returned by hosts that ignore the request.
     var requestDocumentCopy: Bool {
         switch self {
-        case .pdf, .subtitles, .cad, .zemax, .codeV, .drive: return true
-        case .documents, .audiovisual, .images, .movies, .whisperModel: return false
+        case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive: return true
+        case .audiovisual, .images, .movies, .whisperModel: return false
         }
+    }
+
+    // In Notes, use the Files checkmark and Open button even for one document.
+    // The consumer still enforces one file. Leave folder grants single-choice.
+    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
+        !folder && !singleTap && (multiple || self == .documents)
     }
 
     var label: String {
@@ -119,7 +124,7 @@ enum ImportFormat: Sendable, Equatable {
     func importName(for url: URL) throws -> URL {
         guard url.isFileURL else { throw ImportFailure.unavailable }
         // A host may return a temporary copy even for an in-place request.
-        if self != .drive, self == .documents || requestDocumentCopy, !url.hasDirectoryPath {
+        if self != .drive, requestDocumentCopy, !url.hasDirectoryPath {
             let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
             let candidate = temporary ? url.deletingPathExtension() : url
             if temporary, accepts(candidate) { return candidate }
