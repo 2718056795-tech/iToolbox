@@ -22,11 +22,9 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.14（18）兼容版开发构建（7445c77）](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801873)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,445,158 字节，SHA-256 为 `d62632db402ad7e9259d8b1812911ba10bd7c39cd97c4abea85e174f47ccecbf`。
+这是 [0.3.15（20）兼容版开发构建（d638c0e）](https://github.com/2718056795-tech/iToolbox/actions/runs/51540515604)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,445,157 字节，SHA-256 为 `dd4ca6ac0c7118c5321c5cf2ecc946f1f65c0b30bbbf677eb75d5191687c6530`。
 
-如滚动地址仍返回旧包，请使用 [0.3.14 固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0bfa5a11730231878f343251c748d214e4ec56ab/Downloads/iToolbox-compatible.ipa)。两条地址都已匿名下载并核对完整性。
-
-在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。使用 LiveContainer 时，首次请选取文件所在的文件夹。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.13](https://raw.githubusercontent.com/2718056795-tech/iToolbox/bbbf39778ec965f44ca0a4658b9c25fb3d386aa8/Downloads/iToolbox-compatible.ipa)
+在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。使用 LiveContainer 时，首次请选取文件所在的文件夹。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.14](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0bfa5a11730231878f343251c748d214e4ec56ab/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
@@ -109,6 +107,10 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 ## 导入文件与筛选格式
 
+**直接导入 TXT 或 Word**
+
+打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。勾选一份 TXT 或 DOCX 后点「打开」。应用读取副本并显示编辑器。编辑不会改动原件。旧版 DOC 请先用 Word 另存为 DOCX。
+
 **用 LiveContainer 打开光学文件**
 
 1. 打开「工具 → 专业工具 → 光学文件」，选择 Zemax，点「选择 ZMX 文件」。
@@ -126,7 +128,15 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 |:---:|:---:|:---:|
 | [![其余五个文件灰显](Docs/Screens/ZemaxFiles.png)](Docs/Screens/ZemaxFiles.png) | [![仅列出 Zemax 文件](Docs/Screens/ZemaxFolder.png)](Docs/Screens/ZemaxFolder.png) | [![仅列出 CODE V 文件](Docs/Screens/CodeVFolder.png)](Docs/Screens/CodeVFolder.png) |
 
-以下是此前在模拟器上从另一个应用打开文档的示例。0.3.14 测试中笔记直选 TXT 和 Word 未通过，遇到选完无响应时可用「按文件夹筛选」。
+### 笔记直选实测
+
+[0.3.15（20）的 10 项文件导入测试通过](https://github.com/2718056795-tech/iToolbox/actions/runs/51540515514/job/159288049418)。以下是模拟器在「文件」中分别勾选 GBK 中文 TXT 和 Word 后的画面。两次都直接点「打开」进入编辑器，测试核对了正文。LiveContainer 真机和第三方云盘仍需实际设备验证。
+
+| TXT 勾选 | TXT 正文 | DOCX 勾选 | DOCX 正文 |
+|:---:|:---:|:---:|:---:|
+| [![选中 TXT](Docs/Screens/NotesTextSelection.png)](Docs/Screens/NotesTextSelection.png) | [![TXT 正文](Docs/Screens/NotesTextResult.png)](Docs/Screens/NotesTextResult.png) | [![选中 Word](Docs/Screens/NotesWordSelection.png)](Docs/Screens/NotesWordSelection.png) | [![Word 正文](Docs/Screens/NotesWordResult.png)](Docs/Screens/NotesWordResult.png) |
+
+本轮笔记导入 PDF 时系统第一次没有返回文件，关闭选择器后重新选取成功。若「打开」后仍停在「文件」，可以取消后重新选一次，或使用「按文件夹筛选」。下图为此前的 PDF、Word 和文件夹导入示例。
 
 | 按文件夹只显示 PDF | PDF 工具直接打开两页 | 笔记打开 Word | 按文件夹打开 GBK 文本 |
 |:---:|:---:|:---:|:---:|
@@ -144,7 +154,7 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 两张照片来自 scikit-image 0.25.2，均按 CC0 提供。相机由 [Lav Varshney](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L339-L358) 拍摄，咖啡杯由 [Rachel Michetti](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L912-L926) 拍摄，鸣谢 Pikolo Espresso Bar。
 
-PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件选择与读取逻辑。直接选 PDF、文档、字幕、3D 模型、光学文件或无线 U 盘的文件时，请求系统先准备副本。大型媒体和文件夹使用系统授予的临时访问权限。收到选择后按当前工具核对格式，在后台创建临时工作副本。多选 PDF 遇到损坏、受限或超出页数的文件时，会保留其余可用的文件，在页面上提示未导入的原因。在 PDF 和笔记页点导入按钮下方的问号可查看排查方法。无线 U 盘用「从文件夹选择」添加要共享的普通文件，不会共享整个文件夹。
+PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件选择与读取逻辑。笔记的「文档」模式、PDF 工具、字幕、3D 模型、光学文件和无线 U 盘请求系统先准备副本。大型媒体和文件夹使用临时访问权限。收到选择后按当前工具核对格式，在后台创建临时工作副本。多选 PDF 遇到损坏、受限或超出页数的文件时，会保留其余可用的文件，在页面上提示未导入的原因。在 PDF 和笔记页点导入按钮下方的问号可查看排查方法。无线 U 盘用「从文件夹选择」添加要共享的普通文件，不会共享整个文件夹。
 
 若已选中的文件只剩临时后缀，例如 `笔记.docx.tmp`，会尝试恢复原来的扩展名。对于缺少扩展名或仅有 `.tmp`、`.temp` 的文件，只有 PDF 工具和文档模式会检查 PDF 文件头，再由 PDFKit 确认页数及权限。不会为了识别文件类型而打开目录中的其他文件。
 
