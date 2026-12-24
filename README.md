@@ -22,13 +22,9 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.13（17）兼容版开发构建（5f60fc8）](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804462)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,412,550 字节，SHA-256 为 `aacf9bd8675ec0daaf42906276f8a9dadfb9944250162c605fa2a17229d31099`。
+这是 [0.3.14（18）兼容版开发构建（7445c77）](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801873)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,445,158 字节，SHA-256 为 `d62632db402ad7e9259d8b1812911ba10bd7c39cd97c4abea85e174f47ccecbf`。
 
-如滚动地址仍读到旧包，请复制 [0.3.13 固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/bbbf39778ec965f44ca0a4658b9c25fb3d386aa8/Downloads/iToolbox-compatible.ipa)。两条地址均已匿名下载并核对完整性。
-
-本版修复[无线 U 盘](#无线-u-盘)选完文件后列表不更新的问题。点「选择文件」选一份，或用「多选」批量添加。确认出现「已选」和文件名后再开启会话。系统选择器没有返回时，也可以在「文件」中拷贝原件，再回本页粘贴。
-
-「工具 → 专业工具」提供 3D 和光学文件预览。提取表格可导出 Excel，笔记与转写结果可生成思维导图。下载[五份示例](Docs/Check0312.zip)，对照[操作步骤](#试用专业工具与文档导出)检查。也可[试用五项文件功能](#试用五项新功能)。真机与平台限制见[验收记录](FEATURES.md)。[回退到 0.3.12](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b94a9e0b7a08485cc18fb047222e2d8045e6e980/Downloads/iToolbox-compatible.ipa)
+在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。使用 LiveContainer 时，首次请选取文件所在的文件夹。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.13](https://raw.githubusercontent.com/2718056795-tech/iToolbox/bbbf39778ec965f44ca0a4658b9c25fb3d386aa8/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
@@ -111,7 +107,16 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 ## 导入文件与筛选格式
 
-**想只看对应格式时，点「按文件夹筛选」。** 在系统「文件」里进入目标文件夹，确认选择目录，应用随后只列支持的文件。直接点文件后如果系统没有返回，可先取消，再用这个入口。模拟器直接打开了 PDF 和 DOCX，一次点选 GBK 编码的 TXT 停留在系统选择器中，按文件夹选择同一文件后中文内容正确。也可在系统「文件」里长按拷贝后回到应用点「粘贴」。
+**用 LiveContainer 打开光学文件**
+
+1. 打开「工具 → 专业工具 → 光学文件」，选择 Zemax，点「选择 ZMX 文件」。
+2. 首次点「选择文件夹」。在系统「文件」中进入存放镜头的目录，点「打开」或「选取」确认该目录。这一步可能看见其他文件，系统在询问允许访问哪个文件夹。
+3. 回到 iToolbox 后只显示该目录下的 `.zmx`，可以搜索或排序。点文件读取面表。要查看另一个目录，点「换文件夹」。
+4. 点「重新选择」，切换到 CODE V，点「选择 SEQ 文件」。在同一次使用中复用刚刚授权的目录，只显示 `.seq`。退出工具后不保存授权书签。
+
+「直接选择文件」能只授权单个文件。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)可能允许点选所有格式，iToolbox 会检查选回的文件。需要严格筛选时请走上面四步。若宿主未被识别，可点「按文件夹筛选」。旧版容器的文件导入修复选项可能会复制整个目录，请优先选小目录，或使用单文件和粘贴。
+
+**独立安装**时，点主按钮直接打开系统「文件」。iToolbox 按当前格式指定可选类型。系统可能仍显示灰色的其他文件。想隐藏其他类型时点「按文件夹筛选」。
 
 在 iPhone 15 Pro Max 模拟器上，从另一个应用的文档目录打开了以下样本。这里显示的是应用读到的内容。实际云盘和 LiveContainer 仍以设备授权为准。
 
@@ -119,7 +124,7 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 |:---:|:---:|:---:|:---:|
 | [![只显示 PDF](Docs/Screens/PDFFilter.png)](Docs/Screens/PDFFilter.png) | [![两页 PDF](Docs/Screens/ImportedPDF.png)](Docs/Screens/ImportedPDF.png) | [![Word 正文](Docs/Screens/ImportedWord.png)](Docs/Screens/ImportedWord.png) | [![中文文本](Docs/Screens/ImportedText.png)](Docs/Screens/ImportedText.png) |
 
-可以用这份[离线导入测试包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Docs/ImportCheck.zip)检查安装环境，无需提供自己的文件。在 iPhone「文件」里点一下 ZIP 解压，再到 iToolbox 的「文件」或「工具」标签打开相应功能，选择「按文件夹筛选」并选中解压后的文件夹。测试文件不在 IPA 里。
+可以用这份[离线导入测试包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Docs/ImportCheck.zip)检查安装环境，无需提供自己的文件。在 iPhone「文件」里点一下 ZIP 解压，再到 iToolbox 的「文件」或「工具」标签打开相应功能，按上述方式选中解压后的文件夹。测试文件不在 IPA 里。
 
 | 入口 | 应显示的样本 | 预期结果 |
 |---|---|---|
@@ -135,11 +140,11 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 
 若已选中的文件只剩临时后缀，例如 `笔记.docx.tmp`，会尝试恢复原来的扩展名。对于缺少扩展名或仅有 `.tmp`、`.temp` 的文件，只有 PDF 工具和文档模式会检查 PDF 文件头，再由 PDFKit 确认页数及权限。不会为了识别文件类型而打开目录中的其他文件。
 
-- **只看支持的格式**　点「按文件夹筛选」，授权一个文件夹。列表只显示该层中符合格式的普通文件，可以搜索和排序。PDF 工具只列 PDF，「笔记与转写」的文档、字幕和音视频模式分别筛选。不会递归搜索，不会记住文件夹授权。多选按勾选顺序导入。
+- **只看支持的格式**　授权一个文件夹后，列表只显示该层中符合格式的普通文件，可以搜索和排序。PDF 工具只列 PDF，「笔记与转写」的文档、字幕和音视频模式分别筛选。不搜索子目录，也不保存长期授权。多选按勾选顺序导入。
 - **选完没反应**　在「文件」里确认云端原件已下载，再长按文件并点「拷贝」，回到工具里点「粘贴」。来源需要提供文件内容，只有链接时不能粘贴导入。应用不会主动读取剪贴板。
-- **LiveContainer**　部分版本会[把选择器的类型改成所有文件和文件夹](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L29-L62)，系统也可能把不匹配的文件显示为灰色。若点「打开」无反应，请在 LiveContainer 的 iToolbox 单独设置里打开[「修复文件导入」](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/Resources/Localizable.xcstrings#L6927)后重新启动 iToolbox。优先使用新版选项。旧方法可能把所选文件夹整份复制到容器 Inbox，开启旧方法时建议只选单个文件或使用粘贴。
+- **LiveContainer**　若点「打开」无反应，请在 LiveContainer 的 iToolbox 单独设置里打开[「修复文件导入」](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/Resources/Localizable.xcstrings#L6927)后重新启动 iToolbox。该开关处理选取后的文件交接，系统格式限制仍受容器影响。
 
-导入流程对照了 [LiveContainer](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/LiveContainerSwiftUI/Utilities/ViewExtensions.swift#L77-L134) 和 [AltStore](https://github.com/altstoreio/AltStore/blob/56854e66fef2eac32dad88dcbad1dc131d430e60/AltStore/My%20Apps/MyAppsViewController.swift#L933-L938) 的系统副本选择器。选取后结合文件类型和实际内容做检查，参考 [BentoPDF](https://github.com/alam00000/bentopdf/blob/6436bf48791fd260d28735ed357ca5aed1d4aba5/src/js/logic/organize-pdf-page.ts#L156-L189) 与 [MarkItDown](https://github.com/microsoft/markitdown/blob/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown/src/markitdown/_markitdown.py#L805-L895)。这些流程以系统框架独立实现，文件不上传转换服务。
+导入流程对照了 [LiveContainer](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/LiveContainerSwiftUI/Utilities/ViewExtensions.swift#L77-L134) 和 [AltStore](https://github.com/altstoreio/AltStore/blob/56854e66fef2eac32dad88dcbad1dc131d430e60/AltStore/My%20Apps/MyAppsViewController.swift#L933-L938) 的系统副本选择器。按扩展名查询可用的类型标识，ZMX 与 SEQ 在两种安装包中分别声明。选取后结合文件类型和实际内容做检查，参考 [BentoPDF](https://github.com/alam00000/bentopdf/blob/6436bf48791fd260d28735ed357ca5aed1d4aba5/src/js/logic/organize-pdf-page.ts#L156-L189) 与 [MarkItDown](https://github.com/microsoft/markitdown/blob/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown/src/markitdown/_markitdown.py#L805-L895)。这些流程以系统框架独立实现，文件不上传转换服务。
 
 ## 文档转换和媒体转换
 
@@ -173,7 +178,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 
 ## 专业工具
 
-打开「工具」，在「附近设备」下方找到「专业工具」。选择原件或用「按文件夹筛选」只列出支持的文件。文件在本机只读处理。iCloud 文件首次取回需要网络。
+打开「工具」，在「附近设备」下方找到「专业工具」。按[文件筛选步骤](#导入文件与筛选格式)选择原件。文件在本机只读处理。iCloud 文件首次取回需要网络。
 
 - **3D 文件**　支持 STEP／STP、IGES／IGS、STL、OBJ。单指旋转，双指平移或缩放。可切换正视、俯视、右视、实体和网格线框。点模型或在列表搜索零件单独查看，用「显示全部零件」返回。STEP 和 IGES 以毫米显示网格包围盒，STL 与 OBJ 使用文件原始坐标。单文件 24 MiB 以内，最多 1,000 个零件网格、100 万个三角面。无图形加速时上限 25,000 个三角面。复杂模型仍受设备内存限制。请使用含几何的单文件，不加载外部贴图或引用。尺寸取自网格，只适合预览。
 - **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。在面表检查曲率半径、厚度或间距、材料、半口径和光阑。点面号可展开详情，也可以查看原文、导出 CSV。按静态文本读取，不执行宏、变量求解或光线追迹。ZOS、ZAR 和 LEN 需在原软件中先导出相应的文本处方。特殊面型和多重结构请核对源文件。
@@ -185,7 +190,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 | 文件 | 操作与核对 |
 |---|---|
 | 01-Mount.step | 在「3D 文件」打开支架，查看约 76 × 46 × 60 mm 的外形尺寸。在 3 个零件中选 Lens ring，单独查看镜圈，再返回总装 |
-| 02-Coast.zmx、03-Coast.seq | 在「光学文件」依次打开同一处方的两种文本。都应有 4 个面，主波长 587.6 nm。S1 是光阑，半径 52 mm、厚度 4 mm，材料为 N-BK7 |
+| 02-Coast.zmx、03-Coast.seq | 在「光学文件」选 Zemax 打开 ZMX，再点「重新选择」，切换到 CODE V 打开 SEQ。都应有 4 个面，主波长 587.6 nm。S1 是光阑，半径 52 mm、厚度 4 mm，材料为 N-BK7 |
 | 04-Orders.pdf | 在「文件 → 提取表格」选择 PDF。核对两页的表格，修改 Coffee 的价格，选 Excel 导出到一个工作簿。分别打开两个工作表检查数据 |
 | 05-Review.md | 在「文件 → 笔记与转写 → 文档」打开，展开「思维导图」。检查装配和光学两条主分支，修改一个节点，导出 OPML 并核对原笔记仍然保留 |
 
@@ -283,7 +288,7 @@ swift test
 
 开发构建和模拟器测试分别运行。打包任务先运行核心测试，兼容版通过校验后即可下载。若 GitHub 因 Mac 容量不足取消打包，重试可选用另一种标准 Mac 构建机，不必等待模拟器。模拟器结果请在同一提交的 iToolbox dev UI 中核对。
 
-IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX 和 GBK 文本。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
+IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX、GBK 文本、ZMX 和 SEQ。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 
 如需自行签名，先运行 `bash scripts/build-whisper.sh iphoneos` 和 `bash scripts/build-cad.sh`，然后运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为两个 target 选择同一开发团队。主应用使用 BASE_ID，扩展使用 BASE_ID 加 .widget。两者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保两份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
 
