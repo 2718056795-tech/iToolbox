@@ -8,13 +8,13 @@ import UniformTypeIdentifiers
 enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, zemax, codeV
 
-    // Ask Files to materialize documents before handing off to us. The app
-    // never edits the source. Large media transfers keep in-place access
-    // to avoid an additional system copy of the whole batch.
+    // For Notes, request the selected URL directly. Files can stall while
+    // materializing an Inbox copy. ImportItem retains the grant and coordinates
+    // a read-only working copy off the main thread, just as for folder imports.
     var requestDocumentCopy: Bool {
         switch self {
-        case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive: return true
-        case .audiovisual, .images, .movies, .whisperModel: return false
+        case .pdf, .subtitles, .cad, .zemax, .codeV, .drive: return true
+        case .documents, .audiovisual, .images, .movies, .whisperModel: return false
         }
     }
 
@@ -118,7 +118,8 @@ enum ImportFormat: Sendable, Equatable {
     /// listings remain name-only and never open unrelated files.
     func importName(for url: URL) throws -> URL {
         guard url.isFileURL else { throw ImportFailure.unavailable }
-        if self != .drive, requestDocumentCopy, !url.hasDirectoryPath {
+        // A host may return a temporary copy even for an in-place request.
+        if self != .drive, self == .documents || requestDocumentCopy, !url.hasDirectoryPath {
             let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
             let candidate = temporary ? url.deletingPathExtension() : url
             if temporary, accepts(candidate) { return candidate }

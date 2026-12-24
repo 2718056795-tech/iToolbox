@@ -132,8 +132,8 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
             #endif
 
-            // A directory is always opened in place. For documents ask
-            // Files to materialize a copy and use its own presentation style.
+            // Directories and note documents use scoped access. Other
+            // workflows choose their own copy policy.
             let copy = !folder && configuration.format.requestDocumentCopy
             let types = folder ? [UTType.folder] : configuration.format.contentTypes
             guard !types.isEmpty else {

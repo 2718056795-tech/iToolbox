@@ -227,40 +227,21 @@ final class FileImportTests: XCTestCase {
             return showFile()
         }
 
-        func retrySingleFile() -> Bool {
-            // Some Files versions expose multiple cells while replacing a
-            // cached Quick Look thumbnail. Stay inside the same system sheet
-            // and directory, but request a list row instead of that thumbnail.
-            let buttons = app.navigationBars.buttons
-            let more = buttons.matching(NSPredicate(format: "label MATCHES[c] %@",
-                #"^(更多|更多操作|更多选项|More|More Actions|More Options)$"#)).firstMatch
-            if file.frame.height > 75, more.exists, more.isHittable {
-                more.tap()
-                let choices = app.descendants(matching: .any)
-                let list = choices.matching(NSPredicate(format: "label MATCHES[c] %@",
-                    #"^(列表|列表显示|以列表显示|List|As List|List View)$"#)).firstMatch
-                if ready(list, timeout: 5) {
-                    list.tap()
-                } else {
-                    capture("ViewOptions")
-                    // Tap the empty part of this test directory to dismiss
-                    // the menu. Never dismiss an app error or system alert.
-                    guard !app.alerts.firstMatch.exists, !error.exists else { return false }
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.76)).tap()
-                }
-            }
+        // The Files view menu is remote and can expose a non-actionable
+        // "List" item. Stay in the user's layout. Hit the real thumbnail or
+        // filename in the named cell, never a cached absolute screen point.
+        func tapDocument(retry: Bool) -> Bool {
             guard ready(file, timeout: 8) else { return false }
             let folder = app.navigationBars.descendants(matching: .any).matching(
                 NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")).firstMatch
             guard folder.exists else { return false }
             let frame = file.frame
-            guard app.frame.contains(frame), frame.width > 0, frame.height > 0 else { return false }
+            guard app.frame.contains(frame), frame.width > 0, frame.height > 0,
+                  !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }
             let listRow = frame.height <= 75
-            capture(listRow ? "ListRow" : "FileName")
-            // Tap the text, beneath an icon or to the right of a list preview.
-            let target = CGVector(dx: frame.minX - app.frame.minX + frame.width * (listRow ? 0.36 : 0.50),
-                                  dy: frame.minY - app.frame.minY + frame.height * (listRow ? 0.50 : 0.70))
-            app.coordinate(withNormalizedOffset: .zero).withOffset(target).tap()
+            let point = listRow ? CGVector(dx: retry ? 0.36 : 0.13, dy: 0.50)
+                                : CGVector(dx: 0.50, dy: retry ? 0.70 : 0.34)
+            file.coordinate(withNormalizedOffset: point).tap()
             return true
         }
 
@@ -358,7 +339,11 @@ final class FileImportTests: XCTestCase {
             capture("Filtered")
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
-        file.tap()
+        if case .notes = destination {
+            guard tapDocument(retry: false) else { return fail("未定位到系统文件中的目标文档") }
+        } else {
+            file.tap()
+        }
         // The default drive importer returns on the first tap, like Notes.
         // Allow the app to finish copying even when Files has no Open button.
         let singleSelection = destination != .pdf
@@ -385,7 +370,7 @@ final class FileImportTests: XCTestCase {
                     // locate the same named document again before retrying.
                     guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
                     capture("Reopened")
-                    guard retrySingleFile() else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
+                    guard tapDocument(retry: true) else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
                     if ready(open, timeout: 5) { open.tap() }
                 } else {
                     return fail("系统未保留选中状态或「打开」按钮不可用")

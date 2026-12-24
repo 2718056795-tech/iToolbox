@@ -6,13 +6,29 @@ import UniformTypeIdentifiers
 @testable import ToolboxCore
 
 final class ImportItemTests: XCTestCase {
-    func testDocumentImportsMaterializeBeforeHandoff() {
-        for format in [ImportFormat.pdf, .documents, .subtitles, .drive, .cad, .zemax, .codeV] {
+    func testPickerCopyPolicyForEachTool() {
+        for format in [ImportFormat.pdf, .subtitles, .drive, .cad, .zemax, .codeV] {
             XCTAssertTrue(format.requestDocumentCopy)
         }
-        for format in [ImportFormat.audiovisual, .images, .movies] {
+        for format in [ImportFormat.documents, .audiovisual, .images, .movies, .whisperModel] {
             XCTAssertFalse(format.requestDocumentCopy)
         }
+    }
+
+    func testNotesKeepTemporarySuffixRecoveryForCopyOnlyHosts() async throws {
+        let folder = try temporaryFolder()
+        for name in ["外部副本.TXT", "笔记.docx", "扫描.pdf"] {
+            let source = folder.appendingPathComponent(name + ".tmp")
+            let bytes = Data((name.hasSuffix(".pdf") ? "%PDF-1.7\n" : "只读文档").utf8)
+            try bytes.write(to: source)
+            let file = ImportItem.picked(source, format: .documents)
+            let copy = try await file.copy(into: folder)
+            XCTAssertEqual(copy.name, name)
+            XCTAssertNotEqual(copy.url, source)
+            XCTAssertEqual(try Data(contentsOf: copy.url), bytes)
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+        }
+        XCTAssertThrowsError(try ImportFormat.documents.importName(for: folder.appendingPathComponent("数据.seq.tmp")))
     }
 
     private func temporaryFolder() throws -> URL {
