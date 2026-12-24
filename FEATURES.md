@@ -4,9 +4,14 @@
 
 ### 0.3.14（18）
 
+- [开发构建 7445c77](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801873/job/159168510767)采用 Xcode 26.3 和 iOS 26.2 SDK，311 项 Mac 测试与无线 U 盘双向回环通过。两种未签名 IPA 的最低系统为 iOS 17，均已验证 arm64 程序、ZMX 与 SEQ 类型声明和测试样本排除情况。
+- [兼容版固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0bfa5a11730231878f343251c748d214e4ec56ab/Downloads/iToolbox-compatible.ipa)与 dev 滚动地址均可匿名下载，7,445,158 字节与构建产物逐字节相同。[独立版](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801873/artifacts/17736280050)带小组件，需自行签名。
+- [媒体模拟器](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801810/job/159168511990)通过全部 5 项，包括文件转换、下载后提取字幕、保存到相册、视频转 GIF 和 Whisper 转写。
+- [文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801810/job/159168511354)共 10 项，8 项通过。两项光学测试均通过，系统「文件」中 6 份样本只有 ZMX 可选。模拟容器模式下一次授权文件夹，先后读出 ZMX 和 SEQ 各 4 个面。[查看实测截图](README.md#导入文件与筛选格式)
+- 笔记直选 TXT 时自动化未能点按系统「列表」菜单，直选 DOCX 时重试后仍未收到系统选取回调。两个用例未通过。通过文件夹导入 TXT、无线 U 盘直选 DOCX、笔记直选 PDF 均通过。
 - 「光学文件」按 Zemax 和 CODE V 分别筛选 ZMX、SEQ。两种包都声明单独的导入类型。独立安装用系统类型筛选。宿主放宽限制时，直接选取、粘贴和目录筛选均以当前模式校验格式。
 - [LiveContainer 文件筛选步骤](README.md#导入文件与筛选格式)同样适用于 PDF、笔记、媒体和 3D 工具。在宿主内按工具暂存用户授权的文件夹，选择其他格式时重新筛选。无线 U 盘继续允许各种普通文件。
-- Linux Debug 与 Release 各通过 262 项测试。混合目录验证了大小写扩展、目录、隐藏文件、符号链接、临时文件及 ZMX 与 SEQ 互斥。LiveContainer 对授权和系统页面的改动需在实际设备上核对。
+- Linux Debug 与 Release 各通过 262 项测试。混合目录验证了大小写扩展、目录、隐藏文件、符号链接、临时文件及 ZMX 与 SEQ 互斥。另用九份样本按 Zemax、CODE V、Zemax 的顺序切换，每次只列出对应的一份处方，均成功解析 4 个面和 587.6 nm 主波长。LiveContainer 对授权和系统页面的改动需在实际设备上核对。
 
 ### 0.3.13（17）
 

@@ -24,6 +24,8 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.14（18）兼容版开发构建（7445c77）](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801873)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,445,158 字节，SHA-256 为 `d62632db402ad7e9259d8b1812911ba10bd7c39cd97c4abea85e174f47ccecbf`。
 
+如滚动地址仍返回旧包，请使用 [0.3.14 固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0bfa5a11730231878f343251c748d214e4ec56ab/Downloads/iToolbox-compatible.ipa)。两条地址都已匿名下载并核对完整性。
+
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。使用 LiveContainer 时，首次请选取文件所在的文件夹。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.13](https://raw.githubusercontent.com/2718056795-tech/iToolbox/bbbf39778ec965f44ca0a4658b9c25fb3d386aa8/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
@@ -118,7 +120,13 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 **独立安装**时，点主按钮直接打开系统「文件」。iToolbox 按当前格式指定可选类型。系统可能仍显示灰色的其他文件。想隐藏其他类型时点「按文件夹筛选」。
 
-在 iPhone 15 Pro Max 模拟器上，从另一个应用的文档目录打开了以下样本。这里显示的是应用读到的内容。实际云盘和 LiveContainer 仍以设备授权为准。
+以下是 [0.3.14 在 iPhone 15 Pro Max 模拟器上的实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801810/job/159168511354)。同一个目录有 6 个文件。左图是系统「文件」，中图和右图模拟容器内的筛选流程，只授权一次文件夹。两份光学样本均读出 4 个面。实际 LiveContainer 仍待真机验证。
+
+| 「文件」中仅 ZMX 可选 | 按文件夹只显示 ZMX | 切换到 CODE V 后只显示 SEQ |
+|:---:|:---:|:---:|
+| [![其余五个文件灰显](Docs/Screens/ZemaxFiles.png)](Docs/Screens/ZemaxFiles.png) | [![仅列出 Zemax 文件](Docs/Screens/ZemaxFolder.png)](Docs/Screens/ZemaxFolder.png) | [![仅列出 CODE V 文件](Docs/Screens/CodeVFolder.png)](Docs/Screens/CodeVFolder.png) |
+
+以下是此前在模拟器上从另一个应用打开文档的示例。0.3.14 测试中笔记直选 TXT 和 Word 未通过，遇到选完无响应时可用「按文件夹筛选」。
 
 | 按文件夹只显示 PDF | PDF 工具直接打开两页 | 笔记打开 Word | 按文件夹打开 GBK 文本 |
 |:---:|:---:|:---:|:---:|
