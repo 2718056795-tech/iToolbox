@@ -13,11 +13,12 @@ struct ToolsView: View {
     var body: some View {
         ToolGroup("媒体处理", .compression, .conversion, featured: true)
         ToolGroup("附近设备", .bluetooth, .nfc)
+        ToolGroup("专业工具", .cad, .optics)
     }
 }
 
 private enum Tool {
-    case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, nfc
+    case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, nfc, cad, optics
 
     var info: (name: String, detail: String, symbol: String, tint: Color) {
         switch self {
@@ -26,12 +27,14 @@ private enum Tool {
         case .pdf: return ("PDF 工具", "整理页面、压缩、提取文字与扫描件识别", "doc.on.doc.fill", .red)
         case .notes: return ("笔记与转写", "文档摘要、音视频转写、硬字幕与翻译", "note.text", .indigo)
         case .imageText: return ("批量识字", "按顺序提取图片文字，合并为一份笔记", "text.viewfinder", .toolboxTint)
-        case .table: return ("提取表格", "识别 PDF 或图片中的表格，编辑并导出 CSV", "tablecells", .blue)
+        case .table: return ("提取表格", "识别图片或 PDF 表格，导出 Excel 或 CSV", "tablecells", .blue)
         case .toPDF: return (MediaJob.toPDF.rawValue, "按选择顺序将照片合成一份 PDF", "photo.stack.fill", .orange)
         case .fromPDF: return (MediaJob.fromPDF.rawValue, "将每页导出为一张 PNG 图片", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
         case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack.fill", .orange)
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
+        case .cad: return ("3D 文件", "查看 STEP、IGES、STL 和 OBJ 模型", "cube", .toolboxTint)
+        case .optics: return ("光学文件", "读取 Zemax 和 CODE V 的镜头处方", "camera.aperture", .indigo)
         case .nfc:
             #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
             return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
@@ -45,6 +48,8 @@ private enum Tool {
         switch self {
         case .download: LinkDownloadView()
         case .drive: DriveView()
+        case .cad: CADView()
+        case .optics: OpticsView()
         case .pdf: PDFWorkspace()
         case .notes: NoteWorkspace()
         case .imageText: NoteWorkspace(images: [])

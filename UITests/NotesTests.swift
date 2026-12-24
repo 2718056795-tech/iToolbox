@@ -54,6 +54,51 @@ final class NotesTests: XCTestCase {
     }
 
     @MainActor
+    func testTimelineMindMapFoldsWithoutChangingNotesAndSharesOPML() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-notes-fixture"]
+        app.launch()
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        files.tap()
+        func control(_ id: String) -> XCUIElement {
+            let item = app.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), "缺少 " + id)
+            return item
+        }
+        func tap(_ id: String) {
+            let item = control(id)
+            if !item.isHittable { app.swipeUp() }
+            XCTAssertTrue(item.isHittable, id)
+            item.tap()
+        }
+        tap("tool-笔记与转写")
+        let original = try XCTUnwrap(control("notes-editor").value as? String)
+        tap("notes-mind-map")
+        let root = control("mind-map-node-0")
+        XCTAssertEqual(root.label, "海边散步")
+        let section = control("mind-map-node-1")
+        XCTAssertEqual(section.label, "时间轴")
+        tap("mind-map-toggle-0")
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: section)
+        wait(for: [hidden], timeout: 8)
+        tap("mind-map-toggle-0")
+        XCTAssertTrue(section.waitForExistence(timeout: 8))
+        XCTAssertEqual(control("notes-editor").value as? String, original)
+        if !control("mind-map-opml").isHittable { app.swipeUp() }
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "iToolbox-MindMap"
+        shot.lifetime = .keepAlways
+        add(shot)
+        tap("mind-map-opml")
+        let share = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label == %@ OR label == %@",
+            "导图_海边散步.opml", "存储到", "Save to Files", "拷贝", "Copy"))
+        XCTAssertTrue(share.firstMatch.waitForExistence(timeout: 25))
+    }
+
+    @MainActor
     func testEditableTimeline() {
         continueAfterFailure = false
         let app = XCUIApplication()

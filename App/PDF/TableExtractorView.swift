@@ -1,6 +1,17 @@
 import SwiftUI
 import PhotosUI
 
+private enum TableOutput: String {
+    case excel = "Excel"
+    case csv = "CSV"
+}
+
+private extension TableReader {
+    func writeWorkbook(_ tables: [ExtractedTable], into directory: URL) throws -> URL {
+        try ExcelWorkbook.write(tables, into: directory)
+    }
+}
+
 @MainActor
 private final class TableSession: ObservableObject {
     struct Export: Identifiable {
@@ -85,12 +96,16 @@ private final class TableSession: ObservableObject {
         }
     }
 
-    func share(all: Bool) {
+    func share(_ format: TableOutput, all: Bool) {
         guard tables.indices.contains(selection) else { return }
-        run("正在生成 CSV") { [self] in
+        let items = all ? tables : [tables[selection]]
+        run("正在生成 \(format.rawValue)") { [self] in
             let folder = try MediaFolder()
-            let items = all ? tables : [tables[selection]]
-            let files = try await reader.write(items, into: folder.url)
+            let files: [URL]
+            switch format {
+            case .excel: files = [try await reader.writeWorkbook(items, into: folder.url)]
+            case .csv: files = try await reader.write(items, into: folder.url)
+            }
             try Task.checkCancellation()
             export = Export(folder: folder, files: files)
         }
@@ -102,6 +117,7 @@ struct TableExtractorView: View {
     @StateObject private var session = TableSession()
     @State private var started = false
     @State private var format: ImportFormat = .images
+    @State private var output: TableOutput = .excel
     @State private var route: ImportRoute?
     @State private var photos = false
     @State private var clear = false
@@ -182,7 +198,7 @@ struct TableExtractorView: View {
             Panel {
                 Label(format == .images ? "票据与截图" : "PDF 表格", systemImage: "tablecells")
                     .font(.headline)
-                Text("在本机识别行列，核对后导出 Excel 和 Numbers 可打开的 CSV。")
+                Text("在本机识别行列，核对后导出 Excel 工作簿或 CSV。多张表可存入同一个工作簿。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     if format == .images { photos = true } else { route = .files }
@@ -234,7 +250,9 @@ struct TableExtractorView: View {
                 session.tables[session.selection].rows[row][column] = text
             }
             .id(session.selection)
-            Text("CSV 只保留数据。疑似公式的内容会加上单引号。离开前请先导出。")
+            Text(output == .excel
+                 ? "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
+                 : "CSV 只保留数据。疑似公式的内容会加上单引号。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -248,14 +266,27 @@ struct TableExtractorView: View {
                 Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)
             }
         } else {
-            ResponsiveRow {
-                Button { session.share(all: false) } label: {
-                    Label("导出 CSV", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, minHeight: 24)
+            VStack(spacing: 8) {
+                Picker("导出格式", selection: $output) {
+                    Text("Excel (.xlsx)").tag(TableOutput.excel)
+                    Text("CSV").tag(TableOutput.csv)
                 }
-                .tableAction().accessibilityIdentifier("table-export")
-                if session.tables.count > 1 {
-                    Button("全部导出") { session.share(all: true) }.frame(minHeight: 44)
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("table-format")
+                ResponsiveRow {
+                    Button { session.share(output, all: false) } label: {
+                        Label(session.tables.count > 1 ? "导出当前表" : "导出 \(output.rawValue)",
+                              systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                    }
+                    .tableAction().accessibilityIdentifier("table-export")
+                    if session.tables.count > 1 {
+                        Button(output == .excel ? "全部存入工作簿" : "导出全部 CSV") {
+                            session.share(output, all: true)
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("table-export-all")
+                    }
                 }
             }
         }

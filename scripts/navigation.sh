@@ -19,6 +19,7 @@ plutil -replace CFBundleDisplayName -string ITBFiles build/FilesSource.plist
 plutil -insert UIFileSharingEnabled -bool true build/FilesSource.plist
 plutil -insert LSSupportsOpeningDocumentsInPlace -bool true build/FilesSource.plist
 bash scripts/build-whisper.sh iphonesimulator
+bash scripts/build-cad.sh
 xcodegen generate --spec ui-tests.yml
 
 # A dedicated phone avoids stale Files locations, existing documents and other

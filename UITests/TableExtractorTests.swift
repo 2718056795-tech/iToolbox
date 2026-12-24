@@ -4,6 +4,16 @@ import XCTest
 final class TableExtractorTests: XCTestCase {
     @MainActor
     func testReadTableEditAndShareCSV() {
+        checkExport(excel: false)
+    }
+
+    @MainActor
+    func testReadTableEditAndShareExcel() {
+        checkExport(excel: true)
+    }
+
+    @MainActor
+    private func checkExport(excel: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-table-fixture"]
@@ -23,8 +33,12 @@ final class TableExtractorTests: XCTestCase {
         let coffee = controls["table-cell-1-0"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 10))
         XCTAssertTrue((coffee.value as? String ?? "").lowercased().contains("coffee"))
+        let format = app.segmentedControls.buttons[excel ? "Excel (.xlsx)" : "CSV"].firstMatch
+        XCTAssertTrue(format.waitForExistence(timeout: 8))
+        if !excel { format.tap() }
+        XCTAssertTrue(format.isSelected)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        image.name = "iToolbox-Table"
+        image.name = excel ? "iToolbox-Table-Excel" : "iToolbox-Table"
         image.lifetime = .keepAlways
         add(image)
 

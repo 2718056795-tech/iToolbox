@@ -21,7 +21,7 @@ enum MarkdownExport {
 /// Share the same private, verified write and no-overwrite policy for notes
 /// and their original timed captions.
 enum NoteExportFile {
-    enum Format: String { case md, txt, srt }
+    enum Format: String { case md, txt, srt, opml }
 
     static func write(_ content: String, title: String, into folder: URL, format: Format) throws -> URL {
         guard folder.isFileURL else { throw ImportFailure.writing }

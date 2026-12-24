@@ -16,8 +16,12 @@ with zipfile.ZipFile(archive) as package:
     assert not any("whisper.framework" in f.lower() or "whisper.dylib" in f.lower() for f in files)
     for item in ["Whisper-LICENSE.txt", "WhisperCpp-LICENSE.txt", "ggml-LICENSE.txt",
                  "iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt",
-                 "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt"]:
+                 "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt",
+                 "Three-LICENSE.txt", "OCCT-LICENSE.txt", "OCCT-EXCEPTION.txt", "CADKit/index.html", "CADKit/viewer.js",
+                 "CADKit/occt-import-js.js", "CADKit/occt-import-js.wasm"]:
         assert package.getinfo(root + item).file_size > 0, item
+    assert package.read(root + "CADKit/occt-import-js.wasm")[:4] == b"\x00asm"
+    assert not any(f.lower().endswith((".stp", ".step", ".seq", ".zmx")) for f in files)
     app = plistlib.loads(package.read(root + "Info.plist"))
     assert not app["CFBundleIdentifier"].endswith(".picker")
     for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace",

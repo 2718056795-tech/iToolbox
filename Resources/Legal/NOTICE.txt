@@ -14,3 +14,16 @@ https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134
 Whisper • Copyright (c) 2022 OpenAI • MIT
 https://github.com/openai/whisper
 可选 Small 多语种权重由 ggerganov/whisper.cpp 提供 GGML Q5_1 量化版。应用不内置权重，用户可选择下载或导入。见 Whisper-LICENSE。
+
+Three.js 0.188.0 • Copyright © 2010-2026 three.js authors • MIT
+https://github.com/mrdoob/three.js/tree/ef8cc6431ec0caea30aa9326dcf5d55d83f77391
+3D 视图使用 Three.js、OrbitControls、OBJLoader 和 STLLoader。见 Three-LICENSE。
+
+occt-import-js 0.0.23 • kovacsv/occt-import-js • GNU LGPL 2.1
+https://github.com/kovacsv/occt-import-js/tree/c2148e54b456b571238d35cac037d304053d64b2
+STEP 和 IGES 导入使用 npm 发布包中的原版 JavaScript 接口及 WebAssembly 模块。见 OCCT-LICENSE。
+
+Open CASCADE Technology 7.6.1 • OPEN CASCADE SAS • GNU LGPL 2.1 与 Open CASCADE 例外 1.0
+https://github.com/Open-Cascade-SAS/OCCT/tree/d2abb6d844231cb8f29be6894440874a4700e4a5
+3D 文件工具通过上述 WebAssembly 模块使用 Open CASCADE Technology 的几何处理功能。见 OCCT-LICENSE 和 OCCT-EXCEPTION。
+对应源码、重建和替换方式见 https://github.com/2718056795-tech/iToolbox/blob/dev/Docs/CAD.md

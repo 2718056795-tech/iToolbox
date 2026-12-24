@@ -8,7 +8,7 @@
 
 | 充电 | 文件 | 工具 |
 |---|---|---|
-| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具、笔记与转写、批量识字、提取表格、多图转 PDF、PDF 转图片 | 按大小压缩、视频转 GIF、主体抠图等媒体转换、蓝牙扫描、NFC 标签 |
+| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具、笔记与转写、多图转 PDF、PDF 转图片、批量识字、提取表格 | 按大小压缩、视频转 GIF、主体抠图等媒体转换、蓝牙扫描、NFC 标签 |
 
 在充电页展开「温度与功率对比」可查看两条同步曲线。无线 U 盘离页后会停止传输，蓝牙扫描也会在离页时停止。兼容版的 NFC 入口说明独立签名和权限要求。
 
@@ -24,11 +24,13 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.11（15）兼容版开发构建（2a7d0d3）](https://github.com/2718056795-tech/iToolbox/actions/runs/51482286168)，仅在手动更新文件时更换。未签名、无扩展，仍需 LiveContainer 本身已配置好运行环境。SHA-256 为 `ad42688b6d645d57bf51594a3834578943f6089f22132e3848813a873ce8f20a`。
 
+如滚动地址仍读到旧包，请复制 [0.3.11 固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/3fb51c2fac2c8b035734781e96faa5cf14910a94/Downloads/iToolbox-compatible.ipa)。该链接无需登录，已核对下载结果与 GitHub Actions 构建产物完全一致。
+
 本次构建新增画面字幕提取、表格编辑与 CSV 导出、双语字幕、下载后继续处理和批量识字。可下载[五份样本](Docs/Check0311.zip)，对照[操作说明](#试用五项新功能)检查。真机与平台限制见[验收记录](FEATURES.md)。[回退到 0.3.10](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e84bf293324ed07b2acb83b326b36e2c32ba9b2c/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-下图来自 iPhone 15 Pro Max 模拟器的[页面与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51357998925/job/158670506022)、[文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687234627)和[媒体处理测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687233859)。模拟器没有充电传感器，未返回的数值留空。演示文件和模型不随安装包发布。点击图片可查看原尺寸。
+下列过往版本截图来自 iPhone 15 Pro Max 模拟器的[页面与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51357998925/job/158670506022)、[文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687234627)和[媒体处理测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687233859)。模拟器没有充电传感器，未返回的数值留空。演示文件和模型不随安装包发布。点击图片可查看原尺寸。
 
 | 充电 | 文件 | 工具 |
 |:---:|:---:|:---:|
@@ -229,7 +231,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 git clone --branch dev --single-branch https://github.com/2718056795-tech/iToolbox.git
 cd iToolbox
 # macOS，先选好 Xcode 26.3 或兼容的新版本
-brew install xcodegen cmake
+brew install xcodegen cmake node
 swift test
 ./scripts/test-drive.sh
 ./scripts/build.sh compatible
@@ -241,10 +243,10 @@ swift test
 
 IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX 和 GBK 文本。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 
-如需自行签名，先运行 `bash scripts/build-whisper.sh iphoneos`，然后运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为两个 target 选择同一开发团队。主应用使用 BASE_ID，扩展使用 BASE_ID 加 .widget。两者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保两份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
+如需自行签名，先运行 `bash scripts/build-whisper.sh iphoneos` 和 `bash scripts/build-cad.sh`，然后运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为两个 target 选择同一开发团队。主应用使用 BASE_ID，扩展使用 BASE_ID 加 .widget。两者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保两份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
 
 ## 许可
 
-本项目使用 [Apache License 2.0](LICENSE)。[MiniWatts、whisper.cpp 和 Whisper 模型的归属与改动](Resources/Legal/NOTICE.txt)及对应许可随应用打包，可在设置中查看。
+本项目使用 [Apache License 2.0](LICENSE)。3D 文件功能使用 Open CASCADE Technology 和 Three.js，参阅[版本、源码与替换方法](Docs/CAD.md)。[第三方组件的归属与改动](Resources/Legal/NOTICE.txt)及对应许可随应用打包，可在设置中查看。
 
 链接下载参考 [parse-video](https://github.com/wujunwei928/parse-video) 和 [XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader) 等项目识别的公开网页数据格式，使用 Swift 独立实现，未引入这些项目的代码或运行时依赖。

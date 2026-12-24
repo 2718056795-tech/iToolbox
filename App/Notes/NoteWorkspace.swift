@@ -513,6 +513,7 @@ struct NoteWorkspace: View {
                 hint("双语字幕需要 iOS 18 或更高版本。可在上方导出原文 SRT。")
             }
         }
+        NoteMindMapPanel(session: session) { editing = false }
     }
 
     private var exportControls: some View {

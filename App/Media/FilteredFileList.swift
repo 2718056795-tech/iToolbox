@@ -144,6 +144,8 @@ struct FilteredFileList: View {
         case .movies: return "film.fill"
         case .whisperModel: return "waveform.circle.fill"
         case .drive: return "doc.fill"
+        case .cad: return "cube"
+        case .optics: return "camera.aperture"
         }
     }
 

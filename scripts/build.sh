@@ -12,6 +12,7 @@ xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 xcodegen --version
 bash scripts/build-whisper.sh iphoneos
+bash scripts/build-cad.sh
 xcodegen generate --spec "$spec"
 root="$PWD/build/$variant"
 xcodebuild -project iToolbox.xcodeproj -scheme iToolbox -configuration Release \

@@ -24,7 +24,8 @@ struct SettingsView: View {
                     NavigationLink("开源许可与致谢") {
                         List {
                             ForEach(["NOTICE", "MiniWatts-LICENSE", "MiniWatts-NOTICE",
-                                     "WhisperCpp-LICENSE", "Whisper-LICENSE", "ggml-LICENSE"], id: \.self) { name in
+                                     "WhisperCpp-LICENSE", "Whisper-LICENSE", "ggml-LICENSE",
+                                     "Three-LICENSE", "OCCT-LICENSE", "OCCT-EXCEPTION"], id: \.self) { name in
                                 if let url = Bundle.main.url(forResource: name, withExtension: "txt"),
                                    let text = try? String(contentsOf: url, encoding: .utf8) {
                                     NavigationLink(name) {

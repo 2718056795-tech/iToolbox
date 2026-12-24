@@ -1,0 +1,108 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+import XCTest
+@testable import ToolboxCore
+
+final class ExcelWorkbookTests: XCTestCase {
+    private func directory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func part(_ archive: Data, _ name: String) throws -> String {
+        let xml = try OfficeText.archiveMember(archive, name: name)
+        let parser = XMLParser(data: xml)
+        XCTAssertTrue(parser.parse(), name)
+        return String(decoding: xml, as: UTF8.self)
+    }
+
+    func testSheetOrderReferencesAndEdits() throws {
+        var row = Array(repeating: "", count: 64)
+        row[0] = "咖啡 ☕️"
+        row[25] = "列 Z"
+        row[26] = "列 AA"
+        row[63] = "列 BL"
+        var first = ExtractedTable(page: 18, number: 2, estimated: false, rows: [row])
+        first.rows[0][0] = "奶茶"
+        let second = ExtractedTable(page: 2, number: 1, estimated: true, rows: [["苹果", "9"]])
+        let url = try ExcelWorkbook.write([first, second, first], into: directory())
+        XCTAssertEqual(url.pathExtension, "xlsx")
+        let data = try Data(contentsOf: url)
+        let book = try part(data, "xl/workbook.xml")
+        XCTAssertTrue(book.contains(#"name="第18页-表2" sheetId="1" r:id="rId1""#))
+        XCTAssertTrue(book.contains(#"name="第2页-表1" sheetId="2" r:id="rId2""#))
+        XCTAssertTrue(book.contains(#"name="工作表3""#))
+        let sheet = try part(data, "xl/worksheets/sheet1.xml")
+        XCTAssertTrue(sheet.contains("奶茶"))
+        XCTAssertFalse(sheet.contains("咖啡"))
+        for reference in ["Z1", "AA1", "BL1"] { XCTAssertTrue(sheet.contains("r=\"\(reference)\"")) }
+        XCTAssertTrue(try part(data, "xl/worksheets/sheet2.xml").contains("苹果"))
+        XCTAssertEqual(sheet, try part(data, "xl/worksheets/sheet3.xml"))
+        XCTAssertTrue(try part(data, "xl/styles.xml").contains(#"formatCode="0.00""#))
+        XCTAssertTrue(try part(data, "_rels/.rels").contains("xl/workbook.xml"))
+        XCTAssertTrue(try part(data, "xl/_rels/workbook.xml.rels").contains("worksheets/sheet2.xml"))
+        XCTAssertTrue(try part(data, "[Content_Types].xml").contains("/xl/worksheets/sheet3.xml"))
+    }
+
+    func testNumericPrecisionIdentifiersAndNoFormulaEvaluation() throws {
+        let values = ["0", "-8", "36.50", "0.12345678901234", "123456789012345",
+                      "1234567890123456", "00008", "+8621", "1,024", "2020-12-01",
+                      "=1+1", "\t@SUM(A1)", " +5", "1e20", "-1*2", ".5", "3.", "-"]
+        let table = ExtractedTable(page: 4, number: 2, estimated: false, rows: [values])
+        let url = try ExcelWorkbook.write([table], into: directory())
+        XCTAssertEqual(url.lastPathComponent, "第4页-表2.xlsx")
+        let xml = try part(Data(contentsOf: url), "xl/worksheets/sheet1.xml")
+        for number in values.prefix(5) { XCTAssertTrue(xml.contains("<v>\(number)</v>")) }
+        XCTAssertTrue(xml.contains(#"s="2" t="n"><v>36.50</v>"#))
+        for text in values.dropFirst(5) {
+            XCTAssertTrue(xml.contains("t=\"inlineStr\"><is><t xml:space=\"preserve\">\(text)</t>"), text)
+        }
+        XCTAssertFalse(xml.contains("<f>"))
+    }
+
+    func testInlineStringsAndInvalidXMLControls() throws {
+        let table = ExtractedTable(page: 1, number: 1, estimated: true,
+                                   rows: [[" A & B\n<name> 🍵\r", "_x0041_\u{1}", "</t><f>1</f>"]])
+        let xml = try part(Data(contentsOf: ExcelWorkbook.write([table], into: directory())), "xl/worksheets/sheet1.xml")
+        XCTAssertTrue(xml.contains(" A &amp; B\n&lt;name&gt; 🍵&#13;"))
+        XCTAssertTrue(xml.contains("_x005F_x0041__x0001_"))
+        XCTAssertTrue(xml.contains("&lt;/t&gt;&lt;f&gt;1&lt;/f&gt;"))
+        XCTAssertFalse(xml.contains("<f>"))
+    }
+
+    func testFailureLeavesNoPartialWorkbookOrOverwrittenFile() throws {
+        let dir = try directory()
+        let table = ExtractedTable(page: 1, number: 1, estimated: false, rows: [["旧值", "1"]])
+        var edited = table
+        edited.rows[0][0] = String(repeating: "A", count: 32_768)
+        XCTAssertThrowsError(try ExcelWorkbook.write([], into: dir))
+        XCTAssertThrowsError(try ExcelWorkbook.write([table, edited], into: dir)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("A1"))
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+        let file = try ExcelWorkbook.write([table], into: dir)
+        let original = try Data(contentsOf: file)
+        edited.rows[0][0] = "新值"
+        XCTAssertThrowsError(try ExcelWorkbook.write([edited], into: dir))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [file.lastPathComponent])
+    }
+
+    func testCancellationDoesNotPublishWorkbook() async throws {
+        let dir = try directory()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let table = ExtractedTable(page: 1, number: 1, estimated: true, rows: [["A", "B"]])
+            return try ExcelWorkbook.write([table], into: dir)
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+    }
+}
