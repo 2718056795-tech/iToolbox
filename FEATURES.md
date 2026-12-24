@@ -4,12 +4,20 @@
 
 ### 0.3.13（17）
 
+- [开发构建 5f60fc8](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804462/job/159129226844)采用 Xcode 26.3 和 iOS 26.2 SDK，307 项 Mac 测试均通过。无线 U 盘另在本机回环中选取临时文件、撤销原路径，再校验访问码、网页、双向传输内容、接收确认时序和会话停止行为。
+- [兼容版固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/bbbf39778ec965f44ca0a4658b9c25fb3d386aa8/Downloads/iToolbox-compatible.ipa)和 dev 滚动地址均可匿名下载，7,412,550 字节与构建产物逐字节一致。两种未签名 IPA 已核对版本、arm64 主程序、iOS 17 最低系统版本与离线 3D 引擎。需要小组件时下载[独立版](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804462/artifacts/17730404112)并自行签名。
 - [无线 U 盘](README.md#无线-u-盘)改为默认单选，保留多选、按文件夹选取、粘贴和拖入。系统回调按请求区分，在临时地址失效前保留文件句柄，后台逐项准备。页面显示进度、错误和已选总量。用户开启会话后才提供下载。
 - Linux Debug 和 Release 各通过 260 项测试。另用五份 STEP、ZMX、SEQ、PDF 和 Markdown 示例核对导入前后文件名及内容。第 3 项取消时保留前两份，32 份同名文件各有独立副本，第 33 份被拒绝。四个 64 MiB 测试文件逐字节一致，单件或合计超限时已完成的副本仍可用。
+- 浏览器侧在 Linux Chromium 通过本机测试服务连接应用实际使用的网页、Swift 请求解析和收发文件代码。错误访问码看不到文件，五份样本下载后名称和内容均相同，两个带中文名的文件上传后内容相同，断开后访问码与列表清空。该测试以本机服务代替 iPhone 的 Network.framework，后者在 Mac 上独立执行回环测试。
+- [iPhone 模拟器导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)中，系统「文件」直接选入 Word、显示文件名和数量、手动移除、粘贴 PDF 均通过。选取后没有自动开始共享。[查看待发送列表](Docs/Screens/DriveSelection.png)。
+- 同组 11 项中 9 项通过，Apple 智能摘要跳过，笔记导入 PDF 一项超时。日志记录已经生成笔记，失败截图也显示两页正文，未将该项计为通过。PDF 工具直接选文件及按文件夹选取、笔记导入 TXT 和 Word 均通过。
 - 模拟器无法复现 LiveContainer 宿主的全部行为。具体宿主版本、iCloud 文件提供方、真机局域网权限和跨设备传输需在手机上验证。
 
 ### 0.3.12（16）
 
+- [导航模拟器](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)通过 23 项，包括 STEP 总装与镜圈单独显示、Zemax 面表和原文、Excel 和 CSV 共享、导图折叠及 OPML 分享、扫描件转可搜索 PDF、旋转后导出单页 PNG 并保存。模拟器未提供英语语音包，跳过 1 项。多图转 PDF、字幕导入两项未在时限内找到文件夹列表中的目标文件。
+- [媒体模拟器](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873471)通过 5 项，包括下载后转字幕、转换、相册写入、视频转 GIF 与离线 Whisper 转写。
+- [导入模拟器](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115874000)中，TXT 直接点选有一次停在系统界面，未收到选取回调。同一份 TXT 从文件夹选取成功。其余 PDF、Word 导入和两项离线摘要通过，系统生成式摘要因设备不具备条件跳过。
 - [开发构建 2477069](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814799/job/159115873965)采用 Xcode 26.3 和 iOS 26.2 SDK。303 项 Mac 测试全部通过。无线 U 盘另通过本机双向传输。兼容版与独立版均已核对版本、arm64 主程序、3D 引擎文件、开源许可和测试样本排除情况。独立版含小组件，需自行签名。最低系统版本为 iOS 17。
 - [兼容版固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b94a9e0b7a08485cc18fb047222e2d8045e6e980/Downloads/iToolbox-compatible.ipa)和 dev 滚动地址均可匿名下载。两份 IPA 与构建产物逐字节相同，文件大小为 7,394,190 字节。示例包同样通过下载比对。
 - 「工具」在原有两组下增加「专业工具」。[试用样本和检查步骤](README.md#试用专业工具与文档导出)包含三零件支架和同一份镜头处方的两种文本。

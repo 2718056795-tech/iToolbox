@@ -24,17 +24,29 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.13（17）兼容版开发构建（5f60fc8）](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804462)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,412,550 字节，SHA-256 为 `aacf9bd8675ec0daaf42906276f8a9dadfb9944250162c605fa2a17229d31099`。
 
+如滚动地址仍读到旧包，请复制 [0.3.13 固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/bbbf39778ec965f44ca0a4658b9c25fb3d386aa8/Downloads/iToolbox-compatible.ipa)。两条地址均已匿名下载并核对完整性。
+
 本版修复[无线 U 盘](#无线-u-盘)选完文件后列表不更新的问题。点「选择文件」选一份，或用「多选」批量添加。确认出现「已选」和文件名后再开启会话。系统选择器没有返回时，也可以在「文件」中拷贝原件，再回本页粘贴。
 
 「工具 → 专业工具」提供 3D 和光学文件预览。提取表格可导出 Excel，笔记与转写结果可生成思维导图。下载[五份示例](Docs/Check0312.zip)，对照[操作步骤](#试用专业工具与文档导出)检查。也可[试用五项文件功能](#试用五项新功能)。真机与平台限制见[验收记录](FEATURES.md)。[回退到 0.3.12](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b94a9e0b7a08485cc18fb047222e2d8045e6e980/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-下列过往版本截图来自 iPhone 15 Pro Max 模拟器的[页面与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51357998925/job/158670506022)、[文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687234627)和[媒体处理测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687233859)。模拟器没有充电传感器，未返回的数值留空。演示文件和模型不随安装包发布。点击图片可查看原尺寸。
+下列截图来自 iPhone 15 Pro Max 模拟器。无线 U 盘截图来自 [0.3.13 选取文件实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)，充电、文件、工具、3D、光学、表格和思维导图截图来自 [0.3.12 导航与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)。模拟器没有充电传感器，未返回的数值留空。演示文件不随安装包发布。点击图片可查看原尺寸。
 
 | 充电 | 文件 | 工具 |
 |:---:|:---:|:---:|
 | [![充电](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![文件](Docs/Screens/FileTools.png)](Docs/Screens/FileTools.png) | [![工具](Docs/Screens/Tools.png)](Docs/Screens/Tools.png) |
+
+| 3D 装配 | 单独查看零件 | 光学面表 |
+|:---:|:---:|:---:|
+| [![3D 装配](Docs/Screens/CAD.png)](Docs/Screens/CAD.png) | [![单独查看零件](Docs/Screens/CADLens.png)](Docs/Screens/CADLens.png) | [![光学面表](Docs/Screens/Optics.png)](Docs/Screens/Optics.png) |
+
+| 无线 U 盘选取结果 | 导出 Excel | 思维导图 |
+|:---:|:---:|:---:|
+| [![无线 U 盘选取结果](Docs/Screens/DriveSelection.png)](Docs/Screens/DriveSelection.png) | [![导出 Excel](Docs/Screens/Excel.png)](Docs/Screens/Excel.png) | [![思维导图](Docs/Screens/MindMap.png)](Docs/Screens/MindMap.png) |
+
+以下为早期版本的[页面与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51357998925/job/158670506022)、[文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687234627)和[媒体处理测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687233859)截图。
 
 | 选图保存 | 整理 PDF | 时间轴笔记 |
 |:---:|:---:|:---:|
