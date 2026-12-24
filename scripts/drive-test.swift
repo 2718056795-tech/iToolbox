@@ -103,10 +103,10 @@ private final class Client: @unchecked Sendable {
 private enum DriveIntegration {
     private struct Entry: Decodable { let id: UUID; let name: String; let size: Int }
 
-    static func main() {
+    static func main() async {
         do {
-            try run()
-            print("无线 U 盘本机回环通过。已核对页面、权限、多段双向字节、确认时序和停止行为。")
+            try await run()
+            print("无线 U 盘本机回环通过。已核对选取副本、页面、权限、多段双向字节、确认时序和停止行为。")
         } catch let failure as Failure {
             print("无线 U 盘回环失败。\(failure.step)")
             exit(1)
@@ -117,16 +117,24 @@ private enum DriveIntegration {
         }
     }
 
-    private static func run() throws {
+    private static func run() async throws {
         let host = local.rawValue.map { String($0) }.joined(separator: ".")
         let binding = DriveServer.Binding(parameters: localTCP(), host: host) { $0 == local.rawValue }
         // Each payload exceeds the server's 128 KiB chunk size several times.
         let outbound = Data((0..<(4 * 128 * 1024 + 37)).map { UInt8(truncatingIfNeeded: $0 ^ ($0 >> 9)) })
         let inbound = Data(outbound.reversed()) + Data([0, 255, 10, 13])
-        let file = try DriveFile(name: "本地样本.bin", size: outbound.count)
-        let writer = try file.makeWriter()
-        try writer.write(contentsOf: outbound)
-        try writer.close()
+        // Simulate a short-lived provider URL, including its release as
+        // soon as the delegate returns. Only the private copy is sent.
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let source = scratch.appendingPathComponent("本地样本.bin")
+        try outbound.write(to: source)
+        let items = ImportItem.documents([source], format: .drive)
+        try FileManager.default.removeItem(at: source)
+        let batch = await DriveImportBatch.prepare(items, existing: []) { _, _ in }
+        guard let file = batch.files.first, batch.issue == nil, file.name == "本地样本.bin",
+              file.size == outbound.count else { throw Failure("文件导入失败") }
 
         let events = Mailbox<DriveServer.Event>()
         let server = DriveServer(files: [file], testing: binding, notify: events.put)

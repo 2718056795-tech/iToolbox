@@ -9,12 +9,12 @@ enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, optics
 
     // Ask Files to materialize documents before handing off to us. The app
-    // never edits the source. Large media/drive transfers keep in-place access
+    // never edits the source. Large media transfers keep in-place access
     // to avoid an additional system copy of the whole batch.
     var requestDocumentCopy: Bool {
         switch self {
-        case .pdf, .documents, .subtitles, .cad, .optics: return true
-        case .audiovisual, .images, .movies, .drive, .whisperModel: return false
+        case .pdf, .documents, .subtitles, .cad, .optics, .drive: return true
+        case .audiovisual, .images, .movies, .whisperModel: return false
         }
     }
 
@@ -96,7 +96,7 @@ enum ImportFormat: Sendable, Equatable {
     /// listings remain name-only and never open unrelated files.
     func importName(for url: URL) throws -> URL {
         guard url.isFileURL else { throw ImportFailure.unavailable }
-        if requestDocumentCopy, !url.hasDirectoryPath {
+        if self != .drive, requestDocumentCopy, !url.hasDirectoryPath {
             let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
             let candidate = temporary ? url.deletingPathExtension() : url
             if temporary, accepts(candidate) { return candidate }

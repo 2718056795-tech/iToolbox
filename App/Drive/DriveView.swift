@@ -8,42 +8,43 @@ private final class DriveModel: ObservableObject {
     @Published var message: String?
     @Published private(set) var server: DriveServer?
     @Published private(set) var address: String?
-    @Published private(set) var importing = false
+    @Published var importIssue: String?
+    @Published private(set) var stage = ""
+    var importing: Bool { !stage.isEmpty }
     private var generation = UUID()
-    private var selection: Task<[DriveFile], Error>?
+    private var selection: Task<Void, Never>?
 
     func add(_ items: [ImportItem]) {
-        guard server == nil, !importing, !items.isEmpty else { return }
-        guard sending.count + items.count <= DriveRequest.countLimit else {
-            message = DriveFileError.limit.localizedDescription
+        guard server == nil, !importing else {
+            importIssue = "请在准备完成、会话停止后再添加文件。"
             return
         }
-        importing = true
+        guard !items.isEmpty else {
+            importIssue = "系统没有返回文件，请重新选择或从「文件」拷贝后粘贴。"
+            return
+        }
         message = nil
-        let previous = sending.reduce(0) { $0 + $1.size }
-        let task = Task.detached(priority: .userInitiated) {
-            var bytes = previous
-            var files = [DriveFile]()
-            for item in items {
-                try Task.checkCancellation()
-                let file = try await DriveFile.selected(item)
-                bytes += file.size
-                guard bytes <= DriveRequest.totalLimit else { throw DriveFileError.limit }
-                files.append(file)
+        importIssue = nil
+        stage = "正在准备文件…"
+        let existing = sending
+        selection = Task { [weak self] in
+            let result = await DriveImportBatch.prepare(items, existing: existing) { [weak self] index, name in
+                self?.stage = "正在准备 \(index) / \(items.count) · \(name)"
             }
-            return files
-        }
-        selection = task
-        Task { [weak self] in
-            let result = await task.result
             guard let self else { return }
-            self.importing = false
+            self.sending.append(contentsOf: result.files)
+            self.importIssue = result.issue
+            self.stage = ""
             self.selection = nil
-            switch result {
-            case .success(let files): self.sending.append(contentsOf: files)
-            case .failure(let error): self.message = error.localizedDescription
-            }
+            ImportTrace.mark(result.files.isEmpty ? "drive-failed" : "drive-ready")
         }
+    }
+
+    func cancelImport() { selection?.cancel() }
+
+    func remove(_ file: DriveFile) {
+        guard server == nil, !importing else { return }
+        sending.removeAll { $0.id == file.id }
     }
 
     func start() {
@@ -112,7 +113,10 @@ struct DriveView: View {
                         Label("停止传输", systemImage: "stop.circle.fill")
                     }
                 } else {
-                    Button { drive.start() } label: {
+                    Button {
+                        importing = nil
+                        drive.start()
+                    } label: {
                         Label("开启临时会话", systemImage: "personalhotspot")
                     }
                     .disabled(drive.importing)
@@ -125,10 +129,31 @@ struct DriveView: View {
             }
 
             Section {
+                if drive.importIssue != nil {
+                    ImportNotice(message: $drive.importIssue)
+                        .buttonStyle(.borderless).listRowSeparator(.hidden)
+                }
+                if drive.importing {
+                    HStack {
+                        ProgressView()
+                        Text(drive.stage).privacySensitive().font(.subheadline).lineLimit(2).truncationMode(.middle)
+                        Spacer()
+                        Button("取消") { drive.cancelImport() }.frame(minHeight: 44)
+                    }
+                } else if drive.server == nil {
+                    selectionControls
+                }
+                if !drive.sending.isEmpty {
+                    let bytes = drive.sending.reduce(0) { $0 + $1.size }
+                    let total = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+                    Label("已选 \(drive.sending.count) 个文件 · \(total)", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxTint)
+                        .accessibilityIdentifier("drive-summary")
+                }
                 ForEach(drive.sending) { file in
                     row(file) {
                         Button(role: .destructive) {
-                            drive.sending.removeAll { $0.id == file.id }
+                            drive.remove(file)
                         } label: {
                             Image(systemName: "minus.circle")
                         }
@@ -136,17 +161,7 @@ struct DriveView: View {
                         .disabled(drive.server != nil || drive.importing)
                     }
                 }
-                if drive.importing {
-                    ProgressView("正在准备文件…")
-                } else if drive.server == nil {
-                    Button { importing = .files } label: {
-                        Label("选择文件", systemImage: "plus.circle")
-                    }
-                    Button { importing = .folder } label: {
-                        Label("从文件夹选择", systemImage: "folder")
-                    }
-                    .accessibilityIdentifier("import-folder")
-                } else if drive.sending.isEmpty {
+                if drive.server != nil && drive.sending.isEmpty {
                     Text("本次只接收文件").foregroundStyle(.secondary)
                 }
             } header: {
@@ -179,12 +194,15 @@ struct DriveView: View {
         .toolboxList()
         .navigationTitle("无线 U 盘")
         .onAppear {
+            #if DEBUG && targetEnvironment(simulator)
+            FileImportSample.preparePasteIfRequested()
+            #endif
             guard !loadedDownloads, !downloads.isEmpty else { return }
             loadedDownloads = true
             drive.add(downloads.map { .picked($0.file.url, format: .drive) })
         }
         .modifier(DocumentImport(route: $importing, format: .drive, multiple: true,
-                                 issue: $drive.message, receive: drive.add))
+                                 issue: $drive.importIssue, receive: drive.add))
         .sheet(item: $exporting) { file in
             DriveExport(file: file)
         }
@@ -192,6 +210,37 @@ struct DriveView: View {
             if phase == .background { drive.stop("应用进入后台，传输已停止。") }
         }
         .onDisappear { drive.stop() }
+    }
+
+    @ViewBuilder private var selectionControls: some View {
+        ResponsiveRow {
+            Button {
+                drive.importIssue = nil
+                importing = .singleFile
+            } label: {
+                Label("选择文件", systemImage: "plus.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("drive-import")
+            Button("多选") {
+                drive.importIssue = nil
+                importing = .files
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityIdentifier("drive-multiple")
+        }
+        .buttonStyle(.borderless)
+        if let route = importing {
+            Text(route.isFolder ? "请选中目录，再勾选需要的文件。" :
+                 "正在等待系统返回文件。若有「打开」按钮，请点它确认。未返回时可重选或粘贴原件。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        ImportAlternatives(format: .drive, route: $importing) { files in
+            importing = nil
+            drive.add(files)
+        }
+        .buttonStyle(.borderless)
     }
 
     private func row<Actions: View>(_ file: DriveFile, @ViewBuilder actions: () -> Actions) -> some View {

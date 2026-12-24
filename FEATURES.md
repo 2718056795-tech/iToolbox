@@ -4,6 +4,8 @@
 
 ### 0.3.12（16）
 
+- [开发构建 2477069](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814799/job/159115873965)采用 Xcode 26.3 和 iOS 26.2 SDK。303 项 Mac 测试全部通过。无线 U 盘另通过本机双向传输。兼容版与独立版均已核对版本、arm64 主程序、3D 引擎文件、开源许可和测试样本排除情况。独立版含小组件，需自行签名。最低系统版本为 iOS 17。
+- [兼容版固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b94a9e0b7a08485cc18fb047222e2d8045e6e980/Downloads/iToolbox-compatible.ipa)和 dev 滚动地址均可匿名下载。两份 IPA 与构建产物逐字节相同，文件大小为 7,394,190 字节。示例包同样通过下载比对。
 - 「工具」在原有两组下增加「专业工具」。[试用样本和检查步骤](README.md#试用专业工具与文档导出)包含三零件支架和同一份镜头处方的两种文本。
 - 本地离线渲染测试用 Three.js、Open CASCADE Technology 实际打开 STEP、IGES、STL、OBJ。支架读出 Base、Support、Lens ring 共 8,996 个三角面，外形约 76 × 46 × 60 mm。图形加速和软件预览分别验证点选镜圈、恢复总装、线框、旋转、复位、缩放及三个正交视角。损坏的 STEP、STL 和 OBJ 返回错误。测试环境为 Linux Chromium，iPhone 使用系统 WebKit。
 - 光学读取器用 [ray-optics 公开样本](https://github.com/mjhoptics/ray-optics/tree/master/src/rayoptics)核对了 14 份 CODE V、2 份 Zemax 文件的面数和 CSV 行数。压缩包内两份合成处方另经应用的文件复制和解析流程，核对镜头名、主波长、光阑、半径、间距、材料。只读静态字段，不执行求解。
@@ -12,6 +14,9 @@
 - Linux Debug 和 Release 各通过 257 项测试。实际文件授权、复杂模型内存和真机显示仍需在目标设备检查。
 
 ### 0.3.11（15）
+
+- [媒体模拟器](https://github.com/2718056795-tech/iToolbox/actions/runs/51482286250/job/159110881370)通过 5 项测试，包括下载无声视频、提取字幕再返回保持选择、视频转 GIF、相册写入和 Whisper 本地转写。
+- [文件导入复测](https://github.com/2718056795-tech/iToolbox/actions/runs/51482286250/job/159110881742)通过 6 项导入测试和 2 项离线摘要测试。首轮笔记直选 PDF、TXT 未收到系统返回，换一台模拟器复测通过。出现此类情况可改用「按文件夹筛选」。模拟器不具备 Apple 智能，跳过系统生成式摘要。
 
 - [构建 2a7d0d3](https://github.com/2718056795-tech/iToolbox/actions/runs/51482286168/job/159097568110)使用 Xcode 26.3 和 iOS 26.2 SDK，286 项 Mac 测试全部通过。其中含真实图片识字、无声视频四帧识别、字幕合并与 SRT 导出回读。无线 U 盘另通过本机回环传输。兼容版、独立版均已构建并核对包内容，最低系统 iOS 17，独立版保留小组件。
 

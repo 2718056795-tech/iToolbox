@@ -95,3 +95,45 @@ enum DriveFileError: LocalizedError {
         }
     }
 }
+
+/// Prepare one selection independently of the network session. Keep every
+/// completed private copy even when a different provider item fails.
+struct DriveImportBatch {
+    private(set) var files = [DriveFile]()
+    private(set) var failures = [String]()
+    private(set) var cancelled = false
+
+    static func prepare(_ items: [ImportItem], existing: [DriveFile],
+                        progress: @escaping @MainActor (Int, String) -> Void) async -> Self {
+        var result = Self()
+        var bytes = existing.reduce(0) { $0 + $1.size }
+        for (index, item) in items.enumerated() {
+            if Task.isCancelled { result.cancelled = true; break }
+            if existing.count + result.files.count >= DriveRequest.countLimit {
+                result.failures.append("已达 32 个文件，余下 \(items.count - index) 个未加入。")
+                break
+            }
+            await progress(index + 1, item.name)
+            do {
+                let file = try await DriveFile.selected(item)
+                guard file.size <= DriveRequest.totalLimit - bytes else {
+                    result.failures.append(item.describe(DriveFileError.limit))
+                    continue
+                }
+                bytes += file.size
+                result.files.append(file)
+            } catch {
+                if Task.isCancelled { result.cancelled = true; break }
+                result.failures.append(item.describe(error))
+            }
+        }
+        return result
+    }
+
+    var issue: String? {
+        var lines = Array(failures.prefix(3))
+        if failures.count > lines.count { lines.append("另有 \(failures.count - lines.count) 项未加入。") }
+        if cancelled { lines.append("已取消，已完成的文件保留在列表中。") }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+}

@@ -33,7 +33,45 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
-    private func checkImport(_ filename: String, expectedText: [String]? = nil, selectDirectory: Bool = false) {
+    func testWirelessDrivePasteWithoutSystemPicker() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-itb-picker-fixture", "-itb-paste-fixture"]
+        app.launch()
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        files.tap()
+        let controls = app.descendants(matching: .any)
+        let entry = controls["tool-无线 U 盘"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let paste = controls["import-paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 12))
+        let summary = controls["drive-summary"].firstMatch
+        XCTAssertFalse(summary.exists)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"),
+                                             object: paste)], timeout: 12)
+        if !paste.isHittable { app.swipeUp() }
+        paste.tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 25))
+        XCTAssertFalse(controls["import-error"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["取消共享"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["开启临时会话"].firstMatch.isEnabled)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iToolbox-Drive-Paste"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    @MainActor
+    func testWirelessDriveThroughFiles() {
+        checkImport("03-Word", drive: true)
+    }
+
+    @MainActor
+    private func checkImport(_ filename: String, expectedText: [String]? = nil,
+                             selectDirectory: Bool = false, drive: Bool = false) {
         continueAfterFailure = false
         let notes = expectedText != nil
         let app = XCUIApplication()
@@ -42,7 +80,7 @@ final class FileImportTests: XCTestCase {
 
         func capture(_ stage: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            let screen = selectDirectory ? "Folder" : notes ? "Notes" : "PDF"
+            let screen = drive ? "Drive" : selectDirectory ? "Folder" : notes ? "Notes" : "PDF"
             attachment.name = "iToolbox-Files-\(screen)-\(filename)-\(stage)"
             attachment.lifetime = .keepAlways
             add(attachment)
@@ -62,10 +100,13 @@ final class FileImportTests: XCTestCase {
         }
 
         tap(app.tabBars.buttons["文件"].firstMatch)
-        tap(element(notes ? "tool-笔记与转写" : "tool-PDF 工具"))
-        let result = element(notes ? "notes-editor" : "pdf-page-2")
+        tap(element(drive ? "tool-无线 U 盘" : notes ? "tool-笔记与转写" : "tool-PDF 工具"))
+        // A file name in the system sheet is not evidence of a completed copy.
+        // This control appears only on the app's outgoing file rows.
+        let outgoing = app.buttons.matching(NSPredicate(format: "label == %@", "取消共享"))
+        let result = drive ? outgoing.firstMatch : element(notes ? "notes-editor" : "pdf-page-2")
         XCTAssertFalse(result.exists, "导入前工作区必须为空")
-        let importer = element(selectDirectory ? "import-folder" : notes ? "notes-import" : "pdf-import")
+        let importer = element(drive ? "drive-import" : selectDirectory ? "import-folder" : notes ? "notes-import" : "pdf-import")
         let error = element("import-error")
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
         // Match only the system picker's navigation control, never an app action.
@@ -226,13 +267,16 @@ final class FileImportTests: XCTestCase {
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         file.tap()
+        // The default drive importer returns on the first tap, like Notes.
+        // Allow the app to finish copying even when Files has no Open button.
+        let singleSelection = notes || drive
         // Some hosts force multi-select for all formats. Prefer the picker
         // confirmation over tapping an already selected cell a second time.
-        if ready(open, timeout: notes ? 3 : 20) {
+        if ready(open, timeout: singleSelection ? 3 : 20) {
             capture("Selected")
             open.tap()
-        } else if !notes && !result.exists {
-            return fail("选中 PDF 后系统「打开」按钮不可操作")
+        } else if !singleSelection && !result.exists {
+            return fail("选中 \(filename) 后系统「打开」按钮不可操作")
         }
 
         // A visible document in the system sheet is never an import result.
@@ -245,7 +289,7 @@ final class FileImportTests: XCTestCase {
             capture("Retry")
             if ready(open, timeout: 5) {
                 open.tap()
-            } else if notes {
+            } else if singleSelection {
                 // In single-select Files a stalled icon can ignore both a
                 // cell tap and a thumbnail tap. Start one fresh picker and
                 // locate the same named document again before retrying.
@@ -260,7 +304,20 @@ final class FileImportTests: XCTestCase {
         }
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         capture("Imported")
-        if let expectedText {
+        if drive {
+            let selected = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", filename + ".docx")).firstMatch
+            XCTAssertTrue(selected.waitForExistence(timeout: 8), "下载列表中缺少所选的 Word 文件")
+            XCTAssertEqual(outgoing.count, 1, "只能准备本次选中的文件")
+            let start = app.buttons["开启临时会话"].firstMatch
+            XCTAssertTrue(start.exists && start.isEnabled, "准备完毕后仍应等待用户手动开启会话")
+            XCTAssertFalse(app.buttons["停止传输"].firstMatch.exists)
+            result.tap()
+            let gone = NSPredicate(format: "exists == false")
+            wait(for: [XCTNSPredicateExpectation(predicate: gone, object: result),
+                       XCTNSPredicateExpectation(predicate: gone, object: selected)], timeout: 10)
+            XCTAssertTrue(importer.isEnabled)
+        } else if let expectedText {
             let text = result.value as? String ?? ""
             for marker in expectedText { XCTAssertTrue(text.contains(marker), "笔记缺少正文 \(marker)") }
         } else {

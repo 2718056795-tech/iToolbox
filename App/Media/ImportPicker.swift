@@ -7,6 +7,8 @@ import OSLog
 struct ImportRoute: Identifiable {
     let id = UUID()
     let isFolder: Bool
+    var singleTap = false
+    static var singleFile: Self { Self(isFolder: false, singleTap: true) }
     static var files: Self { Self(isFolder: false) }
     static var folder: Self { Self(isFolder: true) }
 }
@@ -37,14 +39,37 @@ private struct ImportPicker: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: Host, context: Context) {
         if route != nil { controller.request(self) }
+        else { controller.clearPendingRequest() }
     }
 
     static func dismantleUIViewController(_ controller: Host, coordinator: ()) {
         controller.invalidate(dismantling: true)
     }
 
-    final class Host: UIViewController, UIDocumentPickerDelegate {
+    // A host may wrap the picker. Identify callbacks by the request that
+    // created the delegate, not the UIKit controller passed back by the host.
+    @MainActor private final class RequestDelegate: NSObject, UIDocumentPickerDelegate {
+        weak var owner: Host?
+        let id: UUID
+
+        init(_ owner: Host, id: UUID) { self.owner = owner; self.id = id }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            owner?.picked(urls, for: id)
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
+            owner?.picked([url], for: id)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            owner?.cancel(id)
+        }
+    }
+
+    final class Host: UIViewController {
         private var configuration: ImportPicker?
+        private var callback: RequestDelegate?
         private var active: UIDocumentPickerViewController?
         private var handingOffFolder = false
 
@@ -94,9 +119,11 @@ private struct ImportPicker: UIViewControllerRepresentable {
             let copy = !folder && configuration.format.requestDocumentCopy
             let picker = UIDocumentPickerViewController(
                 forOpeningContentTypes: folder ? [.folder] : configuration.format.contentTypes, asCopy: copy)
-            picker.allowsMultipleSelection = !folder && configuration.multiple
+            picker.allowsMultipleSelection = !folder && configuration.multiple && !route.singleTap
             picker.shouldShowFileExtensions = true
-            picker.delegate = self
+            let proxy = RequestDelegate(self, id: route.id)
+            callback = proxy
+            picker.delegate = proxy
             active = picker
             ImportTrace.mark(folder ? "present-folder" : copy ? "present-copy" : "present-open")
             presenter.present(picker, animated: true) {
@@ -104,8 +131,8 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
         }
 
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard controller === active, let configuration else {
+        func picked(_ urls: [URL], for id: UUID) {
+            guard let configuration, configuration.route?.id == id else {
                 ImportTrace.mark("stale-picked")
                 return
             }
@@ -130,15 +157,20 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
         }
 
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            guard controller === active else { return }
+        func cancel(_ id: UUID) {
+            guard configuration?.route?.id == id else { return }
             ImportTrace.mark("cancel")
             finish(.cancelled)
+        }
+
+        func clearPendingRequest() {
+            if configuration != nil { invalidate() }
         }
 
         func invalidate(dismantling: Bool = false) {
             if dismantling, active != nil { ImportTrace.mark("host-dismantled") }
             active?.delegate = nil
+            callback = nil
             active = nil
             configuration = nil
         }
@@ -229,7 +261,8 @@ struct ImportAlternatives: View {
         VStack(alignment: .leading, spacing: 4) {
             ResponsiveRow {
                 Button { route = .folder } label: {
-                    Label("按文件夹筛选", systemImage: "line.3.horizontal.decrease.circle")
+                    Label(format == .drive ? "从文件夹选择" : "按文件夹筛选",
+                          systemImage: format == .drive ? "folder" : "line.3.horizontal.decrease.circle")
                         .font(.subheadline.weight(.medium)).frame(minHeight: 44)
                 }
                 .buttonStyle(.borderless)
@@ -243,7 +276,9 @@ struct ImportAlternatives: View {
                 .accessibilityIdentifier("import-paste")
             }
             HStack(spacing: 6) {
-                Text("选择文件夹后只列出\(format.label)。也可以在「文件」中拷贝原件再粘贴。")
+                Text(format == .drive
+                     ? "也可在「文件」中长按原件并拷贝，回到这里点「粘贴」。"
+                     : "选择文件夹后只列出\(format.label)。也可以在「文件」中拷贝原件再粘贴。")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)

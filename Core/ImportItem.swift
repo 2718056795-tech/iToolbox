@@ -29,6 +29,16 @@ struct ImportItem {
         }
     }
 
+    // The container may return its own short-lived Inbox rather than the
+    // guest application's copy. Capture the open file, not just its URL, while
+    // the callback is still running. No bytes are read on the UI thread.
+    static func capturedDriveCopy(_ url: URL, access: FileAccess) -> Self? {
+        guard let handle = try? OpenedImport(url, format: .drive, access: access) else { return nil }
+        return Self(name: handle.name) { directory in
+            (try handle.copy(into: directory), handle.name)
+        }
+    }
+
     #if canImport(UniformTypeIdentifiers)
     // Some hosts map HOME/Inbox to a per-app subdirectory of TMPDIR. Only
     // resolve aliases of our known roots, never the selected file itself.
@@ -53,6 +63,13 @@ struct ImportItem {
     static func document(_ url: URL, format: ImportFormat, captureCopyNow: Bool = true) -> Self {
         // Some containers force copy mode for every document picker. Avoid
         // coordinating the container's own transient Inbox or tmp files.
+        if format == .drive, captureCopyNow {
+            let grant = FileAccess(url: url)
+            if let file = capturedDriveCopy(url, access: grant) { return file }
+            // A provider may still require a coordinated read to download
+            // the original. Keep the grant across that asynchronous operation.
+            return coordinated(url, access: grant, format: format)
+        }
         let parent = url.deletingLastPathComponent().standardizedFileURL.path
         if transientRoots.inboxes.contains(parent) ||
             transientRoots.temporary.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) {
@@ -101,7 +118,10 @@ struct ImportItem {
         let name = supplied?.lastPathComponent ?? format.label
         let requested = supplied.flatMap { format.accepts($0) ? UTType(filenameExtension: $0.pathExtension) : nil }
         let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-            .filter { type in format.contentTypes.contains { type.conforms(to: $0) } }
+            .filter { type in
+                if format == .drive, type.conforms(to: .url) { return false }
+                return format.contentTypes.contains { type.conforms(to: $0) }
+            }
         guard let type = types.first(where: { $0 == requested }) ?? types.first else {
             return Self(name: name) { _ in
                 throw ImportFailure.message("没有可读取的\(format.label)副本，请改用「按文件夹筛选」。")
@@ -118,7 +138,9 @@ struct ImportItem {
             }
             let ext = format.accepts(url) ? url.pathExtension : type.preferredFilenameExtension
             let filename: String
-            if let supplied, let requested, type.conforms(to: requested) {
+            if format == .drive, let supplied, format.accepts(supplied) {
+                filename = supplied.lastPathComponent
+            } else if let supplied, let requested, type.conforms(to: requested) {
                 filename = supplied.lastPathComponent
             } else if format == .documents, type.conforms(to: .plainText), ext == nil {
                 filename = name + ".txt"
