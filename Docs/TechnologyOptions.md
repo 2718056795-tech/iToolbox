@@ -4,10 +4,14 @@
 
 ## 项目与代码对照
 
-截图所列的开源项目中，直接编译进应用的是 **whisper.cpp 和它的 ggml 后端**。另外，充电模块改写了 MiniWatts 的部分代码。其余项目用于评估功能和交互，没有随安装包分发。系统语音包与 Whisper 模型可分别使用，后者由用户按需安装。
+应用直接使用 **Three.js、occt-import-js、Open CASCADE Technology、whisper.cpp 和 ggml**。充电模块改写了 MiniWatts 的部分代码。Excel 和思维导图分别参考 ExcelJS、SimpleMindMap 的功能，采用 Swift 实现。系统语音包与 Whisper 模型可分别使用，Whisper 权重按需下载。
 
 | 用户关心的功能 | 已接入的实现 | 对应代码 |
 |---|---|---|
+| 3D 文件 | Three.js 渲染模型，Open CASCADE Technology 通过 occt-import-js 在本机把 STEP、IGES 转为网格。其他界面沿用 SwiftUI | [原生界面](../App/Professional/CADView.swift) · [视图](../scripts/cad/viewer.js) · [许可证和源码](CAD.md) |
+| Zemax 和 CODE V | 本地解析 ZMX 和 SEQ 静态处方字段，查看原文和面表，导出 CSV | [读取器](../Core/OpticsDocument.swift) · [面表](../App/Professional/OpticsView.swift) |
+| Excel | 原生生成 Office Open XML 工作簿，多表分别保存，可保留数字与文本编号 | [工作簿](../Core/ExcelWorkbook.swift) |
+| 思维导图 | 本地生成层级，SwiftUI 绘制，导出 OPML 和单页 PNG | [结构](../Core/NoteMindMap.swift) · [交互](../App/Notes/NoteMindMapPanel.swift) |
 | 硬字幕识别 | 参考 [video-subtitle-extractor](https://github.com/YaoFANGUK/video-subtitle-extractor) 的使用场景。用 AVFoundation 提取视频帧，Vision 识字，不运行 Python | [取帧与识别](../Core/ScreenCaptionReader.swift) · [字幕合并](../Core/ScreenCaptions.swift) |
 | 双语字幕 | [Apple Translation](https://developer.apple.com/documentation/translation/translationsession) 系统语言包，逐批翻译，保留起止时间 | [翻译面板](../App/Notes/BilingualSubtitlePanel.swift) · [批次](../Core/BilingualSubtitles.swift) |
 | 批量识字及表格 | [Apple Vision](https://developer.apple.com/videos/play/wwdc2025/272/) 本机文档识别。旧系统按文字位置估计行列。未集成桌面后端 | [图片](../Core/ImageTextBatch.swift) · [表格识别](../App/PDF/TableReader.swift) · [CSV](../Core/ExtractedTable.swift) |
@@ -16,7 +20,7 @@
 | 离线语音识别 | 静态编译 whisper.cpp 和 ggml，按需安装 Whisper Small 多语种模型 | [版本和编译选项](../scripts/build-whisper.sh) · [C++ 接口](../Native/ITBWhisper.cpp) · [读取音轨](../Core/SpeechAssetReader.swift) · [Swift 调用](../App/Notes/WhisperEngine.swift) |
 | 视频转时间轴笔记、导出 SRT | 参考 [BiliNote](https://github.com/JefferyHcool/BiliNote) 的时间轴，使用本机引擎取得片段，Swift 编排字幕。尚不支持把字幕压入画面 | [时间轴](../Core/TimelineNotes.swift) · [SRT 导出](../Core/SRTExport.swift) |
 | PDF 扫描件转搜索版 | Apple PDFKit、Vision、Core Text。借鉴 BentoPDF 和 Stirling-PDF 的页面操作与导出流程 | [页面识别](../Core/PDFPageText.swift) · [透明文字层](../Core/PDFSearch.swift) |
-| 文档转 Markdown 或 TXT | 参考 [MarkItDown](https://github.com/microsoft/markitdown) 的文件分类，Swift 本机转换。支持读取 DOCX 正文，暂不生成可编辑的 Office 文件 | [文档转换](../Core/DocumentMarkdown.swift) · [离线摘录](../Core/NoteHighlights.swift) |
+| 文档转 Markdown 或 TXT | 参考 [MarkItDown](https://github.com/microsoft/markitdown) 的文件分类，Swift 本机转换。支持读取 DOCX 正文，暂不导出 DOCX 或 PPTX | [文档转换](../Core/DocumentMarkdown.swift) · [离线摘录](../Core/NoteHighlights.swift) |
 | 主体抠图、换背景 | Apple Vision 前景分割和 Core Image 合成。支持批量导出 PNG，暂不自动裁成证件照 | [前景与背景](../Core/SubjectCutout.swift) |
 | 普通视频、实况照片及 X 动图转 GIF | 系统 AVFoundation 和 Image I/O，本机编码并检查输出 | [选段计划](../Core/VideoGIF.swift) · [编解码](../App/Media/MediaVideo.swift) · [播放](../App/Media/GIFPlayback.swift) |
 
@@ -53,7 +57,7 @@
 | 候选项目 | 适合借鉴的部分 | 暂缓的理由和下一步验证 |
 |---|---|---|
 | [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF/blob/504c5dcb0b158356baaacbe57f36be1817730341/LICENSE) | 批处理、选页、OCR、导出后检查 | Java 服务及部分外部工具不适合直接嵌入本机应用。主许可证对多个目录列出例外。继续用系统框架实现常用操作 |
-| [Filee](https://github.com/KnifeLemon/Filee/blob/4d070840fceffdd39fcbe91721d9784eec937e55/src/Filee.Engines/Pdf/PdfDocumentReader.Tables.cs) | 用矢量框线和文字坐标推断表格结构 | MIT 的 .NET 桌面项目。已用系统视觉框架实现表格转 CSV。跨页重复表头、合并单元格和数字日期都需可复核。整页截图放进 Word 或 PPT 无法满足可编辑需求 |
+| [Filee](https://github.com/KnifeLemon/Filee/blob/4d070840fceffdd39fcbe91721d9784eec937e55/src/Filee.Engines/Pdf/PdfDocumentReader.Tables.cs) | 用矢量框线和文字坐标推断表格结构 | MIT 的 .NET 桌面项目。已用系统视觉框架实现表格转 XLSX 和 CSV。跨页重复表头、合并单元格和数字日期都需可复核。整页截图放进 Word 或 PPT 无法满足可编辑需求 |
 | [BentoPDF](https://github.com/alam00000/bentopdf) | 对比两版 PDF 的内容 | 对于原生文字先比较段落和页码。扫描件需额外对齐页面，避免将轻微偏移或 OCR 差异当成修改 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 和 [Tesseract](https://github.com/tesseract-ocr/tesseract) | 版面识别与额外语言 | 先用系统 OCR 完成可搜索文件。引入另一套模型前需实测中文表格、倾斜页面及内存占用 |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 和 [ncnn](https://github.com/Tencent/ncnn) | 在手机分块增强照片 | 可能补出与原件不同的纹理。应验证大图拼接边缘、发热和细小文字准确性，避免宣称「无损还原」 |
