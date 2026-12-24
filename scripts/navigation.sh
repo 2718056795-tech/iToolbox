@@ -91,14 +91,14 @@ fi
 # Keep the seeded Whisper model and the Photos writes on a dedicated device.
 # The navigation suite still runs every test not explicitly assigned here.
 imports=(FileImportTests DeviceSummaryTests)
-media=(MediaOperationTests PhotoWriteTests VideoGIFTests WhisperTests)
+media=(DownloadActionsTests MediaOperationTests PhotoWriteTests VideoGIFTests WhisperTests)
 if [[ "$suite" == media || "$suite" == all ]]; then
     whisper_sample=0
     bash scripts/seed-whisper-test.sh "$phone" "$bid" || whisper_sample=$?
     if [[ $whisper_sample -eq 77 ]]; then
         echo "::warning::Whisper model host unavailable. On-device Whisper test skipped."
         if [[ "$suite" == media ]]; then
-            media=(MediaOperationTests PhotoWriteTests VideoGIFTests)
+            media=(DownloadActionsTests MediaOperationTests PhotoWriteTests VideoGIFTests)
         else
             filter_args+=(-skip-testing:NavigationTests/WhisperTests)
         fi

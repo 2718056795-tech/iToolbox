@@ -1,0 +1,107 @@
+import Foundation
+
+/// One rectangular worksheet. The page and table indices are one-based,
+/// relative to the selection. CSV cannot represent cell spans.
+struct ExtractedTable: Sendable {
+    struct Cell: Sendable {
+        let rows: ClosedRange<Int>
+        let columns: ClosedRange<Int>
+        let text: String
+    }
+
+    struct Fragment: Sendable {
+        let bounds: CGRect
+        let text: String
+    }
+
+    let page: Int
+    let number: Int
+    let estimated: Bool
+    var rows: [[String]]
+
+    var width: Int { rows.first?.count ?? 0 }
+    var title: String { "第 \(page) 页 · 表 \(number)" }
+
+    static func structured(_ cells: [Cell], page: Int, number: Int) -> Self? {
+        guard let lastRow = cells.map(\.rows.upperBound).max(), (0..<500).contains(lastRow),
+              let lastColumn = cells.map(\.columns.upperBound).max(), (1..<64).contains(lastColumn),
+              cells.allSatisfy({ $0.rows.lowerBound >= 0 && $0.columns.lowerBound >= 0 }),
+              cells.contains(where: { !$0.text.isEmpty }) else { return nil }
+        var rows = Array(repeating: Array(repeating: "", count: lastColumn + 1), count: lastRow + 1)
+        // The same merged cell can appear in multiple rows. Write only its top left.
+        for cell in cells {
+            rows[cell.rows.lowerBound][cell.columns.lowerBound] = cell.text
+        }
+        return Self(page: page, number: number, estimated: false, rows: rows)
+    }
+
+    /// Vision's normalized coordinates start at the bottom left. Group by
+    /// baseline, then align to the most populated row, leaving missing cells blank.
+    static func estimate(_ input: [Fragment], page: Int) -> Self? {
+        let pieces = input.filter { !$0.text.isEmpty && !$0.bounds.isEmpty && !$0.bounds.isInfinite }
+            .sorted { $0.bounds.midY > $1.bounds.midY }
+        var lines: [[Fragment]] = []
+        for piece in pieces {
+            let box = piece.bounds
+            if let previous = lines.last?.first?.bounds,
+               abs(previous.midY - box.midY) < min(previous.height, box.height) * 0.6 {
+                lines[lines.count - 1].append(piece)
+            } else {
+                lines.append([piece])
+            }
+        }
+        guard lines.count <= 500 else { return nil }
+        lines = lines.map { $0.sorted { $0.bounds.minX < $1.bounds.minX } }
+        guard let anchors = lines.max(by: { $0.count < $1.count }), anchors.count <= 64 else { return nil }
+        if anchors.count < 2 {
+            // Short receipts are often read as one line per item, price at right.
+            var pairs = 0
+            let rows = lines.map { line -> [String] in
+                let text = line[0].text
+                if let split = text.lastIndex(where: \.isWhitespace) {
+                    let amount = String(text[text.index(after: split)...])
+                    if amount.range(of: #"^[¥￥$€]?[-+]?[0-9]+([.,][0-9]+)*$"#, options: .regularExpression) != nil {
+                        pairs += 1
+                        return [String(text[..<split]).trimmingCharacters(in: .whitespaces), amount]
+                    }
+                }
+                return [text, ""]
+            }
+            return pairs >= 2 ? Self(page: page, number: 1, estimated: true, rows: rows) : nil
+        }
+        let rows = lines.map { line -> [String] in
+            var values = Array(repeating: "", count: anchors.count)
+            var next = 0
+            for (index, fragment) in line.enumerated() {
+                let last = anchors.count - (line.count - index)
+                func distance(_ column: Int) -> CGFloat {
+                    let a = anchors[column].bounds, b = fragment.bounds
+                    return min(abs(a.minX - b.minX), abs(a.midX - b.midX), abs(a.maxX - b.maxX))
+                }
+                let column = (next...last).min { distance($0) < distance($1) } ?? next
+                values[column] = fragment.text
+                next = column + 1
+            }
+            return values
+        }
+        return Self(page: page, number: 1, estimated: true, rows: rows)
+    }
+
+    /// Always quote cells. Protect spreadsheet readers against formulas,
+    /// including leading controls, without changing signed decimal amounts.
+    private static func csvField(_ value: String) -> String {
+        let clean = value.replacingOccurrences(of: "\0", with: "")
+        let check = clean.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        let risky = check.first.map { "=+-@＝＋－＠".contains($0) } ?? false
+        let prefix = risky && check.range(of: #"^[+-][0-9]+([.][0-9]+)?$"#, options: .regularExpression) == nil ? "'" : ""
+        return "\"" + prefix + clean.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    func csv() -> Data {
+        var output = "\u{FEFF}"  // Detect UTF-8 when opened directly by Excel on Windows.
+        for row in rows {
+            output += row.map(Self.csvField).joined(separator: ",") + "\r\n"
+        }
+        return Data(output.utf8)
+    }
+}

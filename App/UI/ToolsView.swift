@@ -4,6 +4,7 @@ struct FileToolsView: View {
     var body: some View {
         ToolGroup("下载与传输", .download, .drive, featured: true)
         ToolGroup("文档处理", .pdf, .notes)
+        ToolGroup("文字与表格", .imageText, .table)
         ToolGroup("文档转换", .toPDF, .fromPDF)
     }
 }
@@ -16,14 +17,16 @@ struct ToolsView: View {
 }
 
 private enum Tool {
-    case download, drive, pdf, notes, toPDF, fromPDF, compression, conversion, bluetooth, nfc
+    case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, nfc
 
     var info: (name: String, detail: String, symbol: String, tint: Color) {
         switch self {
         case .download: return ("链接下载", "小红书、抖音、X 与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
         case .drive: return ("无线 U 盘", "在同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
         case .pdf: return ("PDF 工具", "整理页面、压缩、提取文字与扫描件识别", "doc.on.doc.fill", .red)
-        case .notes: return ("笔记与转写", "文档、字幕、音视频转写与离线摘要", "note.text", .indigo)
+        case .notes: return ("笔记与转写", "文档摘要、音视频转写、硬字幕与翻译", "note.text", .indigo)
+        case .imageText: return ("批量识字", "按顺序提取图片文字，合并为一份笔记", "text.viewfinder", .toolboxTint)
+        case .table: return ("提取表格", "识别 PDF 或图片中的表格，编辑并导出 CSV", "tablecells", .blue)
         case .toPDF: return (MediaJob.toPDF.rawValue, "按选择顺序将照片合成一份 PDF", "photo.stack.fill", .orange)
         case .fromPDF: return (MediaJob.fromPDF.rawValue, "将每页导出为一张 PNG 图片", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
@@ -44,6 +47,8 @@ private enum Tool {
         case .drive: DriveView()
         case .pdf: PDFWorkspace()
         case .notes: NoteWorkspace()
+        case .imageText: NoteWorkspace(images: [])
+        case .table: TableExtractorView()
         case .toPDF: MediaJob.toPDF.destination
         case .fromPDF: MediaJob.fromPDF.destination
         case .compression: CompressionView()

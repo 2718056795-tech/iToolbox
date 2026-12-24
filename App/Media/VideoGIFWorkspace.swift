@@ -45,11 +45,11 @@ private final class GIFSession: ObservableObject {
         progress?.cancel()
     }
 
-    func load(_ copy: @escaping (URL) async throws -> [URL]) {
+    func load(existing: MediaFolder? = nil, _ copy: @escaping (URL) async throws -> [URL]) {
         // Publish only once the replacement has an actual decodable frame.
         // A failed iCloud transfer must not erase the previous selection.
         run("正在读取视频") { [self] in
-            let folder = try MediaFolder()
+            let folder = try existing ?? MediaFolder()
             let files = try await copy(folder.url)
             guard files.count == 1, let url = files.first else { throw MediaFailure("请选择一个视频。") }
             try Task.checkCancellation()
@@ -80,6 +80,8 @@ private final class GIFSession: ObservableObject {
 }
 
 struct VideoGIFWorkspace: View {
+    var download: DownloadedFile? = nil
+    @State private var loadedDownload = false
     @StateObject private var session = GIFSession()
     @State private var photos = false
     @State private var route: ImportRoute?
@@ -155,6 +157,11 @@ struct VideoGIFWorkspace: View {
             }.ignoresSafeArea()
         }
         .sheet(item: $share) { result in MediaShare(files: [result.file.url]) }
+        .onAppear {
+            guard !loadedDownload, let download else { return }
+            loadedDownload = true
+            session.load(existing: download.folder) { _ in [download.file.url] }
+        }
         .onExitTool { session.cancel() }
     }
 

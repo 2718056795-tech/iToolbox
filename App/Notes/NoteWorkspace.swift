@@ -5,6 +5,10 @@ struct NoteWorkspace: View {
         case documents = "文档", subtitles = "字幕", video = "音视频", link = "链接"
     }
 
+    var movie: DownloadedFile? = nil
+    var screenText = false
+    var images: [DownloadedFile]? = nil
+    @State private var copied = false
     @StateObject private var session = NotesSession()
     @State private var mode = Mode.documents
     private enum ExportKind { case markdown, plainText, subtitles }
@@ -36,8 +40,11 @@ struct NoteWorkspace: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
+                if let report = session.imageReport, !session.busy {
+                    imageReport(report)
+                }
                 if session.title.isEmpty {
-                    inputs.disabled(session.busy)
+                    sourcePanel.disabled(session.busy)
                 } else if let batch = session.unfinished {
                     recovery(batch).disabled(session.busy)
                 } else {
@@ -66,7 +73,7 @@ struct NoteWorkspace: View {
         .background(ToolboxBackdrop())
         .tint(Color.toolboxTint)
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("笔记与转写")
+        .navigationTitle(images == nil ? "笔记与转写" : "批量识字")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -141,6 +148,7 @@ struct NoteWorkspace: View {
         reference = ""
         link = ""
         exportFormat = .markdown
+        copied = false
         session.clear()
     }
 
@@ -170,6 +178,63 @@ struct NoteWorkspace: View {
         // Validate the timestamp link format before starting a lengthy transcription.
         try TimelineNotes.validate(url)
         return url
+    }
+
+    @ViewBuilder private var sourcePanel: some View {
+        if let images {
+            ImageTextPanel(session: session, downloads: images)
+        } else if let movie {
+            if screenText {
+                HardSubtitleView(session: session, initialURL: movie.file.url)
+            } else {
+                Panel {
+                    Label("转写已下载的视频", systemImage: "waveform").font(.headline)
+                    Text(verbatim: movie.file.url.lastPathComponent).font(.subheadline).privacySensitive()
+                    languagePicker
+                    primary("开始转写", "waveform") {
+                        session.transcribeDownload(movie.file, folder: movie.folder, locale: locale)
+                    }
+                    .accessibilityIdentifier("notes-transcribe-download")
+                    hint("支持 30 分钟以内的视频。请保持应用在前台，无需再次下载。")
+                }
+            }
+        } else {
+            inputs
+        }
+    }
+
+    private func imageReport(_ report: String) -> some View {
+        Panel {
+            ResponsiveRow {
+                Text(report).font(.headline).monospacedDigit()
+                Spacer(minLength: 4)
+                if !session.title.isEmpty {
+                    Button {
+                        editing = false
+                        do {
+                            let text = try PlainNoteText.render(session.draft)
+                            UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: [.localOnly: true])
+                            copied = true
+                        } catch { session.message = error.localizedDescription }
+                    } label: {
+                        Label(copied ? "已复制" : "复制文字", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .frame(minHeight: 44)
+                    }
+                    .disabled(session.draft.isEmpty)
+                    .accessibilityIdentifier("ocr-copy")
+                    .onChange(of: session.draft) { copied = false }
+                }
+            }
+            if !session.imageIssues.isEmpty {
+                DisclosureGroup("查看 \(session.imageIssues.count) 项未识别的原因") {
+                    ForEach(session.imageIssues.indices, id: \.self) { index in
+                        Text(verbatim: session.imageIssues[index])
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                    }
+                }
+                .font(.subheadline)
+            }
+        }
     }
 
     private var modePicker: some View {
@@ -210,7 +275,7 @@ struct NoteWorkspace: View {
                 hint("旧版 Word 请先另存为 DOCX。PDF 没有文字层的页面会在本机识别，请核对结果。")
             case .subtitles:
                 Label("字幕转时间轴", systemImage: "captions.bubble").font(.headline)
-                Text("选择 SRT 或 WebVTT 字幕，按播放顺序整理笔记。")
+                Text("选择 SRT 或 WebVTT 生成笔记。下方也能从画面提取硬字幕。导入后可翻译并导出双语 SRT。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 referenceField
                 primary("选择字幕", "folder") { picking = .files }
@@ -251,6 +316,7 @@ struct NoteWorkspace: View {
                 ImportAlternatives(format: format, route: $picking, receive: receive)
             }
         }
+        if mode == .subtitles { HardSubtitleView(session: session) }
         if mode == .documents || mode == .subtitles {
             Button {
                 editing = false
@@ -439,6 +505,13 @@ struct NoteWorkspace: View {
             hint(session.partialCaptions
                  ? "仅导出已识别的片段，缺失时段会留空。字幕不含摘要和笔记修改。"
                  : "使用导入或识别时的字幕，不含摘要和笔记修改。自动转写的时间可能有偏差，请按原片核对。")
+        }
+        if !session.captions.isEmpty {
+            if #available(iOS 18.0, *) {
+                BilingualSubtitlePanel(session: session)
+            } else {
+                hint("双语字幕需要 iOS 18 或更高版本。可在上方导出原文 SRT。")
+            }
         }
     }
 

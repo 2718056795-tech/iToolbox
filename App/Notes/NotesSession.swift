@@ -66,6 +66,8 @@ final class NotesSession: ObservableObject {
     @Published private(set) var unfinished: SpeechBatch?
     @Published private(set) var captions: [NoteCue] = []
     @Published private(set) var partialCaptions = false
+    @Published var imageIssues: [String] = []
+    @Published var imageReport: String?
     @Published var draft = ""
     @Published var title = ""
     @Published var message: String?
@@ -84,12 +86,23 @@ final class NotesSession: ObservableObject {
         title = ""
         captions = []
         partialCaptions = false
+        imageReport = nil
+        imageIssues = []
         draft = ""
         importIssue = nil
         beforeSummary = nil
     }
 
-    private func run(_ label: String, action: @escaping @MainActor (Progress) async throws -> Void) {
+    func setScreenCaptions(_ cues: [NoteCue], title name: String, partial: Bool) throws {
+        let body = try TimelineNotes.markdown(cues, title: name, source: nil, deduplicateRolling: false)
+        try Task.checkCancellation()
+        captions = cues
+        partialCaptions = partial
+        draft = body
+        title = name
+    }
+
+    func run(_ label: String, action: @escaping @MainActor (Progress) async throws -> Void) {
         guard !busy else { return }
         let tracker = Progress(totalUnitCount: -1)
         status = label
@@ -136,6 +149,13 @@ final class NotesSession: ObservableObject {
                 throw MediaFailure("没能读取这段视频。")
             }
             try await build(file, folder: folder, name: "视频笔记", reference: reference, locale: locale, tracker: tracker)
+        }
+    }
+
+    func transcribeDownload(_ file: MediaFile, folder: MediaFolder, locale: Locale) {
+        run("正在读取视频…") { [self] tracker in
+            let source = VoiceSource(file: file.url, folder: folder, title: "视频笔记", reference: nil, locale: locale)
+            try await transcribe(source, tracker: tracker)
         }
     }
 
@@ -246,13 +266,14 @@ final class NotesSession: ObservableObject {
         beforeSummary = nil
     }
 
-    func exportSubtitles() {
+    func exportSubtitles(bilingual: [NoteCue]? = nil) {
         guard unfinished == nil, !captions.isEmpty else { return }
-        let originalCues = captions
-        let name = TimelineNotes.subtitleTitle(title, partial: partialCaptions)
+        let output = bilingual ?? captions
+        let name = TimelineNotes.subtitleTitle(bilingual == nil ? title : "双语_" + title,
+                                               partial: partialCaptions || output.count < captions.count)
         run("正在导出字幕…") { [self] _ in
             let folder = try MediaFolder()
-            let url = try await SRTExport.write(originalCues, title: name, into: folder.url)
+            let url = try await SRTExport.write(output, title: name, into: folder.url)
             try Task.checkCancellation()
             share = NoteExport(folder: folder, url: url)
         }

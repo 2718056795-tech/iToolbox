@@ -285,6 +285,8 @@ private final class MediaSession: ObservableObject {
 
 struct MediaWorkbench<Header: View>: View {
     let mode: MediaJob
+    var downloads: [DownloadedFile] = []
+    @State private var loadedDownloads = false
     @ViewBuilder var header: () -> Header
     @StateObject private var session = MediaSession()
     @State private var photos = false
@@ -379,6 +381,11 @@ struct MediaWorkbench<Header: View>: View {
         .toolboxList()
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
+        .onAppear {
+            guard !loadedDownloads, !downloads.isEmpty else { return }
+            loadedDownloads = true
+            session.inputs = downloads.map(\.file)
+        }
         .onChange(of: size) { session.resetResults() }
         .onChange(of: multiplier) { session.resetResults() }
         .onChange(of: prefix) { session.resetResults() }

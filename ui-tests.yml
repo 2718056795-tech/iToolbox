@@ -7,16 +7,18 @@ settings:
 targets:
   iToolbox:
     sources:
+      - path: UITests/Video/ITBCaptions.mp4
+        buildPhase: resources
       - path: UITests/Audio/ITBSpeech.m4a
         buildPhase: resources
       - path: UITests/Audio/ITBSpeechVideo.mp4
         buildPhase: resources
     settings:
       base:
-        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": "ITBSpeech.m4a ITBSpeechVideo.mp4"
+        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": "ITBSpeech.m4a ITBSpeechVideo.mp4 ITBCaptions.mp4"
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "ITBSpeech.m4a ITBSpeechVideo.mp4"
+          EXCLUDED_SOURCE_FILE_NAMES: "ITBSpeech.m4a ITBSpeechVideo.mp4 ITBCaptions.mp4"
         Debug:
           "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
   ITBFiles:
@@ -38,7 +40,7 @@ targets:
     platform: iOS
     sources:
       - path: UITests
-        excludes: ["Audio"]
+        excludes: ["Audio", "Video"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).navigationtests"

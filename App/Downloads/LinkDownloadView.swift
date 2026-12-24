@@ -52,6 +52,7 @@ struct LinkDownloadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
         .sheet(item: $session.export) { MediaShare(files: $0.urls) }
+        .navigationDestination(item: $session.destination) { $0.view }
         .confirmationDialog("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
                             isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
                             titleVisibility: .visible, presenting: replacement) { next in
@@ -194,6 +195,9 @@ struct LinkDownloadView: View {
                 actions
                 feedback
             }
+            if !stale && session.selectedCount > 0 {
+                moreActions
+            }
             ForEach(session.items) { item in
                 if let reason = item.issue {
                     Text("\(item.title) · \(reason)").font(.footnote).foregroundStyle(.secondary)
@@ -207,6 +211,34 @@ struct LinkDownloadView: View {
                     gifControls(item).disabled(session.busy || stale)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var moreActions: some View {
+        let choices = session.actions
+        if !choices.isEmpty {
+            Menu {
+                ForEach(choices, id: \.self) { action in
+                    Button { session.open(action) } label: {
+                        Label(action.rawValue, systemImage: action.icon)
+                    }
+                    .accessibilityIdentifier("link-open-" + action.rawValue)
+                }
+            } label: {
+                HStack {
+                    Label("继续处理所选", systemImage: "square.stack.3d.up")
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                }
+                .font(.subheadline.weight(.medium))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("link-continue")
+            .disabled(session.busy)
+        }
+        if choices.count <= 1 && session.selectedCount > 1 {
+            Text("单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。无线 U 盘一次最多 32 项。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

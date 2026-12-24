@@ -36,12 +36,17 @@ final class LinkSession: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var transferProgress: Progress?
     @Published var export: LinkExport?
+    @Published var destination: DownloadDestination?
     private var work: Task<Void, Never>?
 
     var busy: Bool { !status.isEmpty }
     var selectedCount: Int { items.filter(\.selected).count }
     var eligibleCount: Int { items.filter { $0.selected && !$0.saved && !$0.isTS }.count }
     var savedCount: Int { items.filter(\.saved).count + items.filter(\.gifSaved).count }
+    var actions: [DownloadAction] {
+        let selection = items.filter(\.selected)
+        return DownloadAction.choices(for: selection.map(\.link), hasTransportStream: selection.contains(where: \.isTS))
+    }
     var hasTemporaryFiles: Bool {
         items.contains { ($0.file != nil && !$0.saved) || ($0.gif != nil && !$0.gifSaved) }
     }
@@ -139,6 +144,41 @@ final class LinkSession: ObservableObject {
             if failures > 0 {
                 message = "有 \(failures) 项未完成。已保留成功的文件。"
             }
+        }
+    }
+
+    func open(_ action: DownloadAction) {
+        guard actions.contains(action) else { return }
+        let chosen = items.indices.filter { items[$0].selected }
+        begin("正在准备文件…") { [self] in
+            var next = [DownloadedFile]()
+            var total: Int64 = 0
+            for (offset, index) in chosen.enumerated() {
+                try Task.checkCancellation()
+                status = "正在准备 · \(offset + 1) / \(chosen.count)"
+                items[index].issue = nil
+                let file: MediaFile
+                do { file = try await fetch(index) }
+                catch {
+                    try Task.checkCancellation()
+                    items[index].issue = error.localizedDescription
+                    throw MediaFailure("部分文件未下载。可取消勾选失败项，或直接重试。")
+                }
+                if action != .drive && items[index].isTS {
+                    throw MediaFailure("已合并为 TS，请先存到“文件”并转换成 MP4，或发送到无线 U 盘。")
+                }
+                if action == .drive {
+                    total += file.bytes
+                    guard file.bytes <= Int64(DriveRequest.fileLimit) else {
+                        throw MediaFailure("\(items[index].title) 超过无线 U 盘的单个文件上限 64 MiB。")
+                    }
+                    guard total <= Int64(DriveRequest.totalLimit) else { throw DriveFileError.limit }
+                }
+                guard let folder = items[index].folder else { throw LinkError.storage }
+                next.append(DownloadedFile(file: file, folder: folder))
+            }
+            try Task.checkCancellation()
+            destination = DownloadDestination(action: action, files: next)
         }
     }
 

@@ -8,6 +8,7 @@ struct PDFWorkspace: View {
     @State private var choosingRange = false
     @State private var range = ""
     @State private var preview: PDFLeaf?
+    @State private var extractingTable = false
     @State private var dropTarget: UUID?
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -92,6 +93,9 @@ struct PDFWorkspace: View {
             Button("好", role: .cancel) {}
         } message: { Text(session.failure ?? "") }
         .sheet(item: $preview) { PDFPreview(leaf: $0) }
+        .navigationDestination(isPresented: $extractingTable) {
+            TableExtractorView(pages: selected ? book.selectedPages : book.pages)
+        }
         .sheet(item: $session.output) { PDFOutputView(export: $0) }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
@@ -283,6 +287,8 @@ struct PDFWorkspace: View {
                             }
                             .accessibilityIdentifier("pdf-export-searchable")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
+                            Button { extractingTable = true } label: { Label("提取表格", systemImage: "tablecells") }
+                                .accessibilityIdentifier("pdf-table")
                         }
                     } label: {
                         HStack(spacing: 3) {

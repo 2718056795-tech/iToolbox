@@ -6,8 +6,10 @@ import UIKit
 enum PreviewFixture {
     static let photos = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-photo-fixture")
-    static let enabled = photos || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
-    static let pageURL = photos ? "https://x.com/i/status/42" : "https://example.invalid/gallery"
+    static let captions = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
+        && ProcessInfo.processInfo.arguments.contains("-itb-actions-fixture")
+    static let enabled = photos || captions || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
+    static let pageURL = photos ? "https://x.com/i/status/42" : (captions ? "https://example.invalid/captions.mp4" : "https://example.invalid/gallery")
 
     static func configure(_ config: URLSessionConfiguration) {
         guard enabled else { return }
@@ -46,6 +48,14 @@ enum PreviewFixture {
                     return
                 }
                 mime = "video/quicktime"
+            case "/captions.mp4" where PreviewFixture.captions:
+                guard let sample = Bundle.main.url(forResource: "ITBCaptions", withExtension: "mp4"),
+                      let data = try? Data(contentsOf: sample) else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+                    return
+                }
+                content = data
+                mime = "video/mp4"
             case "/gallery":
                 let tags = (1...3).map {
                     #"<meta property="og:image" content="\#(PreviewFixture.pageURL)/\#($0).png">"#

@@ -5,12 +5,13 @@ import UniformTypeIdentifiers
 
 struct MediaPicker: UIViewControllerRepresentable {
     let mode: MediaJob
+    var maximum: Int = 0
     let onSelection: ([PHPickerResult]) -> Void
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var configuration = PHPickerConfiguration()
         configuration.filter = mode.isLive ? .livePhotos : (mode.inputType == .movie ? .videos : .images)
-        configuration.selectionLimit = mode.multi ? 0 : 1
+        configuration.selectionLimit = mode.multi ? maximum : 1
         if mode.multi { configuration.selection = .ordered }
         configuration.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: configuration)

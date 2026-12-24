@@ -33,27 +33,27 @@ enum PDFPageText {
         try Task.checkCancellation()
         let result: [Line]? = autoreleasepool {
             guard let raster = PDFRaster.recognition.render(ref, rotation: rotation) else { return nil }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            request.automaticallyDetectsLanguage = true
-            do {
-                let supported = try request.supportedRecognitionLanguages()
-                let preferred = ["zh-Hans", "en-US", "zh-Hant", "ja-JP"].filter(supported.contains)
-                if !preferred.isEmpty { request.recognitionLanguages = preferred }
-                try VNImageRequestHandler(cgImage: raster, options: [:]).perform([request])
-                let lines = (request.results ?? []).compactMap { result -> Line? in
-                    guard let text = result.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !text.isEmpty else { return nil }
-                    return Line(text: text, bounds: result.boundingBox)
-                }
-                return lines.contains { $0.text.rangeOfCharacter(from: .alphanumerics) != nil } ? lines : []
-            } catch {
-                return nil
-            }
+            return try? recognize(raster)
         }
         try Task.checkCancellation()
         return result
+    }
+
+    static func recognize(_ raster: CGImage) throws -> [Line] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        let supported = try request.supportedRecognitionLanguages()
+        let preferred = ["zh-Hans", "en-US", "zh-Hant", "ja-JP"].filter(supported.contains)
+        if !preferred.isEmpty { request.recognitionLanguages = preferred }
+        try VNImageRequestHandler(cgImage: raster, options: [:]).perform([request])
+        let lines = (request.results ?? []).compactMap { result -> Line? in
+            guard let text = result.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return nil }
+            return Line(text: text, bounds: result.boundingBox)
+        }
+        return lines.contains { $0.text.rangeOfCharacter(from: .alphanumerics) != nil } ? lines : []
     }
 }
 #endif

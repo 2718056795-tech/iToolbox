@@ -82,6 +82,8 @@ private final class DriveModel: ObservableObject {
 }
 
 struct DriveView: View {
+    var downloads: [DownloadedFile] = []
+    @State private var loadedDownloads = false
     @StateObject private var drive = DriveModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var importing: ImportRoute?
@@ -176,6 +178,11 @@ struct DriveView: View {
         }
         .toolboxList()
         .navigationTitle("无线 U 盘")
+        .onAppear {
+            guard !loadedDownloads, !downloads.isEmpty else { return }
+            loadedDownloads = true
+            drive.add(downloads.map { .picked($0.file.url, format: .drive) })
+        }
         .modifier(DocumentImport(route: $importing, format: .drive, multiple: true,
                                  issue: $drive.message, receive: drive.add))
         .sheet(item: $exporting) { file in

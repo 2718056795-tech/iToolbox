@@ -1,0 +1,39 @@
+import XCTest
+@testable import ToolboxCore
+
+final class ExtractedTableTests: XCTestCase {
+    func testMergedCellsAndLimits() throws {
+        let cell = ExtractedTable.Cell(rows: 0...0, columns: 0...1, text: "价格")
+        let result = try XCTUnwrap(ExtractedTable.structured([
+            cell, cell, .init(rows: 1...1, columns: 1...1, text: "3")
+        ], page: 2, number: 3))
+        XCTAssertEqual(result.rows, [["价格", ""], ["", "3"]])
+        XCTAssertFalse(result.estimated)
+        for end in [64, Int.max] {
+            XCTAssertNil(ExtractedTable.structured([.init(rows: 0...1, columns: 0...end, text: "A")], page: 1, number: 1))
+        }
+    }
+
+    func testPositionBasedRowsAndReceiptFallback() {
+        func word(_ text: String, _ x: CGFloat, _ y: CGFloat) -> ExtractedTable.Fragment {
+            .init(bounds: CGRect(x: x, y: y, width: 0.12, height: 0.08), text: text)
+        }
+        let grid = ExtractedTable.estimate([
+            word("10", 0.81, 0.3), word("数量", 0.4, 0.7), word("茶", 0.1, 0.31),
+            word("价格", 0.8, 0.71), word("名称", 0.1, 0.7)
+        ], page: 1)
+        XCTAssertEqual(grid?.rows, [["名称", "数量", "价格"], ["茶", "", "10"]])
+        let title = word("超市", 0.4, 0.9)
+        XCTAssertNil(ExtractedTable.estimate([title], page: 1))
+        XCTAssertEqual(ExtractedTable.estimate([title, word("茶 9.8", 0.1, 0.7), word("牛奶 ¥6", 0.1, 0.5)], page: 1)?.rows,
+                       [["超市", ""], ["茶", "9.8"], ["牛奶", "¥6"]])
+    }
+
+    func testExcelCSVEditsAndFormulaProtection() {
+        var table = ExtractedTable(page: 1, number: 1, estimated: false,
+                                   rows: [["old", "\t=1+1", "+SUM(A1)", "-1.25", "@bad", "＝2"]])
+        table.rows[0][0] = "甲,\"乙\"\n丙"
+        XCTAssertEqual(String(decoding: table.csv(), as: UTF8.self),
+                       "\u{feff}\"甲,\"\"乙\"\"\n丙\",\"'\t=1+1\",\"'+SUM(A1)\",\"-1.25\",\"'@bad\",\"'＝2\"\r\n")
+    }
+}
