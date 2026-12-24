@@ -22,11 +22,11 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.12（16）兼容版开发构建（2477069）](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814799)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,394,190 字节，SHA-256 为 `37cb62df8c66a79416c1de7d86f80601f7ddabc2bb7fd5ee5fa1eed8bba3cd93`。
+这是 [0.3.13（17）兼容版开发构建（5f60fc8）](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804462)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,412,550 字节，SHA-256 为 `aacf9bd8675ec0daaf42906276f8a9dadfb9944250162c605fa2a17229d31099`。
 
-如滚动地址仍读到旧包，请复制 [0.3.12 固定导入地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b94a9e0b7a08485cc18fb047222e2d8045e6e980/Downloads/iToolbox-compatible.ipa)。两条地址均已在未登录状态下载并核对完整性。
+本版修复[无线 U 盘](#无线-u-盘)选完文件后列表不更新的问题。点「选择文件」选一份，或用「多选」批量添加。确认出现「已选」和文件名后再开启会话。系统选择器没有返回时，也可以在「文件」中拷贝原件，再回本页粘贴。
 
-新增「工具 → 专业工具」中的 3D 文件和光学文件。提取表格可导出 Excel，笔记与转写结果可生成思维导图。下载[五份示例](Docs/Check0312.zip)，对照[操作步骤](#试用专业工具与文档导出)检查。也可[试用上轮五项功能](#试用五项新功能)。真机与平台限制见[验收记录](FEATURES.md)。[回退到 0.3.11](https://raw.githubusercontent.com/2718056795-tech/iToolbox/3fb51c2fac2c8b035734781e96faa5cf14910a94/Downloads/iToolbox-compatible.ipa)
+「工具 → 专业工具」提供 3D 和光学文件预览。提取表格可导出 Excel，笔记与转写结果可生成思维导图。下载[五份示例](Docs/Check0312.zip)，对照[操作步骤](#试用专业工具与文档导出)检查。也可[试用五项文件功能](#试用五项新功能)。真机与平台限制见[验收记录](FEATURES.md)。[回退到 0.3.12](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b94a9e0b7a08485cc18fb047222e2d8045e6e980/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
