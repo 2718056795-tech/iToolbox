@@ -27,6 +27,7 @@ struct OpticsView: View {
     @State private var document: OpticsDocument?
     @State private var filename = ""
     @State private var route: ImportRoute?
+    @State private var format = ImportFormat.zemax
     @State private var selected: Int?
     @State private var source = false
     @State private var page = 0
@@ -101,7 +102,7 @@ struct OpticsView: View {
                 .accessibilityIdentifier("optics-export")
             }
         }
-        .modifier(DocumentImport(route: $route, format: .optics, multiple: false, issue: $issue, receive: receive))
+        .modifier(DocumentImport(route: $route, format: format, multiple: false, issue: $issue, receive: receive))
         .sheet(item: $export) { item in MediaShare(files: [item.id]) }
         .onExitTool { work?.cancel() }
         #if DEBUG && targetEnvironment(simulator)
@@ -113,7 +114,7 @@ struct OpticsView: View {
                     defer { withExtendedLifetime(folder) {} }
                     let url = folder.url.appendingPathComponent("Coast.zmx")
                     try Self.sample.write(to: url, atomically: true, encoding: .utf16)
-                    receive([ImportItem.picked(url, format: .optics)])
+                    receive([ImportItem.picked(url, format: .zemax)])
                 } catch { issue = error.localizedDescription }
             }
         }
@@ -124,18 +125,29 @@ struct OpticsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Panel {
                 Label("镜头面表", systemImage: "scope").font(.headline)
-                Text("查看 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ 的曲率半径、间距、材料与光阑。")
+                Picker("光学格式", selection: $format) {
+                    Text("Zemax").tag(ImportFormat.zemax).accessibilityIdentifier("optics-zemax")
+                    Text("CODE V").tag(ImportFormat.codeV).accessibilityIdentifier("optics-codev")
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: format) { issue = nil }
+                Text(format == .zemax
+                     ? "读取 Zemax 顺序模式处方，查看曲率半径、间距、材料和光阑。"
+                     : "读取 CODE V 镜头处方，查看曲率半径、间距、材料和光阑。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Button { route = .files } label: {
-                    Label("选择光学文件", systemImage: "folder")
+                Button {
+                    issue = nil
+                    route = .files
+                } label: {
+                    Label(format == .zemax ? "选择 ZMX 文件" : "选择 SEQ 文件", systemImage: "folder")
                         .font(.body.weight(.semibold)).foregroundStyle(Color.black.opacity(0.85))
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .tint(Color.toolboxGlow).controlSize(.large)
-                .accessibilityIdentifier("optics-open")
+                .accessibilityIdentifier("optics-import")
                 Divider()
-                ImportAlternatives(format: .optics, route: $route, receive: receive)
+                ImportAlternatives(format: format, route: $route, receive: receive)
             }
             Label("本机只读，支持 8 MiB 以内的 UTF-8 或 UTF-16 文本。请先将 ZOS、ZAR 或 LEN 文件导出为 ZMX 或 SEQ。", systemImage: "lock")
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8)

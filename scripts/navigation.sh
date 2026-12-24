@@ -14,7 +14,13 @@ for file in 01-Pages.pdf 02-Scan.pdf 03-Word.docx 04-Windows.txt; do
     unzip -p Docs/ImportCheck.zip "$file" > "build/ImportSamples/$file"
     test -s "build/ImportSamples/$file"
 done
+unzip -p Docs/Check0312.zip 02-Coast.zmx > build/ImportSamples/05-Zemax.zmx
+unzip -p Docs/Check0312.zip 03-Coast.seq > build/ImportSamples/06-CodeV.seq
+test -s build/ImportSamples/05-Zemax.zmx
+test -s build/ImportSamples/06-CodeV.seq
 cp Config/App.plist build/FilesSource.plist
+# Only the app under test should register the optical file types.
+plutil -remove UTImportedTypeDeclarations build/FilesSource.plist
 plutil -replace CFBundleDisplayName -string ITBFiles build/FilesSource.plist
 plutil -insert UIFileSharingEnabled -bool true build/FilesSource.plist
 plutil -insert LSSupportsOpeningDocumentsInPlace -bool true build/FilesSource.plist
@@ -52,6 +58,7 @@ with open("build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app/In
     publisher = plistlib.load(source)
 assert publisher["CFBundleIdentifier"].endswith(".fixtures")
 assert publisher["UIFileSharingEnabled"] and publisher["LSSupportsOpeningDocumentsInPlace"]
+assert app["UTImportedTypeDeclarations"] and not publisher.get("UTImportedTypeDeclarations")
 PYTHON
 xcrun simctl bootstatus "$phone" -b
 # Grant add-only Photos access solely to this test bundle on the fresh phone.
@@ -74,11 +81,12 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
 from pathlib import Path
 import sys, time
 files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
-assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt"}
+assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
+                      "05-Zemax.zmx", "06-CodeV.seq"}
 for attempt in range(120):
     try:
         if all((Path(sys.argv[1]) / key).read_bytes() == data for key, data in files.items()):
-            print("Independent Files provider published four verified documents")
+            print("Independent Files provider published six verified documents")
             break
     except FileNotFoundError:
         pass

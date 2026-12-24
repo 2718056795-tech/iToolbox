@@ -104,7 +104,7 @@ final class OpticsDocumentTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let original = root.appendingPathComponent("Lens.seq.tmp")
         try data.write(to: original, atomically: true, encoding: .utf16)
-        let item = ImportItem.picked(original, format: .optics)
+        let item = ImportItem.picked(original, format: .codeV)
         try FileManager.default.removeItem(at: original)
         let copy = try await item.copy(into: root)
         XCTAssertEqual(copy.name, "Lens.seq")

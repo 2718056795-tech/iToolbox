@@ -7,7 +7,8 @@ import SwiftUI
 struct FilesSource: App {
     init() {
         let documents = URL.documentsDirectory
-        for name in ["01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt"] {
+        for name in ["01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
+                     "05-Zemax.zmx", "06-CodeV.seq"] {
             let file = documents.appendingPathComponent(name)
             guard !FileManager.default.fileExists(atPath: file.path) else { continue }
             guard let source = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ImportSamples")

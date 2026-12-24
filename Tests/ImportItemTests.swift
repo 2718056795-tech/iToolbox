@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 final class ImportItemTests: XCTestCase {
     func testDocumentImportsMaterializeBeforeHandoff() {
-        for format in [ImportFormat.pdf, .documents, .subtitles, .drive, .cad, .optics] {
+        for format in [ImportFormat.pdf, .documents, .subtitles, .drive, .cad, .zemax, .codeV] {
             XCTAssertTrue(format.requestDocumentCopy)
         }
         for format in [ImportFormat.audiovisual, .images, .movies] {

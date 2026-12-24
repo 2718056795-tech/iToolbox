@@ -116,6 +116,14 @@ struct ImportItem {
             return URL(fileURLWithPath: name, isDirectory: false)
         }
         let name = supplied?.lastPathComponent ?? format.label
+        // Never retag a named lens file to make it fit a different selection.
+        if (format == .zemax || format == .codeV), let supplied, !supplied.pathExtension.isEmpty,
+           !format.accepts(supplied) {
+            return Self(name: name) { _ in
+                try format.validate(supplied)
+                throw ImportFailure.unavailable
+            }
+        }
         let requested = supplied.flatMap { format.accepts($0) ? UTType(filenameExtension: $0.pathExtension) : nil }
         let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
             .filter { type in

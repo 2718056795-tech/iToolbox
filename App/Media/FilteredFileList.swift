@@ -4,6 +4,7 @@ struct FilteredFileList: View {
     let folder: FilteredFolder
     let format: ImportFormat
     let multiple: Bool
+    var changeFolder: (() -> Void)? = nil
     let onSelection: ([URL]) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -42,6 +43,12 @@ struct FilteredFileList: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
+                if let changeFolder {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("换文件夹", action: changeFolder)
+                            .accessibilityIdentifier("import-change-folder")
+                    }
+                }
                 if let files, !files.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -55,8 +62,8 @@ struct FilteredFileList: View {
                     }
                 }
             }
-            .task(id: attempt) { await load() }
         }
+        .task(id: attempt) { await load() }
         .tint(Color.toolboxTint)
     }
 
@@ -145,7 +152,7 @@ struct FilteredFileList: View {
         case .whisperModel: return "waveform.circle.fill"
         case .drive: return "doc.fill"
         case .cad: return "cube"
-        case .optics: return "camera.aperture"
+        case .zemax, .codeV: return "camera.aperture"
         }
     }
 
@@ -176,7 +183,7 @@ struct FilteredFileList: View {
             Label(error ? "无法读取文件夹" : "没有符合格式的文件",
                   systemImage: error ? "exclamationmark.triangle" : "folder")
         } description: {
-            Text(error ? "请检查文件夹的访问权限和云盘连接，或取消后重新选择。"
+            Text(error ? "请确认选中的是文件夹，并检查访问权限和云盘连接。"
                        : "只显示当前目录中符合「\(format.label)」要求的文件，不包含子文件夹。")
         } actions: {
             Button("重新读取") { attempt += 1 }.buttonStyle(.bordered)

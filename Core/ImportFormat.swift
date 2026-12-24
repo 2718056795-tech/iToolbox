@@ -6,14 +6,14 @@ import UniformTypeIdentifiers
 /// Hosts can widen a system picker's allowed types. Keep the same rules for
 /// the in-app list, file picker, drop and paste, before invoking any decoder.
 enum ImportFormat: Sendable, Equatable {
-    case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, optics
+    case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, zemax, codeV
 
     // Ask Files to materialize documents before handing off to us. The app
     // never edits the source. Large media transfers keep in-place access
     // to avoid an additional system copy of the whole batch.
     var requestDocumentCopy: Bool {
         switch self {
-        case .pdf, .documents, .subtitles, .cad, .optics, .drive: return true
+        case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive: return true
         case .audiovisual, .images, .movies, .whisperModel: return false
         }
     }
@@ -28,7 +28,8 @@ enum ImportFormat: Sendable, Equatable {
         case .movies: return "视频"
         case .drive: return "可共享文件"
         case .cad: return "3D 模型"
-        case .optics: return "光学设计"
+        case .zemax: return "Zemax（.zmx）"
+        case .codeV: return "CODE V（.seq）"
         case .whisperModel: return "Whisper 模型（.bin）"
         }
     }
@@ -40,7 +41,8 @@ enum ImportFormat: Sendable, Equatable {
         case .subtitles: return ["srt", "vtt"]
         case .whisperModel: return ["bin"]
         case .cad: return ["step", "stp", "iges", "igs", "stl", "obj"]
-        case .optics: return ["zmx", "seq"]
+        case .zemax: return ["zmx"]
+        case .codeV: return ["seq"]
         default: return []
         }
     }
@@ -49,10 +51,26 @@ enum ImportFormat: Sendable, Equatable {
     var contentTypes: [UTType] {
         switch self {
         case .pdf: return [.pdf]
-        case .documents, .subtitles, .whisperModel, .cad, .optics:
-            var seen: Set<String> = []
-            return extensions.compactMap { UTType(filenameExtension: $0) }
-                .filter { seen.insert($0.identifier).inserted }
+        case .documents, .subtitles, .whisperModel, .cad, .zemax, .codeV:
+            // More than one installed app can declare a type for a suffix.
+            // Include those aliases and the dynamic type for unregistered files.
+            var seen = Set<String>()
+            var matches = [UTType]()
+            for ext in extensions {
+                var candidates = UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: nil)
+                if let preferred = UTType(filenameExtension: ext) { candidates.append(preferred) }
+                // The guest bundle may declare these types even when the
+                // host's system registry has not indexed those declarations.
+                if ext == "zmx", let type = UTType("tech.itoolbox.zemax-zmx") { candidates.append(type) }
+                if ext == "seq", let type = UTType("tech.itoolbox.codev-seq") { candidates.append(type) }
+                for type in candidates {
+                    guard ![UTType.item, .data, .content, .text, .directory, .folder].contains(type),
+                          type != .plainText || ext == "txt",
+                          seen.insert(type.identifier).inserted else { continue }
+                    matches.append(type)
+                }
+            }
+            return matches
         case .audiovisual: return [.audio, .movie]
         case .images: return [.image]
         case .movies: return [.movie]
@@ -85,6 +103,10 @@ enum ImportFormat: Sendable, Equatable {
             throw ImportFailure.message("请选择 PDF、DOCX、TXT、Markdown、JSON、CSV 或 TSV 文件。")
         case .subtitles:
             throw ImportFailure.message("请选择 SRT 或 WebVTT 字幕。")
+        case .zemax:
+            throw ImportFailure.message("请选择 .zmx 文件。读取 .seq 文件请切换到 CODE V。")
+        case .codeV:
+            throw ImportFailure.message("请选择 .seq 文件。读取 .zmx 文件请切换到 Zemax。")
         case .drive:
             throw DriveFileError.unsupported
         default:
@@ -116,7 +138,7 @@ enum ImportFormat: Sendable, Equatable {
         switch self {
         case .subtitles: return 4
         case .whisperModel: return 182
-        case .optics: return 8
+        case .zemax, .codeV: return 8
         case .cad: return 24
         case .drive: return DriveRequest.fileLimit / 1_048_576
         case .documents:

@@ -14,22 +14,22 @@ final class FileImportTests: XCTestCase {
 
     @MainActor
     func testNotesFromTextThroughFiles() {
-        checkImport("04-Windows", expectedText: ["中文文档导入成功。", "海岸记录第 4 页。"])
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]))
     }
 
     @MainActor
     func testNotesFromTextThroughSystemFolderGrant() {
-        checkImport("04-Windows", expectedText: ["中文文档导入成功。", "海岸记录第 4 页。"], selectDirectory: true)
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]), selectDirectory: true)
     }
 
     @MainActor
     func testNotesFromWordThroughFiles() {
-        checkImport("03-Word", expectedText: ["海岸观察记录"])
+        checkImport("03-Word", in: .notes(["海岸观察记录"]))
     }
 
     @MainActor
     func testNotesFromPDFThroughFiles() {
-        checkImport("01-Pages", expectedText: ["NORTH COAST", "LIGHTHOUSE"])
+        checkImport("01-Pages", in: .notes(["NORTH COAST", "LIGHTHOUSE"]))
     }
 
     @MainActor
@@ -66,21 +66,43 @@ final class FileImportTests: XCTestCase {
 
     @MainActor
     func testWirelessDriveThroughFiles() {
-        checkImport("03-Word", drive: true)
+        checkImport("03-Word", in: .drive)
     }
 
     @MainActor
-    private func checkImport(_ filename: String, expectedText: [String]? = nil,
-                             selectDirectory: Bool = false, drive: Bool = false) {
+    func testZemaxThroughFiles() {
+        checkImport("05-Zemax", in: .zemax)
+    }
+
+    @MainActor
+    func testZemaxThroughHostedFolderAndCodeVWithSameGrant() {
+        checkImport("05-Zemax", in: .zemax, selectDirectory: true)
+    }
+
+    private enum Destination: Equatable {
+        case pdf, notes([String]), drive, zemax
+    }
+
+    @MainActor
+    private func checkImport(_ filename: String, in destination: Destination = .pdf, selectDirectory: Bool = false) {
         continueAfterFailure = false
-        let notes = expectedText != nil
+        let name: String, tool: String, importID: String
+        switch destination {
+        case .pdf: (name, tool, importID) = ("PDF", "PDF 工具", "pdf-import")
+        case .notes: (name, tool, importID) = ("Notes", "笔记与转写", "notes-import")
+        case .drive: (name, tool, importID) = ("Drive", "无线 U 盘", "drive-import")
+        case .zemax: (name, tool, importID) = ("Zemax", "光学文件", "optics-import")
+        }
+        let zemax = destination == .zemax
+        let hostedOptics = zemax && selectDirectory
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-picker-fixture"]
+        if hostedOptics { app.launchArguments.append("-itb-hosted-filter") }
         app.launch()
 
         func capture(_ stage: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            let screen = drive ? "Drive" : selectDirectory ? "Folder" : notes ? "Notes" : "PDF"
+            let screen = selectDirectory ? "Folder" : name
             attachment.name = "iToolbox-Files-\(screen)-\(filename)-\(stage)"
             attachment.lifetime = .keepAlways
             add(attachment)
@@ -99,14 +121,27 @@ final class FileImportTests: XCTestCase {
             control.tap()
         }
 
-        tap(app.tabBars.buttons["文件"].firstMatch)
-        tap(element(drive ? "tool-无线 U 盘" : notes ? "tool-笔记与转写" : "tool-PDF 工具"))
+        tap(app.tabBars.buttons[zemax ? "工具" : "文件"].firstMatch)
+        tap(element("tool-" + tool))
+        if zemax {
+            tap(app.buttons.matching(NSPredicate(
+                format: "identifier == 'optics-zemax' OR label == 'Zemax'")).firstMatch)
+        }
         // A file name in the system sheet is not evidence of a completed copy.
-        // This control appears only on the app's outgoing file rows.
         let outgoing = app.buttons.matching(NSPredicate(format: "label == %@", "取消共享"))
-        let result = drive ? outgoing.firstMatch : element(notes ? "notes-editor" : "pdf-page-2")
+        let result: XCUIElement
+        switch destination {
+        case .pdf: result = element("pdf-page-2")
+        case .notes: result = element("notes-editor")
+        case .drive: result = outgoing.firstMatch
+        case .zemax: result = element("optics-summary")
+        }
         XCTAssertFalse(result.exists, "导入前工作区必须为空")
-        let importer = element(drive ? "drive-import" : selectDirectory ? "import-folder" : notes ? "notes-import" : "pdf-import")
+        let importer = element(selectDirectory && !hostedOptics ? "import-folder" : importID)
+        func beginImport() {
+            tap(importer)
+            if hostedOptics { tap(element("import-select-directory")) }
+        }
         let error = element("import-error")
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
         // Match only the system picker's navigation control, never an app action.
@@ -184,8 +219,11 @@ final class FileImportTests: XCTestCase {
                 let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
                 top.press(forDuration: 0.1, thenDragTo: bottom)
             }
-            guard ready(importer, timeout: 15), !file.exists, !error.exists, !result.exists else { return false }
-            importer.tap()
+            // Cancelling a nested directory picker returns to the hosted
+            // browser rather than to the tool's initial import button.
+            let retry = hostedOptics ? element("import-select-directory") : importer
+            guard ready(retry, timeout: 15), !file.exists, !error.exists, !result.exists else { return false }
+            retry.tap()
             return showFile()
         }
 
@@ -226,7 +264,22 @@ final class FileImportTests: XCTestCase {
             return true
         }
 
-        tap(importer)
+        func verifyDocument() {
+            switch destination {
+            case .notes(let expectedText):
+                let text = result.value as? String ?? ""
+                for marker in expectedText { XCTAssertTrue(text.contains(marker), "笔记缺少正文 \(marker)") }
+            case .pdf:
+                XCTAssertTrue(element("pdf-page-1").exists)
+                XCTAssertFalse(element("pdf-page-3").exists)
+            case .zemax:
+                XCTAssertTrue(result.label.contains("Zemax") && result.label.contains("4 个面"), result.label)
+            case .drive:
+                break // The outgoing list is checked separately.
+            }
+        }
+
+        beginImport()
         if !showFile() {
             // A cold launch can leave an empty sheet before any file was tapped.
             capture("ColdStart")
@@ -245,31 +298,70 @@ final class FileImportTests: XCTestCase {
             func row(_ name: String) -> XCUIElement {
                 app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
             }
-            let document = row(filename + (notes ? ".txt" : ".pdf"))
+            let notes: Bool
+            if case .notes = destination { notes = true } else { notes = false }
+            let document = row(filename + (zemax ? ".zmx" : notes ? ".txt" : ".pdf"))
             guard ready(document, timeout: 25) else { return fail("系统文件夹选择后未进入应用内筛选列表") }
-            XCTAssertTrue(row("01-Pages.pdf").exists)
-            XCTAssertTrue(row("02-Scan.pdf").exists)
+            XCTAssertEqual(row("01-Pages.pdf").exists, !zemax)
+            XCTAssertEqual(row("02-Scan.pdf").exists, !zemax)
             XCTAssertEqual(row("03-Word.docx").exists, notes)
             XCTAssertEqual(row("04-Windows.txt").exists, notes)
+            XCTAssertEqual(row("05-Zemax.zmx").exists, zemax)
+            XCTAssertFalse(row("06-CodeV.seq").exists)
             capture("Filtered")
             document.tap()
-            if !notes { tap(app.buttons["导入已选的 1 项"].firstMatch) }
+            if destination == .pdf { tap(app.buttons["导入已选的 1 项"].firstMatch) }
             guard ready(result, timeout: 20) else { return fail("从外部目录选择后未读到文件") }
-            if let expectedText {
-                let text = result.value as? String ?? ""
-                for marker in expectedText { XCTAssertTrue(text.contains(marker)) }
-            } else {
-                XCTAssertTrue(element("pdf-page-1").exists)
-            }
+            verifyDocument()
             XCTAssertFalse(error.exists)
             capture("Imported")
+            if hostedOptics {
+                // Reuse the granted directory, but rebuild its file list for
+                // CODE V without granting access or dragging in a new file.
+                tap(app.buttons["重新选择"].firstMatch)
+                tap(app.buttons.matching(NSPredicate(
+                    format: "identifier == 'optics-codev' OR label == 'CODE V'")).firstMatch)
+                tap(importer)
+                let seq = row("06-CodeV.seq")
+                guard ready(seq, timeout: 25) else { return fail("CODE V 没有复用已授权目录") }
+                for hidden in ["01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt", "05-Zemax.zmx"] {
+                    XCTAssertFalse(row(hidden).exists, "CODE V 筛选列表不应包含 " + hidden)
+                }
+                capture("CodeV-Filtered")
+                seq.tap()
+                guard ready(result, timeout: 20) else { return fail("未读取选中的 SEQ") }
+                XCTAssertTrue(result.label.contains("CODE V") && result.label.contains("4 个面"), result.label)
+                XCTAssertFalse(error.exists)
+                capture("CodeV-Imported")
+            }
             return
+        }
+        if zemax {
+            // Some Files releases expose grey rows as enabled to accessibility.
+            // If a row appears actionable, try a real tap. Files must remain on
+            // the ZMX choice and must not return that file to the application.
+            let folder = app.navigationBars.descendants(matching: .any).matching(
+                NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")).firstMatch
+            guard folder.waitForExistence(timeout: 8) else { return fail("未打开混合格式样本目录") }
+            for other in ["06-CodeV", "01-Pages"] {
+                let row = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", other)).firstMatch
+                guard row.exists, row.isEnabled, row.isHittable else { continue }
+                let couldConfirm = open.exists && open.isEnabled && open.isHittable
+                let frame = row.frame
+                let offset = CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY)
+                app.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
+                guard ready(file, timeout: 8), !result.exists, !error.exists,
+                      couldConfirm || !(open.exists && open.isEnabled && open.isHittable) else {
+                    return fail("Zemax 选择器允许选择 \(other)")
+                }
+            }
+            capture("Filtered")
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         file.tap()
         // The default drive importer returns on the first tap, like Notes.
         // Allow the app to finish copying even when Files has no Open button.
-        let singleSelection = notes || drive
+        let singleSelection = destination != .pdf
         // Some hosts force multi-select for all formats. Prefer the picker
         // confirmation over tapping an already selected cell a second time.
         if ready(open, timeout: singleSelection ? 3 : 20) {
@@ -283,28 +375,31 @@ final class FileImportTests: XCTestCase {
         // Retry the actual user action only if that sheet is still active.
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
-            guard file.exists, file.isHittable else {
+            if file.exists && file.isHittable {
+                capture("Retry")
+                if ready(open, timeout: 5) {
+                    open.tap()
+                } else if singleSelection {
+                    // In single-select Files a stalled icon can ignore both a
+                    // cell tap and a thumbnail tap. Start one fresh picker and
+                    // locate the same named document again before retrying.
+                    guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
+                    capture("Reopened")
+                    guard retrySingleFile() else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
+                    if ready(open, timeout: 5) { open.tap() }
+                } else {
+                    return fail("系统未保留选中状态或「打开」按钮不可用")
+                }
+                guard ready(result, timeout: 25) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
+            } else if !ready(result, timeout: 15) {
+                // The picker may have closed while XCTest was taking its last
+                // remote snapshot. Require the app's result and verify it below.
                 return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
             }
-            capture("Retry")
-            if ready(open, timeout: 5) {
-                open.tap()
-            } else if singleSelection {
-                // In single-select Files a stalled icon can ignore both a
-                // cell tap and a thumbnail tap. Start one fresh picker and
-                // locate the same named document again before retrying.
-                guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
-                capture("Reopened")
-                guard retrySingleFile() else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
-                if ready(open, timeout: 5) { open.tap() }
-            } else {
-                return fail("系统未保留选中状态或「打开」按钮不可用")
-            }
-            guard ready(result, timeout: 25) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
         }
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         capture("Imported")
-        if drive {
+        if destination == .drive {
             let selected = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@", filename + ".docx")).firstMatch
             XCTAssertTrue(selected.waitForExistence(timeout: 8), "下载列表中缺少所选的 Word 文件")
@@ -317,12 +412,8 @@ final class FileImportTests: XCTestCase {
             wait(for: [XCTNSPredicateExpectation(predicate: gone, object: result),
                        XCTNSPredicateExpectation(predicate: gone, object: selected)], timeout: 10)
             XCTAssertTrue(importer.isEnabled)
-        } else if let expectedText {
-            let text = result.value as? String ?? ""
-            for marker in expectedText { XCTAssertTrue(text.contains(marker), "笔记缺少正文 \(marker)") }
         } else {
-            XCTAssertTrue(element("pdf-page-1").exists)
-            XCTAssertFalse(element("pdf-page-3").exists)
+            verifyDocument()
         }
     }
 }

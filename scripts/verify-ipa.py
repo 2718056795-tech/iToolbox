@@ -24,6 +24,14 @@ with zipfile.ZipFile(archive) as package:
     assert not any(f.lower().endswith((".stp", ".step", ".seq", ".zmx")) for f in files)
     app = plistlib.loads(package.read(root + "Info.plist"))
     assert not app["CFBundleIdentifier"].endswith(".picker")
+    # The two lens formats must remain distinct in both app targets.
+    imports = app.get("UTImportedTypeDeclarations", [])
+    for identifier, suffix in [("tech.itoolbox.zemax-zmx", "zmx"), ("tech.itoolbox.codev-seq", "seq")]:
+        matches = [item for item in imports if item.get("UTTypeIdentifier") == identifier]
+        assert len(matches) == 1, f"Missing or duplicate imported type: {identifier}"
+        declaration = matches[0]
+        assert set(declaration["UTTypeConformsTo"]) == {"public.data", "public.content"}, identifier
+        assert declaration["UTTypeTagSpecification"]["public.filename-extension"] == [suffix], identifier
     for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace",
                 "NSPhotoLibraryUsageDescription", "NSMicrophoneUsageDescription"]:
         assert key not in app, f"Unexpected setting or permission found in IPA: {key}"

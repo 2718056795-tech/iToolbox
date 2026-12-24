@@ -8,9 +8,27 @@ struct ImportRoute: Identifiable {
     let id = UUID()
     let isFolder: Bool
     var singleTap = false
+    var direct = false
+    static var directFiles: Self { Self(isFolder: false, direct: true) }
     static var singleFile: Self { Self(isFolder: false, singleTap: true) }
     static var files: Self { Self(isFolder: false) }
     static var folder: Self { Self(isFolder: true) }
+}
+
+private extension ImportFormat {
+    // LiveContainer replaces even an exact UTType with [.item, .folder].
+    // Look for the guest marker in our own bundle, never read its contents.
+    static let hasWidePicker: Bool = {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-itb-hosted-filter") { return true }
+        #endif
+        let marker = Bundle.main.bundleURL.appendingPathComponent("LCAppInfo.plist")
+        return FileManager.default.fileExists(atPath: marker.path)
+    }()
+
+    var prefersBrowser: Bool {
+        self != .drive && self != .whisperModel && Self.hasWidePicker
+    }
 }
 
 enum ImportTrace {
@@ -117,8 +135,12 @@ private struct ImportPicker: UIViewControllerRepresentable {
             // A directory is always opened in place. For documents ask
             // Files to materialize a copy and use its own presentation style.
             let copy = !folder && configuration.format.requestDocumentCopy
-            let picker = UIDocumentPickerViewController(
-                forOpeningContentTypes: folder ? [.folder] : configuration.format.contentTypes, asCopy: copy)
+            let types = folder ? [UTType.folder] : configuration.format.contentTypes
+            guard !types.isEmpty else {
+                finish(.invalid("系统没有识别此文件类型，请按文件夹筛选。"))
+                return
+            }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = !folder && configuration.multiple && !route.singleTap
             picker.shouldShowFileExtensions = true
             let proxy = RequestDelegate(self, id: route.id)
@@ -214,11 +236,18 @@ struct DocumentImport: ViewModifier {
     let receive: ([ImportItem]) -> Void
     @State private var listing: FilteredFolder?
     @State private var pendingModel: ImportItem?
+    @State private var browsing = false
+    @State private var currentFolder: FilteredFolder?
+
+    private var openBrowser: Bool {
+        guard let route else { return false }
+        return format.prefersBrowser && !route.direct && !route.isFolder
+    }
 
     func body(content: Content) -> some View {
         content
             .background {
-                ImportPicker(route: route, format: format, multiple: multiple) { choice in
+                ImportPicker(route: openBrowser ? nil : route, format: format, multiple: multiple) { choice in
                     route = nil
                     switch choice {
                     case .folder(let folder): listing = folder
@@ -230,6 +259,15 @@ struct DocumentImport: ViewModifier {
                     }
                 }
                 .frame(width: 0, height: 0)
+            }
+            .onChange(of: route?.id) {
+                guard openBrowser else { return }
+                route = nil
+                issue = nil
+                browsing = true
+            }
+            .sheet(isPresented: $browsing) {
+                HostedImportBrowser(folder: $currentFolder, format: format, multiple: multiple, receive: receive)
             }
             .sheet(item: $listing, onDismiss: {
                 guard let item = pendingModel else { return }
@@ -251,22 +289,111 @@ struct DocumentImport: ViewModifier {
     }
 }
 
+/// A folder is granted explicitly and held only while this tool is open.
+/// Switching formats rebuilds the listing against that same grant.
+private struct HostedImportBrowser: View {
+    @Binding var folder: FilteredFolder?
+    let format: ImportFormat
+    let multiple: Bool
+    let receive: ([ImportItem]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var route: ImportRoute?
+    @State private var issue: String?
+
+    var body: some View {
+        Group {
+            if let folder {
+                FilteredFileList(folder: folder, format: format, multiple: multiple,
+                                 changeFolder: { route = .folder }) { urls in
+                    receive(urls.map { ImportItem.selected($0, in: folder, format: format) })
+                }
+                .id(folder.id)
+            } else {
+                NavigationStack {
+                    ScrollView {
+                        Panel {
+                            Label("按文件夹筛选", systemImage: "folder.badge.plus")
+                                .font(.headline)
+                            Text("在「文件」中进入目标文件夹，点「打开」或「选取」。返回后只显示" + format.label + "文件。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button { route = .folder } label: {
+                                Label("选择文件夹", systemImage: "folder")
+                                    .font(.body.weight(.semibold)).foregroundStyle(Color.black.opacity(0.85))
+                                    .frame(maxWidth: .infinity, minHeight: 24)
+                            }
+                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .controlSize(.large).tint(Color.toolboxGlow)
+                            .accessibilityIdentifier("import-select-directory")
+                            Button { route = .directFiles } label: {
+                                Label("直接选择文件", systemImage: "doc")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .accessibilityIdentifier("import-select-direct")
+                            Text("直接选择时，容器可能显示全部格式，导入前仍会检查文件类型。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(16)
+                    }
+                    .background(ToolboxBackdrop())
+                    .navigationTitle(format.label)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { dismiss() }
+                        }
+                    }
+                }
+            }
+        }
+        .tint(Color.toolboxTint)
+        .safeAreaInset(edge: .top) {
+            if issue != nil { ImportNotice(message: $issue).padding(.horizontal, 16) }
+        }
+        .background {
+            ImportPicker(route: route, format: format, multiple: multiple) { choice in
+                route = nil
+                switch choice {
+                case .cancelled: break
+                case .invalid(let reason): issue = reason
+                case .files(let files):
+                    receive(files)
+                    dismiss()
+                case .folder(let selected):
+                    issue = nil
+                    folder = selected
+                }
+            }
+            .frame(width: 0, height: 0)
+        }
+    }
+}
+
 struct ImportAlternatives: View {
     let format: ImportFormat
     @Binding var route: ImportRoute?
     let receive: ([ImportItem]) -> Void
     @State private var help = false
 
+    private var instructions: String {
+        if format == .drive { return "也可在「文件」中长按原件并拷贝，回到这里点「粘贴」。" }
+        if format.prefersBrowser {
+            return "按文件夹筛选时只显示" + format.label + "文件。直接选择时系统可能显示其他格式。"
+        }
+        return "选择文件夹后只列出" + format.label + "文件。也可在「文件」中拷贝原件再粘贴。"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ResponsiveRow {
-                Button { route = .folder } label: {
-                    Label(format == .drive ? "从文件夹选择" : "按文件夹筛选",
-                          systemImage: format == .drive ? "folder" : "line.3.horizontal.decrease.circle")
+                Button { route = format.prefersBrowser ? .directFiles : .folder } label: {
+                    Label(format.prefersBrowser ? "直接选择文件" : format == .drive ? "从文件夹选择" : "按文件夹筛选",
+                          systemImage: format.prefersBrowser ? "doc" : format == .drive ? "folder" : "line.3.horizontal.decrease.circle")
                         .font(.subheadline.weight(.medium)).frame(minHeight: 44)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityIdentifier("import-folder")
+                .accessibilityIdentifier(format.prefersBrowser ? "import-direct" : "import-folder")
                 Spacer(minLength: 0)
                 PasteButton(supportedContentTypes: format.contentTypes) { providers in
                     accept(providers)
@@ -276,9 +403,7 @@ struct ImportAlternatives: View {
                 .accessibilityIdentifier("import-paste")
             }
             HStack(spacing: 6) {
-                Text(format == .drive
-                     ? "也可在「文件」中长按原件并拷贝，回到这里点「粘贴」。"
-                     : "选择文件夹后只列出\(format.label)。也可以在「文件」中拷贝原件再粘贴。")
+                Text(instructions)
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -293,7 +418,7 @@ struct ImportAlternatives: View {
         .alert("导入帮助", isPresented: $help) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("请先在「文件」中下载云端原件。系统页面可能显示其他格式，按文件夹筛选只列当前目录的\(format.label)。\n\n如在 LiveContainer 点「打开」没反应，请在 iToolbox 单独设置里开启「修复文件导入」后重启应用。旧方法可能复制整份文件夹，建议改用单文件或粘贴。")
+            Text("请先在「文件」中下载云端原件。容器可能让其他格式也能被选中。选取文件夹后，应用只列出当前目录中的\(format.label)。\n\n如在 LiveContainer 点「打开」没反应，请在 iToolbox 单独设置里开启「修复文件导入」后重启应用。旧方法可能复制整份文件夹，建议改用单文件或粘贴。")
         }
         .onDrop(of: format.contentTypes, isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }
