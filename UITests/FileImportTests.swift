@@ -169,7 +169,18 @@ final class FileImportTests: XCTestCase {
 
         func showFile() -> Bool {
             let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
-            let currentFolder = app.navigationBars.descendants(matching: .any).matching(folderPredicate).firstMatch
+            let kit = NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")
+            let currentFolder = app.navigationBars.descendants(matching: .any).matching(kit).firstMatch
+            let samples = app.cells.matching(kit).firstMatch
+            func enterSamples() -> Bool {
+                if !currentFolder.exists && !file.exists {
+                    guard ready(samples, timeout: 12) else { return false }
+                    samples.tap()
+                }
+                if selectDirectory { return currentFolder.waitForExistence(timeout: 12) }
+                return ready(file, timeout: 20)
+            }
+            if samples.exists { return enterSamples() }
             if selectDirectory && currentFolder.waitForExistence(timeout: 4) { return true }
             if ready(file, timeout: 5) { return true }
             // Allow for the first-run Files introduction. The picker may use
@@ -185,7 +196,7 @@ final class FileImportTests: XCTestCase {
             let browse = ["浏览", "Browse"]
             let local = ["我的iPhone", "我的 iPhone", "On My iPhone"]
             for _ in 0..<3 {
-                if currentFolder.exists || file.exists { break }
+                if currentFolder.exists || file.exists || samples.exists { break }
                 if folder.exists && ready(folder, timeout: 6) {
                     folder.tap()
                     break
@@ -193,7 +204,7 @@ final class FileImportTests: XCTestCase {
                 if !choose(browse, in: app.tabBars.buttons, timeout: 10) {
                     choose(browse, in: app.buttons, timeout: 5)
                 }
-                if currentFolder.exists || file.exists { break }
+                if currentFolder.exists || file.exists || samples.exists { break }
                 if !folder.waitForExistence(timeout: 4) {
                     let items = app.descendants(matching: .any)
                     if !choose(local, in: items, timeout: 6) {
@@ -206,8 +217,7 @@ final class FileImportTests: XCTestCase {
                     break
                 }
             }
-            if selectDirectory && currentFolder.waitForExistence(timeout: 8) { return true }
-            return ready(file, timeout: 20)
+            return enterSamples()
         }
 
         func reopenPicker() -> Bool {
@@ -233,7 +243,7 @@ final class FileImportTests: XCTestCase {
         func retrySingleFile() -> Bool {
             guard ready(file, timeout: 8) else { return false }
             let folder = app.navigationBars.descendants(matching: .any).matching(
-                NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")).firstMatch
+                NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")).firstMatch
             guard folder.exists else { return false }
             let frame = file.frame
             guard app.frame.contains(frame), frame.width > 0, frame.height > 0,
@@ -273,7 +283,7 @@ final class FileImportTests: XCTestCase {
             // Scope any system permission prompt to this synthetic directory.
             let alert = app.alerts.firstMatch
             if alert.waitForExistence(timeout: 3),
-               alert.staticTexts.allElementsBoundByIndex.contains(where: { $0.label.contains("ITBFiles") }) {
+               alert.staticTexts.allElementsBoundByIndex.contains(where: { $0.label.contains("ImportCheck") }) {
                 choose(["允许", "Allow", "打开", "Open"], in: alert.buttons)
             }
             func row(_ name: String) -> XCUIElement {
@@ -322,7 +332,7 @@ final class FileImportTests: XCTestCase {
             // If a row appears actionable, try a real tap. Files must remain on
             // the ZMX choice and must not return that file to the application.
             let folder = app.navigationBars.descendants(matching: .any).matching(
-                NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")).firstMatch
+                NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")).firstMatch
             guard folder.waitForExistence(timeout: 8) else { return fail("未打开混合格式样本目录") }
             for other in ["06-CodeV", "01-Pages"] {
                 let row = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", other)).firstMatch
@@ -360,9 +370,20 @@ final class FileImportTests: XCTestCase {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if file.exists && file.isHittable {
                 capture("Retry")
-                if ready(open, timeout: 5) {
+                if !singleSelection {
+                    // A stale Files bookmark can survive another tap on Open.
+                    // Cancel this system picker and select the original item
+                    // again. Never grant directory access for a single file.
+                    guard reopenPicker(), ready(file, timeout: 10) else {
+                        return fail("重新打开系统选取器后未能定位文档")
+                    }
+                    capture("Reopened")
+                    file.tap()
+                    guard ready(open, timeout: 15) else { return fail("重新选择后无法确认打开") }
                     open.tap()
-                } else if singleSelection {
+                } else if ready(open, timeout: 5) {
+                    open.tap()
+                } else {
                     // In single-select Files a stalled icon can ignore both a
                     // cell tap and a thumbnail tap. Start one fresh picker and
                     // locate the same named document again before retrying.
@@ -370,8 +391,6 @@ final class FileImportTests: XCTestCase {
                     capture("Reopened")
                     guard retrySingleFile() else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
                     if ready(open, timeout: 5) { open.tap() }
-                } else {
-                    return fail("系统未保留选中状态或「打开」按钮不可用")
                 }
                 guard ready(result, timeout: 25) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
             } else if !ready(result, timeout: 15) {

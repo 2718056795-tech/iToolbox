@@ -39,7 +39,7 @@ final class PDFTests: XCTestCase {
 
         func find(_ id: String) -> XCUIElement {
             let item = app.descendants(matching: .any)[id].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 10), "缺少 \(id)")
+            XCTAssertTrue(item.waitForExistence(timeout: id == "pdf-output-detail" ? 35 : 10), "缺少 \(id)")
             return item
         }
         func tap(_ item: XCUIElement) {

@@ -77,7 +77,7 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
     xcrun simctl launch "$phone" "$providerID"
     container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
     [[ -n "$container" && -d "$container/Documents" ]]
-    python3 - "$container/Documents" <<'PYTHON'
+    python3 - "$container/Documents/ImportCheck" <<'PYTHON'
 from pathlib import Path
 import sys, time
 files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}

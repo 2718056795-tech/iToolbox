@@ -6,23 +6,31 @@ import SwiftUI
 @main
 struct FilesSource: App {
     init() {
-        let documents = URL.documentsDirectory
+        // Publish the complete unzipped sample directory in one coordinated
+        // move. Files should never index a partially written fixture.
+        let destination = URL.documentsDirectory.appendingPathComponent("ImportCheck", isDirectory: true)
+        let manager = FileManager.default
+        if manager.fileExists(atPath: destination.path) { return }
+        let documents = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do { try manager.createDirectory(at: documents, withIntermediateDirectories: true) }
+        catch { preconditionFailure("Cannot stage synthetic documents") }
         for name in ["01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
                      "05-Zemax.zmx", "06-CodeV.seq"] {
             let file = documents.appendingPathComponent(name)
-            guard !FileManager.default.fileExists(atPath: file.path) else { continue }
             guard let source = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ImportSamples")
                     ?? Bundle.main.url(forResource: name, withExtension: nil),
                   let sample = try? Data(contentsOf: source) else {
                 preconditionFailure("Missing synthetic import document")
             }
-            var issue: NSError?
-            NSFileCoordinator().coordinate(writingItemAt: file, options: [], error: &issue) { url in
-                do { try sample.write(to: url, options: .withoutOverwriting) }
-                catch { preconditionFailure("Cannot publish synthetic import document") }
-            }
-            precondition(issue == nil)
+            do { try sample.write(to: file, options: .withoutOverwriting) }
+            catch { preconditionFailure("Cannot write synthetic document") }
         }
+        var issue: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: destination, options: [], error: &issue) { url in
+            do { try manager.moveItem(at: documents, to: url) }
+            catch { preconditionFailure("Cannot publish sample directory") }
+        }
+        precondition(issue == nil)
     }
 
     var body: some Scene {
