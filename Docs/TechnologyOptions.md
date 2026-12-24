@@ -1,6 +1,6 @@
 # iToolbox 功能取舍
 
-以单台 iPhone 能否完成常用任务为准。本轮处理了本地转写、扫描页搜索、导出字幕、批量抠图换底和视频截取动图。无需账号，不上传文档、照片和录音。下载公开媒体、云盘原件和可选模型时需要网络。
+以单台 iPhone 能否完成常用任务为准。现已支持图片批量识字、表格提取、视频画面识字、双语字幕和下载后继续处理。无需账号，不上传文档、照片和录音。下载公开媒体、云盘原件、翻译语言包和可选模型时需要网络。
 
 ## 项目与代码对照
 
@@ -8,6 +8,10 @@
 
 | 用户关心的功能 | 已接入的实现 | 对应代码 |
 |---|---|---|
+| 硬字幕识别 | 参考 [video-subtitle-extractor](https://github.com/YaoFANGUK/video-subtitle-extractor) 的使用场景。用 AVFoundation 提取视频帧，Vision 识字，不运行 Python | [取帧与识别](../Core/ScreenCaptionReader.swift) · [字幕合并](../Core/ScreenCaptions.swift) |
+| 双语字幕 | [Apple Translation](https://developer.apple.com/documentation/translation/translationsession) 系统语言包，逐批翻译，保留起止时间 | [翻译面板](../App/Notes/BilingualSubtitlePanel.swift) · [批次](../Core/BilingualSubtitles.swift) |
+| 批量识字及表格 | [Apple Vision](https://developer.apple.com/videos/play/wwdc2025/272/) 本机文档识别。旧系统按文字位置估计行列。未集成桌面后端 | [图片](../Core/ImageTextBatch.swift) · [表格识别](../App/PDF/TableReader.swift) · [CSV](../Core/ExtractedTable.swift) |
+| 下载后继续处理 | 保留同一批本机原件，按所选文件类型继续转换、转写或传输 | [操作](../Core/DownloadAction.swift) · [入口](../App/Downloads/DownloadDestination.swift) |
 | 供电读数、充电头握手 | 裁剪并改写 [MiniWatts](https://github.com/ResistanceTo/MiniWatts) 的电源和传感器读取。按系统提供的字段显示，不推测厂商和型号 | [读取](../App/Power/PowerReader.swift) · [握手信息](../Core/AdapterHandshake.swift) · [归属与改动](../Resources/Legal/NOTICE.txt) |
 | 离线语音识别 | 静态编译 whisper.cpp 和 ggml，按需安装 Whisper Small 多语种模型 | [版本和编译选项](../scripts/build-whisper.sh) · [C++ 接口](../Native/ITBWhisper.cpp) · [读取音轨](../Core/SpeechAssetReader.swift) · [Swift 调用](../App/Notes/WhisperEngine.swift) |
 | 视频转时间轴笔记、导出 SRT | 参考 [BiliNote](https://github.com/JefferyHcool/BiliNote) 的时间轴，使用本机引擎取得片段，Swift 编排字幕。尚不支持把字幕压入画面 | [时间轴](../Core/TimelineNotes.swift) · [SRT 导出](../Core/SRTExport.swift) |
@@ -49,7 +53,7 @@
 | 候选项目 | 适合借鉴的部分 | 暂缓的理由和下一步验证 |
 |---|---|---|
 | [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF/blob/504c5dcb0b158356baaacbe57f36be1817730341/LICENSE) | 批处理、选页、OCR、导出后检查 | Java 服务及部分外部工具不适合直接嵌入本机应用。主许可证对多个目录列出例外。继续用系统框架实现常用操作 |
-| [Filee](https://github.com/KnifeLemon/Filee/blob/4d070840fceffdd39fcbe91721d9784eec937e55/src/Filee.Engines/Pdf/PdfDocumentReader.Tables.cs) | 用矢量框线和文字坐标推断表格结构 | MIT 的 .NET 桌面项目。可先研究有明确框线和文字层的表格导出。跨页重复表头、合并单元格和数字日期都需可复核。整页截图放进 Word 或 PPT 无法满足可编辑需求 |
+| [Filee](https://github.com/KnifeLemon/Filee/blob/4d070840fceffdd39fcbe91721d9784eec937e55/src/Filee.Engines/Pdf/PdfDocumentReader.Tables.cs) | 用矢量框线和文字坐标推断表格结构 | MIT 的 .NET 桌面项目。已用系统视觉框架实现表格转 CSV。跨页重复表头、合并单元格和数字日期都需可复核。整页截图放进 Word 或 PPT 无法满足可编辑需求 |
 | [BentoPDF](https://github.com/alam00000/bentopdf) | 对比两版 PDF 的内容 | 对于原生文字先比较段落和页码。扫描件需额外对齐页面，避免将轻微偏移或 OCR 差异当成修改 |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 和 [Tesseract](https://github.com/tesseract-ocr/tesseract) | 版面识别与额外语言 | 先用系统 OCR 完成可搜索文件。引入另一套模型前需实测中文表格、倾斜页面及内存占用 |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 和 [ncnn](https://github.com/Tencent/ncnn) | 在手机分块增强照片 | 可能补出与原件不同的纹理。应验证大图拼接边缘、发热和细小文字准确性，避免宣称「无损还原」 |

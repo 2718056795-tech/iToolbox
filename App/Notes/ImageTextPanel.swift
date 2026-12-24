@@ -11,7 +11,7 @@ struct ImageTextPanel: View {
     var body: some View {
         Panel {
             Label("提取图片文字", systemImage: "text.viewfinder").font(.headline)
-            Text("按选择顺序逐张识别，可编辑、生成摘要或导出 TXT 和 Markdown。")
+            Text(downloads.isEmpty ? "按选择顺序逐张识别，可编辑、生成摘要或导出 TXT 和 Markdown。" : "下载图片按原帖顺序排列。可编辑、生成摘要或导出 TXT 和 Markdown。")
                 .font(.subheadline).foregroundStyle(.secondary)
             Toggle("标出每张图片的序号", isOn: $grouped)
             if !downloads.isEmpty {

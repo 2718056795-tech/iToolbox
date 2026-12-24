@@ -50,7 +50,10 @@ enum PlainNoteText {
                 if line.last == " " { line = line.dropLast() }
             } else {
                 if line == "---" || line == "***" || line == "___" { continue }
-                if line.first == "#" {
+                if line == "\\---" || line.hasPrefix("\\- ") || line.hasPrefix("\\+ ") {
+                    // Restore a literal line prefix escaped by the OCR exporter.
+                    line = line.dropFirst()
+                } else if line.first == "#" {
                     let hashes = line.prefix(7).prefix { $0 == "#" }.count
                     if hashes <= 6, line.dropFirst(hashes).first?.isWhitespace ?? true {
                         line = line.dropFirst(hashes + 1)

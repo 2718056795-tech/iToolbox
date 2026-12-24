@@ -42,6 +42,23 @@ final class DownloadAndOCRTests: XCTestCase {
         XCTAssertEqual(plain.text, "a\n\nb")
     }
 
+    func testSignedLinesRemainLiteralWhileExportingOCR() throws {
+        var batch = ImageTextBatch()
+        let signs = "- 退款\n+ 入账\n---\n- 30.99\n\\+ 字面加号\n\\---"
+        batch.record(signs, number: 1, grouped: false)
+        XCTAssertEqual(try PlainNoteText.render(batch.text), signs)
+    }
+
+    func testExcessTextDoesNotErasePriorPages() {
+        var batch = ImageTextBatch()
+        batch.record("first", number: 1, grouped: false)
+        batch.record(String(repeating: "&", count: DocumentMarkdown.outputLimit / 5 + 1), number: 2, grouped: false)
+        batch.record("last", number: 3, grouped: false)
+        XCTAssertEqual(batch.text, "first\n\nlast")
+        XCTAssertEqual(batch.completed, 2)
+        XCTAssertEqual(batch.issues.count, 1)
+    }
+
     #if canImport(PDFKit)
     func testRealImageToEditableText() async throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

@@ -332,7 +332,8 @@ struct MediaWorkbench<Header: View>: View {
                                    value: ByteCountFormatter.string(fromByteCount: session.inputs.reduce(0) { $0 + $1.bytes }, countStyle: .decimal))
                 }
             } footer: {
-                Text(mode.details)
+                Text(mode == .toPDF && !downloads.isEmpty && session.inputs.map(\.url) == downloads.map(\.file.url)
+                     ? "按原帖顺序合并所选图片，每张图片一页。" : mode.details)
             }
             .disabled(session.busy)
             if !session.importIssues.isEmpty {

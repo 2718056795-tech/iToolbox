@@ -37,6 +37,9 @@ struct HardSubtitleView: View {
                 .accessibilityIdentifier("screen-keep")
                 Divider()
             }
+            if partial != nil {
+                Text("重新识别会替换上次未完成的结果。").font(.footnote).foregroundStyle(.secondary)
+            }
             if let initialURL {
                 Text(verbatim: initialURL.lastPathComponent)
                     .lineLimit(2).truncationMode(.middle).font(.subheadline)
@@ -111,6 +114,8 @@ struct HardSubtitleView: View {
             let folder = try MediaFolder()
             defer { withExtendedLifetime(folder) {} }
             let movie = try await load(folder.url)
+            try Task.checkCancellation()
+            partial = nil
             let reading = try await ScreenCaptionReader.read(movie, area: region, progress: progress)
             if reading.interruption != nil {
                 partial = reading

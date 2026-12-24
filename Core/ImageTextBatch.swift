@@ -13,7 +13,14 @@ struct ImageTextBatch {
             return
         }
         let heading = grouped ? "## 第 \(number) 张\n\n" : ""
-        let entry = (text.isEmpty ? "" : "\n\n") + heading + DocumentMarkdown.escape(body)
+        // Line-initial signs in receipts and statements are data, not list
+        // markers. Also keep a literal ruler through Markdown → TXT.
+        let escaped = DocumentMarkdown.escape(body).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { line -> String in
+                if line == "---" || line.hasPrefix("+ ") || line.hasPrefix("- ") { return "\\" + line }
+                return String(line)
+            }.joined(separator: "\n")
+        let entry = (text.isEmpty ? "" : "\n\n") + heading + escaped
         guard entry.utf8.count <= DocumentMarkdown.outputLimit - text.utf8.count else {
             fail(number, "合并后超过 2 MB，请单独识别")
             return
