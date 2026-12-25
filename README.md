@@ -2,7 +2,7 @@
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
-[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [41 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
+[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
 底栏有三个入口，各自保留页面位置和导航记录。右上角齿轮可设置外观。
 
@@ -22,21 +22,21 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.15（20）兼容版开发构建（d638c0e）](https://github.com/2718056795-tech/iToolbox/actions/runs/51540515604)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,445,157 字节，SHA-256 为 `dd4ca6ac0c7118c5321c5cf2ecc946f1f65c0b30bbbf677eb75d5191687c6530`。
+这是 [0.3.16（21）兼容版开发构建（2725937）](https://github.com/2718056795-tech/iToolbox/actions/runs/51796128723)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,471,762 字节，SHA-256 为 `c239109b9717c8d4e0a567f1d464257b5c45ebd612a6d2b64fffed8e0d695056`。
 
-在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。使用 LiveContainer 时，首次请选取文件所在的文件夹。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.14](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0bfa5a11730231878f343251c748d214e4ec56ab/Downloads/iToolbox-compatible.ipa)
+在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。在 LiveContainer 中可以按目录筛选光学文件。3D 文件直接选取单个模型。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.15](https://raw.githubusercontent.com/2718056795-tech/iToolbox/937359483c65d720fa567694060646489e421e2e/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-下列截图来自 iPhone 15 Pro Max 模拟器。无线 U 盘截图来自 [0.3.13 选取文件实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)，充电、文件、工具、3D、光学、表格和思维导图截图来自 [0.3.12 导航与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)。模拟器没有充电传感器，未返回的数值留空。演示文件不随安装包发布。点击图片可查看原尺寸。
+下列截图来自 iPhone 15 Pro Max 模拟器。无线 U 盘截图来自 [0.3.13 选取文件实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)，充电、文件、工具、3D、表格和思维导图截图来自 [0.3.12 导航与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)。光学截面截图来自 [0.3.16 专业工具测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51794501487/job/160123257621)。模拟器没有充电传感器，未返回的数值留空。演示文件不随安装包发布。点击图片可查看原尺寸。
 
 | 充电 | 文件 | 工具 |
 |:---:|:---:|:---:|
 | [![充电](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![文件](Docs/Screens/FileTools.png)](Docs/Screens/FileTools.png) | [![工具](Docs/Screens/Tools.png)](Docs/Screens/Tools.png) |
 
-| 3D 装配 | 单独查看零件 | 光学面表 |
+| 3D 装配 | 单独查看零件 | 2D 截面与 Lens Data |
 |:---:|:---:|:---:|
-| [![3D 装配](Docs/Screens/CAD.png)](Docs/Screens/CAD.png) | [![单独查看零件](Docs/Screens/CADLens.png)](Docs/Screens/CADLens.png) | [![光学面表](Docs/Screens/Optics.png)](Docs/Screens/Optics.png) |
+| [![3D 装配](Docs/Screens/CAD.png)](Docs/Screens/CAD.png) | [![单独查看零件](Docs/Screens/CADLens.png)](Docs/Screens/CADLens.png) | [![2D 截面与 Lens Data](Docs/Screens/Optics.png)](Docs/Screens/Optics.png) |
 
 | 无线 U 盘选取结果 | 导出 Excel | 思维导图 |
 |:---:|:---:|:---:|
@@ -111,11 +111,15 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。勾选一份 TXT 或 DOCX 后点「打开」。应用读取副本并显示编辑器。编辑不会改动原件。旧版 DOC 请先用 Word 另存为 DOCX。
 
+**直接选择 3D 文件**
+
+打开「工具 → 专业工具 → 3D 文件」，点「选择 3D 文件」。独立安装和 LiveContainer 都会直达系统「文件」，每次选择一个 STEP、IGES、STL 或 OBJ 文件。iToolbox 会核对所选文件的格式。
+
 **用 LiveContainer 打开光学文件**
 
 1. 打开「工具 → 专业工具 → 光学文件」，选择 Zemax，点「选择 ZMX 文件」。
 2. 首次点「选择文件夹」。在系统「文件」中进入存放镜头的目录，点「打开」或「选取」确认该目录。这一步可能看见其他文件，系统在询问允许访问哪个文件夹。
-3. 回到 iToolbox 后只显示该目录下的 `.zmx`，可以搜索或排序。点文件读取面表。要查看另一个目录，点「换文件夹」。
+3. 回到 iToolbox 后只显示该目录下的 `.zmx`，可以搜索或排序。点文件打开镜头截面和 Lens Data 面表。要查看另一个目录，点「换文件夹」。
 4. 点「重新选择」，切换到 CODE V，点「选择 SEQ 文件」。在同一次使用中复用刚刚授权的目录，只显示 `.seq`。退出工具后不保存授权书签。
 
 「直接选择文件」能只授权单个文件。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)可能允许点选所有格式，iToolbox 会检查选回的文件。需要严格筛选时请走上面四步。若宿主未被识别，可点「按文件夹筛选」。旧版容器的文件导入修复选项可能会复制整个目录，请优先选小目录，或使用单文件和粘贴。
@@ -199,7 +203,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 打开「工具」，在「附近设备」下方找到「专业工具」。按[文件筛选步骤](#导入文件与筛选格式)选择原件。文件在本机只读处理。iCloud 文件首次取回需要网络。
 
 - **3D 文件**　支持 STEP／STP、IGES／IGS、STL、OBJ。单指旋转，双指平移或缩放。可切换正视、俯视、右视、实体和网格线框。点模型或在列表搜索零件单独查看，用「显示全部零件」返回。STEP 和 IGES 以毫米显示网格包围盒，STL 与 OBJ 使用文件原始坐标。单文件 24 MiB 以内，最多 1,000 个零件网格、100 万个三角面。无图形加速时上限 25,000 个三角面。复杂模型仍受设备内存限制。请使用含几何的单文件，不加载外部贴图或引用。尺寸取自网格，只适合预览。
-- **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。在面表检查曲率半径、厚度或间距、材料、半口径和光阑。点面号可展开详情，也可以查看原文、导出 CSV。按静态文本读取，不执行宏、变量求解或光线追迹。ZOS、ZAR 和 LEN 需在原软件中先导出相应的文本处方。特殊面型和多重结构请核对源文件。
+- **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。上方是可缩放的 2D 截面，下方是 Lens Data，显示曲率半径、厚度或间距、材料、半口径与光阑。点选表格中的面可在图上定位可绘制的轮廓。截面根据处方绘制共轴平面、球面与支持的旋转对称二次曲面。特殊面型、复杂口径和缺少有效几何数据的面会略过，遇到偏心或倾斜等坐标变换则停止绘制后续面。面表仍可查阅，截面仅供几何预览，不执行宏、求解或光线追迹。ZOS、ZAR 和 LEN 需在原软件中先导出相应的文本处方。
 
 ### 试用专业工具与文档导出
 
@@ -208,7 +212,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 | 文件 | 操作与核对 |
 |---|---|
 | 01-Mount.step | 在「3D 文件」打开支架，查看约 76 × 46 × 60 mm 的外形尺寸。在 3 个零件中选 Lens ring，单独查看镜圈，再返回总装 |
-| 02-Coast.zmx、03-Coast.seq | 在「光学文件」选 Zemax 打开 ZMX，再点「重新选择」，切换到 CODE V 打开 SEQ。都应有 4 个面，主波长 587.6 nm。S1 是光阑，半径 52 mm、厚度 4 mm，材料为 N-BK7 |
+| 02-Coast.zmx、03-Coast.seq | 在「光学文件」选 Zemax 打开 ZMX，再点「重新选择」，切换到 CODE V 打开 SEQ。上方截面显示 1 片镜片，下方面表有 4 个面。点选光阑 S1 定位轮廓，并核对半径 52 mm、厚度 4 mm、材料 N-BK7 |
 | 04-Orders.pdf | 在「文件 → 提取表格」选择 PDF。核对两页的表格，修改 Coffee 的价格，选 Excel 导出到一个工作簿。分别打开两个工作表检查数据 |
 | 05-Review.md | 在「文件 → 笔记与转写 → 文档」打开，展开「思维导图」。检查装配和光学两条主分支，修改一个节点，导出 OPML 并核对原笔记仍然保留 |
 
@@ -270,7 +274,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 - 功率卡只列输入功率、供电状态、电压和电流。新版本不读取剩余电量。历史记录、对比、分享报告和系统显示都已移除百分比及变化量。旧记录仍可读取，旧版掉电事件仅保留在本机归档。
 
 - 点充电页的「充电头识别」原地展开握手信息，再点一次收起。点「充电头详情与诊断」进入详情，再展开「来源与诊断」。用有线 PD 充电头记录能看到的字段名、来源和单位。**输入功率**来自同一时刻手机接口电压与电流，**协商上限**来自当前协商，**最高公布档**只取本端口提供的档位。三者可以不同，不能据此推出整机额定功率或品牌。
-- 充电头页参照 MiniWatts，依次显示输入与上限、握手、档位、实时输入电源轨及线材连接信息。上报功率仅读 Watts 字段。握手信息包括名称、制造商、型号、序列号、来源、功率等级、协商档位与连接方式。来源优先显示系统 Source，缺失时按已确认的输入方式显示无线或手机端接口（如 USB-C、Lightning）。没有传感器读数时，可参考本次有效的 USB PD 档位判断有线连接。「来源与诊断」列出判断依据。充电头序列号仅在卡片展开或详情页处于前台时显示，不存入历史或分享。线路电阻为整体路径估算，电流至少 0.15 A 时可用单次压降粗估，稳定后至少 24 个不同的连续有效样本、电流跨度至少 0.25 A 才尝试拟合。
+- 充电头页参照 MiniWatts，依次显示输入与上限、握手、档位、实时输入电源轨及线材连接信息。上报功率仅读 Watts 字段。握手信息包括名称、制造商、型号、序列号、功率等级、协商档位与连接方式。连接方式按已确认的输入显示无线或手机端接口（如 USB-C、Lightning）。没有传感器读数时，可参考本次有效的 USB PD 档位判断有线连接。「来源与诊断」列出判断依据。充电头序列号仅在卡片展开或详情页处于前台时显示，不存入历史或分享。线路电阻为整体路径估算，电流至少 0.15 A 时可用单次压降粗估，稳定后至少 24 个不同的连续有效样本、电流跨度至少 0.25 A 才尝试拟合。
 - 更换充电头、反复拔插、改用无线供电，留意身份和手动备注是否清空。缺字段显示“—”。没有可靠的厂商和型号时显示“未识别品牌与型号”，可读的档位仍保留。无系统断连事件、档位相同且身份均缺失的快速更换可能无法区分。电池温度取可识别电池探头的中位数。
 - 连续保持前台，观察输入曲线和有效时长。应用因熄屏或切后台暂停后，旧段应归档。回到前台后曲线从上次位置续画，用虚线标记暂停，不填入后台读数。使用两个不同备注做充电器对比，或固定充电头并给不同线材标注名称和使用负载。报告分享前可预览，默认隐藏充电时间、身份、线材和备注。
 - 用受信任的 Wi-Fi 将 Windows 与 iPhone 连到同一 IPv4 子网。在无线 U 盘页选文件、开启会话，在浏览器输入手机显示的完整 HTTP 地址和 8 位码。双向传一份测试文件并核对，手机接收的副本要在离页前手动保存。停止会话后确认旧码不能再用。
