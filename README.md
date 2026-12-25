@@ -28,7 +28,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 ## 界面预览
 
-下列截图来自 iPhone 15 Pro Max 模拟器。无线 U 盘截图来自 [0.3.13 选取文件实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)，充电、文件、工具、3D、表格和思维导图截图来自 [0.3.12 导航与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)。光学截面截图来自 [0.3.16 专业工具测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51794501487/job/160123257621)。模拟器没有充电传感器，未返回的数值留空。演示文件不随安装包发布。点击图片可查看原尺寸。
+下列截图来自 iPhone 15 Pro Max 模拟器。无线 U 盘截图来自 [0.3.13 选取文件实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)，充电、文件、工具、3D、表格和思维导图截图来自 [0.3.12 导航与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)。光学截面截图来自 [0.3.17 专业工具测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51798709899/job/160136650844)。模拟器没有充电传感器，未返回的数值留空。演示文件不随安装包发布。点击图片可查看原尺寸。
 
 | 充电 | 文件 | 工具 |
 |:---:|:---:|:---:|
