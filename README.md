@@ -22,9 +22,9 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.18（23）兼容版开发构建（c0e0ee2）](https://github.com/2718056795-tech/iToolbox/actions/runs/51802585254)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,481,574 字节，SHA-256 为 `4b1e8506c5326fadd6ea6d57ac7a861d93f086ab1c0b9e3853e7775d3d06bab1`。
+这是 [0.3.19（24）兼容版开发构建（415495d）](https://github.com/2718056795-tech/iToolbox/actions/runs/51804419229)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,482,722 字节，SHA-256 为 `d8853826de79aad88638a4a6c844464b304ec3e6876e304705e4ba54c80f2840`。
 
-在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.17](https://raw.githubusercontent.com/2718056795-tech/iToolbox/d7cce884088674ae3f7b7bdccc4929b3263cb59e/Downloads/iToolbox-compatible.ipa)
+在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.18](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6387592fd90541e64b7bd94270ca7acd349efb7f/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
