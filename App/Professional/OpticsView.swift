@@ -133,17 +133,15 @@ struct OpticsView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     issue = nil
-                    route = .files
+                    route = .singleFile
                 } label: {
-                    Label(format == .zemax ? "选择 ZMX 文件" : "选择 SEQ 文件", systemImage: "folder")
+                    Label(format == .zemax ? "选择 ZMX 文件" : "选择 SEQ 文件", systemImage: "doc")
                         .font(.body.weight(.semibold)).foregroundStyle(Color.black.opacity(0.85))
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .tint(Color.toolboxGlow).controlSize(.large)
                 .accessibilityIdentifier("optics-import")
-                Divider()
-                ImportAlternatives(format: format, route: $route, receive: receive)
             }
             Label("本机只读，支持 8 MiB 以内的 UTF-8 或 UTF-16 文本。请先将 ZOS、ZAR 或 LEN 文件导出为 ZMX 或 SEQ。", systemImage: "lock")
                 .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8)
@@ -182,7 +180,7 @@ struct OpticsView: View {
     PWAV 1
     SURF 0
       CURV 0
-      DISZ INFINITY
+      DISZ 5000
     SURF 1
       TYPE STANDARD
       STOP

@@ -24,6 +24,8 @@ final class LensSectionTests: XCTestCase {
         XCTAssertEqual(result.halfHeight, 4)
         XCTAssertNil(result.objectVertex)
         XCTAssertEqual(result.imageVertex, 30)
+        XCTAssertFalse(result.imageIsOutsideFocus)
+        XCTAssertEqual(result.maxX, 30)
         XCTAssertTrue(result.profiles[0].stop)
         let sphereEdge = try XCTUnwrap(result.profiles[0].points.last)
         XCTAssertEqual(sphereEdge.x, 10 - sqrt(84), accuracy: 1e-12)
@@ -32,6 +34,49 @@ final class LensSectionTests: XCTestCase {
         let conicEdge = try XCTUnwrap(result.profiles[2].points.last)
         XCTAssertEqual(conicEdge.x, 8.4, accuracy: 1e-12)
         XCTAssertTrue(result.profiles[3].points.allSatisfy { $0.x == 10 })
+    }
+
+    func testFocusFitsThirteenLensesWhileFullRangePreservesDistantConjugates() throws {
+        let lenses = (0..<13).map { index in
+            let front = 2 * index + 1
+            let spacing = index == 12 ? 50000 : 2
+            return """
+            SURF \(front)
+              CURV 0.02
+              DIAM 4
+              GLAS N-BK7
+              DISZ 3
+            SURF \(front + 1)
+              CURV -0.02
+              DIAM 4
+              DISZ \(spacing)
+            """
+        }.joined(separator: "\n")
+        let result = try section("""
+        MODE SEQ
+        UNIT MM
+        SURF 0
+          CURV 0
+          DISZ 1000000
+        \(lenses)
+        SURF 27
+          CURV 0
+          DIAM 30
+        """, "zmx")
+
+        XCTAssertEqual(result.elements.count, 13)
+        XCTAssertEqual(result.profiles.count, 27)
+        XCTAssertTrue(result.profiles.last?.isImage == true)
+        XCTAssertTrue(result.objectIsOutsideFocus)
+        XCTAssertTrue(result.imageIsOutsideFocus)
+        XCTAssertEqual(result.minX, 0)
+        XCTAssertEqual(result.maxX, 63)
+        XCTAssertEqual(result.halfHeight, 4)
+        XCTAssertEqual(result.objectVertex, -1_000_000)
+        XCTAssertEqual(result.imageVertex, 50_063)
+        XCTAssertEqual(result.fullMinX, -1_000_000)
+        XCTAssertEqual(result.fullMaxX, 50_063)
+        XCTAssertEqual(result.fullHalfHeight, 30)
     }
 
     func testMissingAperturesAndUnsupportedSurfacesAreOmittedWithoutLosingKnownPositions() throws {

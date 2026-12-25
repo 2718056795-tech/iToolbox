@@ -11,6 +11,7 @@ struct LensSection: Sendable {
         let number: Int
         let vertex: Double
         let stop: Bool
+        let isImage: Bool
         let points: [Point]
     }
 
@@ -21,9 +22,15 @@ struct LensSection: Sendable {
         let outline: [Point]
     }
 
+    /// Default view bounds in prescription units.
     let minX: Double
     let maxX: Double
     let halfHeight: Double
+    let fullMinX: Double
+    let fullMaxX: Double
+    let fullHalfHeight: Double
+    let objectIsOutsideFocus: Bool
+    let imageIsOutsideFocus: Bool
     let profiles: [Profile]
     let elements: [Element]
     let objectVertex: Double?
@@ -78,7 +85,8 @@ struct LensSection: Sendable {
                 profile = nil
             } else if let aperture = surface.semiDiameter, aperture > 0, aperture.isFinite {
                 if let points = Self.points(surface, vertex: vertex, aperture: aperture) {
-                    profile = Profile(number: surface.number, vertex: vertex, stop: surface.stop, points: points)
+                    profile = Profile(number: surface.number, vertex: vertex, stop: surface.stop,
+                                      isImage: surface.isImage, points: points)
                 } else {
                     invalidShapes += 1
                     profile = nil
@@ -107,29 +115,78 @@ struct LensSection: Sendable {
         if omittedElements > 0 { omissions.append("\(omittedElements) 段玻璃因轮廓缺失、相交或厚度无效而未填充。") }
         if profiles.isEmpty { omissions.append("当前面表没有可绘制的截面轮廓。") }
 
-        var low = Double.infinity
-        var high = -Double.infinity
-        var height = 0.0
+        var lensBounds = Bounds()
+        var imageBounds = Bounds()
         for profile in profiles {
-            for point in profile.points {
-                low = min(low, point.x)
-                high = max(high, point.x)
-                height = max(height, abs(point.y))
+            if profile.isImage {
+                imageBounds.include(profile)
+            } else {
+                lensBounds.include(profile)
             }
         }
-        for marker in [objectVertex, imageVertex].compactMap({ $0 }) {
-            low = min(low, marker)
-            high = max(high, marker)
+
+        let hideObject = objectVertex.map(lensBounds.isDistant) ?? false
+        let hideImage = imageVertex.map(lensBounds.isDistant) ?? false
+
+        var focused = lensBounds
+        var full = lensBounds
+        full.include(imageBounds)
+        if !hideImage { focused.include(imageBounds) }
+        if let objectVertex {
+            full.include(x: objectVertex)
+            if !hideObject { focused.include(x: objectVertex) }
+        }
+        if let imageVertex {
+            full.include(x: imageVertex)
+            if !hideImage { focused.include(x: imageVertex) }
         }
 
         self.profiles = profiles
         self.elements = elements
         self.objectVertex = objectVertex
         self.imageVertex = imageVertex
-        minX = low.isFinite ? low : 0
-        maxX = high.isFinite ? high : 0
-        halfHeight = height
+        minX = focused.low.isFinite ? focused.low : 0
+        maxX = focused.high.isFinite ? focused.high : 0
+        halfHeight = focused.height
+        fullMinX = full.low.isFinite ? full.low : 0
+        fullMaxX = full.high.isFinite ? full.high : 0
+        fullHalfHeight = full.height
+        objectIsOutsideFocus = hideObject
+        imageIsOutsideFocus = hideImage
         notice = omissions.isEmpty ? nil : omissions.joined()
+    }
+
+    private struct Bounds {
+        var low = Double.infinity
+        var high = -Double.infinity
+        var height = 0.0
+
+        mutating func include(x: Double) {
+            low = min(low, x)
+            high = max(high, x)
+        }
+
+        mutating func include(_ profile: Profile) {
+            for point in profile.points {
+                include(x: point.x)
+                height = max(height, abs(point.y))
+            }
+        }
+
+        mutating func include(_ other: Bounds) {
+            low = min(low, other.low)
+            high = max(high, other.high)
+            height = max(height, other.height)
+        }
+
+        func isDistant(_ x: Double) -> Bool {
+            guard low.isFinite, high.isFinite else { return false }
+            let gap = max(low - x, x - high)
+            // Keep nearby conjugates in view. Measure the gap against the larger of
+            // the axial lens span or diameter so thin lenses still get a useful view.
+            let lensExtent = max(high - low, 2 * height)
+            return gap / 3 > lensExtent
+        }
     }
 
     private static func points(_ surface: OpticsDocument.Surface, vertex: Double, aperture: Double) -> [Point]? {

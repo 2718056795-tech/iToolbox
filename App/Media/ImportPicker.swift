@@ -27,7 +27,11 @@ private extension ImportFormat {
     }()
 
     var prefersBrowser: Bool {
-        self != .drive && self != .whisperModel && self != .cad && Self.hasWidePicker
+        self != .drive && self != .whisperModel && !usesOnlySingleFilePicker && Self.hasWidePicker
+    }
+
+    var usesOnlySingleFilePicker: Bool {
+        self == .cad || self == .zemax || self == .codeV
     }
 }
 
@@ -136,8 +140,8 @@ private struct ImportPicker: UIViewControllerRepresentable {
             let copy = !folder && configuration.format.requestDocumentCopy
             let types = folder ? [UTType.folder] : configuration.format.contentTypes
             guard !types.isEmpty else {
-                finish(.invalid(configuration.format == .cad
-                    ? "系统没有识别支持的 3D 文件类型。"
+                finish(.invalid(configuration.format.usesOnlySingleFilePicker
+                    ? "系统没有识别此文件类型。"
                     : "系统没有识别此文件类型，请按文件夹筛选。"))
                 return
             }
@@ -162,8 +166,8 @@ private struct ImportPicker: UIViewControllerRepresentable {
             }
             ImportTrace.mark("picked")
             guard !urls.isEmpty else {
-                finish(.invalid(configuration.format == .cad
-                    ? "系统没有返回 3D 文件，请重新选择。"
+                finish(.invalid(configuration.format.usesOnlySingleFilePicker
+                    ? "系统没有返回文件，请重新选择。"
                     : "系统没有返回文件，请重新选择或从「文件」拷贝后粘贴。"))
                 return
             }

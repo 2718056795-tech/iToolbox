@@ -71,7 +71,7 @@ final class CADAndOpticsTests: XCTestCase {
     }
 
     @MainActor
-    func testReadZemaxAndSelectSurfaceInLensData() {
+    func testReadZemaxWithDistantObjectAndSelectSurface() {
         let app = enter("光学文件", fixture: "-itb-optics-fixture")
         let items = app.descendants(matching: .any)
         let summary = items["optics-summary"].firstMatch
@@ -89,7 +89,22 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(item.label.contains("S1"), item.label)
         let value = item.value as? String ?? ""
         XCTAssertTrue(value.contains("N-BK7"), value)
+        let range = items["optics-section-range"].firstMatch
+        XCTAssertTrue(range.waitForExistence(timeout: 10))
+        XCTAssertEqual(range.value as? String, "镜组")
         capture("Optics")
+        range.tap()
+        let full = app.buttons["全范围"].firstMatch
+        XCTAssertTrue(full.waitForExistence(timeout: 8))
+        full.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "全范围"),
+                                             object: range)], timeout: 8)
+        range.tap()
+        let lensGroup = app.buttons["镜组"].firstMatch
+        XCTAssertTrue(lensGroup.waitForExistence(timeout: 8))
+        lensGroup.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "镜组"),
+                                             object: range)], timeout: 8)
         item.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选 S1"),
                                              object: section)], timeout: 10)

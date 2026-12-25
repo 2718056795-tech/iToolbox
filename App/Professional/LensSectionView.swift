@@ -7,10 +7,23 @@ struct LensSectionView: View {
     let selectedImage: Bool
     let plotHeight: CGFloat
 
+    @State private var showsFullRange = false
     @State private var zoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @GestureState private var magnification: CGFloat = 1
     @GestureState private var translation: CGSize = .zero
+
+    private var hasDistantPlane: Bool {
+        section.objectIsOutsideFocus || section.imageIsOutsideFocus
+    }
+
+    private var distantPlaneHint: String {
+        let planes = [
+            section.objectIsOutsideFocus ? "物面" : nil,
+            section.imageIsOutsideFocus ? "像面" : nil
+        ].compactMap { $0 }.joined(separator: "和")
+        return "\(planes)超出镜组取景范围"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -19,11 +32,13 @@ struct LensSectionView: View {
                     heading
                     Spacer()
                     if let selected { selectionLabel(selected) }
+                    if hasDistantPlane { rangeMenu }
                     if zoom > 1 { fitButton }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     heading
                     if let selected { selectionLabel(selected) }
+                    if hasDistantPlane { rangeMenu }
                     if zoom > 1 { fitButton }
                 }
             }
@@ -58,17 +73,42 @@ struct LensSectionView: View {
             .accessibilityHidden(true)
     }
 
+    private var rangeMenu: some View {
+        Menu {
+            Picker("取景范围", selection: Binding(get: { showsFullRange }, set: setFullRange)) {
+                Text("镜组").tag(false)
+                Text("全范围").tag(true)
+            }
+        } label: {
+            Label(showsFullRange ? "全范围" : "镜组", systemImage: "chevron.down")
+                .labelStyle(.titleAndIcon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.toolboxTint)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("取景范围")
+        .accessibilityValue(showsFullRange ? "全范围" : "镜组")
+        .accessibilityHint(distantPlaneHint)
+        .accessibilityIdentifier("optics-section-range")
+    }
+
+    private func setFullRange(_ fullRange: Bool) {
+        showsFullRange = fullRange
+        zoom = 1
+        pan = .zero
+    }
+
     private var fitButton: some View {
         Button {
-            zoom = 1
-            pan = .zero
+            setFullRange(false)
         } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.toolboxTint)
-        .accessibilityLabel("适合视图")
+        .accessibilityLabel("恢复镜组视图")
     }
 
     private var plot: some View {
@@ -108,8 +148,10 @@ struct LensSectionView: View {
 
     private func draw(_ context: GraphicsContext, size: CGSize) {
         let maxZoom = min(12, max(1, zoom * magnification))
-        let span = max(section.maxX - section.minX, 0)
-        let halfHeight = max(section.halfHeight, 0)
+        let minX = showsFullRange ? section.fullMinX : section.minX
+        let maxX = showsFullRange ? section.fullMaxX : section.maxX
+        let span = max(maxX - minX, 0)
+        let halfHeight = max(showsFullRange ? section.fullHalfHeight : section.halfHeight, 0)
         let extent = max(span, halfHeight)
         guard extent.isFinite, extent > 0, size.width > 32, size.height > 32 else { return }
 
@@ -119,7 +161,7 @@ struct LensSectionView: View {
         let centerX = size.width / 2 + pan.width + translation.width
         let axisY = size.height / 2 + pan.height + translation.height
         func point(_ x: Double, _ y: Double) -> CGPoint {
-            CGPoint(x: centerX + ((x - section.minX) / extent - span / extent / 2) * scale,
+            CGPoint(x: centerX + ((x - minX) / extent - span / extent / 2) * scale,
                     y: axisY - y / extent * scale)
         }
         func path(_ points: [LensSection.Point], close: Bool = false) -> Path {
@@ -136,25 +178,46 @@ struct LensSectionView: View {
         axis.addLine(to: CGPoint(x: size.width - 8, y: axisY))
         context.stroke(axis, with: .color(.secondary.opacity(0.65)),
                        style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-        if let vertex = section.objectVertex {
+        if let vertex = section.objectVertex, showsFullRange || !section.objectIsOutsideFocus {
             drawMarker("物", at: point(vertex, 0), in: context, highlighted: selectedObject, above: true)
         }
-        if let vertex = section.imageVertex {
+        if let vertex = section.imageVertex, showsFullRange || !section.imageIsOutsideFocus {
             drawMarker("像", at: point(vertex, 0), in: context, highlighted: selectedImage, above: false)
         }
-        for element in section.elements {
+        let showsImageProfile = showsFullRange || !section.imageIsOutsideFocus
+        let distantImageNumber = showsImageProfile ? nil : section.profiles.first(where: \.isImage)?.number
+        for element in section.elements where element.back != distantImageNumber && element.front != distantImageNumber {
             let outline = path(element.outline, close: true)
             let highlighted = selected == element.front || selected == element.back
             context.fill(outline, with: .color(.toolboxTint.opacity(highlighted ? 0.28 : 0.15)))
             context.stroke(outline, with: .color(.toolboxTint.opacity(0.62)), lineWidth: 1)
         }
 
-        for profile in section.profiles where profile.number != selected {
+        let profiles = section.profiles.filter { showsImageProfile || !$0.isImage }
+        for profile in profiles where profile.number != selected {
             drawProfile(profile, in: context, point: point, outline: path(profile.points), highlighted: false)
         }
-        if let selected, let profile = section.profiles.first(where: { $0.number == selected }) {
+        if let selected, let profile = profiles.first(where: { $0.number == selected }) {
             drawProfile(profile, in: context, point: point, outline: path(profile.points), highlighted: true)
         }
+        if !showsFullRange, section.objectIsOutsideFocus, let vertex = section.objectVertex {
+            drawDistantPlane("物面", onLeft: vertex < minX, above: true, highlighted: selectedObject,
+                             in: context, size: size)
+        }
+        if !showsFullRange, section.imageIsOutsideFocus, let vertex = section.imageVertex {
+            drawDistantPlane("像面", onLeft: vertex < minX, above: false, highlighted: selectedImage,
+                             in: context, size: size)
+        }
+    }
+
+    private func drawDistantPlane(
+        _ label: String, onLeft: Bool, above: Bool, highlighted: Bool, in context: GraphicsContext, size: CGSize
+    ) {
+        let color: Color = highlighted ? .toolboxTint : .secondary
+        let text = onLeft ? "‹ \(label)" : "\(label) ›"
+        context.draw(Text(verbatim: text).font(.caption2.weight(.semibold)).foregroundColor(color),
+                     at: CGPoint(x: onLeft ? 8 : size.width - 8, y: above ? 10 : size.height - 10),
+                     anchor: onLeft ? .leading : .trailing)
     }
 
     private func drawMarker(
