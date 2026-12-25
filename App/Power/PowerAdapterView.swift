@@ -223,25 +223,16 @@ struct AdapterView: View {
         }
     }
 
-    private var sourceBasis: String? {
-        guard connected else { return nil }
-        if reading.adapterSource != nil { return "系统上报 · Source" }
-        guard reading.handshakeSource(deviceIdentifier: Monitor.deviceIdentifier) != nil else { return nil }
-        if reading.connection == "无线" { return "无线输入" }
-        return reading.connection == nil ? "USB PD 档位与手机接口" : "有线输入与手机接口"
-    }
-
     private var diagnostics: some View {
         DisclosureGroup(isExpanded: $diagnosticOpen) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(spacing: 0) {
                     row("握手数据接口", connected ? reading.source : nil)
-                    row("来源依据", sourceBasis)
                     row("适配器接口", reading.hasAdapterAPI ? "已加载" : "不可用")
                     row("输入与温度传感器", reading.hidServices.map { "发现 \($0) 个服务" }, last: true)
                 }
-                hint("来源优先显示系统的 Source。缺失时按无线输入或手机端的有线接口显示。功率等级来自 AdapterPowerTier，档位来自 UsbHvcMenu，选中项按 UsbHvcHvcIndex 匹配。协商上限仅用 Voltage 或 AdapterVoltage 与 Current 计算。")
-                hint("IOHID 有线读取 VQ0u 与 IQ0u，无线读取 VQ1u 与 IQ1u。连接方式依据 IsWireless 或独立电源轨判断。沙盒可能限制这些私有接口。")
+                hint("功率等级来自 AdapterPowerTier，档位来自 UsbHvcMenu，选中项按 UsbHvcHvcIndex 匹配。协商上限仅用 Voltage 或 AdapterVoltage 与 Current 计算。")
+                hint("IOHID 有线读取 VQ0u 与 IQ0u，无线读取 VQ1u 与 IQ1u。连接方式依据 IsWireless 或独立电源轨判断，必要时参考有效 USB PD 档位与手机接口。沙盒可能限制这些私有接口。")
             }.padding(.top, 10)
         } label: {
             heading("来源与诊断")
@@ -281,7 +272,6 @@ struct AdapterHandshake: View {
             row("制造商", reading.manufacturer)
             row("型号", reading.model)
             row("序列号", phase == .active ? reading.serial : nil).privacySensitive()
-            row("来源", reading.handshakeSource(deviceIdentifier: Monitor.deviceIdentifier))
             row("功率等级", reading.powerTier.map { String($0) })
             row("协商档位", reading.contractLabel)
             row("连接方式", reading.transport(deviceIdentifier: Monitor.deviceIdentifier), last: true)

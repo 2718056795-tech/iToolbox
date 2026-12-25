@@ -1,15 +1,6 @@
 import Foundation
 
 extension PowerReading {
-    // As in MiniWatts PowerSnapshot, prefer Source, then display the transport.
-    // Keep the raw field separate: a phone connector is not an adapter identity.
-    func handshakeSource(deviceIdentifier: String) -> String? {
-        guard externalConnected != false else { return nil }
-        if let adapterSource { return adapterSource }
-        guard externalConnected == true else { return nil }
-        return transport(deviceIdentifier: deviceIdentifier)
-    }
-
     /// Report the physical port only for identifiers with a known connector.
     /// It says nothing about the adapter's own plug, PD support or identity.
     func transport(deviceIdentifier: String) -> String? {

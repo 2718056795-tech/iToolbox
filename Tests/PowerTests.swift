@@ -58,33 +58,33 @@ final class PowerTests: XCTestCase {
         XCTAssertNil(unplugged.usbAmps)
     }
 
-    func testHandshakeSourcePrefersSystemValueToInferredPort() {
+    func testConnectionMethodUsesInputInsteadOfRawAdapterSource() {
         let text = PowerReading(externalConnected: true, details: ["Source": "USB"], sensors: cable)
         let number = PowerReading(externalConnected: true, details: ["Source": 2], sensors: cable)
-        XCTAssertEqual(text.handshakeSource(deviceIdentifier: "iPhone16,1"), "USB")
-        XCTAssertEqual(number.handshakeSource(deviceIdentifier: "iPhone16,1"), "2")
+        XCTAssertEqual(text.transport(deviceIdentifier: "iPhone16,1"), "USB-C")
+        XCTAssertEqual(number.transport(deviceIdentifier: "iPhone16,1"), "USB-C")
     }
 
-    func testHandshakeSourceFallsBackToConnectedInput() {
+    func testConnectionMethodReportsKnownPortOrWireless() {
         let wired = PowerReading(externalConnected: true, sensors: cable)
         let lightning = PowerReading(externalConnected: true, details: ["IsWireless": false])
         let wireless = PowerReading(externalConnected: true, details: ["IsWireless": true])
         let profiles = PowerReading(externalConnected: true, details: ["UsbHvcMenu": menu])
-        XCTAssertEqual(wired.handshakeSource(deviceIdentifier: "iPhone15,4"), "USB-C")
-        XCTAssertEqual(wired.handshakeSource(deviceIdentifier: "iPhone16,2"), "USB-C")
-        XCTAssertNil(PowerReading(externalConnected: true).handshakeSource(deviceIdentifier: "iPhone16,2"))
-        XCTAssertEqual(lightning.handshakeSource(deviceIdentifier: "iPhone15,3"), "Lightning")
-        XCTAssertEqual(wireless.handshakeSource(deviceIdentifier: "iPhone16,1"), "无线")
-        XCTAssertEqual(profiles.handshakeSource(deviceIdentifier: "iPhone16,1"), "USB-C")
+        XCTAssertEqual(wired.transport(deviceIdentifier: "iPhone15,4"), "USB-C")
+        XCTAssertEqual(wired.transport(deviceIdentifier: "iPhone16,2"), "USB-C")
+        XCTAssertNil(PowerReading(externalConnected: true).transport(deviceIdentifier: "iPhone16,2"))
+        XCTAssertEqual(lightning.transport(deviceIdentifier: "iPhone15,3"), "Lightning")
+        XCTAssertEqual(wireless.transport(deviceIdentifier: "iPhone16,1"), "无线")
+        XCTAssertEqual(profiles.transport(deviceIdentifier: "iPhone16,1"), "USB-C")
     }
 
-    func testHandshakeSourceRejectsDisconnectedOrConflictingInputs() {
+    func testConnectionMethodRejectsDisconnectedOrConflictingInputs() {
         let unplugged = PowerReading(externalConnected: false,
                                      details: ["Source": "USB", "UsbHvcMenu": menu], sensors: cable)
         let conflict = PowerReading(externalConnected: true,
                                     details: ["IsWireless": true, "UsbHvcMenu": menu], sensors: cable)
-        XCTAssertNil(unplugged.handshakeSource(deviceIdentifier: "iPhone16,1"))
-        XCTAssertNil(conflict.handshakeSource(deviceIdentifier: "iPhone16,1"))
+        XCTAssertNil(unplugged.transport(deviceIdentifier: "iPhone16,1"))
+        XCTAssertNil(conflict.transport(deviceIdentifier: "iPhone16,1"))
     }
 
     func testConnectionFlagsRejectNonBooleanRegistryValues() {
