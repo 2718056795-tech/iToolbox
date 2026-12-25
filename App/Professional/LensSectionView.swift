@@ -13,12 +13,13 @@ struct LensSectionView: View {
     @GestureState private var magnification: CGFloat = 1
     @GestureState private var translation: CGSize = .zero
 
-    private var hasDistantPlane: Bool {
-        section.objectIsOutsideFocus || section.imageIsOutsideFocus
+    private var hasFullRange: Bool {
+        section.hasProfilesOutsideFocus || section.objectIsOutsideFocus || section.imageIsOutsideFocus
     }
 
-    private var distantPlaneHint: String {
+    private var rangeHint: String {
         let planes = [
+            section.hasProfilesOutsideFocus ? "前置面" : nil,
             section.objectIsOutsideFocus ? "物面" : nil,
             section.imageIsOutsideFocus ? "像面" : nil
         ].compactMap { $0 }.joined(separator: "和")
@@ -32,13 +33,13 @@ struct LensSectionView: View {
                     heading
                     Spacer()
                     if let selected { selectionLabel(selected) }
-                    if hasDistantPlane { rangeMenu }
+                    if hasFullRange { rangeMenu }
                     if zoom > 1 { fitButton }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     heading
                     if let selected { selectionLabel(selected) }
-                    if hasDistantPlane { rangeMenu }
+                    if hasFullRange { rangeMenu }
                     if zoom > 1 { fitButton }
                 }
             }
@@ -89,7 +90,7 @@ struct LensSectionView: View {
         }
         .accessibilityLabel("取景范围")
         .accessibilityValue(showsFullRange ? "全范围" : "镜组")
-        .accessibilityHint(distantPlaneHint)
+        .accessibilityHint(rangeHint)
         .accessibilityIdentifier("optics-section-range")
     }
 
@@ -193,16 +194,23 @@ struct LensSectionView: View {
             context.stroke(outline, with: .color(.toolboxTint.opacity(0.62)), lineWidth: 1)
         }
 
-        let profiles = section.profiles.filter { showsImageProfile || !$0.isImage }
+        let profiles = showsFullRange ? section.profiles : section.focusedProfiles
         for profile in profiles where profile.number != selected {
             drawProfile(profile, in: context, point: point, outline: path(profile.points), highlighted: false)
         }
         if let selected, let profile = profiles.first(where: { $0.number == selected }) {
             drawProfile(profile, in: context, point: point, outline: path(profile.points), highlighted: true)
         }
-        if !showsFullRange, section.objectIsOutsideFocus, let vertex = section.objectVertex {
-            drawDistantPlane("物面", onLeft: vertex < minX, above: true, highlighted: selectedObject,
+        if !showsFullRange, section.hasProfilesOutsideFocus, let selected,
+           !profiles.contains(where: { $0.number == selected }),
+           let profile = section.profiles.first(where: { $0.number == selected && !$0.isImage }) {
+            drawDistantPlane("S\(selected)", onLeft: profile.vertex <= maxX, above: true, highlighted: true,
                              in: context, size: size)
+        } else if !showsFullRange, section.objectIsOutsideFocus, let vertex = section.objectVertex {
+            drawDistantPlane("物面", onLeft: vertex <= maxX, above: true, highlighted: selectedObject,
+                             in: context, size: size)
+        } else if !showsFullRange, section.hasProfilesOutsideFocus {
+            drawDistantPlane("前置面", onLeft: true, above: true, highlighted: false, in: context, size: size)
         }
         if !showsFullRange, section.imageIsOutsideFocus, let vertex = section.imageVertex {
             drawDistantPlane("像面", onLeft: vertex < minX, above: false, highlighted: selectedImage,

@@ -71,22 +71,22 @@ final class CADAndOpticsTests: XCTestCase {
     }
 
     @MainActor
-    func testReadZemaxWithDistantObjectAndSelectSurface() {
+    func testReadZemaxStartingAtFirstGlassAndSelectSurface() {
         let app = enter("光学文件", fixture: "-itb-optics-fixture")
         let items = app.descendants(matching: .any)
         let summary = items["optics-summary"].firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 15))
-        XCTAssertTrue(summary.label.contains("4 个面"))
+        XCTAssertTrue(summary.label.contains("5 个面"))
         let section = items["optics-section"].firstMatch
         XCTAssertTrue(section.waitForExistence(timeout: 10))
         XCTAssertTrue(section.label.contains("2D 截面") && section.label.contains("1 片"), section.label)
         let lensData = app.staticTexts["Lens Data"].firstMatch
         XCTAssertTrue(lensData.exists)
         XCTAssertLessThan(section.frame.midY, lensData.frame.midY)
-        let item = app.buttons["optics-surface-1"].firstMatch
+        let item = app.buttons["optics-surface-2"].firstMatch
         if !item.isHittable { app.swipeUp() }
         XCTAssertTrue(item.waitForExistence(timeout: 10))
-        XCTAssertTrue(item.label.contains("S1"), item.label)
+        XCTAssertTrue(item.label.contains("S2"), item.label)
         let value = item.value as? String ?? ""
         XCTAssertTrue(value.contains("N-BK7"), value)
         let range = items["optics-section-range"].firstMatch
@@ -106,7 +106,7 @@ final class CADAndOpticsTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "镜组"),
                                              object: range)], timeout: 8)
         item.tap()
-        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选 S1"),
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选 S2"),
                                              object: section)], timeout: 10)
         XCTAssertFalse(app.segmentedControls.buttons["原文"].firstMatch.exists)
         XCTAssertFalse(items["optics-source"].firstMatch.exists)

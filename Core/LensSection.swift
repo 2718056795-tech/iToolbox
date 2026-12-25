@@ -32,6 +32,13 @@ struct LensSection: Sendable {
     let objectIsOutsideFocus: Bool
     let imageIsOutsideFocus: Bool
     let profiles: [Profile]
+    let focusedProfiles: [Profile]
+    let firstFocusedSurfaceNumber: Int?
+    /// Whether any preceding optical profiles were left out of the lens view.
+    var hasProfilesOutsideFocus: Bool {
+        guard let firstFocusedSurfaceNumber else { return false }
+        return profiles.first?.number != firstFocusedSurfaceNumber
+    }
     let elements: [Element]
     let objectVertex: Double?
     let imageVertex: Double?
@@ -39,6 +46,7 @@ struct LensSection: Sendable {
 
     init(_ document: OpticsDocument) {
         var profiles = [Profile]()
+        var firstGlassProfileIndex: Int?
         var elements = [Element]()
         var objectVertex: Double?
         var imageVertex: Double?
@@ -95,7 +103,12 @@ struct LensSection: Sendable {
                 if !surface.isImage { missingApertures += 1 }
                 profile = nil
             }
-            if let profile { profiles.append(profile) }
+            if let profile {
+                if firstGlassProfileIndex == nil, !surface.isImage, Self.isGlass(surface.glass) {
+                    firstGlassProfileIndex = profiles.count
+                }
+                profiles.append(profile)
+            }
 
             if let previous, Self.isGlass(previous.surface.glass) {
                 if let front = previous.profile, let back = profile,
@@ -115,23 +128,18 @@ struct LensSection: Sendable {
         if omittedElements > 0 { omissions.append("\(omittedElements) 段玻璃因轮廓缺失、相交或厚度无效而未填充。") }
         if profiles.isEmpty { omissions.append("当前面表没有可绘制的截面轮廓。") }
 
+        let lensProfiles = profiles[(firstGlassProfileIndex ?? 0)...]
         var lensBounds = Bounds()
-        var imageBounds = Bounds()
-        for profile in profiles {
-            if profile.isImage {
-                imageBounds.include(profile)
-            } else {
-                lensBounds.include(profile)
-            }
-        }
+        for profile in lensProfiles where !profile.isImage { lensBounds.include(profile) }
 
-        let hideObject = objectVertex.map(lensBounds.isDistant) ?? false
+        let hideObject = objectVertex.map { firstGlassProfileIndex != nil || lensBounds.isDistant($0) } ?? false
         let hideImage = imageVertex.map(lensBounds.isDistant) ?? false
+        let focusedProfiles = lensProfiles.filter { !hideImage || !$0.isImage }
 
-        var focused = lensBounds
-        var full = lensBounds
-        full.include(imageBounds)
-        if !hideImage { focused.include(imageBounds) }
+        var focused = Bounds()
+        for profile in focusedProfiles { focused.include(profile) }
+        var full = Bounds()
+        for profile in profiles { full.include(profile) }
         if let objectVertex {
             full.include(x: objectVertex)
             if !hideObject { focused.include(x: objectVertex) }
@@ -142,6 +150,8 @@ struct LensSection: Sendable {
         }
 
         self.profiles = profiles
+        self.focusedProfiles = focusedProfiles
+        firstFocusedSurfaceNumber = firstGlassProfileIndex.map { profiles[$0].number }
         self.elements = elements
         self.objectVertex = objectVertex
         self.imageVertex = imageVertex
@@ -171,12 +181,6 @@ struct LensSection: Sendable {
                 include(x: point.x)
                 height = max(height, abs(point.y))
             }
-        }
-
-        mutating func include(_ other: Bounds) {
-            low = min(low, other.low)
-            high = max(high, other.high)
-            height = max(height, other.height)
         }
 
         func isDistant(_ x: Double) -> Bool {

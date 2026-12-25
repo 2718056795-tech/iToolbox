@@ -180,20 +180,25 @@ struct OpticsView: View {
     PWAV 1
     SURF 0
       CURV 0
-      DISZ 5000
+      DISZ 4
     SURF 1
+      TYPE STANDARD
+      CURV 0
+      DISZ 6
+      DIAM 12
+    SURF 2
       TYPE STANDARD
       STOP
       CURV 0.01923076923076923
       DISZ 4
       GLAS N-BK7
       DIAM 12
-    SURF 2
+    SURF 3
       TYPE STANDARD
       CURV -0.01923076923076923
       DISZ 49
       DIAM 12
-    SURF 3
+    SURF 4
       CURV 0
       DISZ 0
     """

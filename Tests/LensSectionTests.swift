@@ -79,6 +79,47 @@ final class LensSectionTests: XCTestCase {
         XCTAssertEqual(result.fullHalfHeight, 30)
     }
 
+    func testFocusStartsAtFirstGlassAndPreservesPrecedingPlanesInFullRange() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 2
+        S 0 1; CIR 6
+        S 0 1; CIR 5; STO
+        S 25 3 N-BK7; CIR 4
+        S -25 5; CIR 4
+        SI 0 0; CIR 4
+        """)
+
+        XCTAssertEqual(result.profiles.map(\.number), [1, 2, 3, 4, 5])
+        XCTAssertEqual(result.focusedProfiles.map(\.number), [3, 4, 5])
+        XCTAssertEqual(result.firstFocusedSurfaceNumber, 3)
+        XCTAssertTrue(result.hasProfilesOutsideFocus)
+        XCTAssertTrue(result.objectIsOutsideFocus)
+        XCTAssertFalse(result.imageIsOutsideFocus)
+        XCTAssertEqual(result.minX, 2)
+        XCTAssertEqual(result.maxX, 10)
+        XCTAssertEqual(result.halfHeight, 4)
+        XCTAssertEqual(result.fullMinX, -2)
+        XCTAssertEqual(result.fullHalfHeight, 6)
+    }
+
+    func testAirOnlySystemRetainsNearbyPlanesInFocus() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 2
+        S 0 3 AIR; CIR 4
+        S 0 3; CIR 4; STO
+        SI 0 0
+        """)
+
+        XCTAssertNil(result.firstFocusedSurfaceNumber)
+        XCTAssertFalse(result.hasProfilesOutsideFocus)
+        XCTAssertFalse(result.objectIsOutsideFocus)
+        XCTAssertEqual(result.minX, -2)
+        XCTAssertEqual(result.maxX, 6)
+        XCTAssertEqual(result.focusedProfiles.map(\.number), [1, 2])
+    }
+
     func testMissingAperturesAndUnsupportedSurfacesAreOmittedWithoutLosingKnownPositions() throws {
         let result = try section("""
         RDM Y; DIM M; EPD 10
