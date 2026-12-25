@@ -50,23 +50,52 @@ final class CADAndOpticsTests: XCTestCase {
     }
 
     @MainActor
-    func testReadZemaxAndShowSource() {
+    func testHostedCADOpensSystemFilePickerDirectly() {
+        let app = enter("3D 文件", fixture: "-itb-hosted-filter")
+        let items = app.descendants(matching: .any)
+        let open = app.buttons["cad-open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        XCTAssertFalse(items["import-folder"].firstMatch.exists)
+        XCTAssertFalse(items["import-direct"].firstMatch.exists)
+        XCTAssertFalse(items["import-paste"].firstMatch.exists)
+        open.tap()
+
+        let cancel = app.navigationBars.buttons.matching(NSPredicate(
+            format: "label IN %@", ["取消", "Cancel", "关闭", "Close"] as NSArray)).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        XCTAssertFalse(items["import-select-directory"].firstMatch.exists)
+        XCTAssertFalse(items["import-select-direct"].firstMatch.exists)
+        cancel.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                             object: open)], timeout: 10)
+    }
+
+    @MainActor
+    func testReadZemaxAndSelectSurfaceInLensData() {
         let app = enter("光学文件", fixture: "-itb-optics-fixture")
         let items = app.descendants(matching: .any)
         let summary = items["optics-summary"].firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 15))
         XCTAssertTrue(summary.label.contains("4 个面"))
-        let item = items["optics-surface-1"].firstMatch
+        let section = items["optics-section"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 10))
+        XCTAssertTrue(section.label.contains("2D 截面") && section.label.contains("1 片"), section.label)
+        let lensData = app.staticTexts["Lens Data"].firstMatch
+        XCTAssertTrue(lensData.exists)
+        XCTAssertLessThan(section.frame.midY, lensData.frame.midY)
+        let item = app.buttons["optics-surface-1"].firstMatch
         if !item.isHittable { app.swipeUp() }
         XCTAssertTrue(item.waitForExistence(timeout: 10))
+        XCTAssertTrue(item.label.contains("S1"), item.label)
         let value = item.value as? String ?? ""
-        XCTAssertTrue(value.contains("52") && value.contains("N-BK7"), value)
+        XCTAssertTrue(value.contains("N-BK7"), value)
         capture("Optics")
-        let source = app.segmentedControls.buttons["原文"].firstMatch
-        if !source.isHittable { app.swipeDown() }
-        source.tap()
-        XCTAssertTrue(items["optics-source"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(items["optics-export"].firstMatch.isEnabled)
+        item.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选 S1"),
+                                             object: section)], timeout: 10)
+        XCTAssertFalse(app.segmentedControls.buttons["原文"].firstMatch.exists)
+        XCTAssertFalse(items["optics-source"].firstMatch.exists)
+        XCTAssertFalse(items["optics-export"].firstMatch.exists)
     }
 }
 #endif

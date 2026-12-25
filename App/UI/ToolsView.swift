@@ -34,7 +34,7 @@ private enum Tool {
         case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack.fill", .orange)
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
         case .cad: return ("3D 文件", "查看 STEP、IGES、STL 和 OBJ 模型", "cube", .toolboxTint)
-        case .optics: return ("光学文件", "读取 Zemax 和 CODE V 的镜头处方", "camera.aperture", .indigo)
+        case .optics: return ("光学文件", "查看 Zemax 和 CODE V 的镜头截面与面数据", "camera.aperture", .indigo)
         case .nfc:
             #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
             return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)

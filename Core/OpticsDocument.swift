@@ -10,7 +10,6 @@ struct OpticsDocument: Sendable {
 
     struct Surface: Sendable {
         let number: Int
-        let sourcePage: Int
         var kind = ""
         var label = ""
         var radius: Double?
@@ -19,6 +18,11 @@ struct OpticsDocument: Sendable {
         var semiDiameter: Double?
         var conic: Double?
         var stop = false
+        var isObject = false
+        var isImage = false
+        var hasUnsupportedAperture = false
+        var changesCoordinates = false
+        var hasUnsupportedShape = false
 
         var name: String { "S\(number)" + (stop ? " · 光阑" : "") }
     }
@@ -27,7 +31,6 @@ struct OpticsDocument: Sendable {
     private(set) var title = ""
     private(set) var unit = ""
     private(set) var surfaces = [Surface]()
-    private(set) var sourcePages = [String]()
     private(set) var wavelengths = [Int: Double]()
     private(set) var primaryIndex: Int?
     private(set) var pupilDiameter: Double?
@@ -39,20 +42,6 @@ struct OpticsDocument: Sendable {
         guard let value else { return "—" }
         if value.isInfinite { return value < 0 ? "−∞" : "∞" }
         return String(format: "%.10g", value)
-    }
-
-    func csv() -> Data {
-        var rows = [["面号", "光阑", "单位", "曲率半径", "厚度或间距", "材料", "半口径", "面型", "圆锥系数", "备注"]]
-        func numeric(_ value: Double?) -> String {
-            guard let value else { return "" }
-            return value.isFinite ? String(value) : Self.number(value)
-        }
-        for face in surfaces {
-            rows.append([String(face.number), face.stop ? "是" : "", unit, numeric(face.radius),
-                         numeric(face.thickness), face.glass, numeric(face.semiDiameter), face.kind,
-                         numeric(face.conic), face.label])
-        }
-        return ExtractedTable(page: 1, number: 1, estimated: false, rows: rows).csv()
     }
 
     static func read(_ data: Data, extension ext: String) throws -> Self {
@@ -90,7 +79,7 @@ struct OpticsDocument: Sendable {
         var indices = [Int: Int]()
         var radiusMode: Bool?
         var warningSet = Set<String>()
-        var sourcePage = 0
+        var fallbackApertures = [Int: Double]()
         var current: Int? { document.surfaces.indices.last }
 
         mutating func warn(_ message: String) {
@@ -99,7 +88,6 @@ struct OpticsDocument: Sendable {
 
         mutating func parse(_ text: String) throws -> OpticsDocument {
             var rest = text[...]
-            var page = ""
             var joined = ""
             var lines = 0
             while !rest.isEmpty {
@@ -111,13 +99,6 @@ struct OpticsDocument: Sendable {
                 guard lines <= 250_000, line.utf8.count <= 32_768 else {
                     throw Failure("行数或单行长度过大，请拆分文件后再试。")
                 }
-                if page.utf8.count >= 6_000 {
-                    document.sourcePages.append(page)
-                    page = ""
-                    sourcePage += 1
-                }
-                page.append(contentsOf: line)
-                page.append("\n")
                 if document.isZemax {
                     let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
                     if !words.isEmpty { try zemax(words) }
@@ -132,7 +113,15 @@ struct OpticsDocument: Sendable {
                     joined = ""
                 }
             }
-            if !page.isEmpty { document.sourcePages.append(page) }
+            if document.isZemax {
+                if let object = indices[0] { document.surfaces[object].isObject = true }
+                if let image = current, !document.surfaces[image].isObject {
+                    document.surfaces[image].isImage = true
+                }
+            }
+            for (index, aperture) in fallbackApertures where (document.surfaces[index].semiDiameter ?? 0) == 0 {
+                document.surfaces[index].semiDiameter = aperture
+            }
             if !joined.isEmpty { warn("末尾有未完成的续行。") }
             guard !document.surfaces.isEmpty,
                   document.surfaces.contains(where: { $0.radius != nil || $0.thickness != nil }) else {
@@ -140,7 +129,7 @@ struct OpticsDocument: Sendable {
                               "未找到可读取的镜头面表。请导出含 SO、S、SI 面数据的 CODE V 文本 SEQ。")
             }
             if document.unit.isEmpty { warn("文件未声明长度单位。") }
-            if document.surfaces.contains(where: { $0.radius == nil || $0.thickness == nil }) {
+            if document.surfaces.contains(where: { $0.radius == nil || (!$0.isImage && $0.thickness == nil) }) {
                 warn("有面缺少可读取的曲率或厚度，请核对原文。")
             }
             return document
@@ -153,7 +142,7 @@ struct OpticsDocument: Sendable {
             let index = document.surfaces.count
             guard index < 4096 else { throw Failure("最多支持 4096 个面。") }
             indices[n] = index
-            document.surfaces.append(Surface(number: n, sourcePage: sourcePage))
+            document.surfaces.append(Surface(number: n))
             return index
         }
 
@@ -194,14 +183,37 @@ struct OpticsDocument: Sendable {
             default:
                 guard let i = current else { return }
                 switch key {
-                case "TYPE": document.surfaces[i].kind = first
+                case "TYPE":
+                    document.surfaces[i].kind = first
+                    if first.uppercased() == "COORDBRK" { document.surfaces[i].changesCoordinates = true }
                 case "STOP": document.surfaces[i].stop = true
                 case "COMM": document.surfaces[i].label = words.dropFirst().joined(separator: " ")
                 case "CURV": document.surfaces[i].radius = radius(first, direct: false)
                 case "DISZ": document.surfaces[i].thickness = value(first, allowInfinity: true)
                 case "GLAS": document.surfaces[i].glass = first
                 case "DIAM": document.surfaces[i].semiDiameter = value(first).flatMap { $0 >= 0 ? $0 : nil }
-                case "CONI": document.surfaces[i].conic = value(first)
+                case "MEMA":
+                    if let aperture = value(first), aperture > 0 { fallbackApertures[i] = aperture }
+                case "CLAP":
+                    if words.count >= 3, value(first) == 0, let aperture = value(words[2]), aperture > 0 {
+                        let nominal = document.surfaces[i].semiDiameter
+                        document.surfaces[i].semiDiameter = min(nominal.flatMap { $0 > 0 ? $0 : nil } ?? aperture, aperture)
+                    } else {
+                        document.surfaces[i].hasUnsupportedAperture = true
+                    }
+                case "OBSC", "FLAP", "SQAP", "SQOB", "ELAP", "ELOB", "UDAP", "UDOB":
+                    document.surfaces[i].hasUnsupportedAperture = true
+                case "OBDC":
+                    if words.dropFirst().contains(where: { value($0) != 0 }) {
+                        document.surfaces[i].hasUnsupportedAperture = true
+                    }
+                case "SCBD", "SCBDX", "SCBDY", "SCBDZ", "SCBDR":
+                    if words.dropFirst().contains(where: { value($0) != 0 }) {
+                        document.surfaces[i].changesCoordinates = true
+                    }
+                case "CONI":
+                    document.surfaces[i].conic = value(first)
+                    if document.surfaces[i].conic == nil { document.surfaces[i].hasUnsupportedShape = true }
                 default: break
                 }
             }
@@ -261,15 +273,22 @@ struct OpticsDocument: Sendable {
                 document.surfaces[i].radius = radius(first, direct: radiusMode == true)
                 document.surfaces[i].thickness = value(words[2], allowInfinity: true)
                 if words.count > 3 { document.surfaces[i].glass = words[3] }
-                if key == "SO" { document.surfaces[i].kind = "物面" }
-                if key == "SI" { document.surfaces[i].kind = "像面" }
-            case "STO", "STOP", "THI", "GLA", "CIR", "RDY", "CUY", "SLB", "SPH", "CON", "ASP", "K":
+                if key == "SO" {
+                    document.surfaces[i].kind = "物面"
+                    document.surfaces[i].isObject = true
+                }
+                if key == "SI" {
+                    document.surfaces[i].kind = "像面"
+                    document.surfaces[i].isImage = true
+                }
+            case "STO", "STOP", "THI", "GLA", "CIR", "RDY", "CUY", "SLB", "SPH", "CON", "ASP", "K", "REX", "REY", "ELX", "ELY", "XDE", "YDE", "ZDE", "ADE", "BDE", "CDE",
+                 "DAR", "BEN", "REV", "ADY", "ADX", "CYL", "DIF":
                 var index = current
                 var args = words.dropFirst()
                 if key != "SLB" && ["SO", "SI", "SS"].contains(qualifier) {
                     switch qualifier {
-                    case "SO": index = indices[0]
-                    case "SI": index = document.surfaces.lastIndex(where: { $0.kind == "像面" })
+                    case "SO": index = document.surfaces.lastIndex(where: \.isObject)
+                    case "SI": index = document.surfaces.lastIndex(where: { $0.isImage })
                     default: index = document.surfaces.lastIndex(where: \.stop)
                     }
                     args = args.dropFirst()
@@ -293,10 +312,30 @@ struct OpticsDocument: Sendable {
                 case "RDY", "CUY": document.surfaces[i].radius = radius(token, direct: key == "RDY")
                 case "SLB": document.surfaces[i].label = args.joined(separator: " ")
                 case "SPH", "CON", "ASP": document.surfaces[i].kind = key
-                case "K": document.surfaces[i].conic = value(token)
+                case "K":
+                    document.surfaces[i].conic = value(token)
+                    if document.surfaces[i].conic == nil { document.surfaces[i].hasUnsupportedShape = true }
+                case "REX", "REY", "ELX", "ELY", "ADY", "ADX":
+                    document.surfaces[i].hasUnsupportedAperture = true
+                case "XDE", "YDE", "ZDE", "ADE", "BDE", "CDE":
+                    if value(token) != 0 { document.surfaces[i].changesCoordinates = true }
+                case "DAR", "BEN", "REV": document.surfaces[i].changesCoordinates = true
+                case "CYL", "DIF": document.surfaces[i].hasUnsupportedShape = true
                 case "CIR":
-                    let argument = token.uppercased() == "CLR" ? args.dropFirst().first : token
-                    if let argument, let r = value(argument), r >= 0 { document.surfaces[i].semiDiameter = r }
+                    switch token.uppercased() {
+                    case "CLR":
+                        if let argument = args.dropFirst().first, let aperture = value(argument), aperture > 0 {
+                            document.surfaces[i].semiDiameter = aperture
+                        }
+                    case "EDG":
+                        if let argument = args.dropFirst().first, let aperture = value(argument), aperture > 0 {
+                            fallbackApertures[i] = aperture
+                        }
+                    case "OBS", "HOL":
+                        document.surfaces[i].hasUnsupportedAperture = true
+                    default:
+                        if let aperture = value(token), aperture > 0 { document.surfaces[i].semiDiameter = aperture }
+                    }
                 default: break
                 }
             default: break

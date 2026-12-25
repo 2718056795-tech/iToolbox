@@ -28,7 +28,7 @@ final class OpticsDocumentTests: XCTestCase {
       CONI -1
     """
 
-    func testZemaxUnicodeFieldsAndExport() throws {
+    func testZemaxUnicodeFields() throws {
         for encoding: String.Encoding in [.utf16, .utf16LittleEndian, .utf16BigEndian, .utf8] {
             let data = try XCTUnwrap(lens.replacingOccurrences(of: "\n", with: "\r\n").data(using: encoding))
             let file = try OpticsDocument.read(data, extension: "ZMX")
@@ -48,10 +48,9 @@ final class OpticsDocumentTests: XCTestCase {
             XCTAssertEqual(file.surfaces[2].thickness, -60)
             XCTAssertEqual(file.surfaces[2].glass, "MIRROR")
             XCTAssertEqual(file.warnings, [])
-            let csv = String(decoding: file.csv(), as: UTF8.self)
-            XCTAssertTrue(csv.hasPrefix("\u{feff}"))
-            XCTAssertTrue(csv.contains("\"N-BK7\""))
-            XCTAssertTrue(csv.contains("\"'=1+2\""))
+            XCTAssertTrue(file.surfaces[0].isObject)
+            XCTAssertTrue(file.surfaces[2].isImage)
+            XCTAssertEqual(file.surfaces[1].label, "=1+2")
         }
     }
 
@@ -84,7 +83,7 @@ final class OpticsDocumentTests: XCTestCase {
         XCTAssertEqual(file.warnings, [])
     }
 
-    func testCurvatureModeAndSourcePagination() throws {
+    func testCurvatureMode() throws {
         let header = String(repeating: "! Lens prescription\n", count: 1000)
         let seq = header + "rdm n; dim i; so 0 1e12; s 0.02 4.2 refl; sto; con; k -1; si 0 0\n"
         let file = try OpticsDocument.read(Data(seq.utf8), extension: "SEQ")
@@ -93,8 +92,8 @@ final class OpticsDocumentTests: XCTestCase {
         XCTAssertEqual(file.surfaces[1].glass, "refl")
         XCTAssertTrue(file.surfaces[1].stop)
         XCTAssertEqual(file.unit, "in")
-        XCTAssertTrue(file.sourcePages[file.surfaces[1].sourcePage].contains("rdm n"))
-        XCTAssertEqual(file.sourcePages.joined(), seq)
+        XCTAssertTrue(file.surfaces[0].isObject)
+        XCTAssertTrue(file.surfaces[2].isImage)
     }
 
     func testShortLivedPickerCopyAndSurfaceReferences() async throws {

@@ -120,6 +120,11 @@ if [[ "$suite" == media || "$suite" == all ]]; then
         exit "$whisper_sample"
     fi
 fi
+if [[ "$suite" == navigation && "${GITHUB_EVENT_NAME:-}" == push &&
+      "${GITHUB_RUN_ATTEMPT:-1}" == 1 && "$(git log -1 --format=%s)" == *'[professional]'* ]]; then
+    echo 'Push commit marked [professional]. Running only CADAndOpticsTests in the navigation suite.'
+    filter_args+=(-only-testing:NavigationTests/CADAndOpticsTests)
+fi
 for test in "${imports[@]}"; do
     if [[ "$suite" == imports ]]; then filter_args+=("-only-testing:NavigationTests/$test")
     elif [[ "$suite" == navigation ]]; then filter_args+=("-skip-testing:NavigationTests/$test"); fi

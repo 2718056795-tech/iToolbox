@@ -71,16 +71,14 @@ struct CADView: View {
             Label("查看 3D 模型", systemImage: "cube").font(.headline)
             Text("打开 STEP、IGES、STL 或 OBJ，旋转查看模型，单独检查零件和外形尺寸。")
                 .font(.subheadline).foregroundStyle(.secondary)
-            Button { route = .files } label: {
-                Label("选择 3D 文件", systemImage: "folder")
+            Button { route = .singleFile } label: {
+                Label("选择 3D 文件", systemImage: "doc")
                     .font(.body.weight(.semibold)).foregroundStyle(Color.black.opacity(0.85))
                     .frame(maxWidth: .infinity, minHeight: 24)
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
             .tint(Color.toolboxGlow).controlSize(.large)
             .accessibilityIdentifier("cad-open")
-            Divider()
-            ImportAlternatives(format: .cad, route: $route, receive: scene.open)
         }
         Label("本机只读，单个文件最多 24 MiB。请先解压，装配体需包含零件几何。不会读取外部引用或贴图。", systemImage: "lock")
             .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8)
