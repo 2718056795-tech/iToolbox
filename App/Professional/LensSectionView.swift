@@ -33,13 +33,13 @@ struct LensSectionView: View {
                     heading
                     Spacer()
                     if let selected { selectionLabel(selected) }
-                    if hasFullRange { rangeMenu }
+                    if hasFullRange { rangeButton }
                     if zoom > 1 { fitButton }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     heading
                     if let selected { selectionLabel(selected) }
-                    if hasFullRange { rangeMenu }
+                    if hasFullRange { rangeButton }
                     if zoom > 1 { fitButton }
                 }
             }
@@ -74,39 +74,22 @@ struct LensSectionView: View {
             .accessibilityHidden(true)
     }
 
-    private var rangeMenu: some View {
-        Menu {
-            Button {
-                setFullRange(false)
-            } label: {
-                if showsFullRange {
-                    Text("镜组")
-                } else {
-                    Label("镜组", systemImage: "checkmark")
-                }
-            }
-            .accessibilityIdentifier("optics-section-range-focus")
-            Button {
-                setFullRange(true)
-            } label: {
-                if showsFullRange {
-                    Label("全范围", systemImage: "checkmark")
-                } else {
-                    Text("全范围")
-                }
-            }
-            .accessibilityIdentifier("optics-section-range-full")
+    private var rangeButton: some View {
+        Button {
+            setFullRange(!showsFullRange)
         } label: {
-            Label(showsFullRange ? "全范围" : "镜组", systemImage: "chevron.down")
+            Label(showsFullRange ? "全范围" : "镜组", systemImage: "arrow.left.arrow.right")
                 .labelStyle(.titleAndIcon)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.toolboxTint)
                 .padding(.horizontal, 4)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 74, minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("取景范围")
         .accessibilityValue(showsFullRange ? "全范围" : "镜组")
-        .accessibilityHint(rangeHint)
+        .accessibilityHint("点按切换到\(showsFullRange ? "镜组" : "全范围")。\(rangeHint)")
         .accessibilityIdentifier("optics-section-range")
     }
 

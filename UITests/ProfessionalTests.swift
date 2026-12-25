@@ -94,20 +94,12 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertEqual(range.value as? String, "镜组")
         capture("Optics")
         range.tap()
-        let full = app.buttons.matching(NSPredicate(
-            format: "identifier == 'optics-section-range-full' OR label == '全范围'")).firstMatch
-        XCTAssertTrue(full.waitForExistence(timeout: 8))
-        full.tap()
-        capture("OpticsFullRange")
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "全范围"),
-                                             object: range)], timeout: 8)
+                                             object: range)], timeout: 15)
+        capture("OpticsFullRange")
         range.tap()
-        let lensGroup = app.buttons.matching(NSPredicate(
-            format: "identifier == 'optics-section-range-focus' OR label == '镜组'")).firstMatch
-        XCTAssertTrue(lensGroup.waitForExistence(timeout: 8))
-        lensGroup.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "镜组"),
-                                             object: range)], timeout: 8)
+                                             object: range)], timeout: 15)
         item.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选 S2"),
                                              object: section)], timeout: 10)
