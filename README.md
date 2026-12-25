@@ -22,9 +22,9 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.16（21）兼容版开发构建（2725937）](https://github.com/2718056795-tech/iToolbox/actions/runs/51796128723)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,471,762 字节，SHA-256 为 `c239109b9717c8d4e0a567f1d464257b5c45ebd612a6d2b64fffed8e0d695056`。
+这是 [0.3.17（22）兼容版开发构建（6a791a8）](https://github.com/2718056795-tech/iToolbox/actions/runs/51798709909)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,478,834 字节，SHA-256 为 `6df354fbd3748ff76d80f622fe55f357c60e212759b24bbdefaa87196b751a20`。
 
-在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。在 LiveContainer 中可以按目录筛选光学文件。3D 文件直接选取单个模型。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.15](https://raw.githubusercontent.com/2718056795-tech/iToolbox/937359483c65d720fa567694060646489e421e2e/Downloads/iToolbox-compatible.ipa)
+在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.16](https://raw.githubusercontent.com/2718056795-tech/iToolbox/3fd09d40eb7e031a381636300ff2ff6fc7f799ab/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
@@ -115,18 +115,15 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 打开「工具 → 专业工具 → 3D 文件」，点「选择 3D 文件」。独立安装和 LiveContainer 都会直达系统「文件」，每次选择一个 STEP、IGES、STL 或 OBJ 文件。iToolbox 会核对所选文件的格式。
 
-**用 LiveContainer 打开光学文件**
+**直接选择光学文件**
 
-1. 打开「工具 → 专业工具 → 光学文件」，选择 Zemax，点「选择 ZMX 文件」。
-2. 首次点「选择文件夹」。在系统「文件」中进入存放镜头的目录，点「打开」或「选取」确认该目录。这一步可能看见其他文件，系统在询问允许访问哪个文件夹。
-3. 回到 iToolbox 后只显示该目录下的 `.zmx`，可以搜索或排序。点文件打开镜头截面和 Lens Data 面表。要查看另一个目录，点「换文件夹」。
-4. 点「重新选择」，切换到 CODE V，点「选择 SEQ 文件」。在同一次使用中复用刚刚授权的目录，只显示 `.seq`。退出工具后不保存授权书签。
+1. 打开「工具 → 专业工具 → 光学文件」。读取 `.zmx` 时选 Zemax，点「选择 ZMX 文件」。读取 `.seq` 时选 CODE V，点「选择 SEQ 文件」。
+2. 独立安装和 LiveContainer 都会直达系统「文件」。选中一份处方后，iToolbox 核对文件格式并读取镜头截面与 Lens Data 面表。
+3. 要打开另一份处方，点「重新选择」，按文件类型选择 Zemax 或 CODE V。
 
-「直接选择文件」能只授权单个文件。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)可能允许点选所有格式，iToolbox 会检查选回的文件。需要严格筛选时请走上面四步。若宿主未被识别，可点「按文件夹筛选」。旧版容器的文件导入修复选项可能会复制整个目录，请优先选小目录，或使用单文件和粘贴。
+独立安装时，系统可能仍显示灰色的其他文件。LiveContainer 可能放宽系统选择器显示的类型，应用会按当前模式检查选回的文件，并在格式不符时提示重新选择。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)
 
-**独立安装**时，点主按钮直接打开系统「文件」。iToolbox 按当前格式指定可选类型。系统可能仍显示灰色的其他文件。想隐藏其他类型时点「按文件夹筛选」。
-
-以下是 [0.3.14 在 iPhone 15 Pro Max 模拟器上的实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801810/job/159168511354)。同一个目录有 6 个文件。左图是系统「文件」，中图和右图模拟容器内的筛选流程，只授权一次文件夹。两份光学样本均读出 4 个面。实际 LiveContainer 仍待真机验证。
+以下是 0.3.14 的历史截图。左图为系统「文件」，中图与右图为已于 0.3.17 移除的光学目录筛选流程。[0.3.14 模拟器实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801810/job/159168511354)
 
 | 「文件」中仅 ZMX 可选 | 按文件夹只显示 ZMX | 切换到 CODE V 后只显示 SEQ |
 |:---:|:---:|:---:|
@@ -203,7 +200,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 打开「工具」，在「附近设备」下方找到「专业工具」。按[文件筛选步骤](#导入文件与筛选格式)选择原件。文件在本机只读处理。iCloud 文件首次取回需要网络。
 
 - **3D 文件**　支持 STEP／STP、IGES／IGS、STL、OBJ。单指旋转，双指平移或缩放。可切换正视、俯视、右视、实体和网格线框。点模型或在列表搜索零件单独查看，用「显示全部零件」返回。STEP 和 IGES 以毫米显示网格包围盒，STL 与 OBJ 使用文件原始坐标。单文件 24 MiB 以内，最多 1,000 个零件网格、100 万个三角面。无图形加速时上限 25,000 个三角面。复杂模型仍受设备内存限制。请使用含几何的单文件，不加载外部贴图或引用。尺寸取自网格，只适合预览。
-- **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。上方是可缩放的 2D 截面，下方是 Lens Data，显示曲率半径、厚度或间距、材料、半口径与光阑。点选表格中的面可在图上定位可绘制的轮廓。截面根据处方绘制共轴平面、球面与支持的旋转对称二次曲面。特殊面型、复杂口径和缺少有效几何数据的面会略过，遇到偏心或倾斜等坐标变换则停止绘制后续面。面表仍可查阅，截面仅供几何预览，不执行宏、求解或光线追迹。ZOS、ZAR 和 LEN 需在原软件中先导出相应的文本处方。
+- **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。上方是可缩放的 2D 截面，默认聚焦镜组。远端物面或像面在图边标示，可在取景菜单切到「全范围」。下方是 Lens Data，显示曲率半径、厚度或间距、材料、半口径与光阑。点选表格中的面可在图上定位可绘制的轮廓。截面根据处方绘制共轴平面、球面与支持的旋转对称二次曲面。特殊面型、复杂口径和缺少有效几何数据的面会略过，遇到偏心或倾斜等坐标变换则停止绘制后续面。面表仍可查阅，截面仅供几何预览，不执行宏、求解或光线追迹。ZOS、ZAR 和 LEN 需在原软件中先导出相应的文本处方。
 
 ### 试用专业工具与文档导出
 
