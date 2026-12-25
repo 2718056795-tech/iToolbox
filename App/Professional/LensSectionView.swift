@@ -76,10 +76,26 @@ struct LensSectionView: View {
 
     private var rangeMenu: some View {
         Menu {
-            Picker("取景范围", selection: Binding(get: { showsFullRange }, set: setFullRange)) {
-                Text("镜组").tag(false)
-                Text("全范围").tag(true)
+            Button {
+                setFullRange(false)
+            } label: {
+                if showsFullRange {
+                    Text("镜组")
+                } else {
+                    Label("镜组", systemImage: "checkmark")
+                }
             }
+            .accessibilityIdentifier("optics-section-range-focus")
+            Button {
+                setFullRange(true)
+            } label: {
+                if showsFullRange {
+                    Label("全范围", systemImage: "checkmark")
+                } else {
+                    Text("全范围")
+                }
+            }
+            .accessibilityIdentifier("optics-section-range-full")
         } label: {
             Label(showsFullRange ? "全范围" : "镜组", systemImage: "chevron.down")
                 .labelStyle(.titleAndIcon)
