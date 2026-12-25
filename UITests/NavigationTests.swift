@@ -270,12 +270,15 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["充电"].exists)
         for (name, value) in [("名称", "USB-C 模拟充电器"), ("制造商", "模拟数据"),
                               ("型号", "ITB-Test"), ("序列号", "ITB-DEMO-ONLY"),
-                              ("来源", "USB-C"), ("功率等级", "2"),
+                              ("功率等级", "2"),
                               ("协商档位", "9.0 V × 3.00 A"), ("连接方式", "有线")] {
             let row = app.descendants(matching: .any).matching(NSPredicate(format:
                 "label CONTAINS %@ AND (label CONTAINS %@ OR value CONTAINS %@)", name, value, value)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 4), "握手信息未显示" + name)
         }
+        let redundantSource = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "来源")).firstMatch
+        XCTAssertFalse(redundantSource.exists)
         let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.75))
         let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.36))
         lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.25)

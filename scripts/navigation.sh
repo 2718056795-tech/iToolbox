@@ -122,8 +122,9 @@ if [[ "$suite" == media || "$suite" == all ]]; then
 fi
 if [[ "$suite" == navigation && "${GITHUB_EVENT_NAME:-}" == push &&
       "${GITHUB_RUN_ATTEMPT:-1}" == 1 && "$(git log -1 --format=%s)" == *'[professional]'* ]]; then
-    echo 'Push commit marked [professional]. Running only CADAndOpticsTests in the navigation suite.'
-    filter_args+=(-only-testing:NavigationTests/CADAndOpticsTests)
+    echo 'Push commit marked [professional]. Testing CAD, optics and the inline charging handshake.'
+    filter_args+=(-only-testing:NavigationTests/CADAndOpticsTests
+                  -only-testing:NavigationTests/NavigationTests/testAdapterExpandsInlineAndRetainsStateAcrossTabs)
 fi
 for test in "${imports[@]}"; do
     if [[ "$suite" == imports ]]; then filter_args+=("-only-testing:NavigationTests/$test")
