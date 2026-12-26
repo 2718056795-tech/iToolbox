@@ -22,8 +22,10 @@ permissions:
 jobs:
   documents:
     if: github.ref == 'refs/heads/dev'
-    runs-on: macos-26
-    timeout-minutes: 35
+    # An explicit test-only push can use the standard Intel pool if Arm is at capacity.
+    # A rerun of that push returns to Apple Silicon. Never change the IPA target.
+    runs-on: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') && 'macos-15-intel' || 'macos-26' }}
+    timeout-minutes: 45
     concurrency:
       group: itoolbox-documents-${{ github.ref }}
       cancel-in-progress: false
@@ -31,7 +33,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: bash scripts/install-xcodegen.sh
+      - run: |
+          if [[ "$(uname -m)" == x86_64 && -d /Applications/Xcode_26.3.app ]]; then
+            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
+          fi
+          bash scripts/install-xcodegen.sh
       - run: bash scripts/test-workshop.sh
       - if: always()
         uses: actions/upload-artifact@v4
