@@ -108,20 +108,14 @@ enum HLSDownloader {
             guard tracks?.isEmpty == false else { throw HLSDownloadError.noVideo }
             #endif
         } else {
-            guard try TransportStream.hasVideo(at: temporary, minimumDuration: minimumDuration(duration)) else {
+            let required = minimumDuration(duration)
+            guard try TransportStream.hasVideo(at: temporary, minimumDuration: required) else {
                 throw HLSDownloadError.noVideo
             }
-            #if canImport(AVFoundation)
-            // Some systems only support TS as a file. When a video track is
-            // readable, reject a cut-off tail even on a complete TS packet.
-            let asset = AVURLAsset(url: temporary)
-            if let track = try? await asset.loadTracks(withMediaType: .video).first,
-               let timeline = try? await track.load(.timeRange), timeline.duration.seconds.isFinite,
-               timeline.duration.seconds > 0, !coversPlaylist(timeline.duration.seconds, expected: duration) {
-                throw HLSDownloadError.shortMovie
-            }
-            #endif
-            if try await TransportStream.export(temporary, to: mp4) { return mp4 }
+            // AVFoundation can underestimate the track range of a short, unindexed TS.
+            // Validate its packet timestamps above. Apply the same minimum to the
+            // indexed MP4 before publishing it, or retain the validated TS original.
+            if try await TransportStream.export(temporary, to: mp4, minimumVideoDuration: required) { return mp4 }
         }
         try Task.checkCancellation()
         let file = target.appendingPathExtension(ext)

@@ -92,18 +92,10 @@ final class TransportStreamTests: XCTestCase {
 
     func testPresentationTimestampsSpanClockWrapAndRejectPacketAlignedCut() throws {
         let tables = pat([(1, 0x1000)]) + pmt(program: 1, pid: 0x1000, streamType: 0x1b, streamPID: 0x100)
-        func frame(_ time: Int, _ counter: UInt8) -> Data {
-            var pts: [UInt8] = [0x21 | UInt8((time >> 29) & 14)]
-            pts.append(UInt8(truncatingIfNeeded: time >> 22))
-            pts.append(UInt8(truncatingIfNeeded: (time >> 14) & 0xfe) | 1)
-            pts.append(UInt8(truncatingIfNeeded: time >> 7))
-            pts.append(UInt8(truncatingIfNeeded: time << 1) | 1)
-            let body: [UInt8] = [0, 0, 1, 0xe0, 0, 14, 0x80, 0x80, 5] + pts + pes().suffix(6)
-            return packet(pid: 0x100, start: true, counter: counter, payload: body)
-        }
         let wrap = 1 << 33
-        let prefix = tables + frame(wrap - 45_000, 0)
-        let complete = prefix + frame(0, 1) + frame(wrap - 22_500, 2) + frame(22_500, 3)
+        let prefix = tables + timedVideoPacket(pts: wrap - 45_000, counter: 0)
+        let complete = prefix + timedVideoPacket(pts: 0, counter: 1)
+            + timedVideoPacket(pts: wrap - 22_500, counter: 2) + timedVideoPacket(pts: 22_500, counter: 3)
         XCTAssertTrue(try hasVideo(complete, minimum: 0.95))
         XCTAssertFalse(try hasVideo(complete, minimum: 1.5))
         XCTAssertFalse(try hasVideo(prefix, minimum: 0.95))
@@ -111,6 +103,55 @@ final class TransportStreamTests: XCTestCase {
             .appendingPathComponent("Docs/MediaCheck/ts/part-0.ts")
         XCTAssertTrue(try TransportStream.hasVideo(at: source, minimumDuration: 0.95))
         XCTAssertFalse(try TransportStream.hasVideo(at: source, minimumDuration: 1.5))
+    }
+
+    func testDecodeTimestampsRejectMissingTrailingBFrames() throws {
+        let tables = pat([(1, 0x1000)]) + pmt(program: 1, pid: 0x1000, streamType: 0x1b, streamPID: 0x100)
+        // Decode order of a 10 fps stream with consecutive B frames. The last
+        // reference frame is already present when the two trailing B frames are lost.
+        let presentation = [2, 5, 3, 4, 8, 6, 7, 11, 9, 10]
+        let origin = (1 << 33) - 27_000
+        let mask = (1 << 33) - 1
+        let frames = presentation.enumerated().map { index, frame in
+            let decode = index + 1
+            return timedVideoPacket(pts: (origin + frame * 9_000) & mask,
+                                    dts: decode == frame ? nil : (origin + decode * 9_000) & mask,
+                                    counter: UInt8(index))
+        }
+        XCTAssertTrue(try hasVideo(frames.reduce(tables, +), minimum: 0.95))
+        XCTAssertFalse(try hasVideo(frames.dropLast(2).reduce(tables, +), minimum: 0.85))
+    }
+
+    func testVariableOrMissingDecodeTimestampsKeepPresentationEstimate() throws {
+        let tables = pat([(1, 0x1000)]) + pmt(program: 1, pid: 0x1000, streamType: 0x1b, streamPID: 0x100)
+        let presentation = [2, 5, 3, 4, 8, 6, 7, 11, 9, 13]
+        let variableDecode = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10]
+        let variable = presentation.enumerated().map { index, frame in
+            timedVideoPacket(pts: frame * 9_000, dts: variableDecode[index] * 9_000, counter: UInt8(index))
+        }
+        XCTAssertTrue(try hasVideo(variable.reduce(tables, +), minimum: 1.15))
+        let missing = presentation.enumerated().map { index, frame in
+            timedVideoPacket(pts: index == 4 ? nil : frame * 9_000,
+                             dts: index == 4 ? nil : index * 9_000, counter: UInt8(index))
+        }
+        XCTAssertTrue(try hasVideo(missing.reduce(tables, +), minimum: 1.15))
+    }
+
+    private func timedVideoPacket(pts: Int?, dts: Int? = nil, counter: UInt8) -> Data {
+        func timestamp(_ time: Int, marker: UInt8) -> [UInt8] {
+            [marker | UInt8((time >> 29) & 14),
+             UInt8(truncatingIfNeeded: time >> 22),
+             UInt8(truncatingIfNeeded: (time >> 14) & 0xfe) | 1,
+             UInt8(truncatingIfNeeded: time >> 7),
+             UInt8(truncatingIfNeeded: time << 1) | 1]
+        }
+        var timing: [UInt8] = []
+        if let pts { timing += timestamp(pts, marker: dts == nil ? 0x21 : 0x31) }
+        if let dts { timing += timestamp(dts, marker: 0x11) }
+        let flags: UInt8 = dts != nil ? 0xc0 : (pts != nil ? 0x80 : 0)
+        let body = [0, 0, 1, 0xe0, 0, UInt8(9 + timing.count), 0x80, flags, UInt8(timing.count)]
+            + timing + pes().suffix(6)
+        return packet(pid: 0x100, start: true, counter: counter, payload: body)
     }
 
     private func hasVideo(_ bytes: Data, minimum: Double = 0) throws -> Bool {

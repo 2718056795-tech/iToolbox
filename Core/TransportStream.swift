@@ -163,11 +163,17 @@ enum TransportStream {
         private var length: Int?
         private var continuity: Int?
         private var lastWasStart = false
-        private var capturedPTS = false
+        private var capturedTimestamps = false
         private var firstPTS: Int?
         private var earliest = 0
         private var latest = 0
         private var timestampCount = 0
+        private var reorderedPresentation = false
+        private var firstDTS: Int?
+        private var lastDTS: Int?
+        private var decodeStep: Int?
+        private var regularDecodeClock = true
+        private var hasExplicitDTS = false
         private(set) var found = false
         private(set) var broken = false
 
@@ -177,36 +183,79 @@ enum TransportStream {
             guard timestampCount > 1 else { return 0 }
             let span = Double(latest - earliest) / 90_000
             // The final frame has a presentation time but no following frame.
-            return span + span / Double(timestampCount - 1)
+            let presentation = span + span / Double(timestampCount - 1)
+            // A reference frame can arrive before later B frames with earlier PTS.
+            // Use the decode clock as a second bound when its cadence is known.
+            guard reorderedPresentation, hasExplicitDTS, regularDecodeClock, timestampCount >= 4,
+                  let firstDTS, let lastDTS, let decodeStep else { return presentation }
+            let decode = Double(timestampDelta(lastDTS, from: firstDTS) + decodeStep) / 90_000
+            return min(presentation, decode)
         }
 
-        // ISO/IEC 13818-1 PES timestamps (see FFmpeg libavformat/mpegts.c).
-        // Unwrap the 33-bit clock relative to the first presentation timestamp.
-        // Presentation order may differ from transport order for B frames.
-        private mutating func recordPTS() {
-            guard !capturedPTS, prefix[7] & 0x80 != 0, prefix[8] >= 5,
-                  prefix[9] & 1 == 1, prefix[11] & 1 == 1, prefix[13] & 1 == 1 else { return }
-            let upper = Int((prefix[9] >> 1) & 7) << 30
-            let middle = (Int(prefix[10]) << 7 | Int(prefix[11] >> 1)) << 15
-            let ticks = upper | middle | (Int(prefix[12]) << 7) | Int(prefix[13] >> 1)
-            let origin = firstPTS ?? ticks
-            firstPTS = origin
+        private func timestampDelta(_ ticks: Int, from origin: Int) -> Int {
             let half = 1 << 32
-            let delta = ((ticks - origin + half) & (2 * half - 1)) - half
+            return ((ticks - origin + half) & (2 * half - 1)) - half
+        }
+
+        // ISO/IEC 13818-1 PES timestamp fields and prefixes.
+        private func timestamp(at offset: Int, prefix marker: UInt8) -> Int? {
+            guard prefix[offset] >> 4 == marker, prefix[offset] & 1 == 1,
+                  prefix[offset + 2] & 1 == 1, prefix[offset + 4] & 1 == 1 else { return nil }
+            let upper = Int((prefix[offset] >> 1) & 7) << 30
+            let middle = (Int(prefix[offset + 1]) << 7 | Int(prefix[offset + 2] >> 1)) << 15
+            return upper | middle | (Int(prefix[offset + 3]) << 7) | Int(prefix[offset + 4] >> 1)
+        }
+
+        private mutating func recordTimestamps() {
+            guard !capturedTimestamps else { return }
+            capturedTimestamps = true
+            let includesDTS = prefix[7] & 0xc0 == 0xc0
+            guard prefix[7] & 0x80 != 0, prefix[8] >= 5,
+                  let presentation = timestamp(at: 9, prefix: includesDTS ? 3 : 2) else {
+                regularDecodeClock = false
+                return
+            }
+            let origin = firstPTS ?? presentation
+            firstPTS = origin
+            let delta = timestampDelta(presentation, from: origin)
+            reorderedPresentation = reorderedPresentation || delta < latest
             earliest = min(earliest, delta)
             latest = max(latest, delta)
             timestampCount += 1
-            capturedPTS = true
+
+            // A PES with PTS alone uses the same timestamp for decode and presentation.
+            // Missing timestamps and variable decode cadence leave the PTS estimate in use.
+            let decode = includesDTS ? (prefix[8] >= 10 ? timestamp(at: 14, prefix: 1) : nil) : presentation
+            guard regularDecodeClock, let decode else {
+                regularDecodeClock = false
+                return
+            }
+            hasExplicitDTS = hasExplicitDTS || includesDTS
+            if let lastDTS {
+                let step = timestampDelta(decode, from: lastDTS)
+                let reference = decodeStep ?? step
+                guard step > 0, abs(step - reference) <= max(1, reference / 100) else {
+                    regularDecodeClock = false
+                    return
+                }
+                decodeStep = reference
+            } else {
+                firstDTS = decode
+            }
+            lastDTS = decode
         }
 
         mutating func read(_ packet: Packet, from bytes: UnsafeRawBufferPointer) {
-            if packet.discontinuity { continuity = nil }
+            if packet.discontinuity {
+                continuity = nil
+                regularDecodeClock = false
+            }
             guard let payload = packet.payload else { return }
             if packet.startsPayload {
                 if lastWasStart, packet.continuity == continuity, payload.count == received,
                    bytes[payload].elementsEqual(prefix) { return }
                 if incomplete { broken = true }
-                capturedPTS = false
+                capturedTimestamps = false
                 prefix.removeAll(keepingCapacity: true)
                 received = 0
                 length = nil
@@ -241,7 +290,7 @@ enum TransportStream {
             }
             if prefix.count > headerLength {
                 found = true
-                recordPTS()
+                recordTimestamps()
             }
         }
     }
@@ -352,7 +401,7 @@ enum TransportStream {
     }
 
     /// A false result leaves the original .ts available for Files. Only publish a verified MP4.
-    static func export(_ source: URL, to mp4: URL) async throws -> Bool {
+    static func export(_ source: URL, to mp4: URL, minimumVideoDuration: Double = 0) async throws -> Bool {
         try Task.checkCancellation()
         #if canImport(AVFoundation)
         let files = FileManager.default
@@ -360,7 +409,7 @@ enum TransportStream {
         let staging = mp4.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp4")
         defer { try? files.removeItem(at: staging) }
         do {
-            let complete = try await remux(source, to: staging)
+            let complete = try await remux(source, to: staging, minimumVideoDuration: minimumVideoDuration)
             try Task.checkCancellation()
             guard complete else { return false }
             try files.moveItem(at: staging, to: mp4)
@@ -377,12 +426,13 @@ enum TransportStream {
     }
 
     #if canImport(AVFoundation)
-    private static func remux(_ source: URL, to staging: URL) async throws -> Bool {
+    private static func remux(_ source: URL, to staging: URL, minimumVideoDuration: Double) async throws -> Bool {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         guard let sample = try input.read(upToCount: 4096), valid(sample),
               try input.seekToEnd() % UInt64(packetSize) == 0 else { return false }
-        let asset = AVURLAsset(url: source)
+        let options = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        let asset = AVURLAsset(url: source, options: options)
         guard let original = try await inspect(asset),
               let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough),
               session.supportedFileTypes.contains(.mp4) else { return false }
@@ -401,12 +451,16 @@ enum TransportStream {
             try Task.checkCancellation()
             guard session.status == .completed else { return false }
         }
-        let result = AVURLAsset(url: staging)
+        let result = AVURLAsset(url: staging, options: options)
         guard let output = try await inspect(result), try await result.load(.isPlayable),
               output.audioCount == original.audioCount,
               abs(output.seconds - original.seconds) <= min(0.25, original.seconds * 0.02)
         else { return false }
-        return true
+        // The container duration can include an audio tail. Check the actual
+        // movie track and never replace an intact source with a shorter export.
+        guard let track = try await result.loadTracks(withMediaType: .video).first else { return false }
+        let seconds = try await track.load(.timeRange).duration.seconds
+        return seconds.isFinite && seconds > 0 && seconds >= minimumVideoDuration
     }
 
     private static func inspect(_ asset: AVAsset) async throws -> (seconds: Double, audioCount: Int)? {
