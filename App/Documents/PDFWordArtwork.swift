@@ -3,7 +3,7 @@ import UIKit
 /// Separate the editable PDF text from the artwork underneath it. All pixel
 /// ranges are half-open and measured from the top left, like WordLine.rect.
 enum PDFWordArtwork {
-    static func compose(_ image: CGImage, points: CGSize, lines: [WordLine]) throws -> WordPage {
+    static func compose(_ image: CGImage, points: CGSize, lines: [WordLine], natives: [WordGraphic] = []) throws -> WordPage {
         try Task.checkCancellation()
         let width = image.width, height = image.height
         guard points.width.isFinite, points.height.isFinite, points.width > 0, points.height > 0,
@@ -12,10 +12,14 @@ enum PDFWordArtwork {
 
         func original() throws -> WordPage {
             let graphic = WordGraphic(png: try png(image), rect: CGRect(origin: .zero, size: points))
-            return WordPage(points: points, lines: [], graphics: [graphic])
+            return WordPage(points: points, lines: [], graphics: natives.isEmpty ? [graphic] : natives)
         }
         guard (1...1024).contains(lines.count) else { return try original() }
         let bitmap = try Bitmap(image, points: points)
+        for native in natives {
+            try Task.checkCancellation()
+            if let box = bitmap.box(native.rect) { bitmap.clear(box) }
+        }
         var edits = [(Box, Palette)]()
         var editable = [WordLine]()
         var budget = width * height * 3
@@ -36,7 +40,7 @@ enum PDFWordArtwork {
             try Task.checkCancellation()
             try bitmap.erase(box, paint: paint)
         }
-        return WordPage(points: points, lines: editable, graphics: try bitmap.graphics())
+        return WordPage(points: points, lines: editable, graphics: natives + (try bitmap.graphics()))
     }
 
     private static func png(_ image: CGImage) throws -> Data {
@@ -172,6 +176,15 @@ enum PDFWordArtwork {
                 }
             }
             return result
+        }
+
+        /// Cover a native image with paper so later crops keep rules and
+        /// banners, not a second resampled copy of the same logo.
+        func clear(_ box: Box) {
+            let paper = Pixel(255, 255, 255, 255)
+            for y in box.y {
+                for x in box.x { pixels[y * width + x] = paper }
+            }
         }
 
         /// Grow only through ink touching an edge. Stop at a clear scanline

@@ -12,7 +12,7 @@
 
 | 优先级 | 待办 | 主要文件 |
 |---|---|---|
-| P0 | 用真实 PDFKit 渲染核对图文混排、金额、页脚 | [版面](Core/WordLayout.swift)、[图形](App/Documents/PDFWordArtwork.swift)、[文字](App/Documents/PDFWordLines.swift)、[写出](Core/WordDocument.swift) |
+| P0 | 用真实 PDFKit 渲染核对原图透明通道、图文位置、金额、页脚和单页打印 | [原图](App/Documents/PDFWordImages.swift)、[版面](Core/WordLayout.swift)、[图形](App/Documents/PDFWordArtwork.swift)、[文字](App/Documents/PDFWordLines.swift)、[写出](Core/WordDocument.swift) |
 | P0 | 真机 / LiveContainer 复测选中后能否打开 | [导入](App/Media/ImportPicker.swift)、[取样](Core/ImportItem.swift)、[导入测试](UITests/FileImportTests.swift) |
 | P1 | 搜索、PDF 更多菜单与旧收藏 | [导航](App/UI/ToolsView.swift)、[PDF 工具](App/PDF/PDFWorkspace.swift)、[工作流](App/Documents/Workflows.swift) |
 | P1 | 真实转换、截图、两种 IPA | [文档实测](DocumentTests/OutputProofs.swift)、[独立复读](scripts/verify-workshop-output.py)、[安装包](scripts/verify-ipa.py) |
@@ -25,7 +25,7 @@
 
 ## 本轮已改
 
-- PDF 转 Word：同列叠行与跨列同行分开判断；字号能放下就保留原大小；拆行后的右侧金额仍右对齐；合成样本覆盖双语标签、金额、前导零和日文页脚。
+- PDF 转 Word：同列叠行与跨列同行分开判断；字号能放下就保留原大小；拆行后的右侧金额仍右对齐。嵌入图优先按原 XObject 和软掩模写出，并按 PDF 坐标锚定。最后一行限制在页内，避免页脚把一页撑成两页。合成样本覆盖 A4、透明标志、双语标签、金额、前导零和页脚。对照用的私人 PDF / DOCX 没有入库。
 - 文件导入：选择器关闭期间重试呈现；路径含 `Inbox` 的副本立即取样；协调读取失败后回退到已授权 URL。
 - 归类：搜索可找到「图文混排」「DOCX」「文档识字」；已打开 PDF 的「更多」可转 JPG 和长图。原有工具都还在。
 - CI：`documents.yml` 现在会因 `Core/Word*.swift`、`App/UI/ToolsView.swift`、导入与 Word 测试而触发。
@@ -34,8 +34,8 @@
 
 环境：Linux，Swift 6.0.3。没有 Xcode、模拟器、soffice。
 
-- `swift test`：**482 项通过，0 失败**。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；`SKIP PDF rendering (soffice not found)`。
+- `swift test`：**483 项通过，0 失败**。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 现为 A4、透明标志和页脚结构。`SKIP PDF rendering (soffice not found)`。
 - `python3 scripts/verify-ipa.py Downloads/iToolbox-compatible.ipa compatible`：旧包 **0.3.29 (49)** 结构通过，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA。
 

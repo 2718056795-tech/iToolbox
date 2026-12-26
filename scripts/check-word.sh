@@ -38,19 +38,23 @@ func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CG
     WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
              fontSize: size, bold: false, color: 0x10203A)
 }
-let mixedPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGMU8VzBQAgwEVQxqmgAFAEA2KkBHQF5VL0AAAAASUVORK5CYII=")!
+let mixedPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJklEQVR4nGM8ISfHgA8w4ZVlYGBgQWL/R5NjJMoEyhUgu4GRLBMA0E8CGQ2G8E8AAAAASUVORK5CYII=")!
+let bannerPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGMU8VzBQAgwEVQxqmgAFAEA2KkBHQF5VL0AAAAASUVORK5CYII=")!
 try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer in
     try writer.append(mixed: WordPage(
-        points: CGSize(width: 612, height: 792),
+        points: CGSize(width: 595.276, height: 841.89),
         lines: [
             fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8),
             fragment("1,250.00", x: 500, y: 104, width: 62, height: 12, size: 10),
             fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8),
             fragment("00125", x: 500, y: 140, width: 40, height: 12, size: 10),
             fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
-            fragment("請求書", x: 40, y: 760, width: 48, height: 12, size: 10)
+            fragment("請求書", x: 24, y: 812, width: 48, height: 12, size: 7.2)
         ],
-        graphics: [WordGraphic(png: mixedPNG, rect: CGRect(x: 24, y: 24, width: 36, height: 36))]
+        graphics: [
+            WordGraphic(png: mixedPNG, rect: CGRect(x: 26.11, y: 22.47, width: 136.59, height: 49.63)),
+            WordGraphic(png: bannerPNG, rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7))
+        ]
     ))
 }
 SWIFT
@@ -171,7 +175,9 @@ assert resized == image_sizes(images) and resized[1] != original[1], resized
 print("PASS layout: mixed sections, JPEG relationships, image resize/reopen")
 
 mixed = Document("mixed.docx")
-assert mixed.sections[0].page_width.pt == 612
+assert abs(mixed.sections[0].page_width.pt - 595.3) < 0.2
+assert abs(mixed.sections[0].page_height.pt - 841.89) < 0.2
+assert mixed.sections[0].left_margin.pt == 0 and mixed.sections[0].bottom_margin.pt == 0
 body = "\n".join(p.text for p in mixed.paragraphs)
 cells = [cell.text for table in mixed.tables for row in table.rows for cell in row.cells]
 blob = body + "\n" + "\n".join(cells)
@@ -185,8 +191,11 @@ for paragraph in blocks:
         sizes.extend(run.font.size.pt for run in paragraph.runs if run.font.size)
 assert sizes and min(sizes) >= 6, sizes
 with ZipFile("mixed.docx") as archive:
-    assert any(name.startswith("word/media/") and name.endswith(".png") for name in archive.namelist())
-print("PASS mixed: bilingual labels, amounts, leading zeros, Japanese footer, artwork")
+    pngs = [name for name in archive.namelist() if name.startswith("word/media/") and name.endswith(".png")]
+    assert len(pngs) == 2, pngs
+    logo = Image.open(__import__("io").BytesIO(archive.read(pngs[0])))
+    assert logo.mode in ("RGBA", "LA") and logo.getextrema()[-1][0] == 0
+print("PASS mixed: A4 page, transparent logo, bilingual labels, amounts, footer, artwork")
 
 soffice = shutil.which("soffice") or shutil.which("/Applications/LibreOffice.app/Contents/MacOS/soffice")
 if not soffice:

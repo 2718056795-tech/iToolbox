@@ -214,6 +214,11 @@ enum WordDocument {
                 guard text.utf8.count <= xmlLimit else { throw large }
             }
             guard text.utf8.count <= xmlLimit else { throw large }
+            // A trailing spacer that reaches the media box is enough for Word
+            // to emit a blank second page. Stop at the page edge.
+            if cursor < layout.height - 20 {
+                text += spacer(min(20, layout.height - 20 - cursor))
+            }
         }
 
         private func paragraphStart(_ height: Int, alignment: String = "", section: String = "") -> String {

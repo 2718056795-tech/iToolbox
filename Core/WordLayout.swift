@@ -142,6 +142,13 @@ struct WordLayout {
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
         }
+        // Keep the last footer line inside the page. Exact Word rows that
+        // cross the media box create a second printed page.
+        if var last = result.last, last.top + last.height > height - 20 {
+            let heightLeft = max(20, height - 20 - last.top)
+            last = Row(top: last.top, height: heightLeft, cells: last.cells)
+            result[result.count - 1] = last
+        }
         rows = result
     }
 

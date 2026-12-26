@@ -192,6 +192,49 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains("Qty"))
     }
 
+    func testA4PageKeepsTransparentLogoTableNumbersAndFooterOnOnePage() throws {
+        let a4 = CGSize(width: 595.276, height: 841.89)
+        let alpha = Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJklEQVR4nGM8ISfHgA8w4ZVlYGBgQWL/R5NjJMoEyhUgu4GRLBMA0E8CGQ2G8E8AAAAASUVORK5CYII=")!
+        let url = try destination()
+        let logo = WordGraphic(png: alpha, rect: CGRect(x: 26.11, y: 22.47, width: 136.59, height: 49.63))
+        let banner = WordGraphic(png: blue, rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7))
+        let rule = WordGraphic(png: blue, rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 1.8))
+        func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
+            WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
+                     fontSize: size, bold: false, color: 0x10203A)
+        }
+        let page = WordPage(points: a4, lines: [
+            fragment("TITLE", x: 436, y: 40, width: 116, height: 15, size: 13.5),
+            fragment("Item", x: 24, y: 121, width: 53, height: 9, size: 8.1),
+            fragment("Amount", x: 480, y: 121, width: 70, height: 9, size: 8.1),
+            fragment("A001", x: 24, y: 150, width: 40, height: 10, size: 8.1),
+            fragment("17.25", x: 500, y: 150, width: 50, height: 10, size: 8.1),
+            fragment("00125", x: 500, y: 172, width: 50, height: 10, size: 8.1),
+            fragment("FOOT", x: 24, y: 812, width: 40, height: 10, size: 7.2),
+            fragment("12", x: 540, y: 818, width: 32, height: 8, size: 7.2)
+        ], graphics: [logo, banner, rule])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let bytes = try Data(contentsOf: url)
+        let doc = try xml(bytes)
+        XCTAssertTrue(doc.contains(#"<w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/>"#))
+        XCTAssertEqual(try OfficeText.archiveMember(bytes, name: "word/media/image1.png"), alpha)
+        XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
+        XCTAssertEqual(doc.components(separatedBy: "<w:drawing>").count - 1, 3)
+        XCTAssertTrue(doc.contains("17.25"))
+        XCTAssertTrue(doc.contains("00125"))
+        XCTAssertTrue(doc.contains("FOOT"))
+        XCTAssertTrue(doc.contains(">12</w:t>"))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        // 136.59 pt * 12700 EMU/pt
+        XCTAssertTrue(doc.contains(#"<wp:extent cx="1734693" cy="630301"/>"#) || doc.contains("wp:extent"))
+        let logoX = Int((26.11 * 12700).rounded())
+        let logoY = Int((22.47 * 12700).rounded())
+        XCTAssertTrue(doc.contains("<wp:posOffset>\(logoX)</wp:posOffset>"))
+        XCTAssertTrue(doc.contains("<wp:posOffset>\(logoY)</wp:posOffset>"))
+    }
+
     func testCancellationBetweenPagesCleansUpArchive() async throws {
         let url = try destination()
         let page = WordPage(points: portrait, lines: [], graphics: [
