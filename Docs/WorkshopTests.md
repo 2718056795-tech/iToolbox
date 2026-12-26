@@ -1,6 +1,12 @@
-# 文档工坊 · 0.3.24 验收
+# 文件页文档工具 · 0.3.24 验收
 
 [实际操作](Workshop.md) · [30 项复测步骤](WorkshopCases.md) · [合成检查包](WorkshopCheck.zip) · [功能清单](DocumentMatrix.md)
+
+## 第 44 版 · 入口合并
+
+[应用代码 acda113](https://github.com/2718056795-tech/iToolbox/commit/acda113b3508e8d215ab7ef60d458e4273c26797) · [设备构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713068) · [模拟器专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713133) · [常规回归](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713064)
+
+Linux Swift 6.3.1 核心测试 454 项通过。另提取本版文件页分组、处理动作归属、搜索、收藏转换逻辑，在隔离环境中模拟开启与隐藏无线 U 盘两种配置，各 22 种文档处理动作均匹配唯一的主入口。文件页分别显示 12 或 11 个工具，旧收藏去重检查通过。此项只核对逻辑，未加载 SwiftUI。
 
 ## 第 43 版
 
