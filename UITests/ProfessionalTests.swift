@@ -9,6 +9,9 @@ final class CADAndOpticsTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", fixture]
         // Capture both appearances without changing the user's saved setting.
+        if fixture.hasPrefix("-itb-optics-") {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        }
         if fixture == "-itb-optics-fixture" { app.launchArguments += ["-appearance", "2"] }
         if fixture == "-itb-optics-rays-fixture" { app.launchArguments += ["-appearance", "1"] }
         app.launch()
@@ -215,10 +218,32 @@ final class CADAndOpticsTests: XCTestCase {
         let range = items["optics-section-range"].firstMatch
         XCTAssertTrue(range.waitForExistence(timeout: 10))
         XCTAssertEqual(range.value as? String, "镜组")
+        let rayOptions = app.buttons["optics-rays"].firstMatch
+        let zoom = app.buttons["optics-zoom"].firstMatch
+        XCTAssertTrue(rayOptions.waitForExistence(timeout: 5))
+        XCTAssertTrue(zoom.waitForExistence(timeout: 5))
+        func checkHeader() {
+            // This standard-size fixture used to wrap both Chinese titles
+            // despite having spare width between the title and buttons.
+            let (r, f, z) = (range.frame, rayOptions.frame, zoom.frame)
+            XCTAssertGreaterThanOrEqual(r.width, 78)
+            XCTAssertGreaterThanOrEqual(f.width, 70)
+            XCTAssertGreaterThanOrEqual(z.height, 44)
+            XCTAssertEqual(f.height, z.height, accuracy: 1)
+            XCTAssertEqual(r.height, z.height, accuracy: 1)
+            XCTAssertEqual(r.midY, z.midY, accuracy: 1)
+            XCTAssertEqual(f.midY, z.midY, accuracy: 1)
+            XCTAssertLessThanOrEqual(r.maxX, f.minX)
+            XCTAssertLessThanOrEqual(f.maxX, z.minX)
+        }
+        checkHeader()
+        let initialRowY = range.frame.midY
         capture("Optics")
         range.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "全范围"),
                                              object: range)], timeout: 15)
+        checkHeader()
+        XCTAssertEqual(range.frame.midY, initialRowY, accuracy: 1)
         capture("OpticsFullRange")
         range.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "镜组"),
@@ -279,6 +304,7 @@ final class CADAndOpticsTests: XCTestCase {
         let rays = app.buttons["optics-rays"].firstMatch
         XCTAssertTrue(rays.waitForExistence(timeout: 10))
         XCTAssertEqual(rays.value as? String, "3 个视场，9 条光线")
+        let shownFrame = rays.frame
         capture("OpticsRays")
 
         func expectValue(_ element: XCUIElement, _ value: String) {
@@ -315,6 +341,8 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(hide.waitForExistence(timeout: 10))
         hide.tap()
         expectValue(rays, "已隐藏")
+        XCTAssertEqual(rays.frame.width, shownFrame.width, accuracy: 1)
+        XCTAssertEqual(rays.frame.midX, shownFrame.midX, accuracy: 1)
         app.navigationBars.buttons["重新选择"].firstMatch.tap()
         XCTAssertTrue(app.buttons["optics-import"].firstMatch.waitForExistence(timeout: 10))
         app.navigationBars.buttons["取消"].firstMatch.tap()

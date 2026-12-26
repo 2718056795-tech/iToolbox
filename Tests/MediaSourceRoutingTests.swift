@@ -199,6 +199,9 @@ final class MediaSourceRoutingTests: XCTestCase {
         defer { try? files.removeItem(at: folder) }
         for (source, replacement) in [
             (original, thumb),
+            ("https://i.pinimg.com/originals/a/b/photo.jpg", "https://i.pinimg.com/474x/a/b/photo.jpg"),
+            ("https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:one/ref@jpeg",
+             "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:one/ref@jpeg"),
             ("https://pbs.twimg.com/media/one.jpg", "https://pbs.twimg.com/media/other.jpg"),
             ("https://files.mastodon.social/media_attachments/files/01/original/ref.jpg",
              "https://files.mastodon.social/media_attachments/files/01/small/ref.jpg")
@@ -215,6 +218,42 @@ final class MediaSourceRoutingTests: XCTestCase {
             XCTAssertEqual(attempts, 1)
         }
         XCTAssertTrue(try files.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    func testPinterestAndBlueskyPreviewURLsCanLoadOnlyAsPreviews() async throws {
+        for address in [
+            "https://i.pinimg.com/236x/a/b/pin.png",
+            "https://i.pinimg.com/474x/a/b/pin.png",
+            "https://i.pinimg.com/736x/a/b/pin.png",
+            "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:one/ref@jpeg"
+        ] {
+            let link = try XCTUnwrap(URL(string: address))
+            do {
+                _ = try await MediaResolver.resolve(address) { _, _, _ in
+                    XCTFail("Should reject a known thumbnail before requesting it")
+                    return .media(.init(kind: .image, ext: "jpg"))
+                }
+                XCTFail("Offered a preview for saving")
+            } catch LinkError.previewOnly {}
+            let (_, final) = try await MediaResolver.follow(link, preview: true) { url, _, _ in
+                XCTAssertEqual(url, link)
+                return .media(.init(kind: .image, ext: "jpg"))
+            }
+            XCTAssertEqual(final, link)
+        }
+    }
+
+    func testPreviewPathsStayBoundToTheirSource() throws {
+        for address in [
+            "https://i.pinimg.com/originals/474x/pin.jpg",
+            "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:one/ref@jpeg",
+            "https://cdn.bsky.app.example/img/feed_thumbnail/real-product.png",
+            "https://img.example.com/736x/photo.jpg",
+            "https://pinimg.com.example/474x/photo.jpg",
+            "https://v1.pinimg.com/videos/474x/clip.mp4"
+        ] {
+            XCTAssertFalse(ShareURL.isPreviewOnly(try XCTUnwrap(URL(string: address))), address)
+        }
     }
 
     func testCDNThumbnailOnlyURLsAreNotOfferedAsOriginals() async throws {

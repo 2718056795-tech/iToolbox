@@ -37,7 +37,19 @@ enum CommonsExtractor {
         } else {
             return nil
         }
-        guard let rawTitle, let title = FileTitle(rawTitle) else { return nil }
+        guard let rawTitle else { return nil }
+        let title: FileTitle
+        if let filePage = FileTitle(rawTitle) {
+            title = filePage
+        } else {
+            let aliases = ["special:filepath/", "special:redirect/file/"]
+            // These aliases can return a thumbnail or a different revision.
+            // Only resolve a bare filename, leaving share tracking on the device.
+            guard query.allSatisfy({ $0.name == "title" || $0.name.hasPrefix("utm_") }),
+                  let alias = aliases.first(where: { rawTitle.lowercased().hasPrefix($0) }),
+                  let file = FileTitle("File:" + rawTitle.dropFirst(alias.count)) else { return nil }
+            title = file
+        }
 
         var api = URLComponents()
         api.scheme = "https"

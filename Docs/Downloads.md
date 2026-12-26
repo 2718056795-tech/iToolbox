@@ -17,7 +17,7 @@
 | Bluesky | 原帖图片、公开 HLS 视频 | 不跟进引用帖、外链卡片和头像 |
 | Streamable | 公开短链接和嵌入链接 | 优先选择高分辨率可下载视频，内容须已处理完成 |
 | X | 主帖和直接引用的一层公开附件，可分别选择 | 通过 FxTwitter 按帖号查询。动图原件为无声 MP4，可另存 GIF |
-| 维基共享资源 | 电脑或移动版 `File:` 文件页，含支持的图片与视频 | 只取本地存放的原文件。核对标题、类型、字节数。分类页、画廊和 SVG 不在范围内 |
+| 维基共享资源 | 电脑或移动版 `File:` 文件页以及原件链接 `Special:FilePath`、`Special:Redirect/file` | 只取本地存放的原文件。核对标题、类型、字节数。分类页、画廊和 SVG 不在范围内 |
 | mastodon.social | 本站公开原帖的图片、视频和 GIFV | 跳过跨站附件、转嘟、敏感内容和非公开帖。其他实例未接入 |
 | 小红书、抖音 | 公开分享页中的图片、图集和视频 | 需要登录或访问验证时无法获取源文件。会跳过能识别的水印版本，无法清除画面内标识 |
 | 其他网页 | 页面直接声明的媒体文件 | 只解析公开的 HTML 媒体标签、Open Graph 和结构化媒体数据。不会执行网页脚本或提取播放器内部资源 |
@@ -31,6 +31,12 @@
 - **视频清晰度**　同一条 X 视频显示一次。优先使用高码率 MP4，原地址失效时尝试该视频的其他可用清晰度。封面不参与候选。
 - **图片尺寸**　X 优先请求原图，如接口另给出可用的非缩略图地址，原图失败时会尝试该地址。维基共享资源按文件页给出的字节数验收原件。不要复制网页里的小图地址，可复制[这个示例文件页](https://commons.wikimedia.org/wiki/File:PNG_transparency_demonstration_1.png)试用。
 - **动图**　X 和 Mastodon 常用循环视频保存动图。可以保留原件，也可使用应用里的 GIF 转换。系统不支持解码该视频时请用「存储到文件」。
+
+### 如何避免存成预览图
+
+优先粘贴原帖或文件页地址。应用会拦截能确认是预览的链接，例如 Pinterest 的 `236x`、`474x`、`736x`、Bluesky 的 `feed_thumbnail`、Mastodon 的 `small` 和维基的 `thumb`。即使从原件地址跳到这些预览，也不会把小图存成原件。此检查不影响在界面内看缩略图。
+
+维基共享资源的[原件链接](https://commons.wikimedia.org/wiki/Special:FilePath/Example.jpg)和[文件页](https://commons.wikimedia.org/wiki/File:Example.jpg)指向同一张图片。若原件链接带有 `width` 或 `height` 等参数，请改用文件页。两种别名都只用文件名查询接口。
 
 ## 文件能存在哪里
 
@@ -51,6 +57,7 @@
 
 - **完整保存**　使用项目的 Swift 下载器，Pinterest 长链和短链分别保存 JPEG，Bluesky 保存 WebP。X 原图取回 2502 × 1162 的 JPEG，[公开 GIF 样本](https://gist.github.com/takke/822125c6cc91d682da225df4b0edbc4e)取回 2.4 秒、25 帧的无声 MP4。维基共享资源的 [Example.jpg](https://commons.wikimedia.org/wiki/File:Example.jpg) 为 9,022 字节，透明 PNG 为 224,566 字节，后者的预览为 63,291 字节。mastodon.social 三图样本中的第一张为 2560 × 1440 的 JPEG，496,579 字节，预览只有 41,834 字节。合计完整取回七张图片和一个无声动图视频。
 - **附件与清晰度**　[公开引用示例](https://github.com/yt-dlp/yt-dlp/issues/14664)的主帖和引用帖各解析出一个视频，各有三个 MP4 地址。「笔记与转写 → 链接」只取主帖。mastodon.social 另核对了视频与 GIFV 的原件和预览地址，跨站转发样本被拒绝。这些检查止于解析，没有把视频元数据计作已下载文件。
+- **第 38 版复测**　[FilePath 样本](https://commons.wikimedia.org/wiki/Special:FilePath/Example.jpg)和[Redirect 样本](https://commons.wikimedia.org/wiki/Special:Redirect/file/PNG_transparency_demonstration_1.png)分别保存 JPEG 与透明 PNG，和文件页获得的两个原件逐字节一致。另用构造的 Pinterest 和 Bluesky 响应检查正常预览、直接粘贴缩略图以及原件重定向到缩略图。18 个自有样本的本地与 HTTPS 复测均通过。
 - **公开播放地址与轨道**　快手 1 条、好看视频 2 条、Pinterest 1 条和 Streamable 2 条。6 个地址都返回 HTTP 206。分段读取文件头和 MP4 的电影元数据（`moov`），确认每个样本都有 H.264 画面轨和 AAC 音轨。画面时长为 9.35 至 83.48 秒，包含横屏与竖屏。未下载这 6 段完整视频，不能据此判断整段能否解码或写入相册。
 - **点播清单**　央视网两份清单有 9 和 13 段，Bluesky 一份有 5 段。均有结束标记，首尾分片均返回 TS 文件头。只检查公开清单和首尾文件头。另用两个本地生成的 4 秒无声样本，完整验证 TS 和 fMP4 分片合并与复读。
 - **短片与尾帧**　TS 用实际视频包的显示时间戳核对时长。帧顺序重排且解码时钟规律时，再用解码时间戳交叉检查。完整的 1 秒 10 帧样片可保留，缺少最后两个 B 帧的对照样片会被拒绝。系统转封装成 MP4 后再检查输出画面轨时长，失败时保留已通过检查的 TS。最后一帧只有部分图像数据损坏、时间戳仍完整且视频包未声明长度时，结构检查可能无法识别。
@@ -74,6 +81,7 @@
 | [RFC 8216](https://www.rfc-editor.org/rfc/rfc8216.html)、[H.222.0](https://www.itu.int/rec/T-REC-H.222.0) 与 FFmpeg 的 [MPEG-TS](https://github.com/FFmpeg/FFmpeg/blob/n6.1.2/libavformat/mpegts.c)、[MOV](https://github.com/FFmpeg/FFmpeg/blob/n6.1.2/libavformat/mov.c) | 核对节目表、视频包、时间戳和样本表字段含义。本机用 Swift 检查 TS 与 fMP4 结构和清单时长 | [TransportStream.swift](../Core/TransportStream.swift) · [HLSFragment.swift](../Core/HLSFragment.swift) |
 | [muse-skill-scout](https://github.com/HUANG-J-J/muse-skill-scout/blob/9120a16265fd01f2ac7b5678e5f76dc9847eccd3/scout.py) · MIT | 借鉴按帖号查询 X 和辨认引用帖的流程。没有打包脚本、搜索代理或 API 密钥 | [MediaResolver.swift](../Core/MediaResolver.swift) |
 | [FxEmbed](https://github.com/FxEmbed/FxEmbed/blob/0d4e9a66cacc315e1376e382df1ac79dc5cf5020/packages/atmosphere/src/providers/twitter/processor.ts) | 对照原帖、转发、引用和清晰度字段。只给 FxTwitter 接口发送帖号 | [TweetAttachments.swift](../Core/TweetAttachments.swift) |
+| [MediaWiki Filepath](https://github.com/wikimedia/mediawiki/blob/a7916a7b1f35a3cae40745e2b692caf9ebff21ad/includes/Specials/SpecialFilepath.php) 和 [Redirect](https://github.com/wikimedia/mediawiki/blob/a7916a7b1f35a3cae40745e2b692caf9ebff21ad/includes/Specials/SpecialRedirect.php) | 对照原件路径和缩略图参数，使用文件名查询，不执行上游代码 | [CommonsExtractor.swift](../Core/CommonsExtractor.swift) |
 | [MediaWiki Imageinfo](https://www.mediawiki.org/wiki/API:Imageinfo/en) | 通过官方文件信息接口查询标题、原件、大小和预览图 | [CommonsExtractor.swift](../Core/CommonsExtractor.swift) |
 | [Mastodon Statuses](https://docs.joinmastodon.org/methods/statuses/#get) | 通过本站公开状态接口匹配附件和来源 | [MastodonExtractor.swift](../Core/MastodonExtractor.swift) |
 

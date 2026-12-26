@@ -10,7 +10,6 @@ struct LensSectionView: View {
     let plotHeight: CGFloat
     let select: (Int?) -> Void
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var showsFullRange = false
@@ -40,17 +39,7 @@ struct LensSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) {
-                    heading
-                    Spacer(minLength: 0)
-                    actions
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    heading
-                    actions
-                }
-            }
+            header
             if section.profiles.isEmpty {
                 Label(section.notice ?? "文件中没有可绘制的镜面数据。", systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -78,6 +67,34 @@ struct LensSectionView: View {
         }
     }
 
+    // Keep whole labels together. The layout has to fit both range titles,
+    // including the hidden-rays icon, before sharing one line with the count.
+    @ViewBuilder private var header: some View {
+        if section.profiles.isEmpty {
+            heading
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    heading.fixedSize()
+                    Spacer(minLength: 0)
+                    actionRow
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    heading
+                    ViewThatFits(in: .horizontal) {
+                        actionRow
+                        VStack(alignment: .leading, spacing: 4) { styledActions }
+                    }
+                }
+            }
+        }
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 4) { styledActions }
+            .fixedSize()
+    }
+
     private var heading: some View {
         HStack(spacing: 6) {
             Text("2D 截面").font(.headline).accessibilityAddTraits(.isHeader)
@@ -87,53 +104,63 @@ struct LensSectionView: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        if !section.profiles.isEmpty {
-            HStack(spacing: 4) {
-                if hasFullRange {
-                    Button {
-                        showsFullRange.toggle()
-                        transform = .init()
-                    } label: {
-                        Label(showsFullRange ? "全范围" : "镜组", systemImage: "arrow.left.arrow.right")
-                            .labelStyle(.titleAndIcon)
-                            .frame(minWidth: 70, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("取景范围")
-                    .accessibilityValue(showsFullRange ? "全范围" : "镜组")
-                    .accessibilityHint("点按切换到\(showsFullRange ? "镜组" : "全范围")。\(rangeHint)")
-                    .accessibilityIdentifier("optics-section-range")
-                }
-                if !trace.fans.isEmpty {
-                    Button {
-                        showsOptions = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("光线")
-                            Image(systemName: rayMode == .hidden ? "eye.slash" : "chevron.down")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .background(Color.toolboxTint.opacity(rayMode == .hidden ? 0 : 0.12), in: .capsule)
-                        .frame(minWidth: 54, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("光线")
-                    .accessibilityValue(rayMode.description(for: trace))
-                    .accessibilityIdentifier("optics-rays")
-                }
-                Button {
-                    transform = transform.zoom > 1 ? .init() : .init(zoom: 2.5)
-                } label: {
-                    Image(systemName: transform.zoom > 1 ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass")
-                        .font(.body.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(transform.zoom > 1 ? "恢复原始大小" : "放大截面")
-                .accessibilityIdentifier("optics-zoom")
-            }
+    private var styledActions: some View {
+        Group { actionButtons }
             .buttonStyle(.plain)
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(Color.toolboxTint)
+    }
+
+    @ViewBuilder private var actionButtons: some View {
+        if hasFullRange {
+            Button {
+                showsFullRange.toggle()
+                transform = .init()
+            } label: {
+                ZStack {
+                    Label("全范围", systemImage: "arrow.left.arrow.right")
+                        .hidden().accessibilityHidden(true)
+                    Label(showsFullRange ? "全范围" : "镜组", systemImage: "arrow.left.arrow.right")
+                }
+                .labelStyle(.titleAndIcon)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 78, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("取景范围")
+            .accessibilityValue(showsFullRange ? "全范围" : "镜组")
+            .accessibilityHint("点按切换到\(showsFullRange ? "镜组" : "全范围")。\(rangeHint)")
+            .accessibilityIdentifier("optics-section-range")
         }
+        if !trace.fans.isEmpty {
+            Button {
+                showsOptions = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text("光线")
+                    ZStack {
+                        Image(systemName: "eye.slash").hidden()
+                        Image(systemName: rayMode == .hidden ? "eye.slash" : "chevron.down")
+                    }
+                    .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(Color.toolboxTint.opacity(rayMode == .hidden ? 0 : 0.12), in: .capsule)
+                .frame(minWidth: 70, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("光线")
+            .accessibilityValue(rayMode.description(for: trace))
+            .accessibilityIdentifier("optics-rays")
+        }
+        Button {
+            transform = transform.zoom > 1 ? .init() : .init(zoom: 2.5)
+        } label: {
+            Image(systemName: transform.zoom > 1 ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass")
+                .font(.body.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(transform.zoom > 1 ? "恢复原始大小" : "放大截面")
+        .accessibilityIdentifier("optics-zoom")
     }
 
     private var plot: some View {

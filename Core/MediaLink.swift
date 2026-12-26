@@ -160,7 +160,13 @@ enum ShareURL {
     /// A thumbnail is valid for the gallery, never a substitute for the selected
     /// file. These paths lack a reliable mapping back to the original asset.
     static func isPreviewOnly(_ url: URL) -> Bool {
+        if matches(url, "pinimg.com"), let size = url.pathComponents.dropFirst().first,
+           ["236x", "474x", "736x"].contains(size) {
+            return true
+        }
         switch url.host?.lowercased() {
+        case "cdn.bsky.app":
+            return url.path.hasPrefix("/img/feed_thumbnail/")
         case "thumb.wikimedia.org":
             return true
         case "upload.wikimedia.org":

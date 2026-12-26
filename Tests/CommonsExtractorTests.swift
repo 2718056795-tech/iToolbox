@@ -58,6 +58,40 @@ final class CommonsExtractorTests: XCTestCase {
             "https://commons.wikimedia.org.example/wiki/File:Sample.jpg"))))
     }
 
+    func testOriginalFileAliasesUseTheSameAnonymousRequestAsTheFilePage() throws {
+        let expected = try api("https://commons.wikimedia.org/wiki/File:漢字+照片.jpg")
+        let encodedName = "%E6%BC%A2%E5%AD%97%2B%E7%85%A7%E7%89%87.jpg"
+        for alias in [
+            "https://commons.wikimedia.org/wiki/Special:FilePath/漢字+照片.jpg?utm_source=discard",
+            "https://commons.m.wikimedia.org/wiki/Special:Redirect/file/" + encodedName,
+            "https://commons.wikimedia.org/w/index.php?title=Special%3AFilePath%2F" + encodedName,
+            "https://commons.wikimedia.org/w/index.php?title=Special%3ARedirect%2Ffile%2F" + encodedName
+        ] {
+            XCTAssertEqual(try api(alias), expected, alias)
+        }
+        XCTAssertTrue(expected.absoluteString.contains("%2B"))
+    }
+
+    func testFileAliasesRejectThumbnailsRevisionsAndAmbiguousPaths() throws {
+        for path in [
+            "/wiki/Special:FilePath/Example.jpg?width=320",
+            "/wiki/Special:Redirect/file/Example.jpg?height=320",
+            "/w/index.php?title=Special:Redirect/file/Example.jpg&width=320",
+            "/wiki/Special:FilePath/Example.jpg?oldid=12",
+            "/w/index.php?title=Special:FilePath/Example.jpg&timestamp=20260101000000",
+            "/wiki/Special:Redirect/file/Folder/Example.jpg",
+            "/wiki/Special:FilePath/Folder%2FExample.jpg",
+            "/wiki/Special:FilePath/Example.jpg/",
+            "/wiki/Special:FilePath/",
+            "/wiki/Special:Redirect/page/12345",
+            "/wiki/Special:Redirect/file/Example.jpg?url=https://example.org/Other.jpg",
+            "/w/index.php?title=Special:FilePath/Example.jpg&title=File:Other.jpg"
+        ] {
+            let url = try XCTUnwrap(URL(string: "https://commons.wikimedia.org" + path))
+            XCTAssertNil(CommonsExtractor.request(for: url), path)
+        }
+    }
+
     func testResolvesOriginalAndMatchingPreviewWithoutTrackingOrReferer() throws {
         let file = "海邊圖+100%.JPG"
         let title = "File:" + file
