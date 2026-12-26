@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Keep the surface axis stable while changing which three measurements we compare.
 struct LensDataView: View {
     let document: OpticsDocument
     let filename: String
@@ -7,239 +8,222 @@ struct LensDataView: View {
     var chartSelection: Int? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .footnote) private var columnScale: CGFloat = 1
-    @Namespace private var viewport
-    @State private var showsMoreColumns = true
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    @State private var group = LensDataGroup.prescription
+    @State private var showDetails = false
 
-    private enum Column: CaseIterable {
-        case declaredAperture, clearAperture, mechanicalAperture, radius, thickness, glass, kind, conic, note
-
-        var title: String {
-            switch self {
-            case .declaredAperture: "原始半口径"
-            case .clearAperture: "通光半径"
-            case .mechanicalAperture: "机械半径"
-            case .radius: "曲率半径"
-            case .thickness: "厚度"
-            case .glass: "材料"
-            case .kind: "面型"
-            case .conic: "圆锥系数"
-            case .note: "备注"
-            }
-        }
-
-        func source(isZemax: Bool) -> String? {
-            switch self {
-            case .declaredAperture: "DIAM"
-            case .clearAperture: isZemax ? "CLAP / FLAP" : "CIR / CIG"
-            case .mechanicalAperture: isZemax ? "MEMA" : "CIR / CIG EDG"
-            default: nil
-            }
-        }
-
-        func spokenTitle(isZemax: Bool) -> String {
-            source(isZemax: isZemax).map { "\(title)（\($0)）" } ?? title
-        }
-
-        var isNumeric: Bool {
-            switch self {
-            case .glass, .kind, .note: false
-            default: true
-            }
-        }
-
-        var width: CGFloat {
-            switch self {
-            case .declaredAperture, .clearAperture, .mechanicalAperture: 86
-            case .radius, .thickness, .conic: 96
-            case .glass: 100
-            case .kind: 144
-            case .note: 168
-            }
-        }
-
-        func value(for face: OpticsDocument.Surface, isZemax: Bool) -> String {
-            switch self {
-            case .declaredAperture: return OpticsDocument.number(face.semiDiameter)
-            case .clearAperture:
-                if face.hasUnsupportedAperture { return "未确定" }
-                return OpticsDocument.number(isZemax ? face.circularSemiDiameter : face.semiDiameter)
-            case .mechanicalAperture: return OpticsDocument.number(face.mechanicalSemiDiameter)
-            case .radius: return OpticsDocument.number(face.radius)
-            case .thickness: return OpticsDocument.number(face.thickness)
-            case .glass: return face.glass.isEmpty ? "—" : face.glass
-            case .kind: return face.kind.isEmpty ? "—" : face.kind
-            case .conic: return OpticsDocument.number(face.conic)
-            case .note: return face.label.isEmpty ? "—" : face.label
-            }
-        }
-    }
-
-    private var visibleColumns: [Column] {
-        Column.allCases.filter { document.isZemax || $0 != .declaredAperture }
-    }
-    private var faceWidth: CGFloat { 64 * columnScale }
-    private var tableWidth: CGFloat {
-        faceWidth + visibleColumns.reduce(0) { $0 + $1.width * columnScale }
+    private var columns: [LensDataColumn] { group.columns(isZemax: document.isZemax) }
+    private var selectedFace: OpticsDocument.Surface? {
+        guard let selected else { return nil }
+        return document.surfaces.first { $0.number == selected }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Lens Data").font(.headline).accessibilityAddTraits(.isHeader)
-                Text(verbatim: document.title.isEmpty ? filename : document.title)
-                    .font(.subheadline.weight(.medium)).lineLimit(2).truncationMode(.middle)
-                ResponsiveRow {
-                    Text("\(document.isZemax ? "Zemax" : "CODE V") · \(document.surfaces.count) 个面 · \(document.unit.isEmpty ? "单位未指定" : document.unit)")
-                        .monospacedDigit().accessibilityIdentifier("optics-summary")
-                    if showsMoreColumns {
-                        Label("横向滚动查看更多", systemImage: "arrow.left.and.right")
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            grouping
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                let stacked = typeSize.isAccessibilitySize || width < 262 * scale
+                let faceWidth = min(60 * scale, width * 0.18)
+                let weights = group.weights(isZemax: document.isZemax)
+                let widths = weights.map { (width - faceWidth) * $0 }
+                VStack(spacing: 0) {
+                    if !stacked {
+                        tableHeader(faceWidth: faceWidth, widths: widths)
                     }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            table
-                .padding(.horizontal, 8)
-        }
-        .padding(.vertical, 12)
-        .panelSurface(radius: 20)
-    }
-
-    private var table: some View {
-        let width = tableWidth
-        return ScrollView(.horizontal) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Header and rows share horizontal scrolling. Only rows scroll vertically.
-                header
-                ScrollViewReader { scroll in
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(document.surfaces, id: \.number) { face in
-                                row(face).id(face.number)
+                    ScrollViewReader { scroll in
+                        ScrollView(.vertical) {
+                            LazyVStack(spacing: 0) {
+                                ForEach(document.surfaces, id: \.number) { face in
+                                    row(face, index: face.number, stacked: stacked, faceWidth: faceWidth, widths: widths)
+                                        .id(face.number)
+                                }
                             }
                         }
-                    }
-                    .defaultScrollAnchor(.top)
-                    .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-                    .onChange(of: chartSelection) { _, number in
-                        if let number { scroll.scrollTo(number) }
+                        .defaultScrollAnchor(.topLeading)
+                        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                        .onChange(of: chartSelection) { _, number in
+                            if let number { scroll.scrollTo(number) }
+                        }
+                        .accessibilityIdentifier("optics-table")
                     }
                 }
             }
-            .frame(width: width)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
         }
-        .coordinateSpace(name: viewport)
-        .defaultScrollAnchor(.topLeading)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .onGeometryChange(for: Bool.self) { $0.size.width < width } action: { showsMoreColumns = $0 }
-        .clipShape(.rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.10))
-                .allowsHitTesting(false)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .panelSurface(radius: 20)
+        .sheet(isPresented: $showDetails) {
+            LensDataDetails(document: document, filename: filename, surface: selectedFace)
         }
     }
 
     private var header: some View {
-        columns(background: Color.toolboxWell, height: 44) { column in
-            VStack(alignment: column.isNumeric ? .trailing : .leading, spacing: 2) {
-                Text(column.title).font(.footnote.weight(.semibold))
-                if let source = column.source(isZemax: document.isZemax) {
-                    Text(verbatim: source).font(.caption2).foregroundStyle(.secondary)
+        let format = document.isZemax ? "Zemax" : "CODE V"
+        let unit = document.unit.isEmpty ? "单位未指定" : document.unit
+        let summary = "\(format) · \(document.surfaces.count) 个面 · \(unit)"
+        return HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Lens Data").font(.headline).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 5) {
+                    Text(verbatim: filename).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .truncationMode(.middle)
+                    Text("·").accessibilityHidden(true)
+                    Text("\(document.surfaces.count) 个面 · \(unit)")
+                        .monospacedDigit().layoutPriority(1)
                 }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: "\(filename)，\(summary)"))
+                .accessibilityIdentifier("optics-summary")
             }
-        } face: {
-            Text("面号").font(.footnote.weight(.semibold))
+            Spacer(minLength: 0)
+            Button {
+                showDetails = true
+            } label: {
+                HStack(spacing: 5) {
+                    if !typeSize.isAccessibilitySize {
+                        if let selected {
+                            Text("S\(selected) 详情").font(.subheadline.weight(.medium)).monospacedDigit()
+                        } else {
+                            Text(verbatim: format).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        }
+                    }
+                    Image(systemName: "info.circle").font(.body.weight(.medium))
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(Color.toolboxTint)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: selected.map { "S\($0) 面详情" } ?? "镜头信息"))
+            .accessibilityHint("查看完整数值与单位")
+            .accessibilityIdentifier("optics-details")
         }
+    }
+
+    @ViewBuilder private var grouping: some View {
+        let picker = Picker("显示列", selection: $group) {
+            ForEach(LensDataGroup.allCases, id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        if typeSize.isAccessibilitySize {
+            LabeledContent("显示列") { picker.pickerStyle(.menu).labelsHidden() }
+                .frame(minHeight: 44)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
+    }
+
+    private func tableHeader(faceWidth: CGFloat, widths: [CGFloat]) -> some View {
+        HStack(spacing: 0) {
+            Text("面号").padding(.leading, 8).frame(width: faceWidth, alignment: .leading)
+            ForEach(columns.indices, id: \.self) { i in
+                let column = columns[i]
+                Text(column.title).padding(.horizontal, 5)
+                    .frame(width: widths[i], alignment: column.alignment)
+            }
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { separator }
         .accessibilityHidden(true)
     }
 
-    private func row(_ surface: OpticsDocument.Surface) -> some View {
-        let isSelected = selected == surface.number
-        let background = Color(uiColor: .secondarySystemGroupedBackground)
-        let values = visibleColumns.map { column in
-            let value = column.value(for: surface, isZemax: document.isZemax)
-            return "\(column.spokenTitle(isZemax: document.isZemax)) \(value == "—" ? "未指定" : value)"
-        }
+    private func row(_ face: OpticsDocument.Surface, index: Int, stacked: Bool,
+                     faceWidth: CGFloat, widths: [CGFloat]) -> some View {
+        let active = face.number == selected
+        let fields = columns
+        let role = face.isObject ? "物面" : face.isImage ? "像面" : face.stop ? "光阑" : ""
+        let label = "S\(face.number)" + (role.isEmpty ? "" : "，" + role)
+        let value = fields.map { column in
+            let raw = column.precise(face)
+            return column.spokenTitle(isZemax: document.isZemax) + " " + (raw == "—" ? "未指定" : raw)
+        }.joined(separator: "，")
         return Button {
-            selected = isSelected ? nil : surface.number
+            selected = active ? nil : face.number
         } label: {
-            columns(background: background, tint: isSelected ? Color.toolboxTint.opacity(0.15) : .clear,
-                    height: 44) { column in
-                let value = column.value(for: surface, isZemax: document.isZemax)
-                let compactNumber = column.isNumeric && !typeSize.isAccessibilitySize
-                Text(verbatim: value)
-                    .font(.footnote)
-                    .lineLimit(compactNumber ? 1 : nil)
-                    .minimumScaleFactor(compactNumber ? 0.78 : 1)
-                    .monospacedDigit()
-                    .foregroundStyle(value == "—" || value == "未确定" ? .secondary : .primary)
-            } face: {
-                HStack(spacing: 4) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("S\(surface.number)").font(.footnote.weight(.semibold)).monospacedDigit()
-                        if surface.isObject { Text("物面").font(.caption2) }
-                        if surface.isImage { Text("像面").font(.caption2) }
-                        if surface.stop { Text("光阑").font(.caption2).foregroundStyle(Color.toolboxTint) }
+            Group {
+                if stacked {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(verbatim: label).font(.headline)
+                            Spacer(minLength: 0)
+                            if active { Image(systemName: "checkmark").foregroundStyle(Color.toolboxTint) }
+                        }
+                        ForEach(fields, id: \.self) { column in
+                            LabeledContent(column.title, value: column.precise(face))
+                                .monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    Image(systemName: "checkmark").font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.toolboxTint)
-                        .opacity(isSelected ? 1 : 0)
-                        .accessibilityHidden(true)
+                    .padding(12)
+                } else {
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: "S\(face.number)").font(.footnote.weight(.semibold))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                            if !role.isEmpty { Text(role).font(.caption2) }
+                        }
+                        .foregroundStyle(active || face.stop ? Color.toolboxTint : Color.primary)
+                        .padding(.leading, 8).frame(width: faceWidth, alignment: .leading)
+                        ForEach(fields.indices, id: \.self) { i in
+                            cell(fields[i], face: face, width: widths[i])
+                        }
+                    }
+                    .padding(.vertical, 5)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.toolboxTint.opacity(contrast == .increased ? 0.22 : 0.13))
+                } else if index % 2 == 1 {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.primary.opacity(contrast == .increased ? 0.055 : 0.024))
+                }
+            }
+            .overlay(alignment: .leading) {
+                if active { Capsule().fill(Color.toolboxTint).frame(width: 3).padding(.vertical, 10) }
+            }
+            .overlay(alignment: .bottom) { if !active { separator } }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: surface.name + (surface.isObject ? "，物面" : surface.isImage ? "，像面" : "")))
-        .accessibilityValue(Text(verbatim: values.joined(separator: "，")))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityActivationPoint(UnitPoint(x: 0.03, y: 0.5))
-        .accessibilityIdentifier("optics-surface-\(surface.number)")
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(Text(verbatim: value))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityHint(active ? "再次点按取消选择" : "点按可在截面中定位")
+        .accessibilityAction(named: Text("查看面详情")) {
+            selected = face.number
+            showDetails = true
+        }
+        .accessibilityIdentifier("optics-surface-\(face.number)")
     }
 
-    private func columns<Cell: View, Face: View>(
-        background: Color, tint: Color = .clear, height: CGFloat,
-        @ViewBuilder cell: @escaping (Column) -> Cell, @ViewBuilder face: @escaping () -> Face
-    ) -> some View {
-        let faceLabel = face()
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
-            .frame(width: faceWidth, alignment: .leading)
-        return HStack(spacing: 0) {
-            faceLabel.hidden().accessibilityHidden(true)
-            ForEach(visibleColumns, id: \.self) { column in
-                cell(column)
-                    .multilineTextAlignment(column.isNumeric ? .trailing : .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, 8)
-                    .frame(width: column.width * columnScale, alignment: column.isNumeric ? .trailing : .leading)
+    private func cell(_ column: LensDataColumn, face: OpticsDocument.Surface, width: CGFloat) -> some View {
+        let digits = width >= 88 * scale ? 7 : width >= 76 * scale ? 6 : 5
+        let value = column.compact(face, digits: digits)
+        return ViewThatFits(in: .horizontal) {
+            Text(verbatim: value).fixedSize()
+            if column.alignment == .trailing {
+                Text(verbatim: column.compact(face, digits: 4)).fixedSize()
+                Text(verbatim: column.compact(face, digits: 3)).minimumScaleFactor(0.68)
+            } else {
+                Text(verbatim: value).minimumScaleFactor(0.78).truncationMode(.middle)
             }
         }
-        .frame(minHeight: height)
-        .fixedSize(horizontal: false, vertical: true)
-        .background {
-            background.overlay(tint)
-        }
-        .overlay(alignment: .leading) {
-            GeometryReader { geometry in
-                faceLabel
-                    .frame(height: geometry.size.height)
-                    .background { background.overlay(tint) }
-                    .overlay(alignment: .trailing) {
-                        Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1)
-                    }
-                    .offset(x: max(0, -geometry.frame(in: .named(viewport)).minX))
-            }
-            .allowsHitTesting(false)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1)
-                .allowsHitTesting(false)
-        }
-        .contentShape(Rectangle())
+            .font(.subheadline).monospacedDigit()
+            .foregroundStyle(value == "—" ? Color.secondary : Color.primary)
+            .allowsTightening(true).lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(width: width, alignment: column.alignment)
+    }
+
+    private var separator: some View {
+        Rectangle().fill(Color(uiColor: .separator)).opacity(contrast == .increased ? 1 : 0.46)
+            .frame(height: 0.5).allowsHitTesting(false)
     }
 }

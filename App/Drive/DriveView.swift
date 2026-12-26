@@ -10,6 +10,7 @@ private final class DriveModel: ObservableObject {
     @Published private(set) var address: String?
     @Published var importIssue: String?
     @Published private(set) var stage = ""
+    @Published private(set) var cancelling = false
     var importing: Bool { !stage.isEmpty }
     private var generation = UUID()
     private var selection: Task<Void, Never>?
@@ -29,18 +30,25 @@ private final class DriveModel: ObservableObject {
         let existing = sending
         selection = Task { [weak self] in
             let result = await DriveImportBatch.prepare(items, existing: existing) { [weak self] index, name in
+                guard self?.cancelling == false else { return }
                 self?.stage = "正在准备 \(index) / \(items.count) · \(name)"
             }
             guard let self else { return }
             self.sending.append(contentsOf: result.files)
             self.importIssue = result.issue
             self.stage = ""
+            self.cancelling = false
             self.selection = nil
             ImportTrace.mark(result.files.isEmpty ? "drive-failed" : "drive-ready")
         }
     }
 
-    func cancelImport() { selection?.cancel() }
+    func cancelImport() {
+        guard let selection, !cancelling else { return }
+        cancelling = true
+        stage = "正在取消…"
+        selection.cancel()
+    }
 
     func remove(_ file: DriveFile) {
         guard server == nil, !importing else { return }
@@ -89,6 +97,9 @@ struct DriveView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var importing: ImportRoute?
     @State private var exporting: DriveFile?
+    @State private var saved = Set<UUID>()
+    @State private var pendingRemoval: DriveFile?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         List {
@@ -98,9 +109,11 @@ struct DriveView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("在同一 Wi-Fi 的浏览器打开", systemImage: "wifi")
                             Text(verbatim: address).font(.headline.monospaced()).textSelection(.enabled)
+                                .privacySensitive()
                             Text("访问码").font(.subheadline).foregroundStyle(.secondary)
                             Text(verbatim: server.pin).font(.title.bold().monospacedDigit()).foregroundStyle(.tint)
-                            HStack {
+                                .privacySensitive()
+                            ResponsiveRow {
                                 Text("自动停止倒计时")
                                 Text(server.deadline, style: .timer).monospacedDigit()
                             }
@@ -113,6 +126,10 @@ struct DriveView: View {
                         Label("停止传输", systemImage: "stop.circle.fill")
                     }
                 } else {
+                    Text(drive.sending.isEmpty ? "只接收文件。要让电脑下载，请先在下方选择文件。" :
+                            "会话开启后，电脑可下载已选的 \(drive.sending.count) 个文件。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .listRowSeparator(.hidden)
                     Button {
                         importing = nil
                         drive.start()
@@ -138,7 +155,8 @@ struct DriveView: View {
                         ProgressView()
                         Text(drive.stage).privacySensitive().font(.subheadline).lineLimit(2).truncationMode(.middle)
                         Spacer()
-                        Button("取消") { drive.cancelImport() }.frame(minHeight: 44)
+                        Button("取消") { drive.cancelImport() }
+                            .frame(minWidth: 44, minHeight: 44).disabled(drive.cancelling)
                     }
                 } else if drive.server == nil {
                     selectionControls
@@ -155,7 +173,7 @@ struct DriveView: View {
                         Button(role: .destructive) {
                             drive.remove(file)
                         } label: {
-                            Image(systemName: "minus.circle")
+                            Image(systemName: "minus.circle").frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("取消共享")
                         .disabled(drive.server != nil || drive.importing)
@@ -176,13 +194,32 @@ struct DriveView: View {
                 }
                 ForEach(drive.received) { file in
                     row(file) {
-                        Button("保存") { exporting = file }
-                        Button(role: .destructive) {
-                            drive.received.removeAll { $0.id == file.id }
+                        Button {
+                            exporting = file
                         } label: {
-                            Image(systemName: "trash")
+                            Text(saved.contains(file.id) ? "另存" : "保存")
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityHint("将副本存到「文件」")
+                        Button(role: .destructive) {
+                            pendingRemoval = file
+                        } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("丢弃临时文件")
+                        .confirmationDialog("丢弃临时文件？", isPresented: Binding(
+                            get: { pendingRemoval?.id == file.id },
+                            set: { if !$0 && pendingRemoval?.id == file.id { pendingRemoval = nil } }
+                        ), titleVisibility: .visible) {
+                            Button("丢弃临时文件", role: .destructive) {
+                                saved.remove(file.id)
+                                drive.received.removeAll { $0.id == file.id }
+                            }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            Text(verbatim: file.name + (saved.contains(file.id)
+                                ? "\n已另存的副本会保留。" : "\n此文件尚未另存，丢弃后无法恢复。"))
+                        }
                     }
                 }
             } header: {
@@ -204,7 +241,10 @@ struct DriveView: View {
         .modifier(DocumentImport(route: $importing, format: .drive, multiple: true,
                                  issue: $drive.importIssue, receive: drive.add))
         .sheet(item: $exporting) { file in
-            DriveExport(file: file)
+            DriveExport(file: file) { completed in
+                if completed { saved.insert(file.id) }
+                exporting = nil
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { drive.stop("应用进入后台，传输已停止。") }
@@ -244,14 +284,21 @@ struct DriveView: View {
     }
 
     private func row<Actions: View>(_ file: DriveFile, @ViewBuilder actions: () -> Actions) -> some View {
-        HStack {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: file.name)
+                Text(verbatim: file.name).privacySensitive()
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
                     .font(.caption).foregroundStyle(.secondary)
+                if saved.contains(file.id) {
+                    Label("已保存副本", systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundStyle(Color.toolboxTint)
+                }
             }
-            Spacer()
-            actions()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8, content: actions)
         }
         .buttonStyle(.borderless)
     }
@@ -259,9 +306,23 @@ struct DriveView: View {
 
 private struct DriveExport: UIViewControllerRepresentable {
     let file: DriveFile
+    let finish: (Bool) -> Void
+
+    @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let finish: (Bool) -> Void
+        init(_ finish: @escaping (Bool) -> Void) { self.finish = finish }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(!urls.isEmpty)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+        let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
     }
 
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}

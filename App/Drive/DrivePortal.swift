@@ -6,25 +6,39 @@ let drivePortal = #"""
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>无线 U 盘 · iToolbox</title>
 <style>
-:root { color-scheme: light dark; font: 16px system-ui,sans-serif; background:#eef2f9; color:#182435 }
-body { max-width:34rem; margin:6vh auto; padding:1.2rem }
-section,form { border-radius:1.2rem; padding:1.2rem; margin:1rem 0; background:#fff }
+:root { color-scheme: light dark; font: 100% -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+ --base:#f2f4f5; --text:#151b1e; --surface:#fff; --line:#d5dbde; --secondary:#506061;
+ --action:#09694f; --accent:#9deaca; --ink:#073d30; --tinted:#eaf8f3; background:var(--base); color:var(--text) }
+body { max-width:34rem; margin:clamp(1rem,5vh,3.5rem) auto; padding:0 1rem max(1rem,env(safe-area-inset-bottom)) }
+section,form { border-radius:1.4rem; padding:1.25rem; margin:1rem 0; border:1px solid var(--line); background:var(--surface) }
 h1,h2,p { margin:.4rem 0 .8rem }
+h1 { font-size:2rem; letter-spacing:-.025em }
 h2 { font-size:1.15rem }
-p,small { opacity:.8; line-height:1.6; overflow-wrap:anywhere }
-button,input { box-sizing:border-box; font:inherit; width:100%; margin:.4rem 0; border-radius:.8rem; padding:.8rem }
-input { border:1px solid #8591a4; background:transparent }
-button { border:0; cursor:pointer; background:#1461d4; color:#fff; overflow-wrap:anywhere }
-button:disabled { opacity:.6 }
-#files button { text-align:left; background:#e3edff; color:#11458f }
+p,small { color:var(--secondary); line-height:1.55; overflow-wrap:anywhere }
+main>small { font-weight:650; color:var(--action) }
+button,input { box-sizing:border-box; font:inherit; width:100%; min-height:44px; margin:.4rem 0; border-radius:.9rem; padding:.8rem }
+input { border:1px solid var(--line); background:var(--base); color:var(--text) }
+#pin { font-size:1.5rem; text-align:center; letter-spacing:.32em; padding-inline:.2rem }
+button { border:0; cursor:pointer; font-weight:600; background:var(--accent); color:var(--ink); overflow-wrap:anywhere }
+button:disabled { opacity:.6; cursor:wait }
+button:focus-visible,input:focus-visible { outline:3px solid var(--action); outline-offset:3px }
+button:active:enabled { filter:brightness(.93) }
+#files button,#leave { text-align:left; background:var(--tinted); color:var(--action) }
+#files button { display:flex; align-items:baseline; gap:.7rem; justify-content:space-between }
+#files small { flex-shrink:0; font-weight:400; font-variant-numeric:tabular-nums }
+#leave { text-align:center }
+#result:not(:empty) { position:sticky; bottom:.75rem; padding:.85rem 1rem; border-radius:1rem; border:1px solid var(--line);
+ background:var(--surface); color:var(--text); box-shadow:0 3px 10px #0001 }
+#selection { display:block; font-variant-numeric:tabular-nums }
 @media(prefers-color-scheme:dark) {
- :root { background:#101826; color:#edf4ff } section,form { background:#1b283c } #files button { background:#203e68; color:#d5e6ff }
+ :root { --base:#0f1013; --text:#f5f5f7; --surface:#202126; --line:#383a41; --secondary:#b2b6bf;
+ --action:#91e4c4; --accent:#86e1bb; --ink:#092f24; --tinted:#19382e }
 }
 </style>
 <main>
 <small>iToolbox</small>
 <h1>无线 U 盘</h1>
-<p>保持手机上的传输页面打开。HTTP 传输未加密，请仅在可信的局域网内使用。</p>
+<p>请保持 iPhone 的传输页面打开。HTTP 传输未加密，仅在可信的局域网内使用。</p>
 <form id="login" autocomplete="off">
 <label>手机上的 8 位访问码
 <input required id="pin" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off">
@@ -40,22 +54,38 @@ button:disabled { opacity:.6 }
 <h2>发送到 iPhone</h2>
 <small>单个文件最多 64 MiB，每次会话最多 32 个、共 256 MiB。发送后，请在手机端手动保存。</small>
 <input type="file" multiple id="picker" aria-label="选择文件">
+<small id="selection" aria-live="polite"></small>
 <button id="upload">发送所选文件</button>
 </section>
 <button id="leave">断开连接</button>
 </div>
-<p role="status" id="result"></p>
+<p role="status" aria-atomic="true" id="result"></p>
 </main>
 <script>
 'use strict';
 const el = id => document.getElementById(id);
 let code = '';
 let delivered = 0;
-el('picker').onchange = () => { delivered = 0; };
+function fileSize(bytes) {
+ const unit = bytes >= 1048576 ? 1048576 : bytes >= 1024 ? 1024 : 1;
+ return (bytes / unit).toLocaleString('zh-CN', {maximumFractionDigits:1}) +
+   (unit === 1 ? ' B' : unit === 1024 ? ' KiB' : ' MiB');
+}
+function resetSelection() {
+ delivered = 0; el('picker').value = ''; el('selection').textContent = '';
+}
+el('picker').onchange = () => {
+ delivered = 0;
+ const files = Array.from(el('picker').files);
+ el('selection').textContent = files.length ? '已选 ' + files.length + ' 个文件 · ' +
+   fileSize(files.reduce((sum, file) => sum + file.size, 0)) : '';
+ say('');
+};
 function say(text) { el('result').textContent = text; }
 function logout() {
- code = ''; delivered = 0; el('pin').value = ''; el('picker').value = '';
+ code = ''; resetSelection(); el('pin').value = '';
  el('files').replaceChildren(); el('login').hidden = false; el('transfer').hidden = true;
+ say('');
 }
 async function request(path, options = {}) {
  const headers = new Headers(options.headers);
@@ -94,12 +124,17 @@ el('login').onsubmit = event => {
    if (!list.length) el('files').textContent = '手机没有选定可下载的文件。';
    for (const file of list) {
      const button = document.createElement('button');
-     button.textContent = '↓ ' + file.name + ' · ' + file.size.toLocaleString() + ' 字节';
+     const title = document.createElement('span');
+     title.dir = 'auto'; title.textContent = '↓ ' + file.name;
+     const size = document.createElement('small');
+     size.textContent = fileSize(file.size);
+     button.append(title, size);
+     button.setAttribute('aria-label', '下载 ' + file.name + ' · ' + size.textContent);
      button.onclick = () => run(() => download(file));
      el('files').append(button);
    }
    el('pin').value = ''; el('login').hidden = true; el('transfer').hidden = false;
-   say('已连接');
+   say(list.length ? '已连接 · 可下载 ' + list.length + ' 个文件' : '已连接 · iPhone 只接收文件');
  });
 };
 el('upload').onclick = () => run(async () => {
@@ -124,7 +159,7 @@ el('upload').onclick = () => run(async () => {
      return say('已确认 ' + delivered + ' / ' + files.length + '。' + file.name + ' 发送未确认。' + reason);
    }
  }
- delivered = 0; el('picker').value = ''; say('已发送 ' + files.length + ' 个文件，请在 iPhone 上保存。');
+ resetSelection(); say('已发送 ' + files.length + ' 个文件，请在 iPhone 上保存。');
 });
 el('leave').onclick = () => { logout(); say('已断开。请在手机上停止会话。'); };
 window.addEventListener('pagehide', logout);

@@ -57,6 +57,25 @@ final class GalleryTests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         selectAll.tap()
         XCTAssertFalse(save.isEnabled, "取消全选后应停用保存按钮")
+        find("link-preview").tap()
+        find("link-preview-next").tap()
+        let atSecond = app.navigationBars["图片 2 / 3"].firstMatch
+        XCTAssertTrue(atSecond.waitForExistence(timeout: 10))
+        XCTAssertTrue(find("link-preview-image-2").exists)
+        let toggle = find("link-preview-select")
+        XCTAssertEqual(toggle.value as? String, "未选")
+        toggle.tap()
+        let selected = NSPredicate(format: "value == %@", "已选")
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: toggle)], timeout: 10)
+        let preview = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        preview.name = "iToolbox-GalleryPreview"
+        preview.lifetime = .keepAlways
+        add(preview)
+        find("link-preview-done").tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: second)], timeout: 12)
+        XCTAssertTrue(input.exists && save.isEnabled)
+        XCTAssertEqual(first.value as? String, "未选")
+        XCTAssertEqual(third.value as? String, "未选")
         // Never launch Photos or request authorization in the simulator.
     }
 }

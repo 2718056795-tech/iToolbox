@@ -19,7 +19,6 @@ final class WhisperTests: XCTestCase {
         }
         func tap(_ item: XCUIElement) {
             XCTAssertTrue(item.waitForExistence(timeout: 15))
-            // A swipe while the system language menu animates dismisses it.
             let ready = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
             if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: item)],
                              timeout: 6) != .completed {
@@ -38,10 +37,26 @@ final class WhisperTests: XCTestCase {
         tap(elements["tool-笔记与转写"].firstMatch)
         tap(app.segmentedControls.buttons["音视频"].firstMatch)
         let language = elements["notes-speech-language"].firstMatch
+        XCTAssertTrue(language.waitForExistence(timeout: 15))
+        XCTAssertEqual(language.value as? String, "普通话")
         tap(language)
-        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "英语")).firstMatch)
-        let english = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "英语", "英语")
-        wait(for: [XCTNSPredicateExpectation(predicate: english, object: language)], timeout: 8)
+        let english = app.buttons["notes-speech-language-en-US"].firstMatch
+        let readyToSelect = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
+        guard XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: readyToSelect, object: english)],
+                             timeout: 15) == .completed else {
+            capture("LanguagePickerFailure")
+            return XCTFail("语言列表没有显示可选的英语")
+        }
+        capture("LanguagePicker")
+        english.tap()
+        let listClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: english)
+        let selectedEnglish = NSPredicate(format: "exists == true AND value == %@", "英语")
+        let selected = XCTNSPredicateExpectation(predicate: selectedEnglish, object: language)
+        guard XCTWaiter.wait(for: [listClosed, selected], timeout: 15) == .completed else {
+            capture("LanguageSelectionFailure")
+            return XCTFail("选择英语后未读到当前识别语言，当前值为 \(language.value as? String ?? "无")")
+        }
+        capture("LanguageSelected")
 
         tap(elements["whisper-options"].firstMatch)
         tap(elements["whisper-import"].firstMatch)
@@ -79,7 +94,15 @@ final class WhisperTests: XCTestCase {
         capture("Mode")
         XCTAssertTrue(mode.waitForExistence(timeout: 12), "未切换到本机 Whisper")
         XCTAssertFalse(automatic.exists)
-        tap(elements["notes-resources-close"].firstMatch)
+        let closeResources = elements["notes-resources-close"].firstMatch
+        tap(closeResources)
+        let resourcesClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                        object: closeResources)
+        let retainedLanguage = XCTNSPredicateExpectation(predicate: selectedEnglish, object: language)
+        guard XCTWaiter.wait(for: [resourcesClosed, retainedLanguage], timeout: 15) == .completed else {
+            capture("LanguageAfterInstallFailure")
+            return XCTFail("关闭模型设置后未保留英语识别语言")
+        }
         XCTAssertTrue(elements["whisper-options"].firstMatch.waitForExistence(timeout: 12))
         func checkTranscript(_ name: String, _ screenshot: String) throws -> String {
             tap(elements["import-folder"].firstMatch)

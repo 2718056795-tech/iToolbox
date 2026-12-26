@@ -398,7 +398,7 @@ struct AdapterPanel: View {
             if expanded {
                 Divider()
                 if on {
-                    AdapterHandshake(reading: reading)
+                    AdapterHandshake(reading: reading, compact: true)
                 } else {
                     Text(monitor.connected == false
                          ? "接入充电器后，这里会显示握手信息和协商档位。"

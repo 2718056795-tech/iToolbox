@@ -11,36 +11,49 @@ struct PDFWorkspace: View {
     @State private var extractingTable = false
     @State private var dropTarget: UUID?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var book: PDFBook { session.book }
     private var empty: Bool { book.pages.isEmpty }
     private var count: Int { book.selected.isEmpty ? book.pages.count : book.selected.count }
     private var selected: Bool { !book.selected.isEmpty }
+    private var pageToPreview: PDFLeaf? { book.selected.count == 1 ? book.selectedPages.first : nil }
+    private var inlineNotice: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                if empty {
-                    welcome
-                    conversions
-                } else {
-                    pageControls
-                    pages
-                    if book.pages.count < PDFBook.limit {
-                        ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
-                            .padding(.horizontal, 4)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 16) {
+                    if inlineNotice { ImportNotice(message: $session.importIssue) }
+                    if empty {
+                        welcome
+                        conversions
+                    } else {
+                        pageControls
+                        pages
+                        if book.pages.count < PDFBook.limit {
+                            ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                                .padding(.horizontal, 4)
+                        }
                     }
+                    Label("文件仅在本机处理。导出会创建副本，原文件保持不变。", systemImage: "lock")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
                 }
-                Label("文件仅在本机处理。导出会创建副本，原文件保持不变。", systemImage: "lock")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 5)
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
+                .id("pdf-workspace-start")
+                .disabled(session.busy)
             }
-            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 20)
-            .disabled(session.busy)
+            .onChange(of: empty) { proxy.scrollTo("pdf-workspace-start", anchor: .top) }
+            .onChange(of: session.importIssue) {
+                if inlineNotice && session.importIssue != nil {
+                    proxy.scrollTo("pdf-workspace-start", anchor: .top)
+                }
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if session.importIssue != nil {
+            if !inlineNotice && session.importIssue != nil {
                 ImportNotice(message: $session.importIssue)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(.regularMaterial)
@@ -164,25 +177,31 @@ struct PDFWorkspace: View {
     }
 
     private var pageControls: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             ResponsiveRow {
                 Text(selected ? "已选 \(book.selected.count) / \(book.pages.count) 页" : "共 \(book.pages.count) 页")
                     .font(.headline).monospacedDigit()
                 Spacer(minLength: 0)
-                HStack(spacing: 16) {
-                    Button { range = ""; choosingRange = true } label: {
-                        Text("按页码").frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                    Button { session.edit { $0.selectAll() } } label: {
-                        Text(book.selected.count == book.pages.count ? "取消全选" : "全选")
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("pdf-all")
+                Button { preview = pageToPreview } label: {
+                    Label("预览", systemImage: "magnifyingglass")
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
-                .font(.subheadline.weight(.medium))
+                .disabled(pageToPreview == nil)
+                .accessibilityLabel("预览所选页面")
+                .accessibilityIdentifier("pdf-preview-selection")
+                Button { range = ""; choosingRange = true } label: {
+                    Text("按页码").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                Button { session.edit { $0.selectAll() } } label: {
+                    Text(book.selected.count == book.pages.count ? "取消全选" : "全选")
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("pdf-all")
             }
-            Text("点选页面，拖动排序，长按预览。展开下方「更多」可拆分、压缩或生成可搜索 PDF。")
+            .font(.subheadline.weight(.medium))
+            Text("点选页面，拖动排序。选中一页后可预览，下方「更多」有其他导出方式。")
                 .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
     }
@@ -217,6 +236,7 @@ struct PDFWorkspace: View {
         .accessibilityLabel("第 \(number) 页，\(leaf.name)，原第 \(leaf.index + 1) 页")
         .accessibilityValue((isSelected ? "已选" : "未选") + "，旋转 \(leaf.rotation) 度")
         .accessibilityIdentifier("pdf-page-\(number)")
+        .accessibilityAction(named: Text("预览页面")) { preview = leaf }
         .contextMenu {
             Button { preview = leaf } label: { Label("放大预览", systemImage: "magnifyingglass") }
             Button { move(leaf, index: number - 2) } label: { Label("前移一页", systemImage: "arrow.left") }
@@ -244,13 +264,20 @@ struct PDFWorkspace: View {
 
     @ViewBuilder private var actionBar: some View {
         if session.busy {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(session.status).font(.subheadline).monospacedDigit()
-                    if let progress = session.progress { ProgressView(progress).labelsHidden() }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.isCancelling ? "正在取消…" : session.status)
+                        .font(.subheadline).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                    if let progress = session.progress, !session.isCancelling {
+                        WorkProgressView(progress: progress)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
                 }
-                Spacer()
-                Button("取消") { session.cancel() }.frame(minHeight: 44)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(session.isCancelling)
             }
         } else {
             ResponsiveRow {
@@ -297,12 +324,18 @@ struct PDFWorkspace: View {
                                 .accessibilityIdentifier("pdf-table")
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text("更多")
-                            Image(systemName: "chevron.down").font(.caption.bold())
+                        if typeSize.isAccessibilitySize {
+                            Label("更多导出方式", systemImage: "ellipsis.circle")
+                                .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        } else {
+                            HStack(spacing: 4) {
+                                Text("更多")
+                                Image(systemName: "chevron.down").font(.caption.bold())
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
                         }
-                        .font(.subheadline.weight(.medium))
-                        .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("更多导出方式")
                     .accessibilityIdentifier("pdf-export-options")

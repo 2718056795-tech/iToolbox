@@ -34,6 +34,9 @@ final class LinkSession: ObservableObject {
     @Published private(set) var source = ""
     @Published private(set) var message: String?
     @Published private(set) var status = ""
+    @Published private(set) var isCancelling = false
+    @Published private(set) var committingPhoto = false
+    private(set) var lastPhoto = false
     @Published private(set) var transferProgress: Progress?
     @Published var export: LinkExport?
     @Published var destination: DownloadDestination?
@@ -128,6 +131,9 @@ final class LinkSession: ObservableObject {
                             throw MediaFailure("已合并为 TS，请点分享按钮存到“文件”。")
                         }
                         status = "正在保存到相册 · " + count
+                        lastPhoto = offset == chosen.count - 1
+                        committingPhoto = true
+                        defer { committingPhoto = false }
                         try await PhotoExport.save([file], as: items[index].link.kind == .image ? .photo : .video)
                         items[index].saved = true
                     } else {
@@ -204,6 +210,9 @@ final class LinkSession: ObservableObject {
               let file = items[index].gif else { return }
         begin("正在保存 GIF…") { [self] in
             try await PhotoExport.requestAccess()
+            lastPhoto = true
+            committingPhoto = true
+            defer { committingPhoto = false }
             try await PhotoExport.save([file], as: .photo)
             items[index].gifSaved = true
         }
@@ -216,6 +225,7 @@ final class LinkSession: ObservableObject {
         work = Task {
             defer {
                 transferProgress = nil
+                isCancelling = false
                 status = ""
                 work = nil
             }
@@ -228,5 +238,9 @@ final class LinkSession: ObservableObject {
         }
     }
 
-    func cancel() { work?.cancel() }
+    func cancel() {
+        guard let work, !isCancelling, !(committingPhoto && lastPhoto) else { return }
+        isCancelling = true
+        work.cancel()
+    }
 }

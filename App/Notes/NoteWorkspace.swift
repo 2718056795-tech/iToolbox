@@ -5,6 +5,8 @@ struct NoteWorkspace: View {
         case documents = "文档", subtitles = "字幕", video = "音视频", link = "链接"
     }
 
+    private enum Stage: Equatable { case source, recovery, editor }
+
     var movie: DownloadedFile? = nil
     var screenText = false
     var images: [DownloadedFile]? = nil
@@ -21,6 +23,7 @@ struct NoteWorkspace: View {
     @State private var showResources = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .body) private var editorHeight: CGFloat = 300
     @State private var picking: ImportRoute?
     @State private var photos = false
@@ -29,6 +32,11 @@ struct NoteWorkspace: View {
     @FocusState private var editing: Bool
 
     private var locale: Locale { resources.locale }
+    private var inlineNotice: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
+    private var stage: Stage {
+        if session.title.isEmpty { return .source }
+        return session.unfinished == nil ? .editor : .recovery
+    }
     private var format: ImportFormat {
         switch mode {
         case .documents: return .documents
@@ -38,23 +46,38 @@ struct NoteWorkspace: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                if let report = session.imageReport, !session.busy {
-                    imageReport(report)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 16) {
+                    if inlineNotice { ImportNotice(message: $session.importIssue) }
+                    if let report = session.imageReport, !session.busy {
+                        imageReport(report)
+                    }
+                    switch stage {
+                    case .source:
+                        sourcePanel.disabled(session.busy)
+                    case .recovery:
+                        if let batch = session.unfinished { recovery(batch).disabled(session.busy) }
+                    case .editor:
+                        editor.disabled(session.busy)
+                    }
                 }
-                if session.title.isEmpty {
-                    sourcePanel.disabled(session.busy)
-                } else if let batch = session.unfinished {
-                    recovery(batch).disabled(session.busy)
-                } else {
-                    editor.disabled(session.busy)
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                .id("notes-workspace-start")
+            }
+            .onChange(of: stage) {
+                if !editing {
+                    proxy.scrollTo("notes-workspace-start", anchor: .top)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+            .onChange(of: session.importIssue) {
+                if inlineNotice && session.importIssue != nil {
+                    proxy.scrollTo("notes-workspace-start", anchor: .top)
+                }
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if session.importIssue != nil {
+            if !inlineNotice && session.importIssue != nil {
                 ImportNotice(message: $session.importIssue)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(.regularMaterial)
@@ -62,12 +85,19 @@ struct NoteWorkspace: View {
         }
         .toolboxBottomBar(visible: session.busy) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(session.status).font(.subheadline.weight(.medium))
-                    if let progress = session.progress { WorkProgressView(progress: progress) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(session.isCancelling ? "正在取消…" : session.status)
+                        .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    if let progress = session.progress, !session.isCancelling {
+                        WorkProgressView(progress: progress)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(session.isCancelling)
             }
         }
         .background(ToolboxBackdrop())
@@ -260,7 +290,7 @@ struct NoteWorkspace: View {
             switch mode {
             case .documents:
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
-                Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。在「文件」中勾选一份文档，点「打开」。")
+                Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 primary("选择文档", "folder") { picking = .files }
                     .accessibilityIdentifier("notes-import")
@@ -275,7 +305,7 @@ struct NoteWorkspace: View {
                 hint("旧版 Word 请先另存为 DOCX。PDF 没有文字层的页面会在本机识别，请核对结果。")
             case .subtitles:
                 Label("字幕转时间轴", systemImage: "captions.bubble").font(.headline)
-                Text("选择 SRT 或 WebVTT 生成笔记。下方也能从画面提取硬字幕。导入后可翻译并导出双语 SRT。")
+                Text("导入 SRT 或 WebVTT，可编辑时间轴并导出双语字幕。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 referenceField
                 primary("选择字幕", "folder") { picking = .files }
@@ -289,9 +319,9 @@ struct NoteWorkspace: View {
                 }
                 hint("支持 30 分钟以内的音视频，全程本机处理。可导出字幕、TXT 或 Markdown。")
             case .link:
-                HStack {
+                ResponsiveRow {
                     Label("链接转笔记", systemImage: "link").font(.headline)
-                    Spacer()
+                    Spacer(minLength: 0)
                     PasteButton(payloadType: String.self) { strings in
                         link = strings.joined(separator: "\n")
                         editing = false
@@ -352,11 +382,13 @@ struct NoteWorkspace: View {
         VStack(spacing: 4) {
             NoteLanguagePicker(resources: resources)
             Button { editing = false; showResources = true } label: {
-                HStack {
+                ResponsiveRow {
                     Label("离线语音包", systemImage: "waveform")
-                    Spacer()
-                    Text(resources.speechTitle).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        Text(resources.speechTitle).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    }
                 }
                 .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -449,18 +481,22 @@ struct NoteWorkspace: View {
     @ViewBuilder private var editor: some View {
         Panel {
             ResponsiveRow {
-                Text(verbatim: session.title).font(.headline).lineLimit(2).truncationMode(.middle)
-                Spacer()
+                Text(verbatim: session.title).font(.headline)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true).privacySensitive()
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
                 Text("\(session.draft.count) 字符").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             TextEditor(text: $session.draft)
                 .focused($editing)
-                .font(.system(.subheadline, design: .monospaced))
+                .font(.body)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .scrollContentBackground(.hidden)
                 .frame(height: min(max(editorHeight, 280), 460)).padding(10)
                 .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 15))
                 .privacySensitive()
+                .accessibilityLabel("笔记正文")
                 .accessibilityIdentifier("notes-editor")
             if let saved = session.beforeSummary {
                 Button("恢复生成前的原文") { editing = false; undoSummary = true }.frame(minHeight: 44)
@@ -518,12 +554,14 @@ struct NoteWorkspace: View {
 
     private var exportControls: some View {
         VStack(spacing: 12) {
-            Picker("导出格式", selection: $exportFormat) {
-                Text("Markdown").tag(ExportKind.markdown)
-                Text("纯文本 TXT").tag(ExportKind.plainText)
-                if !session.captions.isEmpty { Text("字幕 SRT").tag(ExportKind.subtitles) }
+            Group {
+                if typeSize.isAccessibilitySize {
+                    exportPicker.pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                } else {
+                    exportPicker.pickerStyle(.segmented)
+                }
             }
-            .pickerStyle(.segmented)
             .accessibilityIdentifier("notes-export-format")
             primary(exportTitle, "square.and.arrow.up") {
                 editing = false
@@ -535,6 +573,14 @@ struct NoteWorkspace: View {
             }
             .disabled(exportFormat == .subtitles ? session.captions.isEmpty : session.draft.isEmpty)
             .accessibilityIdentifier("notes-export")
+        }
+    }
+
+    private var exportPicker: some View {
+        Picker("导出格式", selection: $exportFormat) {
+            Text("Markdown").tag(ExportKind.markdown)
+            Text("纯文本 TXT").tag(ExportKind.plainText)
+            if !session.captions.isEmpty { Text("字幕 SRT").tag(ExportKind.subtitles) }
         }
     }
 

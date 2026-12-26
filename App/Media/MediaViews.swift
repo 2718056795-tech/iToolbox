@@ -28,8 +28,11 @@ struct MediaConversionView: View {
             Section("图片") {
                 links([.cutout, .jpg, .png, .rename])
             }
-            Section("实况照片与视频") {
-                links([.videoGIF, .audio, .liveMovie, .liveGIF])
+            Section("视频") {
+                links([.videoGIF, .audio])
+            }
+            Section("实况照片") {
+                links([.liveMovie, .liveGIF])
             }
         }
         .toolboxList()
@@ -297,6 +300,7 @@ struct MediaWorkbench<Header: View>: View {
     @State private var multiplier = 1_000_000
     @State private var prefix = "图片"
     @State private var background = SubjectBackground.clear
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var editing: Bool
 
     private var bytes: Int64? {
@@ -331,6 +335,8 @@ struct MediaWorkbench<Header: View>: View {
                     LabeledContent("已选 \(session.inputs.count) 个文件",
                                    value: ByteCountFormatter.string(fromByteCount: session.inputs.reduce(0) { $0 + $1.bytes }, countStyle: .decimal))
                 }
+            } header: {
+                Text("导入原件")
             } footer: {
                 Text(mode == .toPDF && !downloads.isEmpty && session.inputs.map(\.url) == downloads.map(\.file.url)
                      ? "按原帖顺序合并所选图片，每张图片一页。" : mode.details)
@@ -342,12 +348,9 @@ struct MediaWorkbench<Header: View>: View {
             options.disabled(session.busy)
             Section {
                 if session.busy {
-                    HStack {
-                        ProgressView()
-                        Text(session.status).monospacedDigit()
-                        Spacer()
-                        Button("取消") { session.cancel() }
-                    }
+                    ProgressView(session.status)
+                        .monospacedDigit()
+                    Button("取消") { session.cancel() }
                 } else {
                     Button(mode.compresses ? "开始压缩" : mode == .cutout ? "开始抠图" : "生成副本", action: generate)
                         .disabled(session.inputs.isEmpty || (mode.compresses && bytes == nil) ||
@@ -355,7 +358,8 @@ struct MediaWorkbench<Header: View>: View {
                         .accessibilityIdentifier("media-generate")
                 }
                 if let failure = session.failure {
-                    Text(failure).foregroundStyle(.red)
+                    Label(failure, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
                 }
             } footer: {
                 Text(mode == .cutout ? "整批抠图成功后会替换之前的结果。请在重新抠图或离开此页前保存需要的图片。" : "原件不会改动。离开此页前，请将需要的副本保存到“文件”。")
@@ -382,6 +386,14 @@ struct MediaWorkbench<Header: View>: View {
         .toolboxList()
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
+        .toolbar {
+            if mode.compresses || mode == .rename {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { editing = false }
+                }
+            }
+        }
         .onAppear {
             guard !loadedDownloads, !downloads.isEmpty else { return }
             loadedDownloads = true
@@ -431,9 +443,13 @@ struct MediaWorkbench<Header: View>: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)
                 }
+                .accessibilityHint("打开系统分享面板")
             }
         } header: {
             Text(previous ? "先前的结果" : "实际输出")
@@ -477,15 +493,24 @@ struct MediaWorkbench<Header: View>: View {
     @ViewBuilder private var options: some View {
         if mode.compresses {
             Section {
-                TextField("目标大小", text: $size)
-                    .keyboardType(.decimalPad)
-                    .focused($editing)
-                Picker("单位", selection: $multiplier) {
-                    Text("KB").tag(1_000)
-                    Text("MB").tag(1_000_000)
-                }.pickerStyle(.segmented)
+                if typeSize.isAccessibilitySize {
+                    sizeField
+                    unitPicker
+                } else {
+                    HStack(spacing: 12) {
+                        sizeField
+                        unitPicker.frame(width: 112)
+                    }
+                }
+            } header: {
+                Text("目标大小")
             } footer: {
-                Text("目标是文件大小上限。1 MB = 1000 KB，最多 20000 MB。未超过上限时保留原格式和元数据。")
+                if !size.isEmpty, bytes == nil {
+                    Text("请输入有效的大小，上限为 20000 MB。")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("目标是文件大小上限。1 MB = 1000 KB，最多 20000 MB。未超过上限时保留原格式和元数据。")
+                }
             }
         } else if mode == .cutout {
             CutoutOptions(background: $background, input: session.inputs.first)
@@ -496,6 +521,21 @@ struct MediaWorkbench<Header: View>: View {
                 Text("首个文件名为 \(safeName)_001，自动过滤路径字符。")
             }
         }
+    }
+
+    private var sizeField: some View {
+        TextField("目标大小", text: $size)
+            .keyboardType(.decimalPad)
+            .monospacedDigit()
+            .focused($editing)
+    }
+
+    private var unitPicker: some View {
+        Picker("单位", selection: $multiplier) {
+            Text("KB").tag(1_000)
+            Text("MB").tag(1_000_000)
+        }
+        .pickerStyle(.segmented)
     }
 }
 

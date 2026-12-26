@@ -16,24 +16,40 @@ final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScript
     @Published private(set) var file: URL?
     @Published private(set) var loading = ""
     @Published private(set) var details: Details?
+    @Published private var copyRequest: UUID?
     private(set) var filename = ""
     private var folder: MediaFolder?
+    private var copyTask: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private weak var web: WKWebView?
 
+    var isCopying: Bool { copyRequest != nil }
+
     func open(_ items: [ImportItem]) {
+        guard !isCopying else { return }
         guard items.count == 1, let first = items.first else {
             issue = "一次请选择一个 3D 文件。"
             return
         }
-        reset()
+        let request = UUID()
+        copyRequest = request
+        issue = nil
         loading = "正在读取文件…"
-        work = Task {
+        copyTask = Task {
+            defer {
+                if copyRequest == request {
+                    copyRequest = nil
+                    copyTask = nil
+                }
+            }
             do {
                 let directory = try MediaFolder()
                 let copy = try await first.copy(into: directory.url)
+                try ImportFormat.cad.validate(copy.url)
                 try Task.checkCancellation()
+                guard copyRequest == request else { return }
+                clearViewport()
                 folder = directory
                 filename = copy.name
                 loading = "正在解析模型…"
@@ -43,25 +59,53 @@ final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScript
                     if !Task.isCancelled { self?.fail("模型解析超时。请简化模型或单独导出零件。") }
                 }
             } catch {
-                if !Task.isCancelled { fail(error.localizedDescription) }
+                if !Task.isCancelled, copyRequest == request {
+                    loading = ""
+                    issue = error.localizedDescription
+                }
             }
         }
     }
 
+    func cancelLoading() {
+        if isCopying {
+            cancelCopy()
+            loading = ""
+        } else {
+            reset()
+        }
+    }
+
     func reset() {
-        work?.cancel()
-        timeout?.cancel()
-        web?.stopLoading()
-        web = nil
+        cancelCopy()
+        clearViewport()
         loading = ""
-        details = nil
-        file = nil
-        folder = nil
         issue = nil
     }
 
+    private func cancelCopy() {
+        copyTask?.cancel()
+        copyTask = nil
+        copyRequest = nil
+    }
+
+    private func clearViewport() {
+        work?.cancel()
+        work = nil
+        timeout?.cancel()
+        timeout = nil
+        let previous = web
+        web = nil
+        previous?.stopLoading()
+        details = nil
+        file = nil
+        folder = nil
+    }
+
     private func fail(_ message: String) {
-        reset()
+        clearViewport()
+        guard !isCopying else { return }
+        loading = ""
         issue = message
     }
 
@@ -137,7 +181,7 @@ final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScript
               let size = body["size"] as? [Double], size.count == 3, size.allSatisfy({ $0.isFinite && $0 >= 0 }),
               let count = body["triangles"] as? Int, count > 0 else { fail("模型数据不完整。"); return }
         timeout?.cancel()
-        loading = ""
+        if !isCopying { loading = "" }
         details = Details(names: names, index: index, size: size, triangles: count,
                           fallback: body["fallback"] as? Bool ?? details?.fallback ?? false)
     }

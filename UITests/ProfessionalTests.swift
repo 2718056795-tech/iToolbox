@@ -45,6 +45,17 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(all.waitForExistence(timeout: 15))
         XCTAssertTrue(size.label.contains("36"), size.label)
         capture("CAD-Lens")
+        let change = app.navigationBars.buttons["更换文件"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 10))
+        change.tap()
+        let cancel = app.navigationBars.buttons.matching(NSPredicate(
+            format: "label IN %@", ["取消", "Cancel", "关闭", "Close"] as NSArray)).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 20))
+        XCTAssertFalse(items["import-select-directory"].firstMatch.exists)
+        cancel.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                             object: all)], timeout: 12)
+        XCTAssertTrue(size.label.contains("36"), "取消更换文件后应保留当前零件与尺寸")
         all.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: all)], timeout: 10)
     }
@@ -89,7 +100,22 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(item.label.contains("S2"), item.label)
         let value = item.value as? String ?? ""
         XCTAssertTrue(value.contains("N-BK7"), value)
-        XCTAssertTrue(value.contains("DIAM") && value.contains("CLAP") && value.contains("MEMA"), value)
+        XCTAssertFalse(value.contains("DIAM"))
+        let aperture = app.segmentedControls.buttons["口径"].firstMatch
+        XCTAssertTrue(aperture.waitForExistence(timeout: 10))
+        aperture.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'DIAM'"),
+                                             object: item)], timeout: 12)
+        let radii = item.value as? String ?? ""
+        XCTAssertTrue(radii.contains("DIAM） 10") && radii.contains("CLAP / FLAP） 11")
+                      && radii.contains("MEMA） 12"), radii)
+        capture("OpticsAperture")
+        app.segmentedControls.buttons["面型"].firstMatch.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'STANDARD'"),
+                                             object: item)], timeout: 12)
+        app.segmentedControls.buttons["处方"].firstMatch.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'N-BK7'"),
+                                             object: item)], timeout: 12)
         let range = items["optics-section-range"].firstMatch
         XCTAssertTrue(range.waitForExistence(timeout: 10))
         XCTAssertEqual(range.value as? String, "镜组")
@@ -104,6 +130,16 @@ final class CADAndOpticsTests: XCTestCase {
         item.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选 S2"),
                                              object: section)], timeout: 10)
+        let details = app.buttons["optics-details"].firstMatch
+        XCTAssertTrue(details.label.contains("S2"), details.label)
+        details.tap()
+        let done = app.buttons["optics-details-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 12))
+        capture("OpticsDetail")
+        done.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                             object: aperture)], timeout: 10)
+        XCTAssertEqual(section.value as? String, "已选 S2")
         XCTAssertFalse(app.segmentedControls.buttons["原文"].firstMatch.exists)
         XCTAssertFalse(items["optics-source"].firstMatch.exists)
         XCTAssertFalse(items["optics-export"].firstMatch.exists)
@@ -132,6 +168,12 @@ final class CADAndOpticsTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
                                              object: row)], timeout: 10)
         capture("OpticsSelected")
+        app.segmentedControls.buttons["口径"].firstMatch.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'MEMA'"),
+                                             object: row)], timeout: 12)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertEqual(plot.value as? String, "已选 S5")
+        capture("OpticsRaysAperture")
         rays.tap()
         let field = app.buttons["optics-rays-field-2"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))

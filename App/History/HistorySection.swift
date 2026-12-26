@@ -39,25 +39,35 @@ struct HistorySection: View {
                         Label("备注、事件与报告", systemImage: "doc.text")
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption)
+                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
             }
         }
-        Panel {
+        VStack(alignment: .leading, spacing: 12) {
             NavigationLink {
                 ChargeArchive(history: history)
             } label: {
                 HStack {
                     Label("充电历史与对比", systemImage: "clock.arrow.circlepath").font(.headline)
                     Spacer()
-                    Text("\(history.entries.count)").monospacedDigit()
+                    Text("\(history.entries.count)").monospacedDigit().fixedSize()
+                        .accessibilityLabel("\(history.entries.count) 条记录")
                     Image(systemName: "chevron.right").font(.caption)
+                        .accessibilityHidden(true)
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             if let warning = history.storageWarning {
                 Text(warning).foregroundStyle(.orange).font(.footnote)
             }
         }
+        .padding(.horizontal, 18).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelSurface()
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $previewSample) { ReportPreview(entry: ReportSample.original) }
         #endif
@@ -110,12 +120,28 @@ struct ChargeRow: View {
     let entry: ChargeEntry
 
     var body: some View {
+        let date = Text(entry.start.formatted(date: .abbreviated, time: .shortened))
+            .foregroundStyle(.secondary)
+        let readings = Text("平均 \(HistoryText.watts(entry.input.mean)) · \(HistoryText.clock(entry.duration))")
+            .monospacedDigit()
         VStack(alignment: .leading, spacing: 5) {
             Text(entry.title).font(.headline)
-            if !entry.cable.isEmpty { Text("线材 · \(entry.cable)") }
-            Text(entry.start.formatted(date: .abbreviated, time: .standard))
-            Text("平均 \(HistoryText.watts(entry.input.mean)) · \(HistoryText.clock(entry.duration))")
-                .monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+            if !entry.cable.isEmpty {
+                Text("线材 · \(entry.cable)").foregroundStyle(.secondary)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    date.fixedSize()
+                    Spacer(minLength: 0)
+                    readings.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    date
+                    readings
+                }
+            }
+            .font(.footnote)
         }
         .font(.subheadline)
         .padding(.vertical, 3)

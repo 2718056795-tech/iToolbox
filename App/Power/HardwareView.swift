@@ -100,34 +100,58 @@ private struct HardwareTimeline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("五分钟同步曲线").font(.headline)
-            Text("上下两条曲线共用监测时间，纵轴各自缩放。系统热状态由 iOS 综合评估。")
-                .font(.footnote).foregroundStyle(.secondary)
-            track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
-            track("输入功率", "W", window.power, .toolboxTint,
-                  value: atEnd && monitor.connected == false ? nil : cursor?.watts,
-                  showCurrent: monitor.connected == true)
-            if let cursor {
-                if !window.resumes.isEmpty {
-                    Label("已折叠暂停时段，虚线标记恢复采样的位置。", systemImage: "pause.circle")
-                        .font(.footnote).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            if window.temperature.points.isEmpty && window.power.points.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "chart.xyaxis.line")
+                        .font(.title3).accessibilityHidden(true)
+                    Text("暂无有效监测读数")
+                        .font(.subheadline.weight(.medium))
+                    Text("保持应用在前台，等待读取电池温度或接入电源查看输入功率。")
+                        .font(.footnote)
                 }
-                Slider(value: Binding(get: { cursor.position.timeIntervalSince(window.start) }, set: { offset in
-                    let position = window.start.addingTimeInterval(offset)
-                    selection = position >= window.end ? nil : max(position, window.samples.first?.position ?? window.end)
-                }), in: 0...HardwareWindow.duration)
-                .disabled(window.samples.count < 2)
-                .accessibilityLabel("查看监测读数")
-                .accessibilityValue(clock(cursor.date))
-                ResponsiveRow {
-                    Text((atEnd ? (window.paused ? "上次采样 " : "当前采样 ") : "选中时间 ") + clock(cursor.date))
-                        .monospacedDigit()
-                    Spacer()
-                    Button("回到最新") { selection = nil }
-                        .disabled(atEnd)
-                }
-                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 176)
+            } else {
+                Text("上下两条曲线共用监测时间，纵轴各自缩放。系统热状态由 iOS 综合评估。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
+                track("输入功率", "W", window.power, .toolboxTint,
+                      value: atEnd && monitor.connected == false ? nil : cursor?.watts,
+                      showCurrent: monitor.connected == true)
+                if let cursor { playbackControls(cursor) }
             }
         }
+    }
+
+    @ViewBuilder private func playbackControls(_ cursor: HardwareWindow.Sample) -> some View {
+        if !window.resumes.isEmpty {
+            Label("已折叠暂停时段，虚线标记恢复采样的位置。", systemImage: "pause.circle")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if window.samples.count > 1 {
+            Slider(value: Binding(get: { cursor.position.timeIntervalSince(window.start) }, set: { offset in
+                let position = window.start.addingTimeInterval(offset)
+                selection = position >= window.end ? nil : max(position, window.samples.first?.position ?? window.end)
+            }), in: 0...HardwareWindow.duration)
+            .accessibilityLabel("查看监测读数")
+            .accessibilityValue(clock(cursor.date))
+        }
+        ResponsiveRow {
+            Text((atEnd ? (window.paused ? "上次采样 " : "当前采样 ") : "选中时间 ") + clock(cursor.date))
+                .monospacedDigit()
+            if window.samples.count > 1 {
+                Spacer(minLength: 0)
+                Button { selection = nil } label: {
+                    Text("回到最新")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(atEnd)
+            }
+        }
+        .font(.subheadline)
     }
 
     private func clock(_ date: Date) -> String {

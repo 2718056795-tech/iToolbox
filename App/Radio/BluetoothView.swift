@@ -9,15 +9,21 @@ struct BluetoothView: View {
     var body: some View {
         List {
             Section {
+                if scanner.requested {
+                    ProgressView(scanner.status)
+                } else {
+                    Label(scanner.status, systemImage: "info.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
                 Button {
                     if scanner.requested { scanner.stop() } else { scanner.start() }
                 } label: {
                     Label(scanner.requested ? "停止扫描" : "开始扫描",
                           systemImage: scanner.requested ? "stop.circle.fill" : "antenna.radiowaves.left.and.right")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
-                Text(scanner.status)
             } footer: {
                 Text("只接收附近低功耗蓝牙设备的广播，不建立连接。每次扫描最多 60 秒，保留最先发现的 200 台设备。离开此页即清空。")
             }
@@ -44,13 +50,17 @@ struct BluetoothView: View {
 
 private struct DeviceSignalView: View {
     let device: BLEDevice
+    @ScaledMetric(relativeTo: .footnote) private var chartHeight: CGFloat = 72
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
                 Text(verbatim: device.name).font(.headline)
             } icon: {
-                Text("#\(device.number)").font(.caption).foregroundStyle(.secondary)
+                Text("#\(device.number)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("设备 \(device.number)")
             }
             if let latest = device.samples.last {
                 ViewThatFits(in: .horizontal) {
@@ -67,11 +77,11 @@ private struct DeviceSignalView: View {
                         )
                         .symbol(.circle)
                         .symbolSize(10)
-                        .foregroundStyle(.blue)
+                        .foregroundStyle(Color.toolboxTint)
                     }
                     .chartXAxis(.hidden)
                     .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) }
-                    .frame(height: 72)
+                    .frame(height: min(chartHeight, 120))
                     .accessibilityLabel("信号变化，单位 dBm")
                 } else {
                     Text("仅有一个有效读数").font(.caption).foregroundStyle(.secondary)
@@ -88,6 +98,9 @@ private struct DeviceSignalView: View {
             Text("\(latest.rssi)").font(.title3.bold())
             Text("dBm").font(.caption).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("最新信号强度")
+        .accessibilityValue("\(latest.rssi) 分贝毫瓦")
     }
 
     private func timestamp(_ latest: SignalReading) -> some View {

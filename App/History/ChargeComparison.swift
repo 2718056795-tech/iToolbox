@@ -4,18 +4,24 @@ struct ChargeComparison: View {
     let base: ChargeEntry
     let records: [ChargeEntry]
     @State private var mode = ChargeMatch.Mode.charger
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let matches = ChargeMatch.ranked(for: base, among: records, mode: mode)
         List {
-            Picker("对比项目", selection: $mode) {
-                ForEach(ChargeMatch.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            if typeSize.isAccessibilitySize {
+                modePicker.pickerStyle(.menu)
+            } else {
+                modePicker.pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             Section("基准记录") { ChargeRow(entry: base) }
             Section {
                 if matches.isEmpty {
-                    Text("暂无符合条件的记录").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("暂无符合条件的记录").font(.headline)
+                        Text(emptyDescription).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 }
                 ForEach(matches) { match in
                     NavigationLink {
@@ -24,7 +30,7 @@ struct ChargeComparison: View {
                         VStack(alignment: .leading, spacing: 5) {
                             ChargeRow(entry: match.candidate)
                             Text(match.differences.isEmpty ? "条件接近" : match.differences.joined(separator: "、"))
-                                .foregroundStyle(match.differences.isEmpty ? Color.green : Color.secondary)
+                                .foregroundStyle(match.differences.isEmpty ? Color.toolboxTint : Color.secondary)
                                 .font(.caption)
                         }
                     }
@@ -46,6 +52,20 @@ struct ChargeComparison: View {
         .navigationTitle("选取对比记录")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private var modePicker: some View {
+        Picker("对比项目", selection: $mode) {
+            ForEach(ChargeMatch.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+    }
+
+    private var emptyDescription: String {
+        if base.input.seconds <= 0 { return "这条记录缺少有效输入功率。请选一条有功率读数的记录作为基准。" }
+        if !records.contains(where: { $0.id != base.id && $0.input.seconds > 0 }) {
+            return "对比需要另一条有功率读数的记录。"
+        }
+        return mode == .cable ? "请核对两个记录的充电头和线材备注。" : "请选择不同的充电头，或为两条记录填写不同的充电头备注。"
+    }
 }
 
 private struct PairDetail: View {
@@ -60,7 +80,7 @@ private struct PairDetail: View {
                 Section {
                     Toggle("确认两次使用同一只充电头", isOn: $sameUnit)
                 } footer: {
-                    Text("型号和手动备注无法区分同款的多个充电头。线材对比无法判断真伪。")
+                    Text("确认后显示对比结果。型号和手动备注无法区分同款的多个充电头。线材对比无法判断真伪。")
                 }
             }
             if sameUnit || mode == .charger {

@@ -75,6 +75,7 @@ final class NotesSession: ObservableObject {
     @Published var share: NoteExport?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
+    @Published private(set) var isCancelling = false
     @Published private(set) var beforeSummary: (original: String, kind: NoteDigest.Source)?
     private var task: Task<Void, Never>?
     var busy: Bool { !status.isEmpty }
@@ -110,7 +111,7 @@ final class NotesSession: ObservableObject {
         message = nil
         importIssue = nil
         task = Task {
-            defer { status = ""; progress = nil; task = nil }
+            defer { status = ""; progress = nil; isCancelling = false; task = nil }
             do {
                 try Task.checkCancellation()
                 try await action(tracker)
@@ -291,5 +292,10 @@ final class NotesSession: ObservableObject {
         }
     }
 
-    func cancel() { task?.cancel(); progress?.cancel() }
+    func cancel() {
+        guard let task, !isCancelling else { return }
+        isCancelling = true
+        task.cancel()
+        progress?.cancel()
+    }
 }

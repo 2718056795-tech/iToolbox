@@ -23,13 +23,6 @@ struct MediaTile: View {
                 if let image = current?.thumbnail {
                     Image(decorative: image, scale: 1)
                         .resizable().scaledToFill()
-                    if link.kind != .image {
-                        Image(systemName: "play.fill")
-                            .font(single ? .title3 : .footnote)
-                            .foregroundStyle(.white)
-                            .padding(single ? 14 : 9)
-                            .background(.black.opacity(0.40), in: Circle())
-                    }
                 } else if current == nil {
                     ProgressView().controlSize(.small).tint(Color.toolboxTint)
                 } else {
@@ -78,6 +71,9 @@ struct MediaTile: View {
 
     private var caption: some View {
         HStack(spacing: 4) {
+            if link.kind != .image {
+                Image(systemName: link.isAnimated ? "photo.on.rectangle.angled" : "video.fill")
+            }
             Text(verbatim: String(index)).monospacedDigit()
             if saved {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.toolboxGlow)
@@ -114,7 +110,10 @@ private actor ThumbnailReader {
         if available > 0 {
             available -= 1
         } else {
-            await withCheckedContinuation { waiting.append($0) }
+            await withCheckedContinuation { continuation in
+                if request.single { waiting.insert(continuation, at: 0) }
+                else { waiting.append(continuation) }
+            }
         }
         defer {
             if waiting.isEmpty { available += 1 }
@@ -148,5 +147,120 @@ private actor ThumbnailReader {
         guard let source, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
         else { throw LinkError.invalidFile }
         return image
+    }
+}
+
+/// View the entire image (or a video poster) before choosing which originals to save.
+/// Keep the same LinkSession and item IDs, including photos already saved.
+struct DownloadPreview: View {
+    @ObservedObject var session: LinkSession
+    @State private var selection: Int
+    @Environment(\.dismiss) private var dismiss
+
+    init(session: LinkSession, initial: Int) {
+        self.session = session
+        _selection = State(initialValue: initial)
+    }
+
+    var body: some View {
+        NavigationStack {
+            if let index = session.items.firstIndex(where: { $0.id == selection }) {
+                let current = session.items[index]
+                VStack(spacing: 12) {
+                    TabView(selection: $selection) {
+                        ForEach(session.items) { item in
+                            PosterPage(item: item, active: item.id == selection)
+                                .tag(item.id)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    HStack(spacing: 10) {
+                        if session.items.count > 1 {
+                            step(-1, index: index)
+                        }
+                        Button { session.toggle(selection) } label: {
+                            Label(current.selected ? "已选择" : "选择此项",
+                                  systemImage: current.selected ? "checkmark.circle.fill" : "circle")
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityValue(current.selected ? "已选" : "未选")
+                        .accessibilityHint(current.selected ? "点按取消选择" : "点按选中")
+                        .accessibilityIdentifier("link-preview-select")
+                        if session.items.count > 1 {
+                            step(1, index: index)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+                }
+                .background(ToolboxBackdrop())
+                .navigationTitle("\(current.link.kind == .image ? "图片" : "视频封面") \(index + 1) / \(session.items.count)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }.accessibilityIdentifier("link-preview-done")
+                    }
+                }
+            }
+        }
+        .tint(Color.toolboxTint)
+        .presentationDragIndicator(.visible)
+    }
+
+    private func step(_ offset: Int, index: Int) -> some View {
+        let next = index + offset
+        return Button {
+            if session.items.indices.contains(next) { selection = session.items[next].id }
+        } label: {
+            Image(systemName: offset < 0 ? "chevron.left" : "chevron.right")
+                .font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(offset < 0 ? "上一项" : "下一项")
+        .accessibilityIdentifier(offset < 0 ? "link-preview-prev" : "link-preview-next")
+        .disabled(!session.items.indices.contains(next))
+    }
+}
+
+private struct PosterPage: View {
+    let item: DownloadChoice
+    let active: Bool
+    @State private var image: CGImage?
+    @State private var failed = false
+    @State private var retry = 0
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(image, scale: 1, label: Text(item.title))
+                    .resizable().scaledToFit()
+                    .accessibilityIdentifier("link-preview-image-\(item.id)")
+            } else if failed {
+                ContentUnavailableView {
+                    Label("暂时无法预览", systemImage: "photo")
+                } description: {
+                    Text("可继续选择此项或查看其他内容。")
+                } actions: {
+                    Button("重试") { failed = false; retry += 1 }.buttonStyle(.bordered)
+                }
+            } else {
+                ProgressView("正在载入预览…")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: active ? retry : -1) {
+            guard active else { image = nil; return }
+            guard image == nil else { return }
+            failed = false
+            let request = TileRequest(link: item.link, file: item.file?.url, single: true)
+            do {
+                let poster = try await ThumbnailReader.shared.load(request)
+                try Task.checkCancellation()
+                image = poster
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+        .onDisappear { image = nil }
     }
 }

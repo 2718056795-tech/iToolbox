@@ -22,19 +22,19 @@ private enum Tool {
 
     var info: (name: String, detail: String, symbol: String, tint: Color) {
         switch self {
-        case .download: return ("链接下载", "小红书、抖音、X 与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
-        case .drive: return ("无线 U 盘", "在同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
-        case .pdf: return ("PDF 工具", "整理页面、压缩、提取文字与扫描件识别", "doc.on.doc.fill", .red)
-        case .notes: return ("笔记与转写", "文档摘要、音视频转写、硬字幕与翻译", "note.text", .indigo)
-        case .imageText: return ("批量识字", "按顺序提取图片文字，合并为一份笔记", "text.viewfinder", .toolboxTint)
-        case .table: return ("提取表格", "识别图片或 PDF 表格，导出 Excel 或 CSV", "tablecells", .blue)
-        case .toPDF: return (MediaJob.toPDF.rawValue, "按选择顺序将照片合成一份 PDF", "photo.stack.fill", .orange)
-        case .fromPDF: return (MediaJob.fromPDF.rawValue, "将每页导出为一张 PNG 图片", "doc.richtext.fill", .teal)
+        case .download: return ("链接下载", "小红书、抖音、X 和 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
+        case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
+        case .pdf: return ("PDF 工具", "整理、压缩、提取文字与识别扫描件", "doc.on.doc.fill", .red)
+        case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕翻译", "note.text", .indigo)
+        case .imageText: return ("批量识字", "按图片顺序合并为一份笔记", "text.viewfinder", .toolboxTint)
+        case .table: return ("提取表格", "图片或 PDF 转 Excel、CSV", "tablecells", .blue)
+        case .toPDF: return (MediaJob.toPDF.rawValue, "按照片顺序合成一份 PDF", "photo.stack.fill", .orange)
+        case .fromPDF: return (MediaJob.fromPDF.rawValue, "按页导出 PNG 图片", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
         case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack.fill", .orange)
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
-        case .cad: return ("3D 文件", "查看 STEP、IGES、STL 和 OBJ 模型", "cube", .toolboxTint)
-        case .optics: return ("光学文件", "查看 Zemax 和 CODE V 的镜头截面与面数据", "camera.aperture", .indigo)
+        case .cad: return ("3D 文件", "STEP、IGES、STL 和 OBJ 模型", "cube", .toolboxTint)
+        case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture", .indigo)
         case .nfc:
             #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
             return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
@@ -141,7 +141,7 @@ private struct ToolGroup: View {
             tool.destination
         } label: {
             if tile {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack { icon; Spacer(); arrow }
                     labels
                 }
@@ -153,7 +153,7 @@ private struct ToolGroup: View {
                     labels
                     arrow
                 }
-                .padding(.vertical, 14)
+                .padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
         }

@@ -63,6 +63,7 @@ final class PDFSession: ObservableObject {
     @Published var output: PDFExport?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
+    @Published private(set) var isCancelling = false
     private var inputs = [MediaFolder]()
     private var counts: [URL: Int] = [:]
     private var task: Task<Void, Never>?
@@ -137,7 +138,7 @@ final class PDFSession: ObservableObject {
         status = title
         failure = nil
         task = Task {
-            defer { status = ""; progress = nil; task = nil }
+            defer { status = ""; progress = nil; isCancelling = false; task = nil }
             do {
                 try Task.checkCancellation()
                 try await action()
@@ -150,7 +151,9 @@ final class PDFSession: ObservableObject {
     }
 
     func cancel() {
+        guard let task, !isCancelling else { return }
+        isCancelling = true
         progress?.cancel()
-        task?.cancel()
+        task.cancel()
     }
 }

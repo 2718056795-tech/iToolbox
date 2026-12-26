@@ -11,6 +11,7 @@ struct AdapterView: View {
     let limitedRail: Bool
     @State private var diagnosticOpen = false
     @Environment(\.dashboardMotionEnabled) private var motion
+    @ScaledMetric(relativeTo: .largeTitle) private var inputSize: CGFloat = 72
 
     var body: some View {
         ScrollView {
@@ -60,22 +61,26 @@ struct AdapterView: View {
     }
 
     private var input: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let fontSize = min(inputSize, 104)
+        return VStack(alignment: .leading, spacing: 2) {
             Text("手机端输入").font(.headline).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(number(reading.watts))
-                    .font(.system(size: 72, weight: .medium))
-                    .tracking(-1.8)
+                    .font(.system(size: fontSize, weight: .medium))
+                    .tracking(-fontSize * 0.025)
+                    .monospacedDigit()
                     .foregroundStyle(reading.watts == nil ? Color.secondary : Color.primary)
                     .rollingDigits(reading.watts)
-                Text("W").font(.system(size: 30, weight: .medium)).foregroundStyle(.secondary)
+                Text("W").font(.system(size: fontSize * 0.42, weight: .medium)).foregroundStyle(.secondary)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("手机端输入功率")
+        .accessibilityValue(reading.watts.map { "\(number($0)) 瓦" } ?? "暂无读数")
     }
 
     @ViewBuilder private var summary: some View {
@@ -236,6 +241,8 @@ struct AdapterView: View {
             }.padding(.top, 10)
         } label: {
             heading("来源与诊断")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
     }
 
@@ -264,26 +271,31 @@ struct AdapterView: View {
 
 struct AdapterHandshake: View {
     let reading: PowerReading
+    var compact = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         VStack(spacing: 0) {
-            row("名称", reading.deviceName)
-            row("制造商", reading.manufacturer)
-            row("型号", reading.model)
-            row("序列号", phase == .active ? reading.serial : nil).privacySensitive()
-            row("功率等级", reading.powerTier.map { String($0) })
-            row("协商档位", reading.contractLabel)
-            row("连接方式", reading.transport(deviceIdentifier: Monitor.deviceIdentifier), last: true)
+            handshakeRow("名称", reading.deviceName)
+            handshakeRow("制造商", reading.manufacturer)
+            handshakeRow("型号", reading.model)
+            handshakeRow("序列号", phase == .active ? reading.serial : nil).privacySensitive()
+            handshakeRow("功率等级", reading.powerTier.map { String($0) })
+            handshakeRow("协商档位", reading.contractLabel)
+            handshakeRow("连接方式", reading.transport(deviceIdentifier: Monitor.deviceIdentifier), last: true)
         }
+    }
+
+    private func handshakeRow(_ title: String, _ value: String?, last: Bool = false) -> some View {
+        row(title, value, minimumHeight: compact ? 44 : 52, last: last)
     }
 }
 
 @MainActor
-private func row(_ title: String, _ value: String?, last: Bool = false) -> some View {
+private func row(_ title: String, _ value: String?, minimumHeight: CGFloat = 52, last: Bool = false) -> some View {
     field(title, value)
         .padding(.vertical, 10)
-        .frame(minHeight: 52)
+        .frame(minHeight: minimumHeight)
         .overlay(alignment: .bottom) { if !last { Divider() } }
 }
 

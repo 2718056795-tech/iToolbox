@@ -34,6 +34,7 @@ private struct LensPrescription: Sendable {
 
 struct OpticsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var readableTableHeight: CGFloat = 400
     @State private var prescription: LensPrescription?
     @State private var route: ImportRoute?
     @State private var format = ImportFormat.zemax
@@ -50,9 +51,9 @@ struct OpticsView: View {
         Group {
             if let prescription, !changingFile {
                 GeometryReader { geometry in
-                    if geometry.size.height < 530 || typeSize.isAccessibilitySize {
+                    if geometry.size.height < 550 || typeSize >= .xxLarge {
                         ScrollView {
-                            results(prescription, plotHeight: 160, tableHeight: 340)
+                            results(prescription, plotHeight: 172, tableHeight: max(400, readableTableHeight))
                         }
                     } else {
                         results(prescription, plotHeight: min(200, geometry.size.height * 0.31))

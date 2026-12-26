@@ -23,13 +23,19 @@ private final class TableSession: ObservableObject {
     @Published var tables: [ExtractedTable] = []
     @Published var selection = 0
     @Published var issue: String?
+    @Published var exportIssue: String?
     @Published var status = ""
     @Published var export: Export?
+    @Published private(set) var isCancelling = false
     var busy: Bool { !status.isEmpty }
     private let reader = TableReader()
     private var work: Task<Void, Never>?
 
-    func cancel() { work?.cancel() }
+    func cancel() {
+        guard let work, !isCancelling else { return }
+        isCancelling = true
+        work.cancel()
+    }
 
     func start(pages: [(number: Int, leaf: PDFLeaf)]) {
         run("正在打开 PDF") { [self] in
@@ -50,17 +56,21 @@ private final class TableSession: ObservableObject {
         }
     }
 
-    private func run(_ title: String, _ operation: @escaping @MainActor () async throws -> Void) {
+    private func run(_ title: String, exporting: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        issue = nil
+        if !exporting { issue = nil }
+        exportIssue = nil
         status = title
         work = Task {
-            defer { status = ""; work = nil }
+            defer { status = ""; isCancelling = false; work = nil }
             do {
                 try Task.checkCancellation()
                 try await operation()
             } catch {
-                if !Task.isCancelled { issue = error.localizedDescription }
+                if !Task.isCancelled {
+                    if exporting { exportIssue = error.localizedDescription }
+                    else { issue = error.localizedDescription }
+                }
             }
         }
     }
@@ -99,7 +109,7 @@ private final class TableSession: ObservableObject {
     func share(_ format: TableOutput, all: Bool) {
         guard tables.indices.contains(selection) else { return }
         let items = all ? tables : [tables[selection]]
-        run("正在生成 \(format.rawValue)") { [self] in
+        run("正在生成 \(format.rawValue)", exporting: true) { [self] in
             let folder = try MediaFolder()
             let files: [URL]
             switch format {
@@ -121,32 +131,41 @@ struct TableExtractorView: View {
     @State private var route: ImportRoute?
     @State private var photos = false
     @State private var clear = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     init(pages: [(number: Int, leaf: PDFLeaf)] = []) { self.pages = pages }
 
+    private var inlineExport: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                ImportNotice(message: $session.issue)
-                if session.tables.indices.contains(session.selection) {
-                    results
-                } else if pages.isEmpty {
-                    inputs
-                } else {
-                    Panel {
-                        Label("已选 \(pages.count) 页", systemImage: "doc.on.doc").font(.headline)
-                        Text("保留 PDF 工作区页码。一次最多 \(TableReader.limit) 页。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        if !session.busy && pages.count <= TableReader.limit {
-                            Button("重新识别") { session.start(pages: pages) }.frame(minHeight: 44)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 16) {
+                    ImportNotice(message: $session.issue)
+                    if session.tables.indices.contains(session.selection) {
+                        results
+                        if inlineExport { Panel { exportActions } }
+                    } else if pages.isEmpty {
+                        inputs
+                    } else {
+                        Panel {
+                            Label("已选 \(pages.count) 页", systemImage: "doc.on.doc").font(.headline)
+                            Text("保留 PDF 工作区页码。一次最多 \(TableReader.limit) 页。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if !session.busy && pages.count <= TableReader.limit {
+                                Button("重新识别") { session.start(pages: pages) }.frame(minHeight: 44)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                .id("table-workspace-start")
+                .disabled(session.busy)
             }
-            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
-            .disabled(session.busy)
+            .onChange(of: session.tables.isEmpty) { proxy.scrollTo("table-workspace-start", anchor: .top) }
         }
-        .toolboxBottomBar(visible: session.busy || !session.tables.isEmpty) { actions }
+        .toolboxBottomBar(visible: session.busy || (!inlineExport && !session.tables.isEmpty)) { actions }
         .background(ToolboxBackdrop())
         .navigationTitle("提取表格")
         .navigationBarTitleDisplayMode(.inline)
@@ -163,6 +182,7 @@ struct TableExtractorView: View {
                 session.selection = 0
                 session.tables = []
                 session.issue = nil
+                session.exportIssue = nil
             }
             Button("取消", role: .cancel) {}
         }
@@ -190,15 +210,16 @@ struct TableExtractorView: View {
 
     private var inputs: some View {
         VStack(spacing: 16) {
-            Picker("来源", selection: $format) {
-                Text("图片").tag(ImportFormat.images)
-                Text("PDF").tag(ImportFormat.pdf)
+            if typeSize.isAccessibilitySize {
+                sourcePicker.pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            } else {
+                sourcePicker.pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             Panel {
                 Label(format == .images ? "票据与截图" : "PDF 表格", systemImage: "tablecells")
                     .font(.headline)
-                Text("在本机识别行列，核对后导出 Excel 工作簿或 CSV。多张表可存入同一个工作簿。")
+                Text("识别完成后可核对行列，再导出为 Excel 或 CSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     if format == .images { photos = true } else { route = .files }
@@ -219,6 +240,13 @@ struct TableExtractorView: View {
             Text(format == .images ? "一次识别一张图片。动图只取首帧。请尽量裁去多余背景，保持文字水平。" :
                  "一次最多 \(TableReader.limit) 页。较长的文档可以在「PDF 工具」中选页后提取。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var sourcePicker: some View {
+        Picker("来源", selection: $format) {
+            Text("图片").tag(ImportFormat.images)
+            Text("PDF").tag(ImportFormat.pdf)
         }
     }
 
@@ -260,35 +288,53 @@ struct TableExtractorView: View {
     @ViewBuilder private var actions: some View {
         if session.busy {
             HStack(spacing: 12) {
-                ProgressView()
-                Text(session.status).font(.subheadline)
-                Spacer()
+                ProgressView().controlSize(.small)
+                Text(session.isCancelling ? "正在取消…" : session.status)
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(session.isCancelling)
             }
         } else {
-            VStack(spacing: 8) {
-                Picker("导出格式", selection: $output) {
-                    Text("Excel (.xlsx)").tag(TableOutput.excel)
-                    Text("CSV").tag(TableOutput.csv)
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("table-format")
-                ResponsiveRow {
-                    Button { session.share(output, all: false) } label: {
-                        Label(session.tables.count > 1 ? "导出当前表" : "导出 \(output.rawValue)",
-                              systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity, minHeight: 24)
-                    }
-                    .tableAction().accessibilityIdentifier("table-export")
-                    if session.tables.count > 1 {
-                        Button(output == .excel ? "全部存入工作簿" : "导出全部 CSV") {
-                            session.share(output, all: true)
-                        }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("table-export-all")
-                    }
+            exportActions
+        }
+    }
+
+    private var exportActions: some View {
+        VStack(spacing: 8) {
+            ImportNotice(message: $session.exportIssue)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    outputPicker.pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                } else {
+                    outputPicker.pickerStyle(.segmented)
                 }
             }
+            .accessibilityIdentifier("table-format")
+            ResponsiveRow {
+                Button { session.share(output, all: false) } label: {
+                    Label(session.tables.count > 1 ? "导出当前表" : "导出 \(output.rawValue)",
+                          systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                }
+                .tableAction().accessibilityIdentifier("table-export")
+                if session.tables.count > 1 {
+                    Button(output == .excel ? "全部存入工作簿" : "导出全部 CSV") {
+                        session.share(output, all: true)
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("table-export-all")
+                }
+            }
+        }
+    }
+
+    private var outputPicker: some View {
+        Picker("导出格式", selection: $output) {
+            Text("Excel (.xlsx)").tag(TableOutput.excel)
+            Text("CSV").tag(TableOutput.csv)
         }
     }
 }
@@ -297,10 +343,14 @@ private struct TableGrid: View {
     let table: ExtractedTable
     let save: (Int, Int, String) -> Void
     @State private var editing = false
+    @State private var editingLong = false
     @State private var row = 0
     @State private var column = 0
     @State private var text = ""
     @ScaledMetric private var width: CGFloat = 124
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var cellTitle: String { "第 \(row + 1) 行 · 第 \(column + 1) 列" }
 
     var body: some View {
         ScrollView([.horizontal, .vertical]) {
@@ -315,10 +365,13 @@ private struct TableGrid: View {
             }
         }
         .frame(height: min(360, CGFloat(table.rows.count) * max(52, width * 0.5) + 8))
-        .alert("第 \(row + 1) 行 · 第 \(column + 1) 列", isPresented: $editing) {
+        .alert(cellTitle, isPresented: $editing) {
             TextField("单元格内容", text: $text)
             Button("确定") { save(row, column, text) }
             Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $editingLong) {
+            TableCellEditor(title: cellTitle, initialText: text) { save(row, column, $0) }
         }
     }
 
@@ -328,7 +381,11 @@ private struct TableGrid: View {
             row = r
             column = c
             text = value
-            editing = true
+            if typeSize.isAccessibilitySize || value.count > 100 || value.contains(where: \.isNewline) {
+                editingLong = true
+            } else {
+                editing = true
+            }
         } label: {
             Text(verbatim: value).lineLimit(2)
                 .font(.subheadline).monospacedDigit().multilineTextAlignment(.leading)
@@ -343,6 +400,41 @@ private struct TableGrid: View {
         .accessibilityHint("编辑单元格")
         .accessibilityIdentifier("table-cell-\(r)-\(c)")
         .privacySensitive()
+    }
+}
+
+private struct TableCellEditor: View {
+    let title: String
+    let initialText: String
+    let save: (String) -> Void
+    @State private var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, initialText: String, save: @escaping (String) -> Void) {
+        self.title = title
+        self.initialText = initialText
+        self.save = save
+        _text = State(initialValue: initialText)
+    }
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text)
+                .font(.body).scrollContentBackground(.hidden).padding(8)
+                .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 16))
+                .padding(16).background(ToolboxBackdrop())
+                .privacySensitive().accessibilityLabel("单元格内容")
+                .accessibilityIdentifier("table-cell-editor")
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("确定") { save(text); dismiss() }
+                    }
+                }
+        }
+        .tint(Color.toolboxTint)
+        .interactiveDismissDisabled(text != initialText)
     }
 }
 

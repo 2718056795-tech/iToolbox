@@ -52,21 +52,13 @@ enum SummaryAvailability: Equatable {
 
 @MainActor
 final class NoteResources: ObservableObject {
-    @Published var language = "zh-CN" {
-        didSet {
-            if oldValue != language {
-                queryID = nil
-                speech = nil
-                failure = nil
-            }
-        }
-    }
+    @Published private(set) var language = "zh-CN"
     @Published var summary = SummaryAvailability.current
     @Published private(set) var speech: ModernSpeech.Status?
     @Published private(set) var installing = false
     @Published private(set) var progress: Progress?
     @Published private(set) var failure: String?
-    private var queryID: UUID?
+    private var query: (id: UUID, task: Task<Void, Never>)?
     private var lastCheck = ContinuousClock.now
     var locale: Locale { Locale(identifier: language) }
     static let languages = [("zh-CN", "普通话"), ("zh-HK", "粤语"), ("en-US", "英语"), ("ja-JP", "日语")]
@@ -102,19 +94,40 @@ final class NoteResources: ObservableObject {
         await checkSpeech()
     }
 
+    func selectLanguage(_ identifier: String) {
+        guard !installing, language != identifier else { return }
+        cancelQuery()
+        speech = nil
+        failure = nil
+        language = identifier
+    }
+
+    private func cancelQuery() {
+        query?.task.cancel()
+        query = nil
+    }
+
     private func checkSpeech() async {
-        // The underlying editor and the sheet can query the same locale.
-        // An older result must not overwrite a refresh or a completed install.
-        guard !Task.isCancelled else { return }
-        let key = UUID()
-        queryID = key
-        lastCheck = .now
-        let result = await ModernSpeech.status(locale: locale)
-        guard queryID == key else { return }
-        queryID = nil
         guard !Task.isCancelled, !installing else { return }
-        speech = result
-        if result == .installed { failure = nil }
+        if let query {
+            await query.task.value
+            return
+        }
+        // The source page and resources sheet share the same status request.
+        // Dismissing either view should not discard it for the other one.
+        let key = UUID()
+        let requested = locale
+        lastCheck = .now
+        let task = Task { [weak self] in
+            let result = await ModernSpeech.status(locale: requested)
+            guard let self, self.query?.id == key else { return }
+            self.query = nil
+            guard !Task.isCancelled, !self.installing else { return }
+            self.speech = result
+            if result == .installed { self.failure = nil }
+        }
+        query = (key, task)
+        await task.value
     }
 
     func followDownload() async {
@@ -125,13 +138,13 @@ final class NoteResources: ObservableObject {
             do { try await Task.sleep(for: .seconds(5)) }
             catch { return }
             guard !Task.isCancelled, speech == .downloading, !installing else { return }
-            if queryID == nil, lastCheck.duration(to: .now) >= .seconds(4) { await checkSpeech() }
+            if query == nil, lastCheck.duration(to: .now) >= .seconds(4) { await checkSpeech() }
         }
     }
 
     func install() {
         guard !installing, speech == .supported else { return }
-        queryID = nil
+        cancelQuery()
         let requested = locale
         failure = nil
         installing = true
@@ -155,23 +168,67 @@ final class NoteResources: ObservableObject {
 struct NoteLanguagePicker: View {
     @ObservedObject var resources: NoteResources
     @Environment(\.scenePhase) private var phase
+    @State private var choosingLanguage = false
 
     var body: some View {
-        HStack {
-            Text("识别语言").font(.subheadline)
-            Spacer()
-            Picker("识别语言", selection: $resources.language) {
-                ForEach(NoteResources.languages, id: \.0) { item in
-                    Text(item.1).tag(item.0)
+        Button { choosingLanguage = true } label: {
+            ResponsiveRow {
+                Text("识别语言").font(.subheadline).foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text(resources.languageTitle).foregroundStyle(Color.toolboxTint)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.bold()).foregroundStyle(.secondary)
                 }
             }
-            .labelsHidden()
-            .disabled(resources.installing)
-            .accessibilityIdentifier("notes-speech-language")
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(resources.installing)
+        .accessibilityLabel("识别语言")
+        .accessibilityValue(resources.languageTitle)
+        .accessibilityIdentifier("notes-speech-language")
+        .sheet(isPresented: $choosingLanguage) { languageChoices }
         .task(id: phase == .active && resources.speech == .downloading && !resources.installing) {
             if phase == .active { await resources.followDownload() }
         }
+    }
+
+    private var languageChoices: some View {
+        NavigationStack {
+            List {
+                ForEach(NoteResources.languages, id: \.0) { item in
+                    let selected = resources.language == item.0
+                    Button {
+                        resources.selectLanguage(item.0)
+                        choosingLanguage = false
+                    } label: {
+                        HStack {
+                            Text(item.1).foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                            if selected {
+                                Image(systemName: "checkmark").foregroundStyle(Color.toolboxTint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("notes-speech-language-\(item.0)")
+                }
+            }
+            .disabled(resources.installing)
+            .navigationTitle("识别语言")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { choosingLanguage = false }
+                }
+            }
+        }
+        .tint(Color.toolboxTint)
+        .presentationDetents([.medium, .large])
     }
 }
 

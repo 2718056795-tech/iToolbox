@@ -4,6 +4,7 @@ struct LinkDownloadView: View {
     @StateObject private var session = LinkSession()
     @State private var text = initialText
     @State private var replacement: Replacement?
+    @State private var preview: DownloadChoice?
     @FocusState private var editing: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
@@ -52,6 +53,15 @@ struct LinkDownloadView: View {
         .navigationTitle("链接下载")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") { editing = false }
+            }
+        }
+        .sheet(item: $preview) { selected in
+            DownloadPreview(session: session, initial: selected.id)
+        }
         .sheet(item: $session.export) { MediaShare(files: $0.urls) }
         .navigationDestination(item: $session.destination) { $0.view }
         .confirmationDialog("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
@@ -153,16 +163,25 @@ struct LinkDownloadView: View {
                 Text("已选 \(session.selectedCount) / \(session.items.count)")
                     .font(.headline).monospacedDigit()
                 Spacer()
-                if session.items.count > 1 {
-                    Button { session.selectAll() } label: {
-                        Text(session.selectedCount == session.items.count ? "取消全选" : "全选")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                HStack(spacing: 12) {
+                    Button {
+                        editing = false
+                        preview = session.items.first(where: \.selected) ?? session.items.first
+                    } label: {
+                        Text("预览").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
-                    .font(.subheadline.weight(.medium))
-                    .disabled(session.busy || stale)
-                    .accessibilityIdentifier("link-select-all")
+                    .accessibilityIdentifier("link-preview")
+                    if session.items.count > 1 {
+                        Button { session.selectAll() } label: {
+                            Text(session.selectedCount == session.items.count ? "取消全选" : "全选")
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("link-select-all")
+                    }
                 }
+                .font(.subheadline.weight(.medium))
+                .disabled(session.busy || stale)
             }
             if stale {
                 ResponsiveRow {
@@ -190,6 +209,13 @@ struct LinkDownloadView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.title)
                     .accessibilityValue((item.saved ? "已保存，" : "") + (item.selected ? "已选" : "未选"))
+                    .accessibilityAction(named: Text("预览")) { preview = item }
+                    .contextMenu {
+                        Button { preview = item } label: { Label("预览", systemImage: "eye") }
+                        Button { session.toggle(item.id) } label: {
+                            Label(item.selected ? "取消选择" : "选择", systemImage: item.selected ? "circle" : "checkmark.circle")
+                        }
+                    }
                     .accessibilityIdentifier("link-item-\(item.id)")
                 }
             }
@@ -295,14 +321,19 @@ struct LinkDownloadView: View {
         HStack(spacing: 12) {
             if session.transferProgress == nil { ProgressView().controlSize(.small) }
             VStack(alignment: .leading, spacing: 5) {
-                Text(session.status).monospacedDigit()
+                Text(session.isCancelling ? (session.committingPhoto ? "保存当前项后停止…" : "正在取消…") : session.status)
+                    .monospacedDigit()
                 if let transfer = session.transferProgress { ProgressView(transfer).labelsHidden() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button { session.cancel() } label: {
-                Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            if !session.committingPhoto || !session.lastPhoto {
+                Button { session.cancel() } label: {
+                    Text(session.committingPhoto ? "停止后续保存" : "取消")
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .disabled(session.isCancelling)
+                .accessibilityIdentifier("link-cancel")
             }
-            .accessibilityIdentifier("link-cancel")
         }
         .font(.subheadline).frame(minHeight: 46)
     }

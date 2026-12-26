@@ -9,14 +9,22 @@ struct NFCView: View {
     @State private var input = ""
     @State private var preview: TagDraft?
     @State private var confirmed: TagDraft?
+    @FocusState private var editing: Bool
 
     var body: some View {
         Form {
             if let reason = reader.unavailable {
-                Section { Label(reason, systemImage: "exclamationmark.triangle") }
+                Section {
+                    Label("当前环境无法读写 NFC", systemImage: "exclamationmark.triangle")
+                        .font(.headline)
+                    Text(reason).foregroundStyle(.secondary)
+                }
             } else {
                 Section {
-                    Button { reader.begin() } label: {
+                    Button {
+                        editing = false
+                        reader.begin()
+                    } label: {
                         Label("读取标签", systemImage: "wave.3.right.circle")
                     }
                     .disabled(reader.busy)
@@ -25,9 +33,18 @@ struct NFCView: View {
                 }
                 if let status = reader.status {
                     Section("本次操作") {
-                        Text(status)
+                        if reader.busy {
+                            ProgressView(status)
+                        } else {
+                            Label(status, systemImage: "info.circle")
+                        }
+                    }
+                }
+                if !reader.records.isEmpty {
+                    Section("读取结果") {
                         ForEach(Array(reader.records.enumerated()), id: \.offset) { item in
                             Text(verbatim: item.element)
+                                .textSelection(.enabled)
                         }
                     }
                 }
@@ -41,15 +58,20 @@ struct NFCView: View {
                               text: $input, axis: .vertical)
                         .lineLimit(2...8)
                         .keyboardType(kind == .web ? .URL : .default)
+                        .textContentType(kind == .web ? .URL : nil)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($editing)
                     let draft = TagDraft(kind: kind, input: input)
                     if !input.isEmpty, draft == nil {
                         Text(kind == .web ? "请填写完整的 HTTP 或 HTTPS 网址，不能含账号或密码。"
                              : "文本不能为空，UTF-8 长度最多 65,535 字节。")
                             .foregroundStyle(.secondary)
                     }
-                    Button { preview = draft } label: {
+                    Button {
+                        editing = false
+                        preview = draft
+                    } label: {
                         Label("预览写入内容", systemImage: "doc.text.magnifyingglass")
                     }
                     .disabled(draft == nil || reader.busy)
@@ -62,6 +84,13 @@ struct NFCView: View {
         }
         .toolboxList()
         .navigationTitle("NFC 标签")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") { editing = false }
+            }
+        }
         .sheet(item: $preview, onDismiss: {
             if let confirmed {
                 self.confirmed = nil
@@ -72,7 +101,9 @@ struct NFCView: View {
                 Form {
                     Section(draft.kind == .text ? "文本" : "网址") {
                         Text(verbatim: draft.content)
-                        Text("NDEF 消息大小 \(draft.message.length) 字节").foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        LabeledContent("NDEF 消息大小", value: "\(draft.message.length) 字节")
+                            .monospacedDigit()
                     }
                     Section {
                         Text("确认后，请只将目标标签靠近手机。原有记录会被覆盖，无法撤销。")
@@ -289,6 +320,7 @@ struct NFCView: View {
             description: Text("兼容版和模拟器未启用 NFC。请在支持 NFC 的 iPhone 上安装独立版，并使用具备 NFC 标签读取权限的描述文件签名。")
         )
         .navigationTitle("NFC 标签")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

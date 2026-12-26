@@ -4,8 +4,11 @@ import SwiftUI
 struct ReportPreview: View {
     let entry: ChargeEntry
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var rendered: UIImage?
     @State private var failed = false
+    @State private var attempt = 0
     #if DEBUG && targetEnvironment(simulator)
     @State private var sampleCheck = ""
     #endif
@@ -21,30 +24,38 @@ struct ReportPreview: View {
                     #endif
                     if let rendered {
                         let image = Image(uiImage: rendered)
-                        image.resizable().scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                            .accessibilityLabel(Text(spokenSummary))
-                            #if DEBUG && targetEnvironment(simulator)
-                            .accessibilityIdentifier("charge-report-image")
-                            .accessibilityValue(sampleCheck)
-                            #endif
+                        if typeSize.isAccessibilitySize {
+                            Panel {
+                                Text("充电报告").font(.headline).accessibilityAddTraits(.isHeader)
+                                ChargeSummary(entry: entry)
+                                LabeledContent("监测事件", value: "\(entry.eventCount) 次")
+                            }
+                            DisclosureGroup("报告图片") {
+                                preview(image).accessibilityHidden(true)
+                                    .padding(.top, 8)
+                            }
+                        } else {
+                            preview(image)
+                        }
                         Text("图片已隐藏时间、充电头信息、线材与所有手动备注。")
                             .font(.footnote).foregroundStyle(.secondary)
-                        ShareLink(item: image, preview: SharePreview("充电报告", image: image)) {
-                            Label("分享报告图片", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        #if DEBUG && targetEnvironment(simulator)
-                        .accessibilityIdentifier("charge-report-share")
-                        #endif
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !docksShare { share(image) }
                     } else if failed {
-                        ContentUnavailableView("无法生成图片", systemImage: "photo",
-                                               description: Text("请关闭预览并稍后重试。"))
+                        ContentUnavailableView {
+                            Label("无法生成图片", systemImage: "photo")
+                        } actions: {
+                            Button("重新生成") { attempt += 1 }
+                                .buttonStyle(.bordered).controlSize(.large)
+                        }
                     } else {
                         ProgressView("正在生成报告")
                     }
                 }
                 .padding()
+            }
+            .toolboxBottomBar(visible: docksShare && rendered != nil) {
+                if let rendered { share(Image(uiImage: rendered)) }
             }
             .background(ToolboxBackdrop())
             .navigationTitle("报告预览")
@@ -52,15 +63,49 @@ struct ReportPreview: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
-            .onAppear {
-                let image = render(entry)
-                #if DEBUG && targetEnvironment(simulator)
-                if ReportSample.requested { sampleCheck = ReportSample.check(image, render: render) }
-                #endif
-                rendered = image
-                failed = image == nil
-            }
+            .task(id: attempt) { await prepareReport() }
         }
+    }
+
+    private var docksShare: Bool { !typeSize.isAccessibilitySize && heightClass != .compact }
+
+    private func preview(_ image: Image) -> some View {
+        image.resizable().scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .accessibilityLabel(Text(spokenSummary))
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityIdentifier("charge-report-image")
+            .accessibilityValue(sampleCheck)
+            #endif
+    }
+
+    private func share(_ image: Image) -> some View {
+        ShareLink(item: image, preview: SharePreview("充电报告", image: image)) {
+            Label("分享报告图片", systemImage: "square.and.arrow.up")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.black.opacity(0.85))
+                .frame(maxWidth: .infinity, minHeight: 24)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .tint(Color.toolboxGlow)
+        .controlSize(.large)
+        #if DEBUG && targetEnvironment(simulator)
+        .accessibilityIdentifier("charge-report-share")
+        #endif
+    }
+
+    @MainActor private func prepareReport() async {
+        guard rendered == nil else { return }
+        failed = false
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        let image = render(entry)
+        #if DEBUG && targetEnvironment(simulator)
+        if ReportSample.requested { sampleCheck = ReportSample.check(image, render: render) }
+        #endif
+        rendered = image
+        failed = image == nil
     }
 
     private var spokenSummary: String {
@@ -93,7 +138,7 @@ private struct ReportCard: View {
                 Spacer()
                 Text("充电报告").fontWeight(.semibold)
             }
-            .foregroundStyle(.green)
+            .foregroundStyle(Color.toolboxTint)
             VStack(alignment: .leading, spacing: 6) {
                 Text("手机端输入能量").font(.subheadline).foregroundStyle(.secondary)
                 Text(HistoryText.energy(entry.input.wattHours))
