@@ -204,13 +204,9 @@ struct WhisperOptions: View {
                 }
             } else if assets.ready {
                 if !cantonese {
-                    Picker("转写方式", selection: $assets.mode) {
-                        ForEach(TranscriptionMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("whisper-mode")
+                    GlassTabs("转写方式", selection: $assets.mode, options: TranscriptionMode.allCases,
+                              title: { $0.rawValue })
+                        .accessibilityIdentifier("whisper-mode")
                     Text(explanation).font(.footnote).foregroundStyle(.secondary)
                 }
             } else {

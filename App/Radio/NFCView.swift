@@ -71,11 +71,7 @@ struct NFCView: View {
                     }
                 }
                 Section {
-                    Picker("内容类型", selection: $kind) {
-                        Text("文本").tag(TagContent.text)
-                        Text("网址").tag(TagContent.web)
-                    }
-                    .pickerStyle(.segmented)
+                    GlassTabs("内容类型", selection: $kind, options: TagContent.allCases, title: { $0.rawValue })
                     TextField(kind == .text ? "输入待写入的文本" : "输入包含 https:// 或 http:// 的网址",
                               text: $input, axis: .vertical)
                         .lineLimit(2...8)
@@ -121,7 +117,7 @@ struct NFCView: View {
         }) { draft in
             NavigationStack {
                 Form {
-                    Section(draft.kind == .text ? "文本" : "网址") {
+                    Section(draft.kind.rawValue) {
                         Text(verbatim: draft.content)
                             .textSelection(.enabled)
                         LabeledContent("NDEF 消息大小", value: "\(draft.message.length) 字节")
@@ -167,7 +163,9 @@ struct NFCView: View {
     }
 }
 
-private enum TagContent: Hashable { case text, web }
+private enum TagContent: String, CaseIterable {
+    case text = "文本", web = "网址"
+}
 
 private struct TagReadResult: Identifiable {
     let id: Int

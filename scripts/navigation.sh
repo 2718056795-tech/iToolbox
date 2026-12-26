@@ -5,7 +5,7 @@ mkdir -p dist
 exec > >(tee dist/navigation.log) 2>&1
 suite=${1:-all}
 case "$suite" in
-    imports|navigation|media|all) ;;
+    imports|layout|navigation|media|all) ;;
     *) echo "Unknown simulator suite" >&2; exit 2 ;;
 esac
 # Only the sample publisher exposes its synthetic Documents folder.
@@ -106,6 +106,7 @@ fi
 # The navigation suite still runs every test not explicitly assigned here.
 imports=(FileImportTests DeviceSummaryTests)
 media=(DownloadActionsTests MediaOperationTests PhotoWriteTests VideoGIFTests WhisperTests)
+layout=(AdaptiveLayoutTests CADAndOpticsTests NavigationTests ReportTests)
 if [[ "$suite" == media || "$suite" == all ]]; then
     whisper_sample=0
     bash scripts/seed-whisper-test.sh "$phone" "$bid" || whisper_sample=$?
@@ -120,20 +121,19 @@ if [[ "$suite" == media || "$suite" == all ]]; then
         exit "$whisper_sample"
     fi
 fi
-if [[ "$suite" == navigation && "${GITHUB_EVENT_NAME:-}" == push &&
-      "${GITHUB_RUN_ATTEMPT:-1}" == 1 && "$(git log -1 --format=%s)" == *'[professional]'* ]]; then
-    echo 'Push commit marked [professional]. Testing CAD, optics and the inline charging handshake.'
-    filter_args+=(-only-testing:NavigationTests/CADAndOpticsTests
-                  -only-testing:NavigationTests/NavigationTests/testAdapterExpandsInlineAndRetainsStateAcrossTabs)
-fi
-for test in "${imports[@]}"; do
-    if [[ "$suite" == imports ]]; then filter_args+=("-only-testing:NavigationTests/$test")
-    elif [[ "$suite" == navigation ]]; then filter_args+=("-skip-testing:NavigationTests/$test"); fi
-done
-for test in "${media[@]}"; do
-    if [[ "$suite" == media ]]; then filter_args+=("-only-testing:NavigationTests/$test")
-    elif [[ "$suite" == navigation ]]; then filter_args+=("-skip-testing:NavigationTests/$test"); fi
-done
+# Each class belongs to exactly one suite. Unassigned tests automatically
+# join navigation. A local run with no argument still executes everything.
+select_suite() {
+    local group=$1 test
+    shift
+    for test in "$@"; do
+        if [[ "$suite" == "$group" ]]; then filter_args+=("-only-testing:NavigationTests/$test")
+        elif [[ "$suite" == navigation ]]; then filter_args+=("-skip-testing:NavigationTests/$test"); fi
+    done
+}
+select_suite imports "${imports[@]}"
+select_suite media "${media[@]}"
+select_suite layout "${layout[@]}"
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
 run_suite() {

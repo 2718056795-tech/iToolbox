@@ -35,7 +35,7 @@ final class WhisperTests: XCTestCase {
         }
         tap(app.tabBars.buttons["文件"].firstMatch)
         tap(elements["tool-笔记与转写"].firstMatch)
-        tap(app.segmentedControls.buttons["音视频"].firstMatch)
+        tap(app.buttons["音视频"].firstMatch)
         let language = elements["notes-speech-language"].firstMatch
         XCTAssertTrue(language.waitForExistence(timeout: 15))
         XCTAssertEqual(language.value as? String, "普通话")
@@ -72,11 +72,9 @@ final class WhisperTests: XCTestCase {
         capture("Installed")
 
         // Force the local engine even on simulators with an Apple speech pack.
-        let picker = app.segmentedControls["whisper-mode"].firstMatch
+        let picker = elements["whisper-mode"].firstMatch
         let whisper = picker.buttons.matching(NSPredicate(format: "label == %@", "Whisper")).firstMatch
-        // A UISegmentedControl may still expose its old selected trait as
-        // the picker sheet closes. Check the mode-specific help rendered by
-        // the actual SwiftUI binding, independently of accessibility traits.
+        // Wait for the import sheet to close and check the help for the selected mode.
         let mode = app.staticTexts.matching(NSPredicate(
             format: "label BEGINSWITH %@", "全程在本机使用 Whisper"
         )).firstMatch

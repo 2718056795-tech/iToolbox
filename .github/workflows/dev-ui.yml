@@ -15,7 +15,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - suite: layout
+            runner: macos-15
+            fallback: macos-26
+            screens: layout-screens
+            log: layout-log
           - suite: navigation
+            queue: workspaces
             runner: macos-15
             fallback: macos-26
             screens: simulator-screens
@@ -31,7 +37,7 @@ jobs:
             screens: media-screens
             log: media-log
     concurrency:
-      group: itoolbox-${{ matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
+      group: itoolbox-${{ matrix.queue || matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
       cancel-in-progress: false
     # Use the two Apple silicon pools for UI tests. The Intel runner handles
     # release builds but can time out loading the simulator accessibility service.

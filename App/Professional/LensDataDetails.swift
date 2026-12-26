@@ -10,14 +10,6 @@ enum LensDataGroup: String, CaseIterable {
         case .shape: return [.kind, .conic, .note]
         }
     }
-
-    func weights(isZemax: Bool) -> [CGFloat] {
-        switch self {
-        case .prescription: return [0.36, 0.29, 0.35]
-        case .aperture: return isZemax ? [0.34, 0.33, 0.33] : [0.5, 0.5]
-        case .shape: return [0.38, 0.28, 0.34]
-        }
-    }
 }
 
 enum LensDataColumn: Hashable {
@@ -52,10 +44,10 @@ enum LensDataColumn: Hashable {
         source(isZemax: isZemax).map { "\(title)（\($0)）" } ?? title
     }
 
-    var alignment: Alignment {
+    var isNumeric: Bool {
         switch self {
-        case .glass, .kind, .note: return .leading
-        default: return .trailing
+        case .glass, .kind, .note: return false
+        default: return true
         }
     }
 
@@ -96,6 +88,7 @@ struct LensDataDetails: View {
                 if let surface {
                     ForEach(LensDataGroup.allCases, id: \.self) { group in
                         Section {
+                            if group == .prescription { field("面号", "S\(surface.number)") }
                             ForEach(group.columns(isZemax: document.isZemax), id: \.self) { column in
                                 field(column.spokenTitle(isZemax: document.isZemax), column.precise(surface))
                             }

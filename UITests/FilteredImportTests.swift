@@ -170,7 +170,7 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertTrue(note.contains("海边的灯塔") && note.contains("01:26"))
         capture("Notes-Subtitles")
         assertTranslationUnavailable(in: app)
-        let format = app.segmentedControls.buttons["字幕 SRT"].firstMatch
+        let format = app.buttons["字幕 SRT"].firstMatch
         XCTAssertTrue(format.waitForExistence(timeout: 8))
         for _ in 0..<3 where !format.isHittable { app.swipeDown() }
         XCTAssertTrue(format.isHittable, "无法选择原文字幕 SRT")
@@ -226,7 +226,7 @@ final class FilteredImportTests: XCTestCase {
         }
         XCTAssertFalse(elements["notes-translate"].firstMatch.exists)
         XCTAssertFalse(elements["notes-export-bilingual"].firstMatch.exists)
-        XCTAssertTrue(app.segmentedControls.buttons["字幕 SRT"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["字幕 SRT"].firstMatch.exists)
         if !unavailable.isHittable { app.swipeUp() }
         capture("TranslationUnavailable")
     }
@@ -291,7 +291,7 @@ final class FilteredImportTests: XCTestCase {
         filesTab.tap()
         for id in ["tool-" + tool, "import-folder"] {
             if id == "import-folder", let mode {
-                let tab = app.segmentedControls.buttons[mode].firstMatch
+                let tab = app.buttons[mode].firstMatch
                 XCTAssertTrue(tab.waitForExistence(timeout: 10))
                 tab.tap()
             }

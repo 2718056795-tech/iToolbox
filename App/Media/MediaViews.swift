@@ -12,14 +12,18 @@ struct CompressionView: View {
             guard !imageSession.busy, !videoSession.busy else { return }
             mode = next
         })
-        MediaWorkbench(mode: mode, retaining: mode == .imageSize ? imageSession : videoSession) {
-            Picker("原件类型", selection: selection) {
-                Text("图片").tag(MediaJob.imageSize)
-                Text("视频").tag(MediaJob.movieSize)
-            }
-            .pickerStyle(.segmented)
+        // Only the form changes identity. Keep the moving lens and the two
+        // original file selections alive while switching between modes.
+        VStack(spacing: 0) {
+            GlassTabs("原件类型", selection: selection, options: [.imageSize, .movieSize],
+                      title: { $0 == .imageSize ? "图片" : "视频" })
+                .disabled(imageSession.busy || videoSession.busy)
+                .padding(.horizontal, 20).padding(.top, 8)
+                .accessibilityIdentifier("compression-mode")
+            MediaWorkbench(mode: mode, retaining: mode == .imageSize ? imageSession : videoSession)
+                .id(mode)
         }
-        .id(mode)
+        .background(ToolboxBackdrop())
         .navigationTitle("按大小压缩")
     }
 }
@@ -71,7 +75,7 @@ enum MediaJob: String {
         if self == .videoGIF {
             VideoGIFWorkspace().navigationTitle(rawValue)
         } else {
-            MediaWorkbench(mode: self) { EmptyView() }.navigationTitle(rawValue)
+            MediaWorkbench(mode: self).navigationTitle(rawValue)
         }
     }
 
@@ -341,11 +345,11 @@ private final class MediaSession: ObservableObject {
 }
 #endif
 
-struct MediaWorkbench<Header: View>: View {
+struct MediaWorkbench: View {
     let mode: MediaJob
     var downloads: [DownloadedFile] = []
     @State private var loadedDownloads = false
-    @ViewBuilder var header: () -> Header
+    private let ownsBackdrop: Bool
     @StateObject private var session: MediaSession
     @State private var photos = false
     @State private var documents: ImportRoute?
@@ -356,15 +360,14 @@ struct MediaWorkbench<Header: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var editing: Bool
 
-    init(mode: MediaJob, downloads: [DownloadedFile] = [], @ViewBuilder header: @escaping () -> Header) {
-        self.init(mode: mode, downloads: downloads, retaining: nil, header: header)
+    init(mode: MediaJob, downloads: [DownloadedFile] = []) {
+        self.init(mode: mode, downloads: downloads, retaining: nil)
     }
 
-    fileprivate init(mode: MediaJob, downloads: [DownloadedFile] = [], retaining session: MediaSession?,
-                     @ViewBuilder header: @escaping () -> Header) {
+    fileprivate init(mode: MediaJob, downloads: [DownloadedFile] = [], retaining session: MediaSession?) {
         self.mode = mode
         self.downloads = downloads
-        self.header = header
+        ownsBackdrop = session == nil
         _session = StateObject(wrappedValue: session ?? MediaSession())
     }
 
@@ -385,7 +388,6 @@ struct MediaWorkbench<Header: View>: View {
     var body: some View {
         Form {
             Section {
-                header()
                 if mode != .fromPDF {
                     Button { photos = true } label: { Label("从相册选择", systemImage: "photo.on.rectangle") }
                         .accessibilityIdentifier("media-photos")
@@ -448,7 +450,8 @@ struct MediaWorkbench<Header: View>: View {
                 }
             }
         }
-        .toolboxList()
+        .scrollContentBackground(.hidden)
+        .background { if ownsBackdrop { ToolboxBackdrop() } }
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
         .toolbar {
@@ -596,11 +599,9 @@ struct MediaWorkbench<Header: View>: View {
     }
 
     private var unitPicker: some View {
-        Picker("单位", selection: $session.multiplier) {
-            Text("KB").tag(1_000)
-            Text("MB").tag(1_000_000)
-        }
-        .pickerStyle(.segmented)
+        GlassTabs("单位", selection: $session.multiplier, options: [1_000, 1_000_000],
+                  title: { $0 == 1_000 ? "KB" : "MB" })
+            .accessibilityIdentifier("compression-unit")
     }
 }
 

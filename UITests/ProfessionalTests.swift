@@ -8,6 +8,9 @@ final class CADAndOpticsTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", fixture]
+        // Capture both appearances without changing the user's saved setting.
+        if fixture == "-itb-optics-fixture" { app.launchArguments += ["-appearance", "2"] }
+        if fixture == "-itb-optics-rays-fixture" { app.launchArguments += ["-appearance", "1"] }
         app.launch()
         let tab = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 20))
@@ -187,8 +190,14 @@ final class CADAndOpticsTests: XCTestCase {
         let value = item.value as? String ?? ""
         XCTAssertTrue(value.contains("N-BK7"), value)
         XCTAssertFalse(value.contains("DIAM"))
-        let aperture = app.segmentedControls.buttons["口径"].firstMatch
+        let aperture = app.buttons["口径"].firstMatch
+        let prescription = app.buttons["处方"].firstMatch
         XCTAssertTrue(aperture.waitForExistence(timeout: 10))
+        let shape = app.buttons["面型"].firstMatch
+        XCTAssertGreaterThanOrEqual(prescription.frame.height, 44)
+        XCTAssertEqual(prescription.frame.width, aperture.frame.width, accuracy: 1)
+        XCTAssertEqual(aperture.frame.width, shape.frame.width, accuracy: 1)
+        XCTAssertTrue(prescription.isSelected)
         aperture.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'DIAM'"),
                                              object: item)], timeout: 12)
@@ -196,10 +205,11 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(radii.contains("DIAM） 10") && radii.contains("CLAP / FLAP） 11")
                       && radii.contains("MEMA） 12"), radii)
         capture("OpticsAperture")
-        app.segmentedControls.buttons["面型"].firstMatch.tap()
+        shape.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'STANDARD'"),
                                              object: item)], timeout: 12)
-        app.segmentedControls.buttons["处方"].firstMatch.tap()
+        capture("OpticsGlassShape")
+        prescription.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'N-BK7'"),
                                              object: item)], timeout: 12)
         let range = items["optics-section-range"].firstMatch
@@ -226,7 +236,35 @@ final class CADAndOpticsTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
                                              object: aperture)], timeout: 10)
         XCTAssertEqual(section.value as? String, "已选 S2")
-        XCTAssertFalse(app.segmentedControls.buttons["原文"].firstMatch.exists)
+
+        let originalWidth = item.frame.width
+        XCTAssertGreaterThan(originalWidth, 0)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let prescriptionCenter = prescription.coordinate(withNormalizedOffset: center)
+        let apertureCenter = aperture.coordinate(withNormalizedOffset: center)
+        XCTAssertTrue(prescription.isHittable && prescription.isSelected)
+        prescriptionCenter.press(forDuration: 0.1, thenDragTo: apertureCenter)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", radii),
+                                             object: item)], timeout: 12)
+        XCTAssertTrue(aperture.isSelected)
+        XCTAssertFalse(prescription.isSelected)
+        XCTAssertTrue(item.isSelected)
+        XCTAssertEqual(section.value as? String, "已选 S2")
+        XCTAssertEqual(item.frame.width, originalWidth, accuracy: 1)
+        capture("OpticsGlassAperture")
+
+        XCTAssertTrue(aperture.isHittable && prescription.isHittable)
+        apertureCenter.press(forDuration: 0.1, thenDragTo: prescriptionCenter)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value),
+                                             object: item)], timeout: 12)
+        XCTAssertTrue(prescription.isSelected)
+        XCTAssertFalse(aperture.isSelected)
+        XCTAssertTrue(item.isSelected)
+        XCTAssertEqual(section.value as? String, "已选 S2")
+        XCTAssertEqual(item.frame.width, originalWidth, accuracy: 1)
+        capture("OpticsGlassPrescription")
+
+        XCTAssertFalse(app.buttons["原文"].firstMatch.exists)
         XCTAssertFalse(items["optics-source"].firstMatch.exists)
         XCTAssertFalse(items["optics-export"].firstMatch.exists)
     }
@@ -254,7 +292,7 @@ final class CADAndOpticsTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
                                              object: row)], timeout: 10)
         capture("OpticsSelected")
-        app.segmentedControls.buttons["口径"].firstMatch.tap()
+        app.buttons["口径"].firstMatch.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'MEMA'"),
                                              object: row)], timeout: 12)
         XCTAssertTrue(row.isHittable)

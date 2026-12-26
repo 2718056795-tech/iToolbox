@@ -33,7 +33,7 @@ final class OnDeviceToolsTests: XCTestCase {
             throw XCTSkip("英语语音包状态为「\(state)」，未下载资源，未转写音频。")
         }
         find("notes-resources-close", in: app).tap()
-        let video = app.segmentedControls.buttons["音视频"].firstMatch
+        let video = app.buttons["音视频"].firstMatch
         XCTAssertTrue(video.waitForExistence(timeout: 8))
         video.tap()
         let language = find("notes-speech-language", in: app)

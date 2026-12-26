@@ -26,13 +26,9 @@ struct GIFEditor: View {
             Divider()
             ResponsiveRow {
                 Text("每秒帧数").font(.subheadline.weight(.medium))
-                Picker("每秒帧数", selection: Binding(get: { trim.fps }, set: { trim.setRate($0) })) {
-                    ForEach(VideoGIF.frameRates, id: \.self) { rate in
-                        Text("\(rate) 帧").tag(rate)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("gif-rate")
+                GlassTabs("每秒帧数", selection: Binding(get: { trim.fps }, set: { trim.setRate($0) }),
+                          options: VideoGIF.frameRates, title: { "\($0) 帧" })
+                    .accessibilityIdentifier("gif-rate")
             }
             if let plan {
                 Text("共 \(plan.frameCount) 帧 · 长边最多 \(plan.maxEdge) 像素")

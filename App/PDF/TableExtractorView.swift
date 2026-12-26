@@ -217,12 +217,7 @@ struct TableExtractorView: View {
 
     private var inputs: some View {
         VStack(spacing: 16) {
-            if typeSize.isAccessibilitySize {
-                sourcePicker.pickerStyle(.menu)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            } else {
-                sourcePicker.pickerStyle(.segmented)
-            }
+            GlassTabs("来源", selection: $format, options: [.images, .pdf], title: { $0.label })
             Panel {
                 Label(format == .images ? "票据与截图" : "PDF 表格", systemImage: "tablecells")
                     .font(.headline)
@@ -247,13 +242,6 @@ struct TableExtractorView: View {
             Text(format == .images ? "一次识别一张图片。动图只取首帧。请尽量裁去多余背景，保持文字水平。" :
                  "一次最多 \(TableReader.limit) 页。较长的文档可以在「PDF 工具」中选页后提取。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var sourcePicker: some View {
-        Picker("来源", selection: $format) {
-            Text("图片").tag(ImportFormat.images)
-            Text("PDF").tag(ImportFormat.pdf)
         }
     }
 
@@ -307,15 +295,9 @@ struct TableExtractorView: View {
     private var exportActions: some View {
         VStack(spacing: 8) {
             ImportNotice(message: $session.exportIssue)
-            Group {
-                if typeSize.isAccessibilitySize {
-                    outputPicker.pickerStyle(.menu)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                } else {
-                    outputPicker.pickerStyle(.segmented)
-                }
-            }
-            .accessibilityIdentifier("table-format")
+            GlassTabs("导出格式", selection: $output, options: [.excel, .csv],
+                      title: { $0 == .excel ? "Excel (.xlsx)" : "CSV" })
+                .accessibilityIdentifier("table-format")
             // Size the footer for either explanation so switching formats
             // doesn't move the segmented control under the user's finger.
             ZStack(alignment: .topLeading) {
@@ -341,13 +323,6 @@ struct TableExtractorView: View {
                     .accessibilityIdentifier("table-export-all")
                 }
             }
-        }
-    }
-
-    private var outputPicker: some View {
-        Picker("导出格式", selection: $output) {
-            Text("Excel (.xlsx)").tag(TableOutput.excel)
-            Text("CSV").tag(TableOutput.csv)
         }
     }
 }

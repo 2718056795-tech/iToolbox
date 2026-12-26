@@ -51,7 +51,7 @@ final class VideoGIFTests: XCTestCase {
         }
 
         func rate(_ fps: Int) -> XCUIElement {
-            let button = app.segmentedControls["gif-rate"].firstMatch.buttons
+            let button = app.descendants(matching: .any)["gif-rate"].firstMatch.buttons
                 .matching(NSPredicate(format: "label == %@", "\(fps) 帧")).firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 15), "未显示 \(fps) 帧选项")
             return button

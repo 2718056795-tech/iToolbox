@@ -14,7 +14,9 @@ struct ReportPreview: View {
     @State private var sampleCheck = ""
     #endif
 
-    private enum Presentation: Hashable { case data, image }
+    private enum Presentation: String, CaseIterable {
+        case data = "报告数据", image = "报告图片"
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,11 +27,8 @@ struct ReportPreview: View {
                         Text("模拟器合成样本，仅供测试").font(.caption)
                     }
                     #endif
-                    if typeSize.isAccessibilitySize {
-                        presentationPicker.pickerStyle(.menu)
-                    } else {
-                        presentationPicker.pickerStyle(.segmented)
-                    }
+                    GlassTabs("显示内容", selection: $presentation, options: Presentation.allCases,
+                              title: { $0.rawValue })
                     if presentation == .data {
                         reportData
                     } else if let rendered {
@@ -56,13 +55,6 @@ struct ReportPreview: View {
     }
 
     private var docksShare: Bool { !typeSize.isAccessibilitySize && heightClass != .compact }
-
-    private var presentationPicker: some View {
-        Picker("显示内容", selection: $presentation) {
-            Text("报告数据").tag(Presentation.data)
-            Text("报告图片").tag(Presentation.image)
-        }
-    }
 
     private var reportData: some View {
         let energy = HistoryText.energy(entry.input.wattHours)

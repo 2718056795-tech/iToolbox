@@ -7,13 +7,16 @@ struct NoteWorkspace: View {
 
     private enum Stage: Equatable { case source, recovery, editor }
 
+    private enum ExportKind: String, CaseIterable {
+        case markdown = "Markdown", plainText = "纯文本 TXT", subtitles = "字幕 SRT"
+    }
+
     var movie: DownloadedFile? = nil
     var screenText = false
     var images: [DownloadedFile]? = nil
     @State private var copied = false
     @StateObject private var session = NotesSession()
     @State private var mode = Mode.documents
-    private enum ExportKind { case markdown, plainText, subtitles }
     @State private var exportFormat = ExportKind.markdown
     @State private var focusWhisper = false
     @ObservedObject private var assets = WhisperAssets.shared
@@ -268,24 +271,17 @@ struct NoteWorkspace: View {
         }
     }
 
-    private var modePicker: some View {
-        Picker("笔记来源", selection: $mode) {
-            ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
-        .onChange(of: mode) { _, _ in
-            editing = false
-            reference = ""
-            session.importIssue = nil
-        }
+    private var sourceChoice: some View {
+        GlassTabs("笔记来源", selection: $mode, options: Mode.allCases, title: { $0.rawValue })
+            .onChange(of: mode) { _, _ in
+                editing = false
+                reference = ""
+                session.importIssue = nil
+            }
     }
 
     @ViewBuilder private var inputs: some View {
-        if typeSize.isAccessibilitySize {
-            modePicker.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: 44)
-        } else {
-            modePicker.pickerStyle(.segmented)
-        }
+        sourceChoice
 
         Panel {
             switch mode {
@@ -579,16 +575,10 @@ struct NoteWorkspace: View {
     }
 
     private var exportControls: some View {
-        VStack(spacing: 12) {
-            Group {
-                if typeSize.isAccessibilitySize {
-                    exportPicker.pickerStyle(.menu)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                } else {
-                    exportPicker.pickerStyle(.segmented)
-                }
-            }
-            .accessibilityIdentifier("notes-export-format")
+        let formats = session.captions.isEmpty ? [.markdown, .plainText] : ExportKind.allCases
+        return VStack(spacing: 12) {
+            GlassTabs("导出格式", selection: $exportFormat, options: formats, title: { $0.rawValue })
+                .accessibilityIdentifier("notes-export-format")
             primary(exportTitle, "square.and.arrow.up") {
                 editing = false
                 switch exportFormat {
@@ -599,14 +589,6 @@ struct NoteWorkspace: View {
             }
             .disabled(exportFormat == .subtitles ? session.captions.isEmpty : session.draft.isEmpty)
             .accessibilityIdentifier("notes-export")
-        }
-    }
-
-    private var exportPicker: some View {
-        Picker("导出格式", selection: $exportFormat) {
-            Text("Markdown").tag(ExportKind.markdown)
-            Text("纯文本 TXT").tag(ExportKind.plainText)
-            if !session.captions.isEmpty { Text("字幕 SRT").tag(ExportKind.subtitles) }
         }
     }
 

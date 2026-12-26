@@ -4,16 +4,11 @@ struct ChargeComparison: View {
     let base: ChargeEntry
     let records: [ChargeEntry]
     @State private var mode = ChargeMatch.Mode.charger
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let matches = ChargeMatch.ranked(for: base, among: records.filter(HistoryText.hasPowerMetrics), mode: mode)
         List {
-            if typeSize.isAccessibilitySize {
-                modePicker.pickerStyle(.menu)
-            } else {
-                modePicker.pickerStyle(.segmented)
-            }
+            GlassTabs("对比项目", selection: $mode, options: ChargeMatch.Mode.allCases, title: { $0.rawValue })
             Section("基准记录") { ChargeRow(entry: base) }
             Section {
                 if matches.isEmpty {
@@ -51,12 +46,6 @@ struct ChargeComparison: View {
         .toolboxList()
         .navigationTitle("选取对比记录")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var modePicker: some View {
-        Picker("对比项目", selection: $mode) {
-            ForEach(ChargeMatch.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }
     }
 
     private var emptyDescription: String {

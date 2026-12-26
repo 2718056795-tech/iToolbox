@@ -18,6 +18,18 @@ final class NotesTests: XCTestCase {
         XCTAssertTrue(files.waitForExistence(timeout: 15))
         files.tap()
         find("tool-笔记与转写").tap()
+        let documents = app.buttons["文档"].firstMatch
+        let subtitles = app.buttons["字幕"].firstMatch
+        XCTAssertTrue(documents.waitForExistence(timeout: 12))
+        XCTAssertTrue(documents.isHittable && subtitles.isHittable)
+        XCTAssertTrue(documents.isSelected)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        documents.coordinate(withNormalizedOffset: center).press(
+            forDuration: 0.1, thenDragTo: subtitles.coordinate(withNormalizedOffset: center))
+        XCTAssertTrue(app.buttons["选择字幕"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(subtitles.isSelected)
+        XCTAssertFalse(documents.isSelected)
+        documents.tap()
         find("notes-new-text").tap()
         let editor = find("notes-editor")
         let generate = find("notes-generate-summary")
@@ -34,8 +46,8 @@ final class NotesTests: XCTestCase {
         let expected = "## 原文要点\n\n- " + original + "\n\n---\n\n" + original
         let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: editor)
         wait(for: [result], timeout: 15)
-        XCTAssertFalse(app.segmentedControls.buttons["字幕 SRT"].firstMatch.exists)
-        let format = app.segmentedControls.buttons["纯文本 TXT"].firstMatch
+        XCTAssertFalse(app.buttons["字幕 SRT"].firstMatch.exists)
+        let format = app.buttons["纯文本 TXT"].firstMatch
         XCTAssertTrue(format.waitForExistence(timeout: 8))
         if !format.isHittable { app.swipeUp() }
         format.tap()

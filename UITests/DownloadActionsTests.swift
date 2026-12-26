@@ -73,7 +73,7 @@ final class DownloadActionsTests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 180))
         let value = (editor.value as? String ?? "").uppercased().filter(\.isLetter)
         XCTAssertTrue(value.contains("OCEANGARDEN") && value.contains("SUMMERLIGHT"))
-        XCTAssertTrue(app.segmentedControls.buttons["字幕 SRT"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["字幕 SRT"].firstMatch.exists)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "iToolbox-ScreenCaptions"
         shot.lifetime = .keepAlways

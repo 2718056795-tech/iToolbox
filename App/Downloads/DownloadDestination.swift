@@ -30,7 +30,7 @@ struct DownloadDestination: Hashable {
                 DriveView(downloads: files)
             case .pdf, .audio:
                 let job: MediaJob = action == .pdf ? .toPDF : .audio
-                MediaWorkbench(mode: job, downloads: files) { EmptyView() }.navigationTitle(job.rawValue)
+                MediaWorkbench(mode: job, downloads: files).navigationTitle(job.rawValue)
             }
         }
     }

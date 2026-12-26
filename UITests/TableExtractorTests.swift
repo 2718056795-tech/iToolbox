@@ -33,7 +33,7 @@ final class TableExtractorTests: XCTestCase {
         let coffee = controls["table-cell-1-0"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 10))
         XCTAssertTrue((coffee.value as? String ?? "").lowercased().contains("coffee"))
-        let format = app.segmentedControls.buttons[excel ? "Excel (.xlsx)" : "CSV"].firstMatch
+        let format = app.buttons[excel ? "Excel (.xlsx)" : "CSV"].firstMatch
         let ready = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
         wait(for: [XCTNSPredicateExpectation(predicate: ready, object: format)], timeout: 15)
         let initialY = format.frame.midY

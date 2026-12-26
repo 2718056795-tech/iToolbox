@@ -267,11 +267,9 @@ struct CADView: View {
                     }
                 }
                 if model.hasSurfaces {
-                    Picker("显示方式", selection: $wireframe) {
-                        Text("实体").tag(false)
-                        Text("线框").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    GlassTabs("显示方式", selection: $wireframe, options: [false, true],
+                              title: { $0 ? "线框" : "实体" })
+                        .accessibilityIdentifier("cad-drawing-mode")
                 }
                 if model.limited {
                     Label("文件记录较多，未加载独立曲线和透明度。", systemImage: "exclamationmark.triangle")

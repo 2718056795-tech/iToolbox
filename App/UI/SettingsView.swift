@@ -1,20 +1,27 @@
 import SwiftUI
 
 struct SettingsView: View {
+    private enum Appearance: Int, CaseIterable {
+        case system = 0, light = 1, dark = 2
+
+        var title: String {
+            switch self {
+            case .system: return "跟随系统"
+            case .light: return "浅色"
+            case .dark: return "深色"
+            }
+        }
+    }
+
     let bridge: DisplayBridge
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage("appearance") private var appearance = 0
+    @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("外观") {
-                    if typeSize.isAccessibilitySize {
-                        appearancePicker.pickerStyle(.menu)
-                    } else {
-                        appearancePicker.pickerStyle(.segmented)
-                    }
+                    GlassTabs("外观", selection: $appearance, options: Appearance.allCases, title: { $0.title })
                 }
                 #if STANDALONE
                 DisplaySection(bridge: bridge)
@@ -62,15 +69,7 @@ struct SettingsView: View {
             }
         }
         .tint(Color.toolboxTint)
-        .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
-    }
-
-    private var appearancePicker: some View {
-        Picker("外观", selection: $appearance) {
-            Text("跟随系统").tag(0)
-            Text("浅色").tag(1)
-            Text("深色").tag(2)
-        }
+        .preferredColorScheme(appearance == .light ? .light : appearance == .dark ? .dark : nil)
     }
 
     private struct License: Identifiable {

@@ -10,7 +10,6 @@ struct HardSubtitleView: View {
     @State private var photos = false
     @State private var picking: ImportRoute?
     @State private var partial: ScreenCaptionReader.Reading?
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Panel {
@@ -20,11 +19,7 @@ struct HardSubtitleView: View {
             Text("在本机读取视频画面里的文字，生成时间轴和 SRT。无声视频也可以用。")
                 .font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if typeSize.isAccessibilitySize {
-                areaPicker.pickerStyle(.menu).frame(minHeight: 44)
-            } else {
-                areaPicker.pickerStyle(.segmented)
-            }
+            areaChoice
             if let partial {
                 Text(partial.interruption ?? "识别中断。")
                     .font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -78,13 +73,10 @@ struct HardSubtitleView: View {
         }
     }
 
-    private var areaPicker: some View {
-        Picker("字幕位置", selection: $area) {
-            ForEach(ScreenCaptionReader.Area.allCases, id: \.self) { value in
-                Text(value.rawValue).tag(value)
-            }
-        }
-        .accessibilityIdentifier("screen-area")
+    private var areaChoice: some View {
+        GlassTabs("字幕位置", selection: $area, options: ScreenCaptionReader.Area.allCases,
+                  title: { $0.rawValue })
+            .accessibilityIdentifier("screen-area")
     }
 
     private func action(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {

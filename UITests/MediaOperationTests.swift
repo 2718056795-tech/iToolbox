@@ -40,7 +40,7 @@ final class MediaOperationTests: XCTestCase {
         }
 
         func switchMode(to mode: String) {
-            tap(app.segmentedControls.buttons[mode].firstMatch, towardTop: true)
+            tap(app.buttons[mode].firstMatch, towardTop: true)
             expectMode(mode)
         }
 

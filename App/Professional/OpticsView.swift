@@ -145,12 +145,10 @@ struct OpticsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Panel {
                 Label("镜头截面与面表", systemImage: "scope").font(.headline)
-                Picker("光学格式", selection: $format) {
-                    Text("Zemax").tag(ImportFormat.zemax).accessibilityIdentifier("optics-zemax")
-                    Text("CODE V").tag(ImportFormat.codeV).accessibilityIdentifier("optics-codev")
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: format) { issue = nil }
+                GlassTabs("光学格式", selection: $format, options: [.zemax, .codeV],
+                          title: { $0 == .zemax ? "Zemax" : "CODE V" },
+                          identifier: { $0 == .zemax ? "optics-zemax" : "optics-codev" })
+                    .onChange(of: format) { issue = nil }
                 Text(format == .zemax
                      ? "查看顺序模式镜组、口径和材料。共轴透射镜头可在本机追迹光线。"
                      : "查看镜组、口径和材料。共轴透射镜头可在本机追迹光线。")
