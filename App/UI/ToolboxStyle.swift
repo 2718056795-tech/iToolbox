@@ -2,7 +2,7 @@ import SwiftUI
 
 // Native iOS controls and system text, with one mint accent shared by data and actions.
 extension Color {
-    static let toolboxTint = adaptive(0x087650, 0x64DCAB)
+    static let toolboxTint = adaptive(0x066E49, 0x64DCAB)
     // Small status labels on the misted canvas and on grouped content.
     static let toolboxDetail = adaptive(0x505960, 0xBDC2CA)
     static let toolboxGlow = Color(red: 0.545, green: 0.886, blue: 0.729)

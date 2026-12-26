@@ -41,9 +41,19 @@ final class DeviceSummaryTests: XCTestCase {
             add(image)
         }
 
+        // This can be the first launch on a freshly booted simulator.
+        // Wait for the actual dashboard and an actionable tab, then require
+        // a single tap to reach Files before looking for the note workspace.
+        XCTAssertTrue(app.navigationBars["充电"].firstMatch.waitForExistence(timeout: 30))
         let filesTab = app.tabBars.buttons["文件"].firstMatch
-        XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND isHittable == true"), object: filesTab)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
         filesTab.tap()
+        guard app.navigationBars["文件"].firstMatch.waitForExistence(timeout: 20) else {
+            capture("iToolbox-NotesTab-Failure")
+            return XCTFail("点按文件标签后未进入文件页")
+        }
         find("tool-笔记与转写").tap()
         let editor = find("notes-editor")
         let original = try XCTUnwrap(editor.value as? String)
