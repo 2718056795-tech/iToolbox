@@ -1,158 +1,169 @@
 import Foundation
 import PDFKit
-import UniformTypeIdentifiers
 import UIKit
+import UniformTypeIdentifiers
 
-enum DocumentTool:String, CaseIterable, Identifiable, Codable {
-    case compose, compress, merge, split, png, jpg, extractText, searchable, ocr, rename, store, zip, unzip, long, pages, crop, watermark, sign, cards, ink, filter, table
-    var id:String { rawValue }
-    var info:(String,String,String) {
+enum DocumentTool: String, CaseIterable, Identifiable, Codable {
+    case compose, compress, merge, split, png, jpg, extractText, searchable, ocr, rename, store, zip, unzip, long,
+        pages, crop, watermark, sign, cards, ink, filter, table
+    var id: String { rawValue }
+    var info: (String, String, String) {
         switch self {
-        case .long: return ("PDF 转长图","PDF to long image","rectangle.portrait")
-        case .pages: return ("整理与提取页面","Organize pages","rectangle.grid.2x2")
-        case .crop: return ("裁剪页边","Crop margins","crop")
-        case .watermark: return ("添加水印","Watermark","textformat")
-        case .sign: return ("手写签名","Sign PDF","signature")
-        case .cards: return ("证件排版与水印","ID on A4","person.text.rectangle")
-        case .ink: return ("提取透明签名","Extract signature","pencil.tip.crop.circle")
-        case .filter: return ("扫描增强","Clean scans","camera.filters")
-        case .table: return ("表格转 Excel","Table to Excel","tablecells")
-        case .compose: return ("图片转 PDF","Images to PDF","photo.stack")
-        case .compress: return ("指定大小压缩","Compress PDF","arrow.down.right.and.arrow.up.left")
-        case .merge: return ("合并 PDF","Merge PDFs","doc.on.doc")
-        case .split: return ("逐页拆分","Split PDF","scissors")
-        case .png: return ("PDF 转 PNG","PDF to PNG","photo")
-        case .jpg: return ("PDF 转 JPG","PDF to JPG","photo.on.rectangle")
-        case .extractText: return ("PDF 转文字","PDF to text","text.alignleft")
-        case .searchable: return ("可搜索 PDF","Searchable PDF","doc.text.magnifyingglass")
-        case .ocr: return ("图片识字","Image to text","text.viewfinder")
-        case .rename: return ("批量重命名","Batch rename","character.cursor.ibeam")
-        case .zip: return ("压缩为 ZIP","Create ZIP","archivebox")
-        case .unzip: return ("解压 ZIP","Extract ZIP","doc.zipper")
-        case .store: return ("导入文件","Import files","folder.badge.plus")
+        case .long: return ("PDF 转长图", "PDF to long image", "rectangle.portrait")
+        case .pages: return ("整理与提取页面", "Organize pages", "rectangle.grid.2x2")
+        case .crop: return ("裁剪页边", "Crop margins", "crop")
+        case .watermark: return ("添加水印", "Watermark", "textformat")
+        case .sign: return ("手写签名", "Sign PDF", "signature")
+        case .cards: return ("证件排版与水印", "ID on A4", "person.text.rectangle")
+        case .ink: return ("提取透明签名", "Extract signature", "pencil.tip.crop.circle")
+        case .filter: return ("扫描增强", "Clean scans", "camera.filters")
+        case .table: return ("表格转 Excel", "Table to Excel", "tablecells")
+        case .compose: return ("图片转 PDF", "Images to PDF", "photo.stack")
+        case .compress: return ("指定大小压缩", "Compress PDF", "arrow.down.right.and.arrow.up.left")
+        case .merge: return ("合并 PDF", "Merge PDFs", "doc.on.doc")
+        case .split: return ("逐页拆分", "Split PDF", "scissors")
+        case .png: return ("PDF 转 PNG", "PDF to PNG", "photo")
+        case .jpg: return ("PDF 转 JPG", "PDF to JPG", "photo.on.rectangle")
+        case .extractText: return ("PDF 转文字", "PDF to text", "text.alignleft")
+        case .searchable: return ("可搜索 PDF", "Searchable PDF", "doc.text.magnifyingglass")
+        case .ocr: return ("图片识字", "Image to text", "text.viewfinder")
+        case .rename: return ("批量重命名", "Batch rename", "character.cursor.ibeam")
+        case .zip: return ("压缩为 ZIP", "Create ZIP", "archivebox")
+        case .unzip: return ("解压 ZIP", "Extract ZIP", "doc.zipper")
+        case .store: return ("导入文件", "Import files", "folder.badge.plus")
         }
     }
-    var name:String { tr(info.0,info.1) }
-    var symbol:String { info.2 }
-    var types:[UTType] {
+    var name: String { tr(info.0, info.1) }
+    var symbol: String { info.2 }
+    var types: [UTType] {
         switch self {
-        case .compose,.ocr,.cards,.filter,.ink: return [.image]
-        case .table: return [.image,.pdf]
-        case .store,.rename,.zip: return [.data]
+        case .compose, .ocr, .cards, .filter, .ink: return [.image]
+        case .table: return [.image, .pdf]
+        case .store, .rename, .zip: return [.data]
         case .unzip: return [.zip]
         default: return [.pdf]
         }
     }
-    var acceptsPhotos:Bool { types.contains(.image) || types.contains(.data) }
-    var group:String {
+    var acceptsPhotos: Bool { types.contains(.image) || types.contains(.data) }
+    var group: String {
         switch self {
-        case .cards,.filter: return tr("扫描与证件","Scan and ID")
-        case .sign,.ink,.watermark: return tr("签名与隐私","Sign and protect")
-        case .table: return tr("表格","Spreadsheets")
-        case .compose,.png,.jpg,.extractText,.long: return tr("PDF 转换","Convert PDF")
-        case .searchable,.ocr: return tr("文字识别","Recognize text")
-        case .store,.rename,.zip,.unzip: return tr("文件管理","Manage files")
-        default: return tr("PDF 编辑","Edit PDF")
+        case .cards, .filter: return tr("扫描与证件", "Scan and ID")
+        case .sign, .ink, .watermark: return tr("签名与隐私", "Sign and protect")
+        case .table: return tr("表格", "Spreadsheets")
+        case .compose, .png, .jpg, .extractText, .long: return tr("PDF 转换", "Convert PDF")
+        case .searchable, .ocr: return tr("文字识别", "Recognize text")
+        case .store, .rename, .zip, .unzip: return tr("文件管理", "Manage files")
+        default: return tr("PDF 编辑", "Edit PDF")
         }
     }
 }
-struct DocumentStep:Codable, Identifiable {
+struct DocumentStep: Codable, Identifiable {
     var id = UUID()
-    var tool:DocumentTool
-    var paper:Paper = .a4
+    var tool: DocumentTool
+    var paper: Paper = .a4
     var horizontal = false
     var target = 0
     var text = ""
     var mark = Mark()
     var margin = 0.05
     var page = 1
-    var ink:Data?
-    var style:ScanStyle = .original
+    var ink: Data?
+    var style: ScanStyle = .original
     var range = ""
 }
 protocol ProcessingNode {
-    var tool:DocumentTool { get }
-    func run(_ files:[URL],in folder:URL,progress:Progress) async throws -> DocumentProduct
+    var tool: DocumentTool { get }
+    func run(_ files: [URL], in folder: URL, progress: Progress) async throws -> DocumentProduct
 }
 extension DocumentStep: ProcessingNode {
-    func run(_ files:[URL],in folder:URL,progress:Progress) async throws -> DocumentProduct {
+    func run(_ files: [URL], in folder: URL, progress: Progress) async throws -> DocumentProduct {
         try PDFProcessor.check(progress)
         guard !files.isEmpty else { throw DocumentIssue.invalid }
         switch tool {
         case .cards:
-            return DocumentProduct(files:try PhotoEngine.cards(files,step:self,folder:folder))
-        case .filter,.ink:
-            return DocumentProduct(files:try PhotoEngine.filtered(files,step:self,folder:folder,progress:progress))
+            return DocumentProduct(files: try PhotoEngine.cards(files, step: self, folder: folder))
+        case .filter, .ink:
+            return DocumentProduct(
+                files: try PhotoEngine.filtered(files, step: self, folder: folder, progress: progress))
         case .table:
-            let review = try await TableReader().batch(files,progress:progress)
-            return DocumentProduct(files:[],tables:review)
+            let review = try await TableReader().batch(files, progress: progress)
+            return DocumentProduct(files: [], tables: review)
         case .pages:
             var book = PDFBook()
-            for file in files { try book.append(PDFProcessor.inspect(file,name:file.lastPathComponent)) }
+            for file in files { try book.append(PDFProcessor.inspect(file, name: file.lastPathComponent)) }
             if !range.isEmpty { try book.select(range) }
-            return DocumentProduct(files:[],book:book)
-        case .long,.crop,.watermark,.sign:
+            return DocumentProduct(files: [], book: book)
+        case .long, .crop, .watermark, .sign:
             var results = [URL]()
-            for (i,file) in files.enumerated() {
-                _ = try PDFProcessor.inspect(file,name:file.lastPathComponent)
-                guard let doc = PDFDocument(url:file) else { throw DocumentIssue.invalid }
-                let target = folder.appending(path:"Output-\(i+1)." + (tool == .long ? "png" : "pdf"))
+            for (i, file) in files.enumerated() {
+                _ = try PDFProcessor.inspect(file, name: file.lastPathComponent)
+                guard let doc = PDFDocument(url: file) else { throw DocumentIssue.invalid }
+                let target = folder.appending(path: "Output-\(i+1)." + (tool == .long ? "png" : "pdf"))
                 progress.totalUnitCount = Int64(doc.pageCount)
                 progress.completedUnitCount = 0
-                if tool == .long { try PageEngine.longImage(doc,to:target,progress:progress) }
-                else { try PageEngine.modify(doc,step:self,to:target,progress:progress) }
+                if tool == .long {
+                    try PageEngine.longImage(doc, to: target, progress: progress)
+                } else {
+                    try PageEngine.modify(doc, step: self, to: target, progress: progress)
+                }
                 results.append(target)
             }
-            return DocumentProduct(files:results)
-        case .zip,.unzip:
-            return DocumentProduct(files:try ArchiveEngine.run(files,into:folder,extract:tool == .unzip,progress:progress))
-        case .store,.rename:
+            return DocumentProduct(files: results)
+        case .zip, .unzip:
+            return DocumentProduct(
+                files: try ArchiveEngine.run(files, into: folder, extract: tool == .unzip, progress: progress))
+        case .store, .rename:
             for file in files { try DocumentDisk.verify(file) }
-            return DocumentProduct(files:files)
+            return DocumentProduct(files: files)
         case .compose:
-            let inputs = style == .original ? files : try PhotoEngine.filtered(files,step:self,folder:folder,progress:progress)
+            let inputs =
+                style == .original
+                ? files : try PhotoEngine.filtered(files, step: self, folder: folder, progress: progress)
             progress.completedUnitCount = 0
-            return try Imaging.compose(inputs,paper:paper,horizontal:horizontal,target:target,folder:folder,progress:progress)
+            return try Imaging.compose(
+                inputs, paper: paper, horizontal: horizontal, target: target, folder: folder, progress: progress)
         case .ocr:
             var body = [String]()
             progress.totalUnitCount = Int64(files.count)
             for file in files {
                 try PDFProcessor.check(progress)
                 let lines = try autoreleasepool { () throws -> [String] in
-                    guard let image = try Imaging.decode(file,edge:3000).cgImage else { throw DocumentIssue.invalid }
+                    guard let image = try Imaging.decode(file, edge: 3000).cgImage else { throw DocumentIssue.invalid }
                     return try PDFPageText.recognize(image).map(\.text)
                 }
                 guard !lines.isEmpty else { throw PDFProcessor.Failure.noText }
-                body.append(lines.joined(separator:"\n"))
+                body.append(lines.joined(separator: "\n"))
                 progress.completedUnitCount += 1
             }
-            let url = folder.appending(path:"OCR.txt")
-            try body.joined(separator:"\n\n").write(to:url,atomically:true,encoding:.utf8)
-            return DocumentProduct(files:[url])
+            let url = folder.appending(path: "OCR.txt")
+            try body.joined(separator: "\n\n").write(to: url, atomically: true, encoding: .utf8)
+            return DocumentProduct(files: [url])
         default:
             var output = [URL]()
             var leaves = [PDFLeaf]()
-            var before = 0, after = 0, misses = 0
+            var before = 0
+            var after = 0
+            var misses = 0
             for file in files {
-                let pages = try PDFProcessor.inspect(file,name:file.lastPathComponent)
+                let pages = try PDFProcessor.inspect(file, name: file.lastPathComponent)
                 if tool == .merge {
                     guard pages.count <= PDFBook.limit - leaves.count else { throw PDFProcessor.Failure.limit }
                     leaves += pages
                     continue
                 }
-                let part = try DocumentDisk.directory(folder.appending(path:UUID().uuidString))
-                let mode:PDFOutput
+                let part = try DocumentDisk.directory(folder.appending(path: UUID().uuidString))
+                let mode: PDFOutput
                 switch tool {
                 case .split: mode = .split
-                case .png,.jpg: mode = .images
+                case .png, .jpg: mode = .images
                 case .extractText: mode = .text
                 case .searchable: mode = .searchable
                 case .compress: mode = .compressed
                 default: throw DocumentIssue.invalid
                 }
-                var results = try PDFProcessor.export(pages,as:mode,to:part,progress:progress)
+                var results = try PDFProcessor.export(pages, as: mode, to: part, progress: progress)
                 if tool == .compress {
-                    results[0] = try PageEngine.optimize(file,initial:results[0],target:target,progress:progress)
+                    results[0] = try PageEngine.optimize(file, initial: results[0], target: target, progress: progress)
                     if target > 0, try results[0].bytes() > target { misses += 1 }
                 }
                 if tool == .jpg {
@@ -160,20 +171,27 @@ extension DocumentStep: ProcessingNode {
                         try PDFProcessor.check(progress)
                         try autoreleasepool {
                             let url = png.deletingPathExtension().appendingPathExtension("jpg")
-                            guard let bytes = try Imaging.decode(png,edge:2400).jpegData(compressionQuality:0.9) else { throw DocumentIssue.write }
-                            try bytes.write(to:url)
+                            guard let bytes = try Imaging.decode(png, edge: 2400).jpegData(compressionQuality: 0.9)
+                            else { throw DocumentIssue.write }
+                            try bytes.write(to: url)
                             output.append(url)
                         }
                     }
-                } else { output += results }
+                } else {
+                    output += results
+                }
                 before += try file.bytes()
                 for url in results { after += try url.bytes() }
             }
-            if tool == .merge { output = try PDFProcessor.export(leaves,as:.combined,to:folder,progress:progress) }
-            if tool == .compress {
-                return DocumentProduct(files:output,baseline:files.count == 1 ? files[0] : nil,before:before,after:after,target:target,misses:misses)
+            if tool == .merge {
+                output = try PDFProcessor.export(leaves, as: .combined, to: folder, progress: progress)
             }
-            return DocumentProduct(files:output)
+            if tool == .compress {
+                return DocumentProduct(
+                    files: output, baseline: files.count == 1 ? files[0] : nil, before: before, after: after,
+                    target: target, misses: misses)
+            }
+            return DocumentProduct(files: output)
         }
     }
 }

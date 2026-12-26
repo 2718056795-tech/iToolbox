@@ -6,6 +6,15 @@ struct ToolboxApp: App {
     @AppStorage("appearance") private var appearance = 0
     @StateObject private var monitor = Monitor()
 
+    init() {
+        // Only discard documents staged by the previous process.
+        let scratch = DocumentDisk.scratch
+        let previous = scratch.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        if (try? FileManager.default.moveItem(at:scratch, to:previous)) != nil {
+            Task.detached(priority:.utility) { DocumentDisk.clean(previous) }
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ToolboxTabs(monitor: monitor)

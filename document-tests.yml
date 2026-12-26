@@ -1,4 +1,8 @@
 include: [project.yml]
+settings:
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
 targets:
   DocumentTests:
     type: bundle.unit-test

@@ -37,3 +37,19 @@ final class ExtractedTableTests: XCTestCase {
                        "\u{feff}\"甲,\"\"乙\"\"\n丙\",\"'\t=1+1\",\"'+SUM(A1)\",\"-1.25\",\"'@bad\",\"'＝2\"\r\n")
     }
 }
+
+extension ExtractedTableTests {
+    func testJoinRetainsRepeatedBodyRowsAndOffsetsSpans() throws {
+        let one = ExtractedTable(page:1,number:1,estimated:false,rows:[["编号","金额"],["00002","-9.50"]])
+        var two = ExtractedTable(page:2,number:1,estimated:false,
+            rows:[["编号","金额"],["00002","-9.50"],["合计",""]],
+            merged:[.init(rows:2...2,columns:0...1,text:"合计")])
+        let combined = try XCTUnwrap(ExtractedTable.joined([one,two]))
+        XCTAssertEqual(combined.rows.count,4)
+        XCTAssertEqual(combined.rows[1],combined.rows[2])
+        XCTAssertEqual(combined.merged[0].rows,3...3)
+        two.rows[0][1] = "数量"
+        XCTAssertNil(ExtractedTable.joined([one,two]))
+        XCTAssertNil(ExtractedTable.joined(Array(repeating:one,count:501)))
+    }
+}

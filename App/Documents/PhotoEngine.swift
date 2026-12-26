@@ -1,91 +1,103 @@
 import CoreImage
 import UIKit
 
-enum ScanStyle:String,CaseIterable,Codable {
-    case original,enhance,mono,clean
-    var label:String {
+enum ScanStyle: String, CaseIterable, Codable {
+    case original, enhance, mono, clean
+    var label: String {
         switch self {
-        case .original: return tr("原色","Original")
-        case .enhance: return tr("增强","Enhance")
-        case .mono: return tr("黑白","B&W")
-        case .clean: return tr("去灰底与阴影","Remove shadows")
+        case .original: return tr("原色", "Original")
+        case .enhance: return tr("增强", "Enhance")
+        case .mono: return tr("黑白", "B&W")
+        case .clean: return tr("去灰底与阴影", "Remove shadows")
         }
     }
 }
 
 enum PhotoEngine {
-    static let context = CIContext(options:[.cacheIntermediates:false])
-    static func process(_ image:UIImage,style:ScanStyle,ink:Bool = false) throws -> UIImage {
+    static let context = CIContext(options: [.cacheIntermediates: false])
+    static func process(_ image: UIImage, style: ScanStyle, ink: Bool = false) throws -> UIImage {
         guard let cg = image.cgImage else { throw DocumentIssue.invalid }
-        let source = CIImage(cgImage:cg)
+        let source = CIImage(cgImage: cg)
         var result = source
         let extent = source.extent
         if style == .clean || ink {
-            let gray = source.applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:0])
-            let background = gray.clampedToExtent().applyingFilter("CIMorphologyMaximum",parameters:["inputRadius":12])
-                .applyingGaussianBlur(sigma:10).cropped(to:extent)
-            result = background.applyingFilter("CIDivideBlendMode",parameters:[kCIInputBackgroundImageKey:gray])
-                .applyingFilter("CIColorControls",parameters:[kCIInputContrastKey:1.4])
+            let gray = source.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+            let background = gray.clampedToExtent().applyingFilter(
+                "CIMorphologyMaximum", parameters: ["inputRadius": 12]
+            )
+            .applyingGaussianBlur(sigma: 10).cropped(to: extent)
+            result = background.applyingFilter("CIDivideBlendMode", parameters: [kCIInputBackgroundImageKey: gray])
+                .applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.4])
         } else if style == .enhance {
-            result = source.applyingFilter("CIColorControls",parameters:[kCIInputContrastKey:1.18,kCIInputBrightnessKey:0.05])
-                .applyingFilter("CISharpenLuminance",parameters:[kCIInputSharpnessKey:0.55])
+            result = source.applyingFilter(
+                "CIColorControls", parameters: [kCIInputContrastKey: 1.18, kCIInputBrightnessKey: 0.05]
+            )
+            .applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: 0.55])
         } else if style == .mono {
-            result = source.applyingFilter("CIColorControls",parameters:[kCIInputSaturationKey:0])
-                .applyingFilter("CIColorThreshold",parameters:["inputThreshold":0.59])
+            result = source.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+                .applyingFilter("CIColorThreshold", parameters: ["inputThreshold": 0.59])
         }
         if ink {
             result = result.applyingFilter("CIColorInvert").applyingFilter("CIMaskToAlpha")
-                .applyingFilter("CIColorMatrix",parameters:["inputRVector":CIVector(x:0,y:0,z:0,w:0),
-                    "inputGVector":CIVector(x:0,y:0,z:0,w:0),"inputBVector":CIVector(x:0,y:0,z:0,w:0)])
+                .applyingFilter(
+                    "CIColorMatrix",
+                    parameters: [
+                        "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                        "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                        "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                    ])
         }
-        guard let output = context.createCGImage(result,from:extent) else { throw DocumentIssue.write }
-        return UIImage(cgImage:output)
+        guard let output = context.createCGImage(result, from: extent) else { throw DocumentIssue.write }
+        return UIImage(cgImage: output)
     }
-    static func filtered(_ files:[URL],step:DocumentStep,folder:URL,progress:Progress) throws -> [URL] {
+    static func filtered(_ files: [URL], step: DocumentStep, folder: URL, progress: Progress) throws -> [URL] {
         progress.totalUnitCount = Int64(files.count)
-        return try files.enumerated().map { i,file in
+        return try files.enumerated().map { i, file in
             try autoreleasepool {
                 try PDFProcessor.check(progress)
-                let image = try process(Imaging.decode(file,edge:2800),style:step.style,ink:step.tool == .ink)
-                let url = folder.appending(path:"Scan-\(i+1).png")
-                guard let cg = image.cgImage,PDFRaster.writePNG(cg,to:url) else { throw DocumentIssue.write }
+                let image = try process(Imaging.decode(file, edge: 2800), style: step.style, ink: step.tool == .ink)
+                let url = folder.appending(path: "Scan-\(i+1).png")
+                guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: url) else { throw DocumentIssue.write }
                 progress.completedUnitCount += 1
                 return url
             }
         }
     }
-    static func cards(_ files:[URL],step:DocumentStep,folder:URL) throws -> [URL] {
-        guard files.count == 2 else { throw DocumentIssue("请分别选择正面和背面两张已裁边的照片。","Choose exactly two cropped photos, front then back.") }
-        let images = try files.map { try Imaging.decode($0,edge:1600) }
-        let paper = CGSize(width:595.28,height:841.89)
-        let factor = 72/25.4 * step.mark.scale
-        let size = CGSize(width:85.60*factor,height:53.98*factor)
-        func paint(_ c:CGContext) {
-            let x = (paper.width-size.width)*step.mark.x
-            let y = (paper.height-size.height*2-48)*step.mark.y
-            for (i,image) in images.enumerated() {
-                let rect = CGRect(x:x,y:y+CGFloat(i)*(size.height+48),width:size.width,height:size.height)
+    static func cards(_ files: [URL], step: DocumentStep, folder: URL) throws -> [URL] {
+        guard files.count == 2 else {
+            throw DocumentIssue("请分别选择正面和背面两张已裁边的照片。", "Choose exactly two cropped photos, front then back.")
+        }
+        let images = try files.map { try Imaging.decode($0, edge: 1600) }
+        let paper = CGSize(width: 595.28, height: 841.89)
+        let factor = 72 / 25.4 * step.mark.scale
+        let size = CGSize(width: 85.60 * factor, height: 53.98 * factor)
+        func paint(_ c: CGContext) {
+            let x = (paper.width - size.width) * step.mark.x
+            let y = (paper.height - size.height * 2 - 48) * step.mark.y
+            for (i, image) in images.enumerated() {
+                let rect = CGRect(x: x, y: y + CGFloat(i) * (size.height + 48), width: size.width, height: size.height)
                 c.saveGState()
-                c.translateBy(x:rect.midX,y:rect.midY)
+                c.translateBy(x: rect.midX, y: rect.midY)
                 let rotate = image.size.height > image.size.width
-                c.rotate(by:(rotate ? .pi/2 : 0) + (step.horizontal ? .pi : 0))
-                let w = rotate ? rect.height:rect.width, h = rotate ? rect.width:rect.height
-                image.draw(in:CGRect(x:-w/2,y:-h/2,width:w,height:h))
+                c.rotate(by: (rotate ? .pi / 2 : 0) + (step.horizontal ? .pi : 0))
+                let w = rotate ? rect.height : rect.width
+                let h = rotate ? rect.width : rect.height
+                image.draw(in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
                 c.restoreGState()
-                step.mark.draw(step.text,in:rect,context:c)
+                step.mark.draw(step.text, in: rect, context: c)
             }
         }
-        let pdf = folder.appending(path:"A4.pdf")
-        let png = folder.appending(path:"A4.png")
-        try UIGraphicsPDFRenderer(bounds:CGRect(origin:.zero,size:paper)).writePDF(to:pdf) { ctx in
+        let pdf = folder.appending(path: "A4.pdf")
+        let png = folder.appending(path: "A4.png")
+        try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: paper)).writePDF(to: pdf) { ctx in
             ctx.beginPage()
             paint(ctx.cgContext)
         }
-        let image = Imaging.canvas(CGSize(width:1786,height:2526)) { c in
-            c.scaleBy(x:3,y:3)
+        let image = Imaging.canvas(CGSize(width: 1786, height: 2526)) { c in
+            c.scaleBy(x: 3, y: 3)
             paint(c)
         }
-        guard let cg = image.cgImage,PDFRaster.writePNG(cg,to:png) else { throw DocumentIssue.write }
-        return [pdf,png]
+        guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: png) else { throw DocumentIssue.write }
+        return [pdf, png]
     }
 }

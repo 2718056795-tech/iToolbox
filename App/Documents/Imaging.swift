@@ -1,102 +1,124 @@
-import UIKit
-import PDFKit
-import ImageIO
 import CoreImage
+import ImageIO
+import PDFKit
+import UIKit
 
 enum Paper: String, Codable, CaseIterable {
-    case a4 = "A4", letter = "Letter", fit = "Fit"
-    var label:String { self == .fit ? tr("随图","Fit") : rawValue }
-    func size(_ image:CGSize, landscape:Bool) -> CGSize {
+    case a4 = "A4"
+    case letter = "Letter"
+    case fit = "Fit"
+    var label: String { self == .fit ? tr("随图", "Fit") : rawValue }
+    func size(_ image: CGSize, landscape: Bool) -> CGSize {
         if self == .fit {
-            let factor = 842 / max(image.width,image.height)
-            return CGSize(width:max(1,image.width*factor),height:max(1,image.height*factor))
+            let factor = 842 / max(image.width, image.height)
+            return CGSize(width: max(1, image.width * factor), height: max(1, image.height * factor))
         }
-        let size = self == .a4 ? CGSize(width:595.28,height:841.89) : CGSize(width:612,height:792)
-        return landscape ? CGSize(width:size.height,height:size.width) : size
+        let size = self == .a4 ? CGSize(width: 595.28, height: 841.89) : CGSize(width: 612, height: 792)
+        return landscape ? CGSize(width: size.height, height: size.width) : size
     }
 }
 
 struct DocumentProduct {
-    var files:[URL]
-    var baseline:URL?
+    var files: [URL]
+    var baseline: URL?
     var before = 0
     var after = 0
     var target = 0
     var misses = 0
-    var tables:[ReviewTable] = []
-    var book:PDFBook?
-    var missed:Bool { misses > 0 || (files.count == 1 && target > 0 && after > target) }
+    var tables: [ReviewTable] = []
+    var book: PDFBook?
+    var missed: Bool { misses > 0 || (files.count == 1 && target > 0 && after > target) }
 }
 
 enum Imaging {
-    static func decode(_ url:URL,edge:Int) throws -> UIImage {
-        let opts:[CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
-            kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:edge]
-        guard let src = CGImageSourceCreateWithURL(url as CFURL,nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(src,0,opts as CFDictionary) else { throw DocumentIssue.invalid }
-        return UIImage(cgImage:cg)
+    static func decode(_ url: URL, edge: Int) throws -> UIImage {
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: edge,
+        ]
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        else { throw DocumentIssue.invalid }
+        return UIImage(cgImage: cg)
     }
-    static func canvas(_ size: CGSize, opaque:Bool = true, _ paint:(CGContext)->Void) -> UIImage {
+    static func canvas(_ size: CGSize, opaque: Bool = true, _ paint: (CGContext) -> Void) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = opaque
-        return UIGraphicsImageRenderer(size:size,format:format).image { r in
-            if opaque { UIColor.white.setFill(); r.fill(CGRect(origin:.zero,size:size)) }
+        return UIGraphicsImageRenderer(size: size, format: format).image { r in
+            if opaque {
+                UIColor.white.setFill()
+                r.fill(CGRect(origin: .zero, size: size))
+            }
             paint(r.cgContext)
         }
     }
-    static func render(_ files:[URL], paper:Paper, horizontal:Bool, edge:Int, quality:CGFloat,
-                       to url:URL, progress:Progress) throws {
-        var box = CGRect(x:0,y:0,width:595,height:842)
-        guard let pdf = CGContext(url as CFURL,mediaBox:&box,nil) else { throw DocumentIssue.write }
+    static func render(
+        _ files: [URL], paper: Paper, horizontal: Bool, edge: Int, quality: CGFloat,
+        to url: URL, progress: Progress
+    ) throws {
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { throw DocumentIssue.write }
         do {
             defer { pdf.closePDF() }
             for file in files {
                 try autoreleasepool {
                     try PDFProcessor.check(progress)
-                    let image = try decode(file,edge:edge)
-                    let size = paper.size(image.size,landscape:horizontal)
-                    var page = CGRect(origin:.zero,size:size)
-                    pdf.beginPage(mediaBox:&page)
-                    let scale = min(size.width/image.size.width,size.height/image.size.height)
-                    let rect = CGRect(x:(size.width-image.size.width*scale)/2,y:(size.height-image.size.height*scale)/2,
-                                      width:image.size.width*scale,height:image.size.height*scale)
-                    let flat = canvas(image.size) { _ in image.draw(at:.zero) }
-                    guard let data = flat.jpegData(compressionQuality:quality),
-                          let provider = CGDataProvider(data:data as CFData),
-                          let encoded = CGImage(jpegDataProviderSource:provider,decode:nil,
-                                                shouldInterpolate:true,intent:.defaultIntent) else { throw DocumentIssue.write }
-                    pdf.draw(encoded,in:rect)
+                    let image = try decode(file, edge: edge)
+                    let size = paper.size(image.size, landscape: horizontal)
+                    var page = CGRect(origin: .zero, size: size)
+                    pdf.beginPage(mediaBox: &page)
+                    let scale = min(size.width / image.size.width, size.height / image.size.height)
+                    let rect = CGRect(
+                        x: (size.width - image.size.width * scale) / 2,
+                        y: (size.height - image.size.height * scale) / 2,
+                        width: image.size.width * scale, height: image.size.height * scale)
+                    let flat = canvas(image.size) { _ in image.draw(at: .zero) }
+                    guard let data = flat.jpegData(compressionQuality: quality),
+                        let provider = CGDataProvider(data: data as CFData),
+                        let encoded = CGImage(
+                            jpegDataProviderSource: provider, decode: nil,
+                            shouldInterpolate: true, intent: .defaultIntent)
+                    else { throw DocumentIssue.write }
+                    pdf.draw(encoded, in: rect)
                     pdf.endPage()
                     progress.completedUnitCount += 1
                 }
             }
         }
-        try DocumentDisk.verify(url,pages:files.count)
+        try DocumentDisk.verify(url, pages: files.count)
     }
 
-    static func compose(_ files:[URL], paper:Paper, horizontal:Bool, target:Int,
-                        folder:URL, progress:Progress) throws -> DocumentProduct {
+    static func compose(
+        _ files: [URL], paper: Paper, horizontal: Bool, target: Int,
+        folder: URL, progress: Progress
+    ) throws -> DocumentProduct {
         guard !files.isEmpty, files.count <= 500 else { throw DocumentIssue.invalid }
-        let options:[(Int,CGFloat)] = [(3200,0.94),(2600,0.83),(2200,0.72),(1800,0.63),(1450,0.55),(1200,0.48),(960,0.42)]
+        let options: [(Int, CGFloat)] = [
+            (3200, 0.94), (2600, 0.83), (2200, 0.72), (1800, 0.63), (1450, 0.55), (1200, 0.48), (960, 0.42),
+        ]
         progress.totalUnitCount = Int64(files.count * (target == 0 ? 1 : options.count))
-        var original:URL?
+        var original: URL?
         var best = folder
         var bytes = Int.max
-        for (index,pair) in options.enumerated() {
-            let url = folder.appending(path:"Image-\(index).pdf")
-            try render(files,paper:paper,horizontal:horizontal,edge:pair.0,quality:pair.1,to:url,progress:progress)
+        for (index, pair) in options.enumerated() {
+            let url = folder.appending(path: "Image-\(index).pdf")
+            try render(
+                files, paper: paper, horizontal: horizontal, edge: pair.0, quality: pair.1, to: url, progress: progress)
             if original == nil { original = url }
             let n = try url.bytes()
             if n < bytes {
                 if best != folder && best != original { DocumentDisk.clean(best) }
                 best = url
                 bytes = n
-            } else { DocumentDisk.clean(url) }
+            } else {
+                DocumentDisk.clean(url)
+            }
             if target == 0 || bytes <= target { break }
         }
         guard let original else { throw DocumentIssue.invalid }
         progress.completedUnitCount = progress.totalUnitCount
-        return DocumentProduct(files:[best],baseline:original,before:try original.bytes(),after:bytes,target:target)
+        return DocumentProduct(
+            files: [best], baseline: original, before: try original.bytes(), after: bytes, target: target)
     }
 }

@@ -1,23 +1,25 @@
-import SwiftUI
 import PDFKit
 import PencilKit
 import PhotosUI
+import SwiftUI
 
-struct PageSorter:View {
-    @State var book:PDFBook
-    var export:([PDFLeaf])->Void
-    var body:some View {
+struct PageSorter: View {
+    @State var book: PDFBook
+    var export: ([PDFLeaf]) -> Void
+    var body: some View {
         List {
             Section {
                 HStack {
-                    Button(tr("全选","All")) { book.selectAll() }
+                    Button(tr("全选", "All")) { book.selectAll() }
                     Spacer()
-                    Button(tr("旋转","Rotate"),systemImage:"rotate.right") { book.rotate() }.disabled(book.selected.isEmpty)
+                    Button(tr("旋转", "Rotate"), systemImage: "rotate.right") { book.rotate() }.disabled(
+                        book.selected.isEmpty)
                     Spacer()
-                    Button(tr("删除","Delete"),systemImage:"trash",role:.destructive) { book.remove() }
+                    Button(tr("删除", "Delete"), systemImage: "trash", role: .destructive) { book.remove() }
                         .disabled(book.selected.isEmpty || book.selected.count == book.pages.count)
                     Spacer()
-                    Button(tr("撤销","Undo"),systemImage:"arrow.uturn.backward") { book.undo() }.disabled(!book.canUndo)
+                    Button(tr("撤销", "Undo"), systemImage: "arrow.uturn.backward") { book.undo() }.disabled(
+                        !book.canUndo)
                 }.buttonStyle(.borderless).labelStyle(.iconOnly)
             }
             ForEach(book.pages) { leaf in
@@ -25,189 +27,258 @@ struct PageSorter:View {
                     book.toggle(leaf.id)
                 } label: {
                     HStack {
-                        Image(systemName:book.selected.contains(leaf.id) ? "checkmark.circle.fill" : "circle")
-                        Thumbnail(url:leaf.file,page:leaf.index).rotationEffect(.degrees(Double(leaf.rotation))).padding(.horizontal,6)
+                        Image(systemName: book.selected.contains(leaf.id) ? "checkmark.circle.fill" : "circle")
+                        Thumbnail(url: leaf.file, page: leaf.index).rotationEffect(.degrees(Double(leaf.rotation)))
+                            .padding(.horizontal, 6)
                         Text(leaf.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.primary)
                         Spacer()
                         Text("\(leaf.index+1)").monospacedDigit()
                     }
                 }.buttonStyle(.borderless)
-            }.onMove { from,to in
-                if let i = from.first { book.move(book.pages[i].id,to:book.pages[to > i ? to-1 : to].id) }
+            }.onMove { from, to in
+                if let i = from.first { book.move(book.pages[i].id, to: book.pages[to > i ? to - 1 : to].id) }
             }
-        }.environment(\.editMode,.constant(.active))
-        .navigationTitle(tr("整理页面","Pages"))
-        .safeAreaInset(edge:.bottom) {
-            Button {
-                export(book.selected.isEmpty ? book.pages : book.selectedPages)
-            } label: {
-                Text(book.selected.isEmpty ? tr("导出全部","Export all") : tr("提取所选","Extract selected")+" · \(book.selected.count)").frame(maxWidth:.infinity)
-            }.prominent().padding()
-        }
+        }.environment(\.editMode, .constant(.active))
+            .navigationTitle(tr("整理页面", "Pages"))
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    export(book.selected.isEmpty ? book.pages : book.selectedPages)
+                } label: {
+                    Text(
+                        book.selected.isEmpty
+                            ? tr("导出全部", "Export all") : tr("提取所选", "Extract selected") + " · \(book.selected.count)"
+                    ).frame(maxWidth: .infinity)
+                }.prominent().padding()
+            }
     }
 }
-struct GridReview:View {
-    @State var items:[ReviewTable]
-    var export:([ExtractedTable],Bool)->Void
+struct GridReview: View {
+    @State var items: [ReviewTable]
+    var export: ([ExtractedTable], Bool) -> Void
     @State private var index = 0
     @State private var csv = false
-    @State private var source:UIImage?
-    @State private var zoom:CGFloat = 1
-    var body:some View {
+    @State private var join = false
+    @State private var source: UIImage?
+    @State private var zoom: CGFloat = 1
+    var body: some View {
         VStack {
             HStack {
-                Picker(tr("表","Table"),selection:$index) {
-                    ForEach(items.indices,id:\.self) { i in Text("\(i+1) / \(items.count)").tag(i) }
+                Picker(tr("表", "Table"), selection: $index) {
+                    ForEach(items.indices, id: \.self) { i in Text("\(i+1) / \(items.count)").tag(i) }
                 }
-                Picker("",selection:$csv) { Text("XLSX").tag(false);Text("CSV").tag(true) }.pickerStyle(.segmented)
+                GlassTabs("输出格式", selection: $csv, options: [false, true], title: { $0 ? "CSV" : "XLSX" })
             }.padding(.horizontal)
             if let source {
                 GeometryReader { geo in
-                    ScrollView([.horizontal,.vertical]) {
-                        Image(uiImage:source).resizable().scaledToFit()
-                            .frame(width:geo.size.width*zoom,height:geo.size.height*zoom)
-                    }.onTapGesture(count:2) { zoom = zoom > 1 ? 1 : 2.5 }
-                }.frame(height:180)
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: source).resizable().scaledToFit()
+                            .frame(width: geo.size.width * zoom, height: geo.size.height * zoom)
+                    }.onTapGesture(count: 2) { zoom = zoom > 1 ? 1 : 2.5 }
+                }.frame(height: 180)
             }
-            Text(items[index].table.estimated ? tr("估算行列，请逐格检查","Estimated layout. Check all cells.") : tr("点按单元格校正，双击原图放大","Edit cells. Double-tap the source to zoom."))
-                .foregroundStyle(.secondary).font(.footnote)
-            ScrollView([.vertical,.horizontal]) {
-                LazyVStack(spacing:0) {
-                    ForEach(items[index].table.rows.indices,id:\.self) { row in
-                        HStack(spacing:0) {
-                            Text("\(row+1)").font(.caption).foregroundStyle(.secondary).frame(width:36)
-                            ForEach(0..<items[index].table.width,id:\.self) { col in
-                                TextField("",text:$items[index].table.rows[row][col]).autocorrectionDisabled()
-                                    .frame(width:126,height:44).padding(.horizontal,6)
+            Text(
+                items[index].table.estimated
+                    ? tr("估算行列，请逐格检查", "Estimated layout. Check all cells.")
+                    : tr("点按单元格校正，双击原图放大", "Edit cells. Double-tap the source to zoom.")
+            )
+            .foregroundStyle(.secondary).font(.footnote)
+            ScrollView([.vertical, .horizontal]) {
+                LazyVStack(spacing: 0) {
+                    ForEach(items[index].table.rows.indices, id: \.self) { row in
+                        HStack(spacing: 0) {
+                            Text("\(row+1)").font(.caption).foregroundStyle(.secondary).frame(width: 36)
+                            ForEach(0..<items[index].table.width, id: \.self) { col in
+                                TextField("", text: $items[index].table.rows[row][col]).autocorrectionDisabled()
+                                    .frame(width: 126, height: 44).padding(.horizontal, 6)
                                     .border(.quaternary).accessibilityLabel("\(row+1), \(col+1)")
                             }
                         }
                     }
                 }
             }.id(index)
-            Button(tr("确认导出","Confirm export")) { export(items.map(\.table),csv) }.prominent()
-        }.navigationTitle(tr("核对表格","Review tables")).padding(.bottom)
-        .task(id:index) {
-            let item = items[index]
-            let image:UIImage? = await Task.detached {
-                if item.source.isPDF,let d = CGPDFDocument(item.source as CFURL),let page = d.page(at:item.index+1),
-                   let cg = PDFRaster.recognition.render(page) { return UIImage(cgImage:cg) }
-                return try? Imaging.decode(item.source,edge:1800)
-            }.value
-            if !Task.isCancelled { source = image;zoom = 1 }
-        }
+            if items.count > 1 {
+                Toggle("合并相同表头，去掉重复首行", isOn: $join)
+                    .font(.footnote).padding(.horizontal)
+                if join && ExtractedTable.joined(items.map(\.table)) == nil {
+                    Text("需列数、首行一致且合并后不超过 500 行。").font(.caption)
+                }
+            }
+            Button(tr("确认导出", "Confirm export")) {
+                if join {
+                    if let merged = ExtractedTable.joined(items.map(\.table)) { export([merged], csv) }
+                } else {
+                    export(items.map(\.table), csv)
+                }
+            }.prominent().disabled(join && ExtractedTable.joined(items.map(\.table)) == nil)
+        }.navigationTitle(tr("核对表格", "Review tables")).padding(.bottom)
+            .task(id: index) {
+                let item = items[index]
+                let image: UIImage? = await Task.detached {
+                    if item.source.isPDF, let d = CGPDFDocument(item.source as CFURL),
+                        let page = d.page(at: item.index + 1),
+                        let cg = PDFRaster.recognition.render(page)
+                    {
+                        return UIImage(cgImage: cg)
+                    }
+                    return try? Imaging.decode(item.source, edge: 1800)
+                }.value
+                if !Task.isCancelled {
+                    source = image
+                    zoom = 1
+                }
+            }
     }
 }
 
-struct InkPad:UIViewRepresentable {
-    let pad:PKCanvasView
-    func makeUIView(context:Context)->PKCanvasView {
+struct InkPad: UIViewRepresentable {
+    let pad: PKCanvasView
+    func makeUIView(context: Context) -> PKCanvasView {
         pad.drawingPolicy = .anyInput
-        pad.tool = PKInkingTool(.pen,color:.black,width:3)
+        pad.tool = PKInkingTool(.pen, color: .black, width: 3)
         pad.overrideUserInterfaceStyle = .light
         pad.backgroundColor = .white
         return pad
     }
-    func updateUIView(_ view:PKCanvasView,context:Context) {}
+    func updateUIView(_ view: PKCanvasView, context: Context) {}
 }
-struct SignOptions:View {
-    @Binding var step:DocumentStep
+struct SignOptions: View {
+    @Binding var step: DocumentStep
     @State private var pad = PKCanvasView()
-    @State private var error:String?
-    @State private var keys:[URL] = []
+    @State private var error: String?
+    @State private var keys: [URL] = []
     @State private var picking = false
-    static let path = URL.applicationSupportDirectory.appending(path:"Signatures")
-    func refresh() { keys = (try? DocumentDisk.fm.contentsOfDirectory(at:Self.path,includingPropertiesForKeys:nil)) ?? [] }
-    var body:some View {
-        Section(tr("签名笔迹","Signature")) {
-            InkPad(pad:pad).frame(height:140).clipShape(.rect(cornerRadius:8))
+    static let path = URL.applicationSupportDirectory.appending(path: "Signatures")
+    func refresh() {
+        keys = (try? DocumentDisk.fm.contentsOfDirectory(at: Self.path, includingPropertiesForKeys: nil)) ?? []
+    }
+    var body: some View {
+        Section(tr("签名笔迹", "Signature")) {
+            InkPad(pad: pad).frame(height: 140).clipShape(.rect(cornerRadius: 8))
             HStack {
-                Button(tr("清空","Clear")) { pad.drawing = PKDrawing(); step.ink = nil }
+                Button(tr("清空", "Clear")) {
+                    pad.drawing = PKDrawing()
+                    step.ink = nil
+                }
                 Spacer()
-                Button(tr("采用手写","Use drawing")) {
+                Button(tr("采用手写", "Use drawing")) {
                     let rect = pad.drawing.bounds
                     if !rect.isEmpty && !rect.isNull {
-                        step.ink = pad.drawing.image(from:rect.insetBy(dx:-4,dy:-4),scale:3).pngData()
+                        step.ink = pad.drawing.image(from: rect.insetBy(dx: -4, dy: -4), scale: 3).pngData()
                     }
                 }
                 Spacer()
-                Button(tr("导入 PNG","Import PNG")) { picking = true }
+                Button(tr("导入 PNG", "Import PNG")) { picking = true }
             }.buttonStyle(.borderless)
-            if let data = step.ink,let image = UIImage(data:data) {
-                Image(uiImage:image).resizable().scaledToFit().frame(height:60).background(Color.white)
-                Button(tr("存为常用签名","Save signature")) {
+            if let data = step.ink, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFit().frame(height: 60).background(Color.white)
+                Button(tr("存为常用签名", "Save signature")) {
                     do {
                         let path = try DocumentDisk.directory(Self.path)
-                        try data.write(to:path.appending(path:UUID().uuidString+".png"),options:.completeFileProtection)
+                        try data.write(
+                            to: path.appending(path: UUID().uuidString + ".png"), options: .completeFileProtection)
                         refresh()
                     } catch { self.error = error.localizedDescription }
                 }
             }
-            ForEach(keys,id:\.self) { url in
-                Button { step.ink = try? Data(contentsOf:url) } label: { Thumbnail(url:url).background(.white) }
-                    .swipeActions { Button(tr("移除","Remove"),role:.destructive) { DocumentDisk.clean(url);refresh() } }
+            ForEach(keys, id: \.self) { url in
+                Button {
+                    step.ink = try? Data(contentsOf: url)
+                } label: {
+                    Thumbnail(url: url).background(.white)
+                }
+                .swipeActions {
+                    Button(tr("移除", "Remove"), role: .destructive) {
+                        DocumentDisk.clean(url)
+                        refresh()
+                    }
+                }
             }
-            Stepper(tr("页码","Page")+" \(step.page)",value:$step.page,in:1...500)
+            Stepper(tr("页码", "Page") + " \(step.page)", value: $step.page, in: 1...500)
         }.onAppear { refresh() }
-        .fileImporter(isPresented:$picking,allowedContentTypes:[.png]) { result in
-            Task {
-                do {
-                    let file = try result.get()
-                    step.ink = try await Task.detached {
-                        let scoped = file.startAccessingSecurityScopedResource()
-                        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-                        return try Imaging.decode(file,edge:1300).pngData()
-                    }.value
-                } catch { self.error = error.localizedDescription }
-            }
-        }.problem($error)
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.png]) { result in
+                Task {
+                    do {
+                        let file = try result.get()
+                        step.ink = try await Task.detached {
+                            let scoped = file.startAccessingSecurityScopedResource()
+                            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+                            return try Imaging.decode(file, edge: 1300).pngData()
+                        }.value
+                    } catch { self.error = error.localizedDescription }
+                }
+            }.problem($error)
     }
 }
 
-struct ExtraOptions:View {
-    @Binding var step:DocumentStep
-    var body:some View {
+struct ExtraOptions: View {
+    @Binding var step: DocumentStep
+    var body: some View {
         let tool = step.tool
         if tool == .compose || tool == .filter {
-            Picker(tr("滤镜","Filter"),selection:$step.style) {
-                ForEach(ScanStyle.allCases,id:\.self) { style in Text(style.label).tag(style) }
+            Picker(tr("滤镜", "Filter"), selection: $step.style) {
+                ForEach(ScanStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
             }
         }
         if tool == .pages {
-            TextField(tr("选页，如 1,3-5（可选）","Pages, e.g. 1,3-5 (optional)"),text:$step.range)
+            TextField(tr("选页，如 1,3-5（可选）", "Pages, e.g. 1,3-5 (optional)"), text: $step.range)
         }
         if tool == .crop {
             Section {
-                LabeledContent(tr("四边等距","All edges"),value:step.margin.formatted(.percent))
-                Slider(value:$step.margin,in:0.01...0.4,step:0.01)
-            } footer: { Text(tr("仅改变显示区域，不会永久删除页外内容。","Cropping hides content. It does not redact it.")) }
+                LabeledContent(tr("四边等距", "All edges"), value: step.margin.formatted(.percent))
+                Slider(value: $step.margin, in: 0.01...0.4, step: 0.01)
+            } footer: {
+                Text(tr("仅改变显示区域，不会永久删除页外内容。", "Cropping hides content. It does not redact it."))
+            }
         }
         if tool == .cards {
-            Section(tr("正面在前 · 已裁边","Cropped photos · Front first")) {
-                Toggle(tr("旋转 180°","Rotate 180°"),isOn:$step.horizontal)
+            Section(tr("正面在前 · 已裁边", "Cropped photos · Front first")) {
+                Toggle(tr("旋转 180°", "Rotate 180°"), isOn: $step.horizontal)
                 Text("A4  ·  85.60 × 53.98 mm × \(step.mark.scale.formatted())").font(.footnote)
             }
         }
-        if tool == .sign { SignOptions(step:$step) }
+        if tool == .sign { SignOptions(step: $step) }
         if tool == .sign || tool == .cards {
-            Section(tr("位置与大小","Placement")) {
-                HStack { Text(tr("水平","X")); Slider(value:$step.mark.x,in:0...1) }
-                HStack { Text(tr("垂直","Y")); Slider(value:$step.mark.y,in:0...1) }
-                HStack { Text(tr("比例","Scale")); Slider(value:$step.mark.scale,in:0.4...1.6,step:0.05) }
+            Section(tr("位置与大小", "Placement")) {
+                HStack {
+                    Text(tr("水平", "X"))
+                    Slider(value: $step.mark.x, in: 0...1)
+                }
+                HStack {
+                    Text(tr("垂直", "Y"))
+                    Slider(value: $step.mark.y, in: 0...1)
+                }
+                HStack {
+                    Text(tr("比例", "Scale"))
+                    Slider(value: $step.mark.scale, in: 0.4...1.6, step: 0.05)
+                }
             }
         }
         if tool == .watermark || tool == .cards {
-            Section(tr("用途水印","Purpose watermark")) {
-                TextField(tr("仅供…使用","For … only"),text:$step.text)
+            Section {
+                TextField(tr("仅供…使用", "For … only"), text: $step.text)
                 if !step.text.isEmpty {
-                    Stepper(tr("密度","Density")+" \(step.mark.density)",value:$step.mark.density,in:1...6)
-                    HStack { Text(tr("角度","Angle")); Slider(value:$step.mark.angle,in:-90...90) }
-                    HStack { Text(tr("透明度","Opacity")); Slider(value:$step.mark.opacity,in:0.05...0.8) }
-                    Picker(tr("颜色","Color"),selection:$step.mark.color) {
-                        Text(tr("灰","Gray")).tag(0);Text(tr("蓝","Blue")).tag(1);Text(tr("红","Red")).tag(2)
+                    Stepper(tr("密度", "Density") + " \(step.mark.density)", value: $step.mark.density, in: 1...6)
+                    HStack {
+                        Text(tr("角度", "Angle"))
+                        Slider(value: $step.mark.angle, in: -90...90)
+                    }
+                    HStack {
+                        Text(tr("透明度", "Opacity"))
+                        Slider(value: $step.mark.opacity, in: 0.05...0.8)
+                    }
+                    Picker(tr("颜色", "Color"), selection: $step.mark.color) {
+                        Text(tr("灰", "Gray")).tag(0)
+                        Text(tr("蓝", "Blue")).tag(1)
+                        Text(tr("红", "Red")).tag(2)
                     }
                 }
-            } footer: { Text(tr("仅作可视标记。请核对排版、签名和原有批注。","Visual marks only. Check layout, signatures and existing annotations.")) }
+            } header: {
+                Text(tr("用途水印", "Purpose watermark"))
+            } footer: {
+                Text(
+                    tr("仅作可视标记。请核对排版、签名和原有批注。", "Visual marks only. Check layout, signatures and existing annotations.")
+                )
+            }
         }
     }
 }

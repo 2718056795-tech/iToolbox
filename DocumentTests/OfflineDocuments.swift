@@ -1,6 +1,7 @@
 import PDFKit
 import UIKit
 import XCTest
+
 @testable import iToolbox
 
 /// Exercises the production workflow nodes using only local data generated during each test.
@@ -13,106 +14,113 @@ final class OfflineDocuments: XCTestCase {
     private func stage() throws -> URL {
         try DocumentDisk.directory(folder.appendingPathComponent(UUID().uuidString))
     }
-    private func image(_ name:String, width:Int = 860, height:Int = 510) throws -> URL {
-        let url = folder.appending(path:name + ".png")
-        let size = CGSize(width:width,height:height)
-        let sample = Imaging.canvas(size,opaque:false) { c in
+    private func image(_ name: String, width: Int = 860, height: Int = 510) throws -> URL {
+        let url = folder.appending(path: name + ".png")
+        let size = CGSize(width: width, height: height)
+        let sample = Imaging.canvas(size, opaque: false) { c in
             c.setFillColor(UIColor.white.cgColor)
-            c.fill(CGRect(origin:.zero,size:size).insetBy(dx:8,dy:8))
-            ("报销确认 / RECEIPT 00123" as NSString).draw(at:CGPoint(x:38,y:110),
-                withAttributes:[.font:UIFont.systemFont(ofSize:36),.foregroundColor:UIColor.black])
+            c.fill(CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8))
+            ("报销确认 / RECEIPT 00123" as NSString).draw(
+                at: CGPoint(x: 38, y: 110),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 36), .foregroundColor: UIColor.black])
             c.setFillColor(UIColor.black.cgColor)
-            c.fill(CGRect(x:40,y:205,width:120,height:12))
+            c.fill(CGRect(x: 40, y: 205, width: 120, height: 12))
         }
-        try XCTUnwrap(sample.pngData()).write(to:url)
+        try XCTUnwrap(sample.pngData()).write(to: url)
         return url
     }
-    private func run(_ tool:DocumentTool,_ files:[URL],text:String = "") async throws -> DocumentProduct {
-        try await DocumentStep(tool:tool,text:text).run(files,in:stage(),progress:Progress(totalUnitCount:1))
+    private func run(_ tool: DocumentTool, _ files: [URL], text: String = "") async throws -> DocumentProduct {
+        try await DocumentStep(tool: tool, text: text).run(files, in: stage(), progress: Progress(totalUnitCount: 1))
     }
     func testOrderBudgetAndOriginal() async throws {
         let a = try image("a")
-        let b = try image("b",width:510,height:860)
-        let original = try Data(contentsOf:a)
-        let action = DocumentStep(tool:.compose,paper:.fit,target:100000)
-        let value = try await action.run([b,a],in:stage(),progress:Progress(totalUnitCount:1))
-        let pdf = try XCTUnwrap(PDFDocument(url:value.files[0]))
-        XCTAssertEqual(pdf.pageCount,2)
-        XCTAssertLessThan(try XCTUnwrap(pdf.page(at:0)).bounds(for:.mediaBox).width,842)
-        XCTAssertEqual(try XCTUnwrap(pdf.page(at:1)).bounds(for:.mediaBox).width,842,accuracy:1)
-        XCTAssertEqual(value.after,try value.files[0].bytes())
-        XCTAssertLessThanOrEqual(value.after,value.before)
-        XCTAssertEqual(value.missed,value.after>100000)
-        let tiny = try Imaging.compose([a],paper:.letter,horizontal:true,target:1,folder:stage(),progress:Progress(totalUnitCount:1))
+        let b = try image("b", width: 510, height: 860)
+        let original = try Data(contentsOf: a)
+        let action = DocumentStep(tool: .compose, paper: .fit, target: 100000)
+        let value = try await action.run([b, a], in: stage(), progress: Progress(totalUnitCount: 1))
+        let pdf = try XCTUnwrap(PDFDocument(url: value.files[0]))
+        XCTAssertEqual(pdf.pageCount, 2)
+        XCTAssertLessThan(try XCTUnwrap(pdf.page(at: 0)).bounds(for: .mediaBox).width, 842)
+        XCTAssertEqual(try XCTUnwrap(pdf.page(at: 1)).bounds(for: .mediaBox).width, 842, accuracy: 1)
+        XCTAssertEqual(value.after, try value.files[0].bytes())
+        XCTAssertLessThanOrEqual(value.after, value.before)
+        XCTAssertEqual(value.missed, value.after > 100000)
+        let tiny = try Imaging.compose(
+            [a], paper: .letter, horizontal: true, target: 1, folder: stage(), progress: Progress(totalUnitCount: 1))
         XCTAssertTrue(tiny.missed)
-        XCTAssertEqual(try Data(contentsOf:a),original)
+        XCTAssertEqual(try Data(contentsOf: a), original)
     }
     func testPDFConversionsAndVisualMarks() async throws {
-        let pdf = try await run(.compose,[image("p1"),image("p2")])
-        let original = try Data(contentsOf:pdf.files[0])
-        for tool in [DocumentTool.long,.crop,.watermark,.split,.jpg,.png,.compress] {
-            let value = try await run(tool,pdf.files,text:"仅供测试")
-            XCTAssertEqual(value.files.count,[.split,.jpg,.png].contains(tool) ? 2:1)
+        let pdf = try await run(.compose, [image("p1"), image("p2")])
+        let original = try Data(contentsOf: pdf.files[0])
+        for tool in [DocumentTool.long, .crop, .watermark, .split, .jpg, .png, .compress] {
+            let value = try await run(tool, pdf.files, text: "仅供测试")
+            XCTAssertEqual(value.files.count, [.split, .jpg, .png].contains(tool) ? 2 : 1)
             for url in value.files { try DocumentDisk.verify(url) }
         }
         let mark = try image("sig")
-        let step = DocumentStep(tool:.sign,ink:try Data(contentsOf:mark))
-        let signed = try await step.run(pdf.files,in:stage(),progress:Progress(totalUnitCount:1))
-        try DocumentDisk.verify(signed.files[0],pages:2)
-        XCTAssertEqual(try Data(contentsOf:pdf.files[0]),original)
+        let step = DocumentStep(tool: .sign, ink: try Data(contentsOf: mark))
+        let signed = try await step.run(pdf.files, in: stage(), progress: Progress(totalUnitCount: 1))
+        try DocumentDisk.verify(signed.files[0], pages: 2)
+        XCTAssertEqual(try Data(contentsOf: pdf.files[0]), original)
     }
     func testFiltersIDAndTransparency() async throws {
         let samples = try [image("front"), image("back")]
         for style in ScanStyle.allCases {
-            let step = DocumentStep(tool:.filter,style:style)
-            let value = try await step.run(samples,in:stage(),progress:Progress(totalUnitCount:2))
-            XCTAssertEqual(value.files.count,2)
+            let step = DocumentStep(tool: .filter, style: style)
+            let value = try await step.run(samples, in: stage(), progress: Progress(totalUnitCount: 2))
+            XCTAssertEqual(value.files.count, 2)
             for url in value.files { try DocumentDisk.verify(url) }
         }
-        let ink = try await run(.ink,samples)
-        let cg = try XCTUnwrap(Imaging.decode(ink.files[0],edge:860).cgImage)
-        XCTAssertTrue([CGImageAlphaInfo.first,.last,.premultipliedFirst,.premultipliedLast].contains(cg.alphaInfo))
-        let cards = try await run(.cards,samples,text:"本人核对")
-        try DocumentDisk.verify(cards.files[0],pages:1)
+        let ink = try await run(.ink, samples)
+        let cg = try XCTUnwrap(Imaging.decode(ink.files[0], edge: 860).cgImage)
+        XCTAssertTrue([CGImageAlphaInfo.first, .last, .premultipliedFirst, .premultipliedLast].contains(cg.alphaInfo))
+        let cards = try await run(.cards, samples, text: "本人核对")
+        try DocumentDisk.verify(cards.files[0], pages: 1)
         try DocumentDisk.verify(cards.files[1])
-        XCTAssertEqual(try XCTUnwrap(PDFDocument(url:cards.files[0])?.page(at:0)).bounds(for:.mediaBox).width,595.28,accuracy:0.1)
+        XCTAssertEqual(
+            try XCTUnwrap(PDFDocument(url: cards.files[0])?.page(at: 0)).bounds(for: .mediaBox).width, 595.28,
+            accuracy: 0.1)
     }
     func testRecipeValidationAndZIP() async throws {
-        let inputs = try [image("photo1"),image("photo2")]
+        let inputs = try [image("photo1"), image("photo2")]
         for recipe in Recipe.examples { XCTAssertNil(recipe.failure) }
-        let invalid = Recipe(name:"wrong",steps:[.init(tool:.ocr),.init(tool:.split)])
+        let invalid = Recipe(name: "wrong", steps: [.init(tool: .ocr), .init(tool: .split)])
         XCTAssertNotNil(invalid.failure)
-        let recipe = try JSONDecoder().decode(Recipe.self,from:JSONEncoder().encode(Recipe.examples[0]))
-        let value = try await recipe.run(inputs,folder:stage(),progress:Progress(totalUnitCount:1))
-        try DocumentDisk.verify(value.files[0],pages:2)
-        let zip = try await run(.zip,inputs)
-        let output = try await run(.unzip,zip.files)
-        XCTAssertEqual(try output.files.map { try Data(contentsOf:$0) },try inputs.map { try Data(contentsOf:$0) })
+        let recipe = try JSONDecoder().decode(Recipe.self, from: JSONEncoder().encode(Recipe.examples[0]))
+        let value = try await recipe.run(inputs, folder: stage(), progress: Progress(totalUnitCount: 1))
+        try DocumentDisk.verify(value.files[0], pages: 2)
+        let zip = try await run(.zip, inputs)
+        let output = try await run(.unzip, zip.files)
+        XCTAssertEqual(try output.files.map { try Data(contentsOf: $0) }, try inputs.map { try Data(contentsOf: $0) })
     }
     func testBadInputAndCancellation() throws {
-        let invalid = folder.appending(path:"bad.pdf")
-        try Data([1,2,3]).write(to:invalid)
+        let invalid = folder.appending(path: "bad.pdf")
+        try Data([1, 2, 3]).write(to: invalid)
         XCTAssertThrowsError(try DocumentDisk.verify(invalid))
-        let empty = folder.appending(path:"empty.png")
-        try Data().write(to:empty)
+        let empty = folder.appending(path: "empty.png")
+        try Data().write(to: empty)
         XCTAssertThrowsError(try DocumentDisk.verify(empty))
         XCTAssertThrowsError(try DocumentDisk.safe("../x"))
-        XCTAssertNotEqual(try DocumentDisk.available(folder,"bad","pdf"),invalid)
-        let progress = Progress(totalUnitCount:1)
+        XCTAssertNotEqual(try DocumentDisk.available(folder, "bad", "pdf"), invalid)
+        let progress = Progress(totalUnitCount: 1)
         progress.cancel()
-        XCTAssertThrowsError(try Imaging.compose([image("input")],paper:.a4,horizontal:false,target:0,folder:stage(),progress:progress)) { error in
+        XCTAssertThrowsError(
+            try Imaging.compose(
+                [image("input")], paper: .a4, horizontal: false, target: 0, folder: stage(), progress: progress)
+        ) { error in
             XCTAssertTrue(error is CancellationError)
         }
     }
     func testBatchPublishingAndRemoval() async throws {
         let original = try image("source")
-        let data = try Data(contentsOf:original)
-        let record = try await Repository.shared.publish([original,original],name:"副本",operation:"rename")
-        XCTAssertEqual(record.names,["副本-001.png","副本-002.png"])
+        let data = try Data(contentsOf: original)
+        let record = try await Repository.shared.publish([original, original], name: "副本", operation: "rename")
+        XCTAssertEqual(record.names, ["副本-001.png", "副本-002.png"])
         let items = try await Repository.shared.records()
         XCTAssertTrue(items.contains { $0.id == record.id })
         try await Repository.shared.remove(record)
-        XCTAssertFalse(FileManager.default.fileExists(atPath:record.folder.path))
-        XCTAssertEqual(try Data(contentsOf:original),data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.folder.path))
+        XCTAssertEqual(try Data(contentsOf: original), data)
     }
 }

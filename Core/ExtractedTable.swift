@@ -111,3 +111,30 @@ struct ExtractedTable: Sendable {
         return Data(output.utf8)
     }
 }
+
+extension ExtractedTable {
+    /// Only an explicit user request can combine pages. Require a matching,
+    /// non-empty header and never remove a body row or split a header span.
+    static func joined(_ pages: [Self]) -> Self? {
+        guard var result = pages.first, pages.count > 1, let header = result.rows.first,
+              header.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+              result.rows.allSatisfy({ $0.count == header.count }) else { return nil }
+        for page in pages.dropFirst() {
+            guard page.rows.first == header, page.rows.count > 1,
+                  page.rows.allSatisfy({ $0.count == header.count }),
+                  page.rows.count - 1 <= 500 - result.rows.count else { return nil }
+            let offset = result.rows.count - 1
+            for cell in page.merged {
+                guard cell.rows.upperBound < page.rows.count else { return nil }
+                if cell.rows.lowerBound == 0 {
+                    guard cell.rows.upperBound == 0 else { return nil }
+                    continue
+                }
+                result.merged.append(Cell(rows:(cell.rows.lowerBound + offset)...(cell.rows.upperBound + offset),
+                                          columns:cell.columns, text:cell.text))
+            }
+            result.rows += page.rows.dropFirst()
+        }
+        return result
+    }
+}
