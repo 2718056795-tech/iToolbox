@@ -16,6 +16,7 @@
 | 4 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [78e24daf20309e398de9e2c38013e3d28a9a3471](https://github.com/2718056795-tech/iToolbox/commit/78e24daf20309e398de9e2c38013e3d28a9a3471) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修模拟器测试卡点，Word 表格字体与质量体检，dev 推送后发布 IPA 预发布直链 |
 | 4 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0155d29f51ebab6fb745a089c4cf86d7d2d72e0d](https://github.com/2718056795-tech/iToolbox/commit/0155d29f51ebab6fb745a089c4cf86d7d2d72e0d) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 4 轮根因、实测和历史链接索引 |
 | 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
+| 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字加粗、斜体和颜色，细线按源线宽，新增涂黑脱敏 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -292,6 +293,40 @@
 2. 用合成 PDF 在 macOS 上核对表格底纹、字体回退和体检数字是否与 PDFKit 提取一致。
 3. 合并进 `dev` 后，匿名下载 `dev-latest` 两个 IPA，核对 SHA-256 与构建产物一致。
 4. 真机看结果页体检卡片、原 PDF 对照，以及下载页展开后的处理按钮。
+
+## 12. 第 5 轮迭代记录
+
+本地只统计了对照 PDF 的样式，没有把文字、颜色对应的原文或图片写入仓库。统计结果：1 页 A4，文字有加粗，颜色有黑、白和一种蓝，细线宽度大约 0.21 到 0.31 pt，颜色操作是 `cs`/`sc`，页面上有 1 张图。
+
+### 12.1 打印细节
+
+- `PDFWordLines` 以前只看字体的 bold trait。子集字体常常不带这个 trait，加粗会丢。现在同时看字体名里的 Bold、Italic、Oblique。灰色用 `getWhite` 读取，避免 `getRed` 失败后退回黑色。
+- `WordDocument` 写出 `<w:b/>`、`<w:i/>` 和原来的 `w:color`。
+- 对照页的填充和描边不走 `rg`/`RG`。`PDFWordVectors` 现在识别 `cs`/`sc`、`CS`/`SC` 和 CMYK。水平和垂直的 `m`/`l`/`S` 细线按源线宽写成矩形，不再抬到 0.25 pt，也不再沿用默认 1 pt。
+- 斜线不转成外接矩形，避免盖住旁边的字。
+
+没有采用的方案：把全部路径转成自定义几何。曲线数量大，容易把字形再画一遍。
+
+### 12.2 新功能：涂黑脱敏
+
+盘点后，水印已经能调角度、密度和透明度，压缩和页面整理也在 PDF 工作台里。缺的是真正去掉文字。裁剪说明里写明裁边不能用于涂销。黑色批注仍能复制原文，所以没有采用批注方案。
+
+现在「PDF 工具 → 涂黑脱敏」可以按行输入要去掉的文字，也可以加一块手动区域。匹配页会栅格化并涂黑，导出后再检索一次，原文还能搜到就停止。未涂黑的页保持原来的 PDF 页。搜索可找到「涂黑」「脱敏」。没有引入第三方库。
+
+被涂黑的页会变成图片，文件可能变大，这些页上的其他文字也不能再直接编辑。这是去掉原文的代价。
+
+### 12.3 实测
+
+- `swift test`：**487 项通过，0 失败**。
+- `bash scripts/check-word.sh`：mixed 现检查 `<w:b/>`、`<w:i/>`、白色和蓝色文字、0.28 pt 线宽对应的 `a:ln w="3556"`，以及透明 PNG。仍跳过 soffice。
+- Python 校验脚本语法检查通过。
+- 未跑：PDFKit 实机提取、涂黑导出、模拟器和第 51 版 IPA。
+
+### 12.4 下一轮
+
+1. 在 macOS 上用合成 PDF 核对加粗、白字和 0.2 pt 细线是否从 PDFKit 进入 DOCX。
+2. 涂黑一份带可检索文字的合成 PDF，确认导出后搜不到原文，未涂黑页仍可复制。
+3. 继续看 PR 的模拟器结果。
 
 ## 10. 下一轮优先级
 

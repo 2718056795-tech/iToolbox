@@ -14,6 +14,7 @@
 | 4 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [78e24daf20309e398de9e2c38013e3d28a9a3471](https://github.com/2718056795-tech/iToolbox/commit/78e24daf20309e398de9e2c38013e3d28a9a3471) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 模拟器卡点、Word 体检、dev 安装包直链 |
 | 4 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0155d29f51ebab6fb745a089c4cf86d7d2d72e0d](https://github.com/2718056795-tech/iToolbox/commit/0155d29f51ebab6fb745a089c4cf86d7d2d72e0d) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 4 轮审核记录与历史链接索引 |
 | 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
+| 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字样式、细线线宽和涂黑脱敏 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -56,12 +57,17 @@
 - 图文混排补上表格底纹、按源细线决定的边框、列宽，以及 Helvetica Neue / PingFang SC 回退。结果页显示质量体检和原 PDF 对照。
 - `dev` 推送在 IPA 校验后发布 `dev-latest` 和按构建号归档的预发布。PR 仍只读。
 
+## 第 5 轮已改
+
+- 图文混排保留加粗、斜体和文字颜色。矢量细线按 PDF 里的 `sc`/`SC` 颜色和源线宽写出。
+- PDF 工具新增「涂黑脱敏」。匹配文字从页面上去掉，被涂黑的页变成图片。原有水印、压缩和页面整理都还在。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。没有 Xcode、模拟器、soffice。
 
-- `swift test`：**485 项通过，0 失败**。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查 A4、透明标志、DrawingML、PingFang SC 和 Helvetica Neue。`SKIP PDF rendering (soffice not found)`。
+- `swift test`：**487 项通过，0 失败**。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽和透明 PNG。`SKIP PDF rendering (soffice not found)`。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA、`dev-latest` 发布。
 
