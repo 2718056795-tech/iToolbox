@@ -6,6 +6,7 @@ private final class DriveModel: ObservableObject {
     @Published var sending: [DriveFile] = []
     @Published var received: [DriveFile] = []
     @Published var message: String?
+    @Published private(set) var offersNetworkSettings = false
     @Published private(set) var server: DriveServer?
     @Published private(set) var address: String?
     @Published var importIssue: String?
@@ -25,6 +26,7 @@ private final class DriveModel: ObservableObject {
             return
         }
         message = nil
+        offersNetworkSettings = false
         importIssue = nil
         stage = "正在准备文件…"
         let existing = sending
@@ -60,6 +62,7 @@ private final class DriveModel: ObservableObject {
         let key = UUID()
         generation = key
         message = nil
+        offersNetworkSettings = false
         let service = DriveServer(files: sending) { [weak self] event in
             DispatchQueue.main.async {
                 guard let self, self.generation == key else { return }
@@ -68,7 +71,7 @@ private final class DriveModel: ObservableObject {
                 case .received(let file, let confirm):
                     self.received.insert(file, at: 0)
                     confirm()
-                case .ended(let reason): self.stop(reason)
+                case .ended(let reason, let offersSettings): self.stop(reason, offersSettings: offersSettings)
                 }
             }
         }
@@ -76,13 +79,14 @@ private final class DriveModel: ObservableObject {
         service.start()
     }
 
-    func stop(_ reason: String? = nil) {
+    func stop(_ reason: String? = nil, offersSettings: Bool = false) {
         guard let server else { return }
         generation = UUID()
         server.stop()
         self.server = nil
         address = nil
         message = reason
+        offersNetworkSettings = offersSettings
     }
 
     deinit {
@@ -91,6 +95,7 @@ private final class DriveModel: ObservableObject {
 }
 
 struct DriveView: View {
+    static let canTransfer = PermissionPurpose.has("NSLocalNetworkUsageDescription")
     var downloads: [DownloadedFile] = []
     @State private var loadedDownloads = false
     @StateObject private var drive = DriveModel()
@@ -100,6 +105,9 @@ struct DriveView: View {
     @State private var saved = Set<UUID>()
     @State private var pendingRemoval: DriveFile?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
+    private let isHosted = FileManager.default.fileExists(atPath: Bundle.main.bundleURL
+        .appendingPathComponent("LCAppInfo.plist").path)
 
     var body: some View {
         List {
@@ -140,6 +148,12 @@ struct DriveView: View {
                 }
                 if let message = drive.message {
                     Text(message).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if drive.offersNetworkSettings, let settings = URL(string: UIApplication.openSettingsURLString) {
+                    Button { openURL(settings) } label: {
+                        Label(isHosted ? "打开宿主应用设置" : "打开应用设置", systemImage: "gearshape")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
                 }
             } footer: {
                 Text("仅在可信的 Wi-Fi 下使用。HTTP 没有加密，知道访问码的同网段设备可下载所选文件和上传文件。10 分钟后、离开此页或进入后台时停止传输。")

@@ -8,6 +8,8 @@ struct LinkDownloadView: View {
     @FocusState private var editing: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.scenePhase) private var phase
+    @State private var photoAccess = PhotoExport.access
 
     private enum Replacement { case clear, resolve }
     private static var initialText: String {
@@ -18,6 +20,7 @@ struct LinkDownloadView: View {
     }
 
     private var stale: Bool { !session.items.isEmpty && session.source != text }
+    private var showsPhotoAction: Bool { photoAccess == .available && !session.mustShareSelection }
     private var columnCount: Int {
         if session.items.count == 1 { return 1 }
         if typeSize.isAccessibilitySize || session.items.count == 2 || session.items.count == 4 { return 2 }
@@ -71,6 +74,12 @@ struct LinkDownloadView: View {
             Button("取消", role: .cancel) {}
         }
         .onExitTool { session.cancel() }
+        .onChange(of: phase, initial: true) { _, next in
+            if next == .active { photoAccess = PhotoExport.access }
+        }
+        .onChange(of: session.busy) { _, busy in
+            if !busy { photoAccess = PhotoExport.access }
+        }
     }
 
     private func request(_ next: Replacement) {
@@ -224,7 +233,9 @@ struct LinkDownloadView: View {
             if !largeGallery { resultActions }
             if !stale && session.selectedCount > 0 {
                 if session.actions.count <= 1 && session.selectedCount > 1 {
-                    Text("单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。无线 U 盘一次最多 32 项。")
+                    Text(DriveView.canTransfer
+                         ? "单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。无线 U 盘一次最多 32 项。"
+                         : "单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -235,8 +246,11 @@ struct LinkDownloadView: View {
                 if item.isTS && item.issue == nil {
                     Text("\(item.title) 已合并为 TS，可用分享按钮存到“文件”。")
                         .font(.footnote).foregroundStyle(.secondary)
+                } else if item.requiresFileTransfer && item.issue == nil {
+                    Text("\(item.title)可存储到“文件”或分享，当前系统不支持在应用内处理。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                if item.link.isAnimated && item.selected {
+                if item.link.isAnimated && item.selected && !item.requiresFileTransfer {
                     Divider()
                     gifControls(item).disabled(session.busy || stale)
                 }
@@ -248,6 +262,9 @@ struct LinkDownloadView: View {
         VStack(spacing: 7) {
             feedback
             actions
+            if !session.busy && !session.mustShareSelection && photoAccess != .available {
+                PhotoAccessHelp(access: photoAccess)
+            }
             if !stale && session.selectedCount > 0 && !session.busy { moreActions }
         }
     }
@@ -281,39 +298,49 @@ struct LinkDownloadView: View {
             progress
         } else {
             HStack(spacing: 10) {
-                let count = session.eligibleCount
-                let title = count > 0 ? "保存到相册（\(count)）" : "保存到相册"
-                let enabled = count > 0 && !stale
-                let save = Button {
-                    session.processSelection(saveToPhotos: true)
-                } label: {
-                    Text(title).font(.body.weight(.semibold))
-                        .foregroundStyle(enabled ? Color.black.opacity(0.85) : Color.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: 24)
-                }
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .tint(enabled ? Color.toolboxGlow : Color.toolboxWell)
-                .disabled(!enabled)
-                .accessibilityIdentifier("link-photos")
-                if #available(iOS 26.0, *) {
-                    save.buttonStyle(.glassProminent)
-                } else {
-                    save.buttonStyle(.borderedProminent)
-                }
+                if showsPhotoAction { photoAction }
                 Button { session.processSelection(saveToPhotos: false) } label: {
-                    Label("存储到文件或分享所选", systemImage: "square.and.arrow.up")
-                        .labelStyle(.iconOnly)
-                        .font(.body.weight(.medium))
-                        .frame(width: 48, height: 48)
-                        .background(Color.toolboxWell, in: Circle())
-                        .contentShape(Circle())
+                    if showsPhotoAction {
+                        Label("存储到文件或分享所选", systemImage: "square.and.arrow.up")
+                            .labelStyle(.iconOnly)
+                            .font(.body.weight(.medium))
+                            .frame(width: 48, height: 48)
+                            .background(Color.toolboxWell, in: Circle())
+                            .contentShape(Circle())
+                    } else {
+                        Label("存储到文件或分享所选", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
                 }
                 .disabled(stale || session.selectedCount == 0)
                 .accessibilityIdentifier("link-share")
             }
+        }
+    }
+
+    @ViewBuilder private var photoAction: some View {
+        let count = session.eligibleCount
+        let title = count > 0 ? "保存到相册（\(count)）" : "保存到相册"
+        let enabled = count > 0 && !stale
+        let save = Button {
+            session.processSelection(saveToPhotos: true)
+        } label: {
+            Text(title).font(.body.weight(.semibold))
+                .foregroundStyle(enabled ? Color.black.opacity(0.85) : Color.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 24)
+        }
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .tint(enabled ? Color.toolboxGlow : Color.toolboxWell)
+        .disabled(!enabled)
+        .accessibilityIdentifier("link-photos")
+        if #available(iOS 26.0, *) {
+            save.buttonStyle(.glassProminent)
+        } else {
+            save.buttonStyle(.borderedProminent)
         }
     }
 
@@ -347,7 +374,7 @@ struct LinkDownloadView: View {
             .accessibilityIdentifier("link-gif-share-\(item.id)")
             if item.gifSaved {
                 Text("GIF 已保存").font(.subheadline).foregroundStyle(.secondary)
-            } else {
+            } else if photoAccess == .available {
                 Button("保存 GIF 到相册") { session.saveGIF(item.id) }
                     .accessibilityIdentifier("link-gif-photos-\(item.id)")
             }
@@ -372,10 +399,11 @@ struct LinkDownloadView: View {
         Panel {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("小红书和抖音优先下载无水印源文件。预览与原件可能不同。会跳过可识别的平台水印版，作者已嵌入画面的标识会保留。")
-                    Text("X 图片优先取原尺寸。X 动图原件为 MP4，另存为 GIF 时按完整时长抽取最多 80 帧。")
-                    Text("M3U8 仅支持公开、未加密的点播，最多 3000 个分片。暂不支持直播、音画分离、不连续的分片或按字节范围读取。TS 请存储到“文件”。")
-                    Text("单个文件最多 512 MB。下载时请保持应用在前台，返回文件列表前请保存或分享所需文件。")
+                    limit("公开分享", "小红书、抖音、快手、X、Pinterest、Bluesky 的公开作品，以及好看视频、Streamable 和央视网点播。需要登录或验证时无法获取原件。")
+                    limit("原图与动图", "优先取原件，跳过可识别的平台水印版本。画面内的标识会保留。X 动图原件为 MP4，另存为 GIF 最多抽取 80 帧。")
+                    limit("文件直链", "JPG、PNG、GIF、WebP、HEIC、AVIF、TIFF、BMP，以及 MP4、MOV、M4V、3GP、3G2。AVI、MKV、WebM 和系统无法解码的视频可存到“文件”或分享。")
+                    limit("M3U8 点播", "仅限未加密、音画合一的连续点播，最多 3000 个分片。不支持直播或字节范围分片。无法转成 MP4 时可保留 TS。")
+                    Text("单个文件最多 512 MB。请保持应用在前台，离开前保存所需文件。")
                 }
                 .font(.subheadline).foregroundStyle(.secondary).padding(.top, 10)
             } label: {
@@ -384,5 +412,13 @@ struct LinkDownloadView: View {
             }
             .accessibilityIdentifier("link-limits")
         }
+    }
+
+    private func limit(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).fontWeight(.medium).foregroundStyle(.primary)
+            Text(detail)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

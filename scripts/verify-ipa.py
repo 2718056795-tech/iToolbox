@@ -17,6 +17,7 @@ with zipfile.ZipFile(archive) as package:
     for item in ["Whisper-LICENSE.txt", "WhisperCpp-LICENSE.txt", "ggml-LICENSE.txt",
                  "iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt", "OpticalGlass.txt",
                  "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt",
+                 "ParseVideo-LICENSE.txt", "YTDLP-LICENSE.txt", "FileType-LICENSE.txt",
                  "Three-LICENSE.txt", "OCCT-LICENSE.txt", "OCCT-EXCEPTION.txt", "CADKit/index.html", "CADKit/viewer.js",
                  "CADKit/occt-import-js.js", "CADKit/occt-import-js.wasm"]:
         assert package.getinfo(root + item).file_size > 0, item
@@ -45,7 +46,8 @@ with zipfile.ZipFile(archive) as package:
     executable = package.read(root + app["CFBundleExecutable"])
     for symbol in [b"WhisperEngine", b"ggml-small-q5_1.bin", b"WhisperAssets"]:
         assert symbol in executable, f"Missing local speech support: {symbol}"
-    for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF"):
+    for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF",
+                   b"/originals/itb-original.png", b"/474x/itb-thumb.png"):
         assert marker not in executable, f"Simulator marker in IPA: {marker}"
     assert not re.search(rb"-itb-[a-z0-9-]+-fixture", executable), "Simulator test switch found in IPA"
     for marker in ("ITBPicker", "ITBReportPrivate", "ITBSpeech", "ITB-DEMO-ONLY", "USB-C 模拟充电器"):
@@ -56,6 +58,9 @@ with zipfile.ZipFile(archive) as package:
     assert app["MinimumOSVersion"] == "17.0"
     assert bool(app.get("NSSupportsLiveActivities")) == standalone
     assert bool(app.get("NFCReaderUsageDescription")) == standalone
+    if not standalone:
+        for marker in ("NFC 标签", "当前环境无法读写 NFC"):
+            assert marker.encode() not in executable, f"NFC placeholder in compatible IPA: {marker}"
     assert any(f.startswith(root + "PlugIns/") for f in files) == standalone
     if standalone:
         widget = root + "PlugIns/ToolboxWidget.appex/"

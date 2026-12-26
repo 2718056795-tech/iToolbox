@@ -111,6 +111,12 @@ final class VideoGIFTests: XCTestCase {
         XCTAssertTrue(find("gif-generate").isEnabled)
         XCTAssertFalse(app.descendants(matching: .any)["gif-output-summary"].firstMatch.exists)
         verifyTrim()
+        tap(find("gif-previous"))
+        XCTAssertTrue(normalized(find("gif-output-summary").label).hasPrefix("3.80秒·23帧·"))
+        XCTAssertTrue(find("images-saved").label.contains("已保存 1 张图片到相册"))
+        tap(find("gif-adjust"))
+        XCTAssertTrue(find("gif-generate").isEnabled)
+        verifyTrim()
     }
 }
 #endif

@@ -186,6 +186,35 @@ final class FilteredImportTests: XCTestCase {
     }
 
     @MainActor
+    func testUnavailableTranslationStillHasOriginalSubtitleExport() {
+        let app = openFolder(in: "笔记与转写", mode: "字幕")
+        let file = row("ITBPickerCues.srt", in: app)
+        XCTAssertTrue(file.waitForExistence(timeout: 12))
+        file.tap()
+        let elements = app.descendants(matching: .any)
+        XCTAssertTrue(elements["notes-editor"].firstMatch.waitForExistence(timeout: 15))
+        let panel = elements["notes-bilingual"].firstMatch
+        let unavailable = elements["notes-translation-unavailable"].firstMatch
+        if #available(iOS 18.0, *) {
+            XCTAssertTrue(panel.waitForExistence(timeout: 8))
+            for _ in 0..<3 where !panel.isHittable { app.swipeUp() }
+            XCTAssertTrue(panel.isHittable)
+            panel.tap()
+            XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
+            XCTAssertTrue(unavailable.label.contains("模拟器"))
+        } else {
+            XCTAssertFalse(panel.exists)
+            XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
+            XCTAssertTrue(unavailable.label.contains("iOS 18"))
+        }
+        XCTAssertFalse(elements["notes-translate"].firstMatch.exists)
+        XCTAssertFalse(elements["notes-export-bilingual"].firstMatch.exists)
+        XCTAssertTrue(app.segmentedControls.buttons["字幕 SRT"].firstMatch.exists)
+        if !unavailable.isHittable { app.swipeUp() }
+        capture("TranslationUnavailable")
+    }
+
+    @MainActor
     func testMarkdownFolderShowsDocumentsAndReadsWord() {
         let app = openFolder(in: "笔记与转写")
         let word = row("ITBPickerWord.docx", in: app)

@@ -9,18 +9,24 @@ struct MediaLink: Identifiable, Hashable, Sendable {
     let isAnimated: Bool
     let alternatives: [URL]
     let previewURL: URL?
+    let detectedFormat: MediaFormat?
     var id: URL { url }
     // X serves animated GIFs as silent MP4. Keep them available to the
     // downloader but don't let one mask a later video in the same post.
-    var canTranscribe: Bool { kind != .image && !isAnimated }
+    var fileOnly: Bool {
+        detectedFormat?.requiresFileTransfer ?? (kind == .video && MediaFormat.requiresFileTransfer(url.pathExtension))
+    }
+    var canTranscribe: Bool { kind != .image && !isAnimated && !fileOnly }
 
-    init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false, alternatives: [URL] = [], previewURL: URL? = nil) {
+    init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false, alternatives: [URL] = [],
+         previewURL: URL? = nil, detectedFormat: MediaFormat? = nil) {
         self.url = url
         self.kind = kind
         self.referer = referer
         self.isAnimated = isAnimated
         self.alternatives = alternatives
         self.previewURL = previewURL
+        self.detectedFormat = detectedFormat
     }
 }
 

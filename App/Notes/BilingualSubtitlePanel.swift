@@ -12,8 +12,8 @@ struct BilingualSubtitlePanel: View {
         let configuration: TranslationSession.Configuration
     }
 
-    private enum Readiness {
-        case checking, unsupported, download, installed, simulator
+    private enum Readiness: Equatable {
+        case checking, unsupported, unavailable, download, installed, simulator
     }
 
     @State private var expanded = false
@@ -22,6 +22,7 @@ struct BilingualSubtitlePanel: View {
     @State private var source = "en"
     @State private var target = "zh-Hans"
     @State private var readiness = Readiness.checking
+    @State private var checkedPair: String?
     @State private var job: Job?
     @State private var issue: String?
     @State private var result = BilingualSubtitles()
@@ -31,13 +32,16 @@ struct BilingualSubtitlePanel: View {
     private var count: Int { result.cues.count }
     private var complete: Bool { count == session.captions.count }
     private var pair: String { source + "/" + target }
+    private var currentReadiness: Readiness { checkedPair == pair ? readiness : .checking }
 
     var body: some View {
         let request = job
         Panel {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 12) {
-                    settings
+                    if loadedLanguages && currentReadiness != .simulator && currentReadiness != .unavailable {
+                        settings
+                    }
                     translationControls
                     if let issue {
                         Text(issue).font(.footnote).foregroundStyle(.secondary)
@@ -108,31 +112,37 @@ struct BilingualSubtitlePanel: View {
     @ViewBuilder private var translationControls: some View {
         if job != nil {
             ProgressView(value: Double(count), total: Double(session.captions.count)) {
-                Text(readiness == .download ? "正在准备翻译语言包…" : "已翻译 \(count) / \(session.captions.count) 条")
+                Text(currentReadiness == .download ? "正在准备翻译语言包…" : "已翻译 \(count) / \(session.captions.count) 条")
                     .monospacedDigit().font(.subheadline)
             }
             Button("取消") { pause() }.frame(maxWidth: .infinity, minHeight: 44)
         } else if !complete {
-            switch readiness {
+            switch currentReadiness {
             case .simulator:
                 Text("模拟器不支持系统翻译，请在 iPhone 上检查语言包。")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("notes-translation-unavailable")
+            case .unavailable:
+                Text("此设备未提供系统翻译语言。原字幕仍可导出为 SRT。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("notes-translation-unavailable")
             case .checking:
                 ProgressView("正在检查翻译语言包…")
             case .unsupported:
                 Text(source == target ? "请选择不同的原文和译文语言。" : "系统不支持这组翻译语言，请更换语言。")
                     .font(.footnote).foregroundStyle(.secondary)
             case .download, .installed:
-                Text(readiness == .download
+                Text(currentReadiness == .download
                      ? "首次使用需联网下载系统翻译语言包。安装后在本机翻译，无需 Apple 智能。"
                      : "语言包已安装。按原字幕逐条离线翻译，不使用笔记中的修改。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button {
+                    guard checkedPair == pair else { return }
                     issue = nil
                     job = Job(configuration: .init(source: Locale.Language(identifier: source),
                                                    target: Locale.Language(identifier: target)))
                 } label: {
-                    Label(count > 0 ? "继续翻译" : (readiness == .download ? "下载语言包并翻译" : "翻译字幕"),
+                    Label(count > 0 ? "继续翻译" : (currentReadiness == .download ? "下载语言包并翻译" : "翻译字幕"),
                           systemImage: "character.bubble")
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -180,39 +190,55 @@ struct BilingualSubtitlePanel: View {
     }
 
     private func checkLanguages() async {
+        let requestedPair = pair
         #if targetEnvironment(simulator)
         readiness = .simulator
+        checkedPair = requestedPair
         #else
-        guard source != target else { readiness = .unsupported; return }
-        readiness = .checking
+        checkedPair = nil
         let availability = LanguageAvailability()
         if !loadedLanguages {
             let supported = await availability.supportedLanguages
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, requestedPair == pair else { return }
             let codes = Set(supported.map { language -> String in
                 if language.maximalIdentifier.hasPrefix("zh-Hans") { return "zh-Hans" }
                 if language.maximalIdentifier.hasPrefix("zh-Hant") { return "zh-Hant" }
                 return language.minimalIdentifier
             })
+            guard codes.count >= 2 else {
+                readiness = .unavailable
+                checkedPair = requestedPair
+                return
+            }
             let common = ["zh-Hans", "zh-Hant", "en", "ja", "ko"]
-            languages = common.filter { codes.contains($0) || $0 == source || $0 == target }
-                + codes.subtracting(common).sorted()
+            languages = common.filter(codes.contains) + codes.subtracting(common).sorted()
             loadedLanguages = true
             let sample = session.captions.prefix(10).map { String($0.text.prefix(100)) }.joined(separator: " ")
-            if let code = NLLanguageRecognizer.dominantLanguage(for: sample)?.rawValue, codes.contains(code) {
-                source = code
-                target = code.hasPrefix("zh") ? "en" : "zh-Hans"
-            }
+            let detected = NLLanguageRecognizer.dominantLanguage(for: sample)?.rawValue
+            let chosenSource = detected.flatMap { codes.contains($0) ? $0 : nil }
+                ?? (codes.contains(source) ? source : languages[0])
+            let preferredTarget = chosenSource.hasPrefix("zh") ? "en" : "zh-Hans"
+            let chosenTarget = codes.contains(preferredTarget) && preferredTarget != chosenSource
+                ? preferredTarget : (languages.first { $0 != chosenSource } ?? target)
+            source = chosenSource
+            target = chosenTarget
+            guard requestedPair == pair else { return }
+        }
+        guard source != target else {
+            readiness = .unsupported
+            checkedPair = requestedPair
+            return
         }
         let status = await availability.status(from: Locale.Language(identifier: source),
                                                 to: Locale.Language(identifier: target))
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, requestedPair == pair else { return }
         switch status {
         case .installed: readiness = .installed
         case .supported: readiness = .download
         case .unsupported: readiness = .unsupported
         @unknown default: readiness = .unsupported
         }
+        checkedPair = requestedPair
         #endif
     }
 

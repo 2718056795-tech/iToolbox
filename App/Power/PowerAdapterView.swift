@@ -45,7 +45,7 @@ struct AdapterView: View {
                             .background(Color.toolboxWell, in: Capsule())
                             .submitLabel(.done)
                             .autocorrectionDisabled()
-                        hint("随本次记录保存在本机，不会更改识别结果。")
+                        hint("备注随本次监测记录更新。可在充电历史核对保存状态。")
                     }
                 }
                 Panel { diagnostics }

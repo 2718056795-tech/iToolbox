@@ -38,7 +38,7 @@ struct HardSubtitleView: View {
                 Divider()
             }
             if partial != nil {
-                Text("重新识别会替换上次未完成的结果。").font(.footnote).foregroundStyle(.secondary)
+                Text("重新识别有结果后，才会替换上次识别的字幕。").font(.footnote).foregroundStyle(.secondary)
             }
             if let initialURL {
                 Text(verbatim: initialURL.lastPathComponent)
@@ -115,13 +115,13 @@ struct HardSubtitleView: View {
             defer { withExtendedLifetime(folder) {} }
             let movie = try await load(folder.url)
             try Task.checkCancellation()
-            partial = nil
             let reading = try await ScreenCaptionReader.read(movie, area: region, progress: progress)
             if reading.interruption != nil {
                 partial = reading
                 return
             }
             try session.setScreenCaptions(reading.cues, title: "画面字幕", partial: false)
+            partial = nil
         }
     }
 }

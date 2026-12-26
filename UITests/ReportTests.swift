@@ -28,7 +28,31 @@ final class ReportTests: XCTestCase {
         }
         let share = app.descendants(matching: .any)["charge-report-share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 4) && share.isEnabled)
-        // Keep the system share sheet closed and the sample inside this simulator.
+        if !share.isHittable { app.swipeUp() }
+        XCTAssertTrue(share.isHittable)
+        let activity = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier == 'ActivityListView' OR label BEGINSWITH %@ OR label BEGINSWITH %@ OR label == %@ OR label == %@",
+            "存储到", "Save to Files", "拷贝", "Copy")).firstMatch
+        XCTAssertFalse(activity.exists)
+        share.tap()
+        XCTAssertTrue(activity.waitForExistence(timeout: 20), "未打开系统分享面板")
+        // No destination is selected. The sample stays in the simulator.
+    }
+
+    @MainActor
+    func testReportWithoutPowerStillShowsDurationAndExplainsMissingMetrics() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-report-no-power-fixture"]
+        app.launch()
+
+        let preview = app.descendants(matching: .any)["charge-report-image"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 20))
+        XCTAssertEqual(preview.value as? String, "pixels-verified")
+        XCTAssertTrue(preview.label.contains("监测时长 00:02:00"))
+        XCTAssertTrue(preview.label.contains("平均输入功率 —"))
+        XCTAssertTrue(preview.label.contains("本次监测未获取有效输入功率"))
+        XCTAssertTrue(app.descendants(matching: .any)["charge-report-share"].firstMatch.isEnabled)
     }
 }
 #endif

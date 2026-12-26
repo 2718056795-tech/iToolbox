@@ -19,6 +19,7 @@ private final class GIFSession: ObservableObject {
 
     @Published var input: Input?
     @Published var result: Result?
+    @Published var savedResultID: URL?
     @Published var issue: String?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
@@ -86,15 +87,21 @@ struct VideoGIFWorkspace: View {
     @State private var photos = false
     @State private var route: ImportRoute?
     @State private var share: GIFSession.Result?
+    @State private var adjusting = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                if let result = session.result {
+                if let result = session.result, !adjusting {
                     output(result)
                 } else if let input = Binding($session.input) {
                     GIFEditor(url: input.wrappedValue.file.url, poster: input.wrappedValue.poster, trim: input.trim)
                         .id(input.wrappedValue.file.url)
+                    if session.result != nil {
+                        Button("查看上一次生成的 GIF") { adjusting = false }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("gif-previous")
+                    }
                 } else {
                     sourceOptions
                 }
@@ -109,7 +116,7 @@ struct VideoGIFWorkspace: View {
                     .background(.regularMaterial)
             }
         }
-        .toolboxBottomBar(visible: session.busy || (session.input != nil && session.result == nil)) {
+        .toolboxBottomBar(visible: session.busy || (session.input != nil && (session.result == nil || adjusting))) {
             if session.busy {
                 HStack(spacing: 12) {
                     if let progress = session.progress {
@@ -157,6 +164,7 @@ struct VideoGIFWorkspace: View {
             }.ignoresSafeArea()
         }
         .sheet(item: $share) { result in MediaShare(files: [result.file.url]) }
+        .onChange(of: session.result?.id) { adjusting = false }
         .onAppear {
             guard !loadedDownload, let download else { return }
             loadedDownload = true
@@ -210,11 +218,18 @@ struct VideoGIFWorkspace: View {
             Text("\(decimal(result.clip.duration, digits: 2)) 秒 · \(result.clip.frameCount) 帧 · 循环播放")
                 .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                 .accessibilityIdentifier("gif-output-summary")
-            SaveImagesButton(files: [result.file], folder: result.folder)
+            if session.savedResultID == result.id {
+                MediaSuccessLabel("已保存 1 张图片到相册")
+                    .accessibilityIdentifier("images-saved")
+            } else {
+                SaveImagesButton(files: [result.file], folder: result.folder) {
+                    if session.result?.id == result.id { session.savedResultID = result.id }
+                }
                 .id(result.id)
+            }
             Divider()
             ResponsiveRow {
-                Button { session.result = nil } label: {
+                Button { adjusting = true } label: {
                     Label("调整片段", systemImage: "slider.horizontal.3").frame(minHeight: 44)
                 }.accessibilityIdentifier("gif-adjust")
                 Spacer(minLength: 4)
@@ -222,7 +237,7 @@ struct VideoGIFWorkspace: View {
                     Label("保存到文件或分享", systemImage: "square.and.arrow.up").frame(minHeight: 44)
                 }.accessibilityIdentifier("gif-share")
             }
-            Text("调整片段、更换视频或离开前，请先保存动图。原视频不会改动。")
+            Text("再次生成、更换视频或离开前，请先保存需要的动图。原视频不会改动。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }

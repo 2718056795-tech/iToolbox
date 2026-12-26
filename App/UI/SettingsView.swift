@@ -16,7 +16,9 @@ struct SettingsView: View {
                         appearancePicker.pickerStyle(.segmented)
                     }
                 }
+                #if STANDALONE
                 DisplaySection(bridge: bridge)
+                #endif
                 Section("关于 iToolbox") {
                     DisclosureGroup("隐私与数据处理") {
                         VStack(alignment: .leading, spacing: 12) {
@@ -29,20 +31,20 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 8)
                     }
-                    NavigationLink("开源许可与致谢") {
-                        List {
-                            ForEach(["NOTICE", "MiniWatts-LICENSE", "MiniWatts-NOTICE",
-                                     "WhisperCpp-LICENSE", "Whisper-LICENSE", "ggml-LICENSE",
-                                     "Three-LICENSE", "OCCT-LICENSE", "OCCT-EXCEPTION"], id: \.self) { name in
-                                if let url = Bundle.main.url(forResource: name, withExtension: "txt"),
-                                   let text = try? String(contentsOf: url, encoding: .utf8) {
-                                    NavigationLink(name) {
-                                        ScrollView { Text(verbatim: text).font(.footnote).textSelection(.enabled).padding() }
-                                            .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+                    if Self.licenses.isEmpty {
+                        Text("此安装包没有可读取的许可资料。").foregroundStyle(.secondary)
+                    } else {
+                        NavigationLink("开源许可与致谢") {
+                            List(Self.licenses) { license in
+                                NavigationLink(license.name) {
+                                    ScrollView {
+                                        Text(verbatim: license.text).font(.footnote).textSelection(.enabled).padding()
                                     }
+                                    .navigationTitle(license.name).navigationBarTitleDisplayMode(.inline)
                                 }
                             }
-                        }.toolboxList().navigationTitle("开源许可与致谢")
+                            .toolboxList().navigationTitle("开源许可与致谢")
+                        }
                     }
                 }
             }
@@ -69,5 +71,21 @@ struct SettingsView: View {
             Text("浅色").tag(1)
             Text("深色").tag(2)
         }
+    }
+
+    private struct License: Identifiable {
+        let name: String
+        let text: String
+        var id: String { name }
+    }
+
+    private static let licenses: [License] = [
+        "NOTICE", "MiniWatts-LICENSE", "MiniWatts-NOTICE", "WhisperCpp-LICENSE", "Whisper-LICENSE",
+        "ggml-LICENSE", "Three-LICENSE", "OCCT-LICENSE", "OCCT-EXCEPTION",
+        "ParseVideo-LICENSE", "YTDLP-LICENSE", "FileType-LICENSE"
+    ].compactMap { name in
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty else { return nil }
+        return License(name: name, text: text)
     }
 }

@@ -178,6 +178,9 @@ final class NotesSession: ObservableObject {
             } else {
                 let links = try await MediaResolver.resolve(link)
                 guard let item = links.first(where: \.canTranscribe) else {
+                    if links.contains(where: \.fileOnly) {
+                        throw MediaFailure("该视频可用“链接下载”保存原件。转写请使用带声音的 MP4 或 MOV。")
+                    }
                     throw MediaFailure("图片和动图没有可转写的音轨，请选择带声音的视频或导入字幕。")
                 }
                 let folder = try MediaFolder()
@@ -190,6 +193,9 @@ final class NotesSession: ObservableObject {
                 progress = tracker
                 guard file.pathExtension.lowercased() != "ts" else {
                     throw MediaFailure("此链接只能合并为 TS，请先转换为可播放的 MP4 再转写。")
+                }
+                guard !MediaFormat.requiresFileTransfer(file.pathExtension) else {
+                    throw MediaFailure("该格式只能保存原件。请用“链接下载”存到“文件”，转换为带声音的 MP4 或 MOV 后再转写。")
                 }
                 try await build(file, folder: folder, name: "视频笔记", reference: nil, locale: locale, tracker: tracker)
             }

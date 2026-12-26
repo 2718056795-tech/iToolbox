@@ -8,8 +8,15 @@ enum PreviewFixture {
         && ProcessInfo.processInfo.arguments.contains("-itb-photo-fixture")
     static let captions = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-actions-fixture")
-    static let enabled = photos || captions || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
-    static let pageURL = photos ? "https://x.com/i/status/42" : (captions ? "https://example.invalid/captions.mp4" : "https://example.invalid/gallery")
+    static let pin = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
+        && ProcessInfo.processInfo.arguments.contains("-itb-pin-fixture")
+    static let enabled = photos || captions || pin || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
+    static var pageURL: String {
+        if photos { return "https://x.com/i/status/42" }
+        if pin { return "https://www.pinterest.com/pin/1001/" }
+        if captions { return "https://example.invalid/captions.mp4" }
+        return "https://example.invalid/gallery"
+    }
 
     static func configure(_ config: URLSessionConfiguration) {
         guard enabled else { return }
@@ -19,7 +26,8 @@ enum PreviewFixture {
     private final class GalleryProtocol: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool {
             // No fixture request may reach the public network.
-            PreviewFixture.photos || (request.url?.scheme == "https" && request.url?.host == "example.invalid")
+            PreviewFixture.photos || PreviewFixture.pin ||
+                (request.url?.scheme == "https" && request.url?.host == "example.invalid")
         }
 
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -29,6 +37,27 @@ enum PreviewFixture {
             let content: Data
             let mime: String
             switch url.path {
+            case "/resource/PinResource/get", "/resource/PinResource/get/":
+                guard PreviewFixture.pin, url.host == "www.pinterest.com",
+                      request.value(forHTTPHeaderField: "X-Pinterest-PWS-Handler") == "www/[username].js" else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                content = Data("""
+                    {"resource_response":{"status":"success","data":{"id":"1001","images":{
+                        "orig":{"url":"https://i.pinimg.com/originals/itb-original.png"},
+                        "474x":{"url":"https://i.pinimg.com/474x/itb-thumb.png"}
+                    }}}}
+                    """.utf8)
+                mime = "application/json; charset=utf-8"
+            case "/originals/itb-original.png", "/474x/itb-thumb.png":
+                guard PreviewFixture.pin, url.host == "i.pinimg.com",
+                      request.value(forHTTPHeaderField: "X-Pinterest-PWS-Handler") == nil else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                content = PreviewFixture.landscape("2.png")
+                mime = "image/png"
             case "/status/42" where PreviewFixture.photos:
                 content = Data("""
                     {"tweet":{"media":{"all":[

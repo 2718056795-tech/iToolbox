@@ -76,6 +76,9 @@ final class NoteResources: ObservableObject {
     }
 
     var speechHelp: String {
+        if #unavailable(iOS 26.0) {
+            return "此版本的系统语音包需在「设置 → 通用 → 键盘」中管理。也可安装 Whisper，在本机转写普通话、英语和日语。"
+        }
         if installing || speech == .downloading {
             return "请保持网络连接，下载和安装由系统管理。"
         }
@@ -83,7 +86,7 @@ final class NoteResources: ObservableObject {
         case .installed: return "语音包已安装。转写在本机分段进行，系统识别中断时可尝试离线听写。语音包由系统管理。"
         case .supported: return "下载语音包需要网络，建议使用 Wi-Fi。安装后可离线转写，无需开启 Apple 智能。"
         case .unavailable:
-            return "系统未提供可在此下载的语音包。请在「设置 → 通用 → 键盘」开启听写并选择相应语言。转写时会检查离线识别权限和语言支持。"
+            return "系统未提供可在此下载的语音包。可在「设置 → 通用 → 键盘」检查离线听写，或为普通话、英语和日语安装 Whisper。"
         default: return "正在查询所选语言的本机资源。"
         }
     }

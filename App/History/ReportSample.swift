@@ -4,10 +4,12 @@ import UIKit
 /// In-memory examples for the report sheet only. No sample enters ChargeHistory.
 @MainActor
 enum ReportSample {
-    nonisolated static let requested = ProcessInfo.processInfo.arguments.contains("-itb-report-fixture")
-    static let original = entry(privateFields: true, watts: 12)
+    nonisolated static let requested = ProcessInfo.processInfo.arguments.contains("-itb-report-fixture") ||
+        ProcessInfo.processInfo.arguments.contains("-itb-report-no-power-fixture")
+    private static let watts: Double? = ProcessInfo.processInfo.arguments.contains("-itb-report-no-power-fixture") ? nil : 12
+    static let original = entry(privateFields: true, watts: watts)
 
-    private static func entry(privateFields: Bool, watts: Double) -> ChargeEntry {
+    private static func entry(privateFields: Bool, watts: Double?) -> ChargeEntry {
         let start = Date(timeIntervalSinceReferenceDate: privateFields ? 600_000_000 : 200_000_000)
         var sample = ChargeEntry(id: UUID(), start: start, end: start.addingTimeInterval(120),
                                  initialTemperature: nil, finalTemperature: nil,
@@ -17,7 +19,9 @@ enum ReportSample {
             sample.cable = "ITBReportPrivateCable"
             sample.load = .heavy
         }
-        for _ in 0..<120 { sample.input.observe(watts, previous: watts, elapsed: 1) }
+        if let watts {
+            for _ in 0..<120 { sample.input.observe(watts, previous: watts, elapsed: 1) }
+        }
         sample.record(.disconnect, at: sample.end)
         return sample
     }
@@ -26,7 +30,7 @@ enum ReportSample {
     // Changing private fields must have no effect, changing visible metrics must.
     static func check(_ image: UIImage?, render: (ChargeEntry) -> UIImage?) -> String {
         guard let original = pixels(image),
-              let redacted = pixels(render(entry(privateFields: false, watts: 12))),
+              let redacted = pixels(render(entry(privateFields: false, watts: watts))),
               let changed = pixels(render(entry(privateFields: false, watts: 18))) else { return "render-failed" }
         guard original == redacted else { return "private-fields-changed-image" }
         guard original != changed else { return "missing-public-data" }

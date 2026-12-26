@@ -36,7 +36,7 @@ final class MediaOperationTests: XCTestCase {
         for evidence in ["HEIC → JPG、PNG", "重命名 2 份", "PDF → PNG 2 页", "长边 2400",
                          "/ 5000 字节", "MOV 320×240", "GIF 20 帧", "视频转 GIF 6 帧",
                          "15 帧动图 1000 ms", "X 动图 20 帧", "M4A 解码",
-                         "MP4", "/ 250000 字节", "已拒绝损坏图片"] {
+                         "MP4", "/ 250000 字节", "已拒绝损坏图片", "失败或取消后保留已选原件与结果"] {
             XCTAssertTrue(report.contains(evidence), "缺少 \(evidence)。\(report)")
         }
     }

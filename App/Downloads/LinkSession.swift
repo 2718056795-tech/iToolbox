@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import AVFoundation
 
 struct DownloadChoice: Identifiable {
     let id: Int
@@ -10,11 +11,18 @@ struct DownloadChoice: Identifiable {
     // Retain each batch until its files are no longer displayed or shared.
     var folder: MediaFolder?
     var saved = false
+    var hasAudio: Bool?
+    var canExportM4A: Bool?
+    var nativeVideoAvailable: Bool?
     var gif: MediaFile?
     var gifFolder: MediaFolder?
     var gifSaved = false
 
     var isTS: Bool { file?.url.pathExtension.lowercased() == "ts" }
+    var requiresFileTransfer: Bool {
+        isTS || nativeVideoAvailable == false ||
+            (file.map { MediaFormat.requiresFileTransfer($0.url.pathExtension) } ?? link.fileOnly)
+    }
     var title: String {
         if link.isAnimated { return "X 动图 \(id)" }
         if link.kind == .hls { return "M3U8 点播 \(id)" }
@@ -24,7 +32,8 @@ struct DownloadChoice: Identifiable {
 
 struct LinkExport: Identifiable {
     let id = UUID()
-    let urls: [URL]
+    let files: [DownloadedFile]
+    var urls: [URL] { files.map(\.file.url) }
 }
 
 @MainActor
@@ -44,11 +53,27 @@ final class LinkSession: ObservableObject {
 
     var busy: Bool { !status.isEmpty }
     var selectedCount: Int { items.filter(\.selected).count }
-    var eligibleCount: Int { items.filter { $0.selected && !$0.saved && !$0.isTS }.count }
+    var eligibleCount: Int { items.filter { $0.selected && !$0.saved && !$0.requiresFileTransfer }.count }
+    var mustShareSelection: Bool {
+        let selection = items.filter(\.selected)
+        let relevant = selection.isEmpty ? items : selection
+        return !relevant.isEmpty && relevant.allSatisfy(\.requiresFileTransfer)
+    }
     var savedCount: Int { items.filter(\.saved).count + items.filter(\.gifSaved).count }
     var actions: [DownloadAction] {
         let selection = items.filter(\.selected)
         return DownloadAction.choices(for: selection.map(\.link), hasTransportStream: selection.contains(where: \.isTS))
+            .filter { action in
+                switch action {
+                case .drive: return DriveView.canTransfer
+                case .audio:
+                    return selection.first?.canExportM4A != false && selection.first?.hasAudio != false
+                        && !selection.contains(where: \.requiresFileTransfer)
+                case .transcribe:
+                    return selection.first?.hasAudio != false && !selection.contains(where: \.requiresFileTransfer)
+                default: return !selection.contains(where: \.requiresFileTransfer)
+                }
+            }
     }
     var hasTemporaryFiles: Bool {
         items.contains { ($0.file != nil && !$0.saved) || ($0.gif != nil && !$0.gifSaved) }
@@ -108,15 +133,34 @@ final class LinkSession: ObservableObject {
         return file
     }
 
+    private func verifyNativeVideo(_ file: MediaFile, at index: Int) async throws {
+        guard items[index].link.kind != .image, !items[index].requiresFileTransfer,
+              items[index].nativeVideoAvailable == nil else { return }
+        do {
+            _ = try await MediaVideo.previewDownloadedMovie(file.url, maxEdge: 64)
+            try Task.checkCancellation()
+            items[index].nativeVideoAvailable = true
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            items[index].nativeVideoAvailable = false
+        }
+    }
+
     func processSelection(saveToPhotos: Bool) {
+        guard !saveToPhotos || PhotoExport.hasAddPurpose else {
+            message = PhotoExport.unavailableMessage
+            return
+        }
         let chosen = items.indices.filter { index in
             let item = items[index]
-            return item.selected && (!saveToPhotos || (!item.saved && !item.isTS))
+            return item.selected && (!saveToPhotos || (!item.saved && !item.requiresFileTransfer))
         }
         guard !chosen.isEmpty else { return }
         begin(saveToPhotos ? "正在检查相册权限…" : "正在准备分享…") { [self] in
             if saveToPhotos { try await PhotoExport.requestAccess() }
-            var ready = [URL]()
+            var ready = [DownloadedFile]()
             var failures = 0
             for (offset, index) in chosen.enumerated() {
                 try Task.checkCancellation()
@@ -127,8 +171,10 @@ final class LinkSession: ObservableObject {
                     let file = try await fetch(index)
                     try Task.checkCancellation()
                     if saveToPhotos {
-                        guard !items[index].isTS else {
-                            throw MediaFailure("已合并为 TS，请点分享按钮存到“文件”。")
+                        status = "正在检查文件格式 · " + count
+                        try await verifyNativeVideo(file, at: index)
+                        guard !items[index].requiresFileTransfer else {
+                            throw MediaFailure("系统无法保存此格式到相册，请点分享按钮存到“文件”。")
                         }
                         status = "正在保存到相册 · " + count
                         lastPhoto = offset == chosen.count - 1
@@ -137,7 +183,8 @@ final class LinkSession: ObservableObject {
                         try await PhotoExport.save([file], as: items[index].link.kind == .image ? .photo : .video)
                         items[index].saved = true
                     } else {
-                        ready.append(file.url)
+                        guard let folder = items[index].folder else { throw LinkError.storage }
+                        ready.append(DownloadedFile(file: file, folder: folder))
                     }
                 } catch {
                     try Task.checkCancellation()
@@ -146,7 +193,7 @@ final class LinkSession: ObservableObject {
                 }
             }
             try Task.checkCancellation()
-            if !ready.isEmpty { export = LinkExport(urls: ready) }
+            if !ready.isEmpty { export = LinkExport(files: ready) }
             if failures > 0 {
                 message = "有 \(failures) 项未完成。已保留成功的文件。"
             }
@@ -171,7 +218,39 @@ final class LinkSession: ObservableObject {
                     throw MediaFailure("部分文件未下载。可取消勾选失败项，或直接重试。")
                 }
                 if action != .drive && items[index].isTS {
-                    throw MediaFailure("已合并为 TS，请先存到“文件”并转换成 MP4，或发送到无线 U 盘。")
+                    throw MediaFailure(DriveView.canTransfer
+                                       ? "已合并为 TS，请先存到“文件”并转换成 MP4，或发送到无线 U 盘。"
+                                       : "已合并为 TS，请先存到“文件”并转换成 MP4。")
+                }
+                if action != .drive {
+                    status = "正在检查文件格式 · \(offset + 1) / \(chosen.count)"
+                    try await verifyNativeVideo(file, at: index)
+                    guard !items[index].requiresFileTransfer else {
+                        throw MediaFailure("系统无法解码此视频。已保留原文件，可从下载页存入“文件”或分享。")
+                    }
+                }
+                switch action {
+                case .audio, .transcribe:
+                    let asset = MediaVideo.downloadedVideoAsset(file.url)
+                    let hasAudio: Bool
+                    do {
+                        let tracks = try await asset.loadTracks(withMediaType: .audio)
+                        hasAudio = !tracks.isEmpty
+                    } catch {
+                        try Task.checkCancellation()
+                        throw MediaFailure("无法读取视频的音轨。已保留原文件，可分享或存到“文件”。")
+                    }
+                    try Task.checkCancellation()
+                    items[index].hasAudio = hasAudio
+                    guard hasAudio else { throw MediaFailure("所选视频没有音轨。仍可提取画面字幕或转为 GIF。") }
+                    if action == .audio {
+                        let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A)
+                        let canExport = exporter?.supportedFileTypes.contains(.m4a) == true
+                        items[index].canExportM4A = canExport
+                        guard canExport else { throw MediaFailure("此音轨不支持导出为 M4A。仍可转写语音或分享原文件。") }
+                    }
+                default:
+                    break
                 }
                 if action == .drive {
                     total += file.bytes
@@ -189,10 +268,17 @@ final class LinkSession: ObservableObject {
     }
 
     func makeGIF(_ id: Int) {
-        guard let index = items.firstIndex(where: { $0.id == id && $0.link.isAnimated && $0.gif == nil }) else { return }
+        guard let index = items.firstIndex(where: {
+            $0.id == id && $0.link.isAnimated && $0.gif == nil && !$0.requiresFileTransfer
+        }) else { return }
         begin("正在下载动图…") { [self] in
             let source = try await fetch(index)
             try Task.checkCancellation()
+            status = "正在检查动图格式…"
+            try await verifyNativeVideo(source, at: index)
+            guard !items[index].requiresFileTransfer else {
+                throw MediaFailure("系统无法将此视频转为 GIF，已保留原文件用于分享。")
+            }
             let folder = try MediaFolder()
             let url = folder.url.appendingPathComponent("动图-\(id).gif")
             status = "正在生成 GIF…"
@@ -206,6 +292,10 @@ final class LinkSession: ObservableObject {
     }
 
     func saveGIF(_ id: Int) {
+        guard PhotoExport.hasAddPurpose else {
+            message = PhotoExport.unavailableMessage
+            return
+        }
         guard let index = items.firstIndex(where: { $0.id == id && !$0.gifSaved }),
               let file = items[index].gif else { return }
         begin("正在保存 GIF…") { [self] in

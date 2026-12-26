@@ -19,8 +19,8 @@ enum WebMediaParser {
             if kind == .video { hasVideo = true }
             guard let url = resolve(raw), url != pageURL else { return }
             let ext = url.pathExtension.lowercased()
-            let video = ["mp4", "mov", "m4v", "webm"].contains(ext)
-            let image = ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif"].contains(ext)
+            let video = ["mp4", "mov", "m4v", "3gp", "3g2", "avi", "mkv", "webm"].contains(ext)
+            let image = ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "tif", "tiff", "bmp"].contains(ext)
             guard !["mpd", "m4s", "ts", "html", "htm", "swf", "svg"].contains(ext),
                   video || image || !url.pathComponents.contains(where: { ["embed", "player"].contains($0.lowercased()) })
             else { return }

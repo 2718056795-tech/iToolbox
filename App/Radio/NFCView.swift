@@ -4,6 +4,9 @@ import SwiftUI
 import CoreNFC
 
 struct NFCView: View {
+    static var canRead: Bool {
+        PermissionPurpose.has("NFCReaderUsageDescription") && NFCNDEFReaderSession.readingAvailable
+    }
     @StateObject private var reader = TagReader()
     @State private var kind = TagContent.text
     @State private var input = ""
@@ -163,6 +166,11 @@ private struct TagDraft: Identifiable {
 }
 
 private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionDelegate {
+    // A signing entitlement cannot change within this process. Core NFC's
+    // explicit security error is the only session result that latches here.
+    private static var rejectedSigning = false
+    private static let signingIssue = "缺少 NFC 签名权限。请使用具备 NFC 标签读取能力的描述文件重新签名。"
+
     @Published private(set) var busy = false
     @Published private(set) var status: String?
     @Published private(set) var records: [String] = []
@@ -170,6 +178,7 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
     private var pendingWrite: NFCNDEFMessage?
 
     var unavailable: String? {
+        if Self.rejectedSigning { return Self.signingIssue }
         guard PermissionPurpose.has("NFCReaderUsageDescription") else {
             return "应用或容器缺少 NFC 权限说明，请使用具备 NFC 权限的独立签名版。"
         }
@@ -221,7 +230,8 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
         case .readerSessionInvalidationErrorSessionTimeout: status = "扫描超时，请重试。"
         case .readerSessionInvalidationErrorSystemIsBusy: status = "NFC 正忙，请稍后再试。"
         case .readerErrorSecurityViolation:
-            status = "缺少 NFC 签名权限。请使用具备 NFC 标签读取能力的描述文件重新签名。"
+            Self.rejectedSigning = true
+            status = Self.signingIssue
         case .readerErrorRadioDisabled: status = "系统 NFC 功能暂不可用。"
         default:
             status = "NFC 会话中断，请检查设备和签名是否允许读取 NFC 标签。错误码 \((error as NSError).code)。"
@@ -307,20 +317,6 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
         let type = String(data: record.type, encoding: .utf8) ?? ""
         return "其他记录 · TNF \(record.typeNameFormat.rawValue) · \(record.payload.count) 字节"
             + (type.isEmpty ? "" : "\n类型 \(type)")
-    }
-}
-
-#else
-
-struct NFCView: View {
-    var body: some View {
-        ContentUnavailableView(
-            "当前环境无法读写 NFC",
-            systemImage: "wave.3.right.circle",
-            description: Text("兼容版和模拟器未启用 NFC。请在支持 NFC 的 iPhone 上安装独立版，并使用具备 NFC 标签读取权限的描述文件签名。")
-        )
-        .navigationTitle("NFC 标签")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -81,6 +81,9 @@ final class NavigationTests: XCTestCase {
         tap("open-settings")
         checkPage("设置")
         XCTAssertFalse(app.staticTexts["首页卡片"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["系统显示"].firstMatch.exists)
+        XCTAssertFalse(app.switches["实时活动"].firstMatch.exists)
+        XCTAssertFalse(app.switches["桌面小组件"].firstMatch.exists)
         app.buttons["完成"].firstMatch.tap()
         checkPage("充电")
 
@@ -107,7 +110,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["tool-媒体转换"].firstMatch.exists)
         var parent = "文件"
         for title in ["链接下载", "PDF 工具", "笔记与转写", "无线 U 盘", "多图转 PDF", "PDF 转图片",
-                      "按大小压缩", "媒体转换", "蓝牙扫描", "NFC 标签"] {
+                      "按大小压缩", "媒体转换", "3D 文件", "光学文件"] {
             if title == "按大小压缩" {
                 parent = "工具"
                 tabs[parent].firstMatch.tap()
@@ -115,10 +118,21 @@ final class NavigationTests: XCTestCase {
                 XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-PDF 转图片"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-多图转 PDF"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-NFC 标签"].firstMatch.exists)
+                #if targetEnvironment(simulator)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-蓝牙扫描"].firstMatch.exists)
+                XCTAssertFalse(app.staticTexts["附近设备"].firstMatch.exists)
+                #endif
                 capture("Tools")
             }
             tap("tool-" + title)
             checkPage(title)
+            if title == "3D 文件" || title == "光学文件" {
+                let entry = title == "3D 文件" ? "cad-open" : "optics-import"
+                XCTAssertTrue(app.buttons[entry].firstMatch.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.buttons[entry].firstMatch.isEnabled)
+                XCTAssertFalse(app.buttons["import-folder"].firstMatch.exists)
+            }
             if title == "链接下载" {
                 XCTAssertTrue(app.descendants(matching: .any)["link-input"].firstMatch.waitForExistence(timeout: 4))
                 XCTAssertFalse(app.buttons["link-resolve"].firstMatch.isEnabled)

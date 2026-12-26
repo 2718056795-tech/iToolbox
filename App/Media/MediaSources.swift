@@ -89,25 +89,47 @@ enum MediaSources {
     }
 
     private static func pairedMovie(of provider: NSItemProvider, at path: URL) async throws -> URL {
-        let live: PHLivePhoto = try await withCheckedThrowingContinuation { continuation in
-            provider.loadObject(ofClass: PHLivePhoto.self) { item, error in
-                if let live = item as? PHLivePhoto {
-                    continuation.resume(returning: live)
-                } else {
-                    continuation.resume(throwing: error ?? MediaFailure("所选项目无法作为实况照片载入。"))
-                }
+        let (photos, photoResult) = AsyncThrowingStream<PHLivePhoto, Error>.makeStream()
+        let loading = provider.loadObject(ofClass: PHLivePhoto.self) { item, error in
+            if let live = item as? PHLivePhoto {
+                photoResult.yield(live)
+                photoResult.finish()
+            } else {
+                photoResult.finish(throwing: error ?? MediaFailure("无法载入实况照片。若原件在 iCloud，请联网后重试。"))
             }
         }
+        photoResult.onTermination = { reason in
+            if case .cancelled = reason { loading.cancel() }
+        }
+        var iterator = photos.makeAsyncIterator()
+        guard let live = try await iterator.next() else { throw CancellationError() }
         try Task.checkCancellation()
         guard let resource = PHAssetResource.assetResources(for: live).first(where: {
             $0.type == .pairedVideo || $0.type == .fullSizePairedVideo
         }) else { throw MediaFailure("该实况照片缺少配对视频，请先在相册中下载完整原件。") }
-        let url = path.appendingPathExtension("mov")
-        return try await withCheckedThrowingContinuation { continuation in
-            PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: nil) { error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume(returning: url) }
+
+        // A Photos write has no cancellation handle. Stage it separately so leaving
+        // the screen releases the request without deleting a file Photos is still writing.
+        let temporary = try MediaFolder()
+        defer { withExtendedLifetime(temporary) {} }
+        let staged = temporary.url.appendingPathComponent("配对视频.mov")
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        let (movies, movieResult) = AsyncThrowingStream<URL, Error>.makeStream()
+        PHAssetResourceManager.default().writeData(for: resource, toFile: staged, options: options) { [temporary] error in
+            defer { withExtendedLifetime(temporary) {} }
+            if let error {
+                movieResult.finish(throwing: MediaFailure("无法读取实况照片的配对视频。若原件在 iCloud，请联网后重试。\(error.localizedDescription)"))
+            } else {
+                movieResult.yield(staged)
+                movieResult.finish()
             }
         }
+        var movieIterator = movies.makeAsyncIterator()
+        guard let copy = try await movieIterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        let url = path.appendingPathExtension("mov")
+        try FileManager.default.moveItem(at: copy, to: url)
+        return url
     }
 }

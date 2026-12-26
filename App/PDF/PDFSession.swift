@@ -14,11 +14,11 @@ struct PDFExport: Identifiable {
 // All document reads and writes run off the main actor. Only page references cross back.
 private actor DocumentWorker {
     func load(_ items: [ImportItem], directory: URL, remaining: Int,
-              progress: Progress) async throws -> (pages: [PDFLeaf], notice: String?) {
+              progress: Progress) async -> (pages: [PDFLeaf], notice: String?) {
         var pages: [PDFLeaf] = []
         var issues = [String]()
         for item in items {
-            try Task.checkCancellation()
+            if Task.isCancelled || progress.isCancelled { break }
             defer { progress.completedUnitCount += 1 }
             do {
                 let space = remaining - pages.count
@@ -32,15 +32,19 @@ private actor DocumentWorker {
                 guard incoming.count <= space else {
                     throw MediaFailure("共 \(incoming.count) 页，当前还可以添加 \(space) 页。")
                 }
+                try Task.checkCancellation()
+                if progress.isCancelled { throw CancellationError() }
                 pages.append(contentsOf: incoming)
                 accepted = true
-            } catch is CancellationError {
-                ImportTrace.mark("pdf-cancel")
-                throw CancellationError()
             } catch {
+                if Task.isCancelled || progress.isCancelled { break }
                 ImportTrace.mark("pdf-error")
                 issues.append(item.describe(error))
             }
+        }
+        if Task.isCancelled || progress.isCancelled {
+            ImportTrace.mark("pdf-cancel")
+            return (pages, pages.isEmpty ? nil : "已停止导入，保留已验证的 \(pages.count) 页。")
         }
         guard !issues.isEmpty else { return (pages, nil) }
         let result = pages.isEmpty ? "" : "已导入 \(pages.count) 页，跳过 \(issues.count) 份文件。\n"
@@ -92,9 +96,8 @@ final class PDFSession: ObservableObject {
             let folder = try MediaFolder()
             let tracker = Progress(totalUnitCount: Int64(items.count))
             if items.count > 1 { progress = tracker }
-            let result = try await worker.load(items, directory: folder.url,
-                                               remaining: PDFBook.limit - book.pages.count, progress: tracker)
-            try Task.checkCancellation()
+            let result = await worker.load(items, directory: folder.url,
+                                           remaining: PDFBook.limit - book.pages.count, progress: tracker)
             importIssue = result.notice
             guard !result.pages.isEmpty else { return }
             try book.append(result.pages)

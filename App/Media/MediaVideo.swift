@@ -34,7 +34,7 @@ enum MediaVideo {
         let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration).seconds
         let videoDuration = try await videoRange(asset).duration.seconds
-        let audio = try await asset.loadTracks(withMediaType: .audio)
+        let audioDurations = try await trackDurations(asset, type: .audio)
         guard duration.isFinite, duration > 0 else {
             throw MediaFailure("无法读取视频时长或画面。")
         }
@@ -57,8 +57,12 @@ enum MediaVideo {
                 let result = AVURLAsset(url: url)
                 let actualDuration = try await result.load(.duration).seconds
                 let outputVideo = try await videoRange(result).duration.seconds
-                if !audio.isEmpty, try await result.loadTracks(withMediaType: .audio).isEmpty {
-                    throw MediaFailure("压缩后缺少原视频的音轨。")
+                let outputAudio = try await trackDurations(result, type: .audio)
+                guard outputAudio.count == audioDurations.count,
+                      zip(outputAudio, audioDurations).allSatisfy({ actual, original in
+                          actual >= original - min(0.15, original * 0.01)
+                      }) else {
+                    throw MediaFailure("压缩结果未完整保留原视频的音轨。")
                 }
                 guard outputVideo >= videoDuration - min(0.15, videoDuration * 0.01), actualDuration.isFinite,
                       actualDuration >= duration - min(0.15, duration * 0.01) else {
@@ -80,11 +84,29 @@ enum MediaVideo {
         throw MediaFailure("未能在目标大小内导出完整视频。\(detail) 请尝试增大目标或更换原件。")
     }
 
+    private static func trackDurations(_ asset: AVAsset, type: AVMediaType) async throws -> [Double] {
+        var durations: [Double] = []
+        for track in try await asset.loadTracks(withMediaType: type) {
+            let duration = try await track.load(.timeRange).duration.seconds
+            guard duration.isFinite, duration >= 0 else { throw MediaFailure("无法读取音轨时长。") }
+            durations.append(duration)
+        }
+        return durations.sorted()
+    }
+
     static func audio(_ source: URL, to url: URL) async throws {
         let asset = AVURLAsset(url: source)
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard !tracks.isEmpty else { throw MediaFailure("所选视频没有音轨。") }
+        guard try await hasAudio(asset) else { throw MediaFailure("所选视频没有音轨。") }
         try await audio(asset, to: url)
+    }
+
+    static func hasAudio(_ source: URL) async throws -> Bool {
+        try await hasAudio(AVURLAsset(url: source))
+    }
+
+    private static func hasAudio(_ asset: AVAsset) async throws -> Bool {
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        return !tracks.isEmpty
     }
 
     static func audio(_ asset: AVAsset, to url: URL, range: CMTimeRange? = nil) async throws {

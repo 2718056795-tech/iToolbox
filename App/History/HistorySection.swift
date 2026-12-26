@@ -2,16 +2,30 @@ import SwiftUI
 
 enum HistoryText {
     static func watts(_ value: Double?) -> String {
-        value.map { String(format: "%.2f W", $0) } ?? "—"
+        guard let value, value.isFinite else { return "—" }
+        return String(format: "%.2f W", value)
     }
 
     static func energy(_ value: Double?) -> String {
-        value.map { String(format: "%.3f Wh", $0) } ?? "—"
+        guard let value, value.isFinite else { return "—" }
+        return String(format: "%.3f Wh", value)
     }
 
     static func clock(_ seconds: TimeInterval) -> String {
-        let s = Int(seconds.rounded(.down))
-        return String(format: "%02d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
+        guard seconds >= 0, let s = Int64(exactly: seconds.rounded(.down)) else { return "—" }
+        return String(format: "%02lld:%02lld:%02lld", s / 3600, s % 3600 / 60, s % 60)
+    }
+
+    static func hasPowerMetrics(_ entry: ChargeEntry) -> Bool {
+        entry.input.seconds.isFinite && entry.input.seconds > 0 && entry.input.mean?.isFinite == true
+    }
+
+    static func comparisonUnavailable(for entry: ChargeEntry, among records: [ChargeEntry]) -> String? {
+        if !hasPowerMetrics(entry) { return "这条记录缺少有效输入功率，无法用于对比。" }
+        if !records.contains(where: { $0.id != entry.id && hasPowerMetrics($0) }) {
+            return "再完成一次有输入功率读数的监测，即可对比。"
+        }
+        return nil
     }
 
     static func span(_ start: Date, _ end: Date) -> String {
@@ -94,6 +108,9 @@ private struct ChargeArchive: View {
 
     var body: some View {
         List {
+            if let warning = history.storageWarning {
+                Text(warning).font(.footnote).foregroundStyle(.orange)
+            }
             Section {
                 if history.entries.isEmpty {
                     ContentUnavailableView("暂无历史", systemImage: "bolt.circle",
@@ -108,7 +125,7 @@ private struct ChargeArchive: View {
                 }
                 .onDelete { history.remove($0) }
             } footer: {
-                Text("仅保留最近 100 次本地监测。断开供电、切换充电头、进入后台或采样中断超过 3 秒后分段。选择一条记录可对比，左滑可删除。")
+                Text("最多保留最近 100 次本地监测。断开供电、切换充电头、进入后台或采样中断超过 3 秒后分段。两条记录都有有效功率时可对比，左滑可删除。")
             }
         }
         .toolboxList()
@@ -163,6 +180,9 @@ private struct SessionDetail: View {
         Group {
             if let entry {
                 List {
+                    if let warning = history.storageWarning {
+                        Text(warning).font(.footnote).foregroundStyle(.orange)
+                    }
                     Section {
                         Text(entry.identity ?? "未识别品牌与型号")
                         if !entry.note.isEmpty { LabeledContent("手动备注", value: entry.note) }
@@ -178,8 +198,12 @@ private struct SessionDetail: View {
                         Text("平均值按有效时间加权。只对相邻的有效手机端输入读数积分。未获取或有效时间不足时显示 —。")
                     }
                     Section {
-                        NavigationLink("对比充电头与线材") {
-                            ChargeComparison(base: entry, records: history.entries)
+                        if let reason = HistoryText.comparisonUnavailable(for: entry, among: history.entries) {
+                            Text(reason).font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            NavigationLink("对比充电头与线材") {
+                                ChargeComparison(base: entry, records: history.entries)
+                            }
                         }
                         Button { report = entry } label: {
                             Label("预览与分享报告", systemImage: "square.and.arrow.up")
@@ -226,6 +250,7 @@ private struct SessionEditor: View {
     @State private var note: String
     @State private var cable: String
     @State private var load: ChargeEntry.Load
+    @State private var entryUnavailable = false
 
     init(history: ChargeHistory, entry: ChargeEntry) {
         self.history = history
@@ -238,6 +263,9 @@ private struct SessionEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let warning = history.storageWarning {
+                    Text(warning).font(.footnote).foregroundStyle(.orange)
+                }
                 Section {
                     TextField("充电头手动备注", text: $note)
                     TextField("线材备注", text: $cable)
@@ -251,13 +279,17 @@ private struct SessionEditor: View {
             .toolboxList()
             .navigationTitle("编辑记录")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("记录已移除", isPresented: $entryUnavailable) {
+                Button("关闭", role: .cancel) { dismiss() }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        history.annotate(id, note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                                         cable: cable.trimmingCharacters(in: .whitespacesAndNewlines), load: load)
-                        dismiss()
+                        let updated = history.annotate(id, note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                       cable: cable.trimmingCharacters(in: .whitespacesAndNewlines), load: load)
+                        if updated { dismiss() }
+                        else { entryUnavailable = true }
                     }
                 }
             }

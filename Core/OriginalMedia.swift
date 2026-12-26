@@ -30,7 +30,9 @@ extension ChineseMediaParser {
     static func isWatermarked(_ url: URL) -> Bool {
         guard ShareURL.matches(url, "douyin.com", "iesdouyin.com", "amemv.com", "snssdk.com",
                                "douyinpic.com", "douyinvod.com", "byteimg.com", "pstatp.com",
-                               "xiaohongshu.com", "rednote.com", "rednotecdn.com", "xhscdn.com") else { return false }
+                               "xiaohongshu.com", "rednote.com", "rednotecdn.com", "xhscdn.com",
+                               "kwimgs.com", "yximgs.com", "ks-cdn.com", "kwaicdn.com", "gifshow.com")
+        else { return false }
         let path = url.path.lowercased()
         // The web-preview hosts also serve URLs without a transformation suffix.
         // They may populate the grid, but must never be an export destination.

@@ -11,9 +11,11 @@ struct MediaTile: View {
     let single: Bool
 
     @State private var result: TileResult?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        let request = TileRequest(link: link, file: localFile, single: single)
+        let request = TileRequest(link: link, file: localFile, single: single,
+                                  mayFetchCover: localFile == nil && scenePhase == .active)
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         // Keep the remote cover visible while a local video frame is decoded.
         let current = result?.request.link == request.link ? result : nil
@@ -91,6 +93,7 @@ private struct TileRequest: Equatable, Sendable {
     let link: MediaLink
     let file: URL?
     let single: Bool
+    let mayFetchCover: Bool
 }
 
 private struct TileResult {
@@ -104,6 +107,12 @@ private actor ThumbnailReader {
     static let shared = ThumbnailReader()
     private var available = 3
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var activeCovers: [String: Task<Data, Error>] = [:]
+    private let cachedCovers: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 12 * 1024 * 1024
+        return cache
+    }()
 
     func load(_ request: TileRequest) async throws -> CGImage {
         try Task.checkCancellation()
@@ -123,18 +132,18 @@ private actor ThumbnailReader {
         let maxEdge = request.single ? 1024 : 384
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         let source: CGImageSource?
-        if let file = request.file {
+        if let file = request.file, request.link.kind == .image {
             guard file.isFileURL else { throw LinkError.invalidFile }
-            if request.link.kind != .image {
-                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file))
-                generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: CGFloat(maxEdge), height: CGFloat(maxEdge))
-                let (image, _) = try await generator.image(at: .zero)
-                return image
-            }
             source = CGImageSourceCreateWithURL(file as CFURL, options)
         } else {
-            let bytes = try await MediaResolver.previewData(request.link)
+            if let file = request.file,
+               !MediaFormat.requiresFileTransfer(file.pathExtension),
+               file.pathExtension.lowercased() != "ts" {
+                let frame = try? await MediaVideo.previewDownloadedMovie(file, maxEdge: maxEdge)
+                try Task.checkCancellation()
+                if let frame { return frame }
+            }
+            let bytes = try await cover(request)
             try Task.checkCancellation()
             source = CGImageSourceCreateWithData(bytes as CFData, options)
         }
@@ -146,6 +155,46 @@ private actor ThumbnailReader {
         ]
         guard let source, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
         else { throw LinkError.invalidFile }
+        return image
+    }
+
+    private func cover(_ request: TileRequest) async throws -> Data {
+        guard let url = request.link.previewURL ?? (request.link.kind == .image ? request.link.url : nil) else {
+            throw LinkError.invalidFile
+        }
+        let key = url.absoluteString + "\n" + (request.link.referer?.absoluteString ?? "")
+        if let bytes = cachedCovers.object(forKey: key as NSString) { return bytes as Data }
+        if let active = activeCovers[key] { return try await active.value }
+        guard request.mayFetchCover else { throw LinkError.invalidFile }
+        let transfer = Task { try await MediaResolver.previewData(request.link) }
+        activeCovers[key] = transfer
+        defer { activeCovers[key] = nil }
+        let bytes = try await transfer.value
+        cachedCovers.setObject(bytes as NSData, forKey: key as NSString, cost: bytes.count)
+        return bytes
+    }
+}
+
+extension MediaVideo {
+    static func downloadedVideoAsset(_ file: URL) -> AVURLAsset {
+        AVURLAsset(url: file, options: [
+            AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+        ])
+    }
+
+    static func previewDownloadedMovie(_ file: URL, maxEdge: Int) async throws -> CGImage {
+        guard file.isFileURL else { throw LinkError.invalidFile }
+        let asset = downloadedVideoAsset(file)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+            throw LinkError.invalidFile
+        }
+        let start = try await video.load(.timeRange).start
+        guard start.isNumeric else { throw LinkError.invalidFile }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: CGFloat(maxEdge), height: CGFloat(maxEdge))
+        let (image, _) = try await generator.image(at: start)
+        try Task.checkCancellation()
         return image
     }
 }
@@ -223,18 +272,36 @@ struct DownloadPreview: View {
 }
 
 private struct PosterPage: View {
+    private struct Load: Equatable {
+        let active: Bool
+        let retry: Int
+        let request: TileRequest
+    }
+
     let item: DownloadChoice
     let active: Bool
     @State private var image: CGImage?
     @State private var failed = false
     @State private var retry = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var unavailablePosterMessage: String? {
+        guard item.link.kind != .image, item.link.previewURL == nil else { return nil }
+        if item.requiresFileTransfer { return "此视频可以存到“文件”或分享。" }
+        if item.file == nil { return "链接没有提供封面。下载后可以查看系统能解码的视频画面。" }
+        return nil
+    }
 
     var body: some View {
+        let request = TileRequest(link: item.link, file: item.file?.url, single: true,
+                                  mayFetchCover: scenePhase == .active && (item.file == nil || retry > 0))
         ZStack {
             if let image {
                 Image(image, scale: 1, label: Text(item.title))
                     .resizable().scaledToFit()
                     .accessibilityIdentifier("link-preview-image-\(item.id)")
+            } else if let message = unavailablePosterMessage {
+                ContentUnavailableView("暂无预览", systemImage: "film", description: Text(message))
             } else if failed {
                 ContentUnavailableView {
                     Label("暂时无法预览", systemImage: "photo")
@@ -248,11 +315,10 @@ private struct PosterPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: active ? retry : -1) {
-            guard active else { image = nil; return }
-            guard image == nil else { return }
+        .task(id: Load(active: active, retry: retry, request: request)) {
+            guard active else { image = nil; retry = 0; return }
+            guard image == nil, unavailablePosterMessage == nil else { return }
             failed = false
-            let request = TileRequest(link: item.link, file: item.file?.url, single: true)
             do {
                 let poster = try await ThumbnailReader.shared.load(request)
                 try Task.checkCancellation()

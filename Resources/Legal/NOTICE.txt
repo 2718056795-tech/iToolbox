@@ -32,3 +32,15 @@ refractiveindex.info optical glass data • Mikhail N. Polyanskiy and contributo
 https://github.com/polyanskiy/refractiveindex.info-database/tree/e6d15e364f70de1cad8a96a20f75689f2fba8b21/database/data/specs
 https://creativecommons.org/publicdomain/zero/1.0/
 提取 CDGM、Hikari、Hoya、Ohara、Schott、Sumita 的公式 2、3 系数、适用波段及玻璃牌号，共 1,609 项。仅用于本机估算对应波长的折射率。
+
+parse-video • Copyright (c) 2022 wujunwei928 • MIT
+https://github.com/wujunwei928/parse-video/tree/00e8e118c7c52e287b6b06858639ee86aab0579c/parser
+将 kuaishou.go、haokan.go、cctv.go 中公开作品的数据读取方式移植至 Swift。增加来源、作品与文件校验，仅选择公开点播地址。见 ParseVideo-LICENSE。
+
+yt-dlp • Unlicense
+https://github.com/yt-dlp/yt-dlp/tree/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/extractor
+移植 bluesky.py、streamable.py、pinterest.py 的公开媒体请求与相应字段解析。仅处理帖子自身媒体，按来源校验公开地址。应用未打包 Python 或 yt-dlp 可执行文件。见 YTDLP-LICENSE。
+
+file-type • Copyright Sindre Sorhus • MIT
+https://github.com/sindresorhus/file-type/tree/5c400da13d4c03aefa9604f6fccefbd1da6dc689/source
+根据 index.js、detectors/ebml.js 移植媒体文件签名及 EBML 类型识别，加入原件保存前的容器检查。见 FileType-LICENSE。

@@ -107,7 +107,7 @@ private struct HardwareTimeline: View {
                         .font(.title3).accessibilityHidden(true)
                     Text("暂无有效监测读数")
                         .font(.subheadline.weight(.medium))
-                    Text("保持应用在前台，等待读取电池温度或接入电源查看输入功率。")
+                    Text(emptyDescription)
                         .font(.footnote)
                 }
                 .multilineTextAlignment(.center)
@@ -123,6 +123,12 @@ private struct HardwareTimeline: View {
                 if let cursor { playbackControls(cursor) }
             }
         }
+    }
+
+    private var emptyDescription: String {
+        if !monitor.hasSample { return "请保持应用在前台，等待首次采样。" }
+        if monitor.connected == false { return "接入电源后可查看输入功率。系统暂未提供可读取的电池温度。" }
+        return "当前系统或运行环境未提供可读取的电池温度或输入功率。"
     }
 
     @ViewBuilder private func playbackControls(_ cursor: HardwareWindow.Sample) -> some View {

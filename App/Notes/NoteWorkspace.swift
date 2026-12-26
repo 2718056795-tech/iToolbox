@@ -305,7 +305,7 @@ struct NoteWorkspace: View {
                 hint("旧版 Word 请先另存为 DOCX。PDF 没有文字层的页面会在本机识别，请核对结果。")
             case .subtitles:
                 Label("字幕转时间轴", systemImage: "captions.bubble").font(.headline)
-                Text("导入 SRT 或 WebVTT，可编辑时间轴并导出双语字幕。")
+                Text("导入 SRT 或 WebVTT，生成可编辑的时间轴笔记。原字幕可继续导出为 SRT。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 referenceField
                 primary("选择字幕", "folder") { picking = .files }
@@ -547,6 +547,7 @@ struct NoteWorkspace: View {
                 BilingualSubtitlePanel(session: session) { editing = false }
             } else {
                 hint("双语字幕需要 iOS 18 或更高版本。可在上方导出原文 SRT。")
+                    .accessibilityIdentifier("notes-translation-unavailable")
             }
         }
         NoteMindMapPanel(session: session) { editing = false }

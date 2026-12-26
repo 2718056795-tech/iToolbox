@@ -44,7 +44,7 @@ final class DriveServer {
     enum Event {
         case listening(String)
         case received(DriveFile, confirm: () -> Void)
-        case ended(String)
+        case ended(String, offersSettings: Bool = false)
     }
 
     let pin = String(format: "%08d", Int.random(in: 0..<100_000_000))
@@ -103,8 +103,9 @@ final class DriveServer {
                     guard let port = self.listener?.port else { return }
                     self.authority = "\(binding.host):\(port.rawValue)"
                     self.notify(.listening("http://\(self.authority)"))
-                case .failed:
-                    self.finish("无法监听，请检查「设置」中的本地网络权限。")
+                case .failed(let error):
+                    self.finish()
+                    self.notify(self.startupFailure(error, message: "无法监听。"))
                 default: break
                 }
             }
@@ -121,22 +122,40 @@ final class DriveServer {
             }
             service.start(queue: queue)
             queue.asyncAfter(deadline: .now() + 20) { [weak self] in
-                if self?.authority.isEmpty == true { self?.finish("启动超时，请检查本地网络权限。") }
+                if self?.authority.isEmpty == true {
+                    self?.finish("启动超时。请确认 Wi-Fi 仍已连接，也可检查本地网络权限后重试。", offersSettings: true)
+                }
             }
             queue.asyncAfter(deadline: .now() + 600) { [weak self] in
                 self?.finish("10 分钟已到，会话已停止。")
             }
         } catch {
-            notify(.ended("无法开启会话，请检查本地网络权限。"))
+            notify(startupFailure(error, message: "无法开启会话。"))
         }
     }
 
-    private func finish(_ message: String? = nil) {
+    private func startupFailure(_ error: Error, message: String) -> Event {
+        if let networkError = error as? NWError, case .posix(let code) = networkError {
+            switch code {
+            case .EACCES, .EPERM:
+                return .ended(message + "系统拒绝了监听请求。请检查本地网络权限或安装环境。", offersSettings: true)
+            case .ENETDOWN, .ENETUNREACH, .EADDRNOTAVAIL:
+                return .ended(message + "请确认手机仍连接有 IPv4 地址的 Wi-Fi，然后重试。")
+            case .EADDRINUSE:
+                return .ended(message + "监听端口暂时不可用，请稍后重试。")
+            default:
+                break
+            }
+        }
+        return .ended(message + "请确认 Wi-Fi 仍已连接，然后重试。")
+    }
+
+    private func finish(_ message: String? = nil, offersSettings: Bool = false) {
         guard listener != nil else { return }
         listener?.cancel()
         listener = nil
         for peer in Array(peers.values) { peer.close() }
-        if let message { notify(.ended(message)) }
+        if let message { notify(.ended(message, offersSettings: offersSettings)) }
     }
 
     fileprivate func remove(_ id: UUID) { peers[id] = nil }

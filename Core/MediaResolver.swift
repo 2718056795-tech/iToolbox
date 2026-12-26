@@ -23,7 +23,7 @@ enum MediaResolver {
         switch response {
         case .media(let format):
             let candidates = ChineseMediaParser.originalLinks(for: url, kind: format.kind)
-            guard let original = source(candidates, kind: format.kind, referer: nil) else {
+            guard let original = source(candidates, kind: format.kind, referer: nil, format: format) else {
                 throw LinkError.watermarked
             }
             return [original]
@@ -34,7 +34,16 @@ enum MediaResolver {
             }
             var links: [MediaLink]
             let name: String
-            if url.host?.lowercased() == "api.fxtwitter.com" {
+            if let posts = try PublicPostExtractor.parse(data, responseURL: url) {
+                name = ShareURL.matches(url, "bsky.app") ? "Bluesky" : "Streamable"
+                links = posts
+            } else if let pin = try PinterestExtractor.parse(data, responseURL: url) {
+                name = "Pinterest"
+                links = pin
+            } else if let post = try await ParseVideoExtractor.parse(data, responseURL: url, fetch: fetch) {
+                name = post.name
+                links = post.links
+            } else if url.host?.lowercased() == "api.fxtwitter.com" {
                 name = "X"
                 do { links = try TweetMedia.parse(data) }
                 catch let error as LinkError { throw error }
@@ -49,8 +58,17 @@ enum MediaResolver {
                         links = WebMediaParser.parse(html, pageURL: url).filter { $0.kind != .image }
                     }
                 } else {
+                    // Unmatched landing pages and access gates can advertise an app icon or avatar
+                    // instead of the posted media. Don't pass them through to generic image lookup.
+                    if ShareURL.matches(url, "pinterest.com", "pin.it", "bsky.app", "streamable.com",
+                                        "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com") {
+                        throw LinkError.noMedia("此分享页")
+                    }
                     name = "此网页"
                     links = WebMediaParser.parse(html, pageURL: url)
+                    if ShareURL.matches(url, "bilibili.com", "b23.tv", "weibo.com", "weibo.cn", "youtube.com", "youtu.be") {
+                        links.removeAll { $0.kind == .image }
+                    }
                 }
             }
             try Task.checkCancellation()
@@ -60,7 +78,8 @@ enum MediaResolver {
                     ChineseMediaParser.originalLinks(for: $0, kind: item.kind)
                 }
                 guard let link = source(candidates, kind: item.kind, referer: item.referer,
-                                        isAnimated: item.isAnimated, preview: item.previewURL), seen.insert(link.url).inserted else { return nil }
+                                        isAnimated: item.isAnimated, preview: item.previewURL,
+                                        format: item.detectedFormat), seen.insert(link.url).inserted else { return nil }
                 return link
             }
             guard !valid.isEmpty else { throw LinkError.noMedia(name) }
@@ -69,7 +88,7 @@ enum MediaResolver {
     }
 
     private static func source(_ candidates: [URL], kind: MediaKind, referer: URL?,
-                               isAnimated: Bool = false, preview: URL? = nil) -> MediaLink? {
+                               isAnimated: Bool = false, preview: URL? = nil, format: MediaFormat? = nil) -> MediaLink? {
         let original = kind == .image ? candidates.first.flatMap { TweetMedia.photo($0, size: "orig") } : nil
         let previewURL = preview.flatMap { try? ShareURL.secure($0) }
             ?? original.flatMap { TweetMedia.photo($0, size: "small") }
@@ -80,7 +99,8 @@ enum MediaResolver {
         }
         guard let first = safe.first else { return nil }
         return MediaLink(url: first, kind: kind, referer: referer.flatMap(ShareURL.origin),
-                         isAnimated: isAnimated, alternatives: Array(safe.dropFirst().prefix(3)), previewURL: previewURL)
+                         isAnimated: isAnimated, alternatives: Array(safe.dropFirst().prefix(3)),
+                         previewURL: previewURL, detectedFormat: format)
     }
 
     // Thumbnail bytes stay in memory and are never used as a fallback for an export.
@@ -142,16 +162,25 @@ enum MediaResolver {
         let typed = part.appendingPathExtension(format.ext)
         try FileManager.default.moveItem(at: part, to: typed)
         defer { try? FileManager.default.removeItem(at: typed) }
+        if format.requiresFileTransfer {
+            guard try format.validatesVideoContainer(at: typed) else { throw LinkError.invalidFile }
+        }
         #if canImport(AVFoundation)
         if item.kind == .image {
             guard let source = CGImageSourceCreateWithURL(typed as CFURL, nil),
                   CGImageSourceGetCount(source) > 0, CGImageSourceGetStatus(source) == .statusComplete else {
                 throw LinkError.invalidFile
             }
-        } else if format.ext != "webm" {
-            let asset = AVURLAsset(url: typed)
-            guard let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
-                throw LinkError.invalidFile
+        } else if !format.requiresFileTransfer {
+            let asset = AVURLAsset(url: typed, options: [
+                AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+            ])
+            let tracks = try? await asset.loadTracks(withMediaType: .video)
+            try Task.checkCancellation()
+            if tracks?.isEmpty != false {
+                // A supported container can contain a codec this OS cannot decode.
+                // Preserve the original as a file when its structure is present.
+                guard try format.validatesVideoContainer(at: typed) else { throw LinkError.invalidFile }
             }
         }
         #endif
@@ -161,6 +190,14 @@ enum MediaResolver {
         do { try FileManager.default.moveItem(at: typed, to: file) }
         catch { throw LinkError.storage }
         return file
+    }
+
+    private static func pageRequest(for url: URL) throws -> URL {
+        if let mapped = PublicPostExtractor.request(for: url) ?? PinterestExtractor.request(for: url)
+            ?? ParseVideoExtractor.request(for: url) {
+            return try ShareURL.secure(mapped)
+        }
+        return ShareURL.requestURL(for: url)
     }
 
     static func follow(_ url: URL, referer: URL? = nil, destination: URL? = nil,
@@ -180,7 +217,7 @@ enum MediaResolver {
                 }
                 target = try ShareURL.secure(clean)
             }
-            let request = destination == nil && !preview ? ShareURL.requestURL(for: target) : target
+            let request = destination == nil && !preview ? try pageRequest(for: target) : target
             guard visited.insert(request).inserted else { throw LinkError.redirect }
             let result = try await fetch(request, referer, destination)
             guard case .redirect(let redirect) = result else { return (result, request) }

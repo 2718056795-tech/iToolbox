@@ -59,9 +59,11 @@ final class ChargeHistory: ObservableObject {
         save(immediately: true)
     }
 
-    func annotate(_ id: UUID, note: String, cable: String, load: ChargeEntry.Load) {
+    func annotate(_ id: UUID, note: String, cable: String, load: ChargeEntry.Load) -> Bool {
+        guard current?.id == id || entries.contains(where: { $0.id == id }) else { return false }
         book.annotate(id: id, note: note, cable: cable, load: load)
         save()
+        return true
     }
 
     func remove(_ indices: IndexSet) {

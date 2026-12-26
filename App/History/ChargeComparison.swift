@@ -7,7 +7,7 @@ struct ChargeComparison: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let matches = ChargeMatch.ranked(for: base, among: records, mode: mode)
+        let matches = ChargeMatch.ranked(for: base, among: records.filter(HistoryText.hasPowerMetrics), mode: mode)
         List {
             if typeSize.isAccessibilitySize {
                 modePicker.pickerStyle(.menu)
@@ -60,10 +60,7 @@ struct ChargeComparison: View {
     }
 
     private var emptyDescription: String {
-        if base.input.seconds <= 0 { return "这条记录缺少有效输入功率。请选一条有功率读数的记录作为基准。" }
-        if !records.contains(where: { $0.id != base.id && $0.input.seconds > 0 }) {
-            return "对比需要另一条有功率读数的记录。"
-        }
+        if let reason = HistoryText.comparisonUnavailable(for: base, among: records) { return reason }
         return mode == .cable ? "请核对两个记录的充电头和线材备注。" : "请选择不同的充电头，或为两条记录填写不同的充电头备注。"
     }
 }

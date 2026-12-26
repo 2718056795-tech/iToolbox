@@ -2,7 +2,8 @@ import SwiftUI
 
 struct FileToolsView: View {
     var body: some View {
-        ToolGroup("下载与传输", .download, .drive, featured: true)
+        ToolGroup(DriveView.canTransfer ? "下载与传输" : "下载", .download,
+                  DriveView.canTransfer ? .drive : nil, featured: true)
         ToolGroup("文档处理", .pdf, .notes)
         ToolGroup("文档转换", .toPDF, .fromPDF)
         ToolGroup("文字与表格", .imageText, .table)
@@ -10,22 +11,37 @@ struct FileToolsView: View {
 }
 
 struct ToolsView: View {
+    private var availableRadios: [Tool] {
+        var tools: [Tool] = []
+        if BluetoothView.canScan { tools.append(.bluetooth) }
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+        if NFCView.canRead { tools.append(.nfc) }
+        #endif
+        return tools
+    }
+
     var body: some View {
         ToolGroup("媒体处理", .compression, .conversion, featured: true)
-        ToolGroup("附近设备", .bluetooth, .nfc)
+        let radios = availableRadios
+        if let first = radios.first {
+            ToolGroup("附近设备", first, radios.dropFirst().first)
+        }
         ToolGroup("专业工具", .cad, .optics)
     }
 }
 
 private enum Tool {
-    case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, nfc, cad, optics
+    case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, cad, optics
+    #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+    case nfc
+    #endif
 
     var info: (name: String, detail: String, symbol: String, tint: Color) {
         switch self {
-        case .download: return ("链接下载", "小红书、抖音、X 和 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
+        case .download: return ("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
         case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
         case .pdf: return ("PDF 工具", "整理、压缩、提取文字与识别扫描件", "doc.on.doc.fill", .red)
-        case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕翻译", "note.text", .indigo)
+        case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕导出", "note.text", .indigo)
         case .imageText: return ("批量识字", "按图片顺序合并为一份笔记", "text.viewfinder", .toolboxTint)
         case .table: return ("提取表格", "图片或 PDF 转 Excel、CSV", "tablecells", .blue)
         case .toPDF: return (MediaJob.toPDF.rawValue, "按照片顺序合成一份 PDF", "photo.stack.fill", .orange)
@@ -35,12 +51,9 @@ private enum Tool {
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
         case .cad: return ("3D 文件", "STEP、IGES、STL 和 OBJ 模型", "cube", .toolboxTint)
         case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture", .indigo)
-        case .nfc:
-            #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
-            return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
-            #else
-            return ("NFC 标签", "读写需要独立签名版和 NFC 权限", "wave.3.right.circle.fill", .secondary)
-            #endif
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+        case .nfc: return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
+        #endif
         }
     }
 
@@ -59,7 +72,9 @@ private enum Tool {
         case .compression: CompressionView()
         case .conversion: MediaConversionView()
         case .bluetooth: BluetoothView()
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
         case .nfc: NFCView()
+        #endif
         }
     }
 }
@@ -69,12 +84,12 @@ private enum Tool {
 private struct ToolGroup: View {
     let title: String
     let first: Tool
-    let second: Tool
+    let second: Tool?
     let featured: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var hasRoomForTiles = true
 
-    private var usesTiles: Bool { featured && typeSize < .xxLarge && hasRoomForTiles }
+    private var usesTiles: Bool { featured && second != nil && typeSize < .xxLarge && hasRoomForTiles }
 
     private var layout: AnyLayout {
         usesTiles
@@ -82,7 +97,7 @@ private struct ToolGroup: View {
             : AnyLayout(VStackLayout(spacing: 0))
     }
 
-    init(_ title: String, _ first: Tool, _ second: Tool, featured: Bool = false) {
+    init(_ title: String, _ first: Tool, _ second: Tool?, featured: Bool = false) {
         self.title = title
         self.first = first
         self.second = second
@@ -96,12 +111,12 @@ private struct ToolGroup: View {
             layout {
                 link(first, tile: usesTiles)
                     .overlay(alignment: .bottom) {
-                        if !usesTiles {
+                        if !usesTiles && second != nil {
                             Divider().padding(.leading, 52)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
-                link(second, tile: usesTiles)
+                if let second { link(second, tile: usesTiles) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, usesTiles ? 0 : 16)

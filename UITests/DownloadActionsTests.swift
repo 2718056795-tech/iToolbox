@@ -22,6 +22,16 @@ final class DownloadActionsTests: XCTestCase {
         tap("tool-链接下载")
         tap("link-resolve")
         tap("link-continue")
+        let audio = controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "link-open-提取音频", "提取音频")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 8))
+        audio.tap()
+        let noAudio = controls["link-message"].firstMatch
+        XCTAssertTrue(noAudio.waitForExistence(timeout: 20), "没有提示视频缺少音轨")
+        XCTAssertTrue(noAudio.label.contains("没有音轨"), noAudio.label)
+        tap("link-continue")
+        XCTAssertFalse(controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "link-open-提取音频", "提取音频")).firstMatch.exists)
         let action = controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
             "link-open-提取画面字幕", "提取画面字幕")).firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 8))

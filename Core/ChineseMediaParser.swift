@@ -35,7 +35,7 @@ enum ChineseMediaParser {
 
     /// Extract one object, respecting quoted braces, backslashes and literal "undefined" in URLs.
     /// The page can contain a few JS-only placeholders outside JSON strings.
-    private static func object(_ text: Substring) -> Object? {
+    static func object(_ text: Substring) -> [String: Any]? {
         guard text.first == "{" else { return nil }
         if let parsed = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object { return parsed }
         var rest = text.utf8[...]

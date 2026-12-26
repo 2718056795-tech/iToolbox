@@ -54,7 +54,8 @@ private struct MediaChecks {
         let checks = MediaChecks(root: temporary.url)
         let images = try await checks.verifyImages()
         let movies = try await checks.verifyMovies()
-        return images + "\n" + movies
+        try await verifyMediaReplacementRetention()
+        return images + "\n" + movies + "\n失败或取消后保留已选原件与结果"
     }
 
     private func check(_ passed: Bool, _ reason: String) throws {

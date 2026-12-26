@@ -91,8 +91,8 @@ enum MediaJob: String {
         case .toPDF: return "按选择顺序生成 PDF，每张图片一页。"
         case .fromPDF: return "按页导出 PNG，长边最多 2400 像素。只需部分页面时，在「PDF 工具」中选页后点底部的「更多 → PDF 转图片」。"
         case .rename: return "按选择顺序编号，保留原格式与文件元数据。"
-        case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。"
-        case .liveGIF: return "提取实况照片的动态画面，生成无声 GIF。"
+        case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。若原件在 iCloud，请联网。"
+        case .liveGIF: return "提取实况照片的动态画面，生成无声 GIF。若原件在 iCloud，请联网。"
         case .videoGIF: return "从视频的任意位置截取最长 12 秒。在本机生成无声循环动图。"
         case .audio: return "将视频中的音轨导出为 M4A。"
         }
@@ -170,6 +170,12 @@ private final class MediaSession: ObservableObject {
         outputIssues = []
     }
 
+    func settingsChanged() {
+        guard !busy else { return }
+        latestResultID = nil
+        failure = nil
+    }
+
     private func publish(_ batch: MediaResult, partial: Bool) {
         latestResultID = batch.id
         guard partial else {
@@ -199,21 +205,11 @@ private final class MediaSession: ObservableObject {
     func perform(importing: Bool, individually count: Int? = nil, background: SubjectBackground? = nil,
                  operation: @escaping (URL, Item?) async throws -> [URL]) {
         guard !busy else { return }
-        if count == nil {
-            resetResults()
-            if importing {
-                inputs = []
-                originals = nil
-            }
-        } else {
-            // Cutouts use a fresh staging folder. The last successful selection
-            // and results survive an empty, failed or cancelled replacement.
-            latestResultID = nil
-            failure = nil
-            outputIssues = []
-        }
+        // Keep the current source and completed outputs until a replacement is ready.
+        failure = nil
+        outputIssues = []
         if importing { importIssues = [] }
-        status = "正在处理…"
+        status = importing ? "正在导入原件…" : "正在处理…"
         busy = true
         work = Task {
             defer {
@@ -270,13 +266,16 @@ private final class MediaSession: ObservableObject {
                 if importing {
                     inputs = files
                     originals = folder
+                    latestResultID = nil
                 } else {
                     let result = MediaResult(folder: folder, inputDirectory: originals?.url,
                                              background: background, files: files)
                     publish(result, partial: count.map { files.count < $0 } ?? false)
                 }
             } catch {
-                if !Task.isCancelled {
+                if Task.isCancelled || error is CancellationError {
+                    failure = importing ? "已取消导入。" : "已取消处理。"
+                } else {
                     failure = error.localizedDescription
                 }
             }
@@ -285,6 +284,49 @@ private final class MediaSession: ObservableObject {
 
     func cancel() { work?.cancel() }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+@MainActor func verifyMediaReplacementRetention() async throws {
+    let session = MediaSession()
+    func waitForSession() async throws {
+        for _ in 0..<100 {
+            guard session.busy else { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw MediaFailure("媒体保留验证未完成。")
+    }
+
+    session.perform(importing: true) { folder, _ in
+        let url = folder.appendingPathComponent("原件测试")
+        try Data([1]).write(to: url)
+        return [url]
+    }
+    try await waitForSession()
+    session.perform(importing: false) { folder, _ in
+        let url = folder.appendingPathComponent("结果测试")
+        try Data([2]).write(to: url)
+        return [url]
+    }
+    try await waitForSession()
+    guard let original = session.inputs.first?.url, let result = session.results.first?.files.first?.url else {
+        throw MediaFailure("缺少保留验证所需的原件或结果。")
+    }
+
+    session.settingsChanged()
+    session.perform(importing: true) { _, _ in throw MediaFailure("模拟导入失败") }
+    try await waitForSession()
+    session.perform(importing: false) { _, _ in
+        try await Task.sleep(for: .seconds(2))
+        return []
+    }
+    session.cancel()
+    try await waitForSession()
+    guard session.inputs.first?.url == original, session.results.first?.files.first?.url == result,
+          try Data(contentsOf: original) == Data([1]), try Data(contentsOf: result) == Data([2]) else {
+        throw MediaFailure("失败或取消后未保留原件和上一次结果。")
+    }
+}
+#endif
 
 struct MediaWorkbench<Header: View>: View {
     let mode: MediaJob
@@ -399,9 +441,9 @@ struct MediaWorkbench<Header: View>: View {
             loadedDownloads = true
             session.inputs = downloads.map(\.file)
         }
-        .onChange(of: size) { session.resetResults() }
-        .onChange(of: multiplier) { session.resetResults() }
-        .onChange(of: prefix) { session.resetResults() }
+        .onChange(of: size) { session.settingsChanged() }
+        .onChange(of: multiplier) { session.settingsChanged() }
+        .onChange(of: prefix) { session.settingsChanged() }
         .sheet(isPresented: $photos) {
             MediaPicker(mode: mode, onSelection: receivePhotos).ignoresSafeArea()
         }

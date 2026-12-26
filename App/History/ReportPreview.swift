@@ -29,6 +29,9 @@ struct ReportPreview: View {
                                 Text("充电报告").font(.headline).accessibilityAddTraits(.isHeader)
                                 ChargeSummary(entry: entry)
                                 LabeledContent("监测事件", value: "\(entry.eventCount) 次")
+                                if let notice = entry.reportPowerNotice {
+                                    Text(notice).font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
                             DisclosureGroup("报告图片") {
                                 preview(image).accessibilityHidden(true)
@@ -37,7 +40,7 @@ struct ReportPreview: View {
                         } else {
                             preview(image)
                         }
-                        Text("图片已隐藏时间、充电头信息、线材与所有手动备注。")
+                        Text("图片已隐藏充电日期和起止时间、充电头信息、线材与所有手动备注。")
                             .font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if !docksShare { share(image) }
@@ -109,7 +112,7 @@ struct ReportPreview: View {
     }
 
     private var spokenSummary: String {
-        [
+        ([
             "充电报告",
             "手机端输入能量 \(HistoryText.energy(entry.input.wattHours))",
             "监测时长 \(HistoryText.clock(entry.duration))",
@@ -117,7 +120,7 @@ struct ReportPreview: View {
             "平均输入功率 \(HistoryText.watts(entry.input.mean))",
             "有效功率时长 \(HistoryText.clock(entry.input.seconds))",
             "监测事件 \(entry.eventCount) 次"
-        ].joined(separator: "，")
+        ] + [entry.reportPowerNotice].compactMap { $0 }).joined(separator: "，")
     }
 
     @MainActor
@@ -154,7 +157,7 @@ private struct ReportCard: View {
             }
             .monospacedDigit()
             Divider()
-            Text("只统计前台监测到的有效输入区间。平均功率按有效时间加权，缺失数据以 — 表示。")
+            Text(entry.reportPowerNotice ?? "只统计前台监测到的有效输入区间。平均功率按有效时间加权，缺失数据以 — 表示。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -163,5 +166,13 @@ private struct ReportCard: View {
         .background(Color(uiColor: .systemBackground))
         .environment(\.colorScheme, .light)
         .dynamicTypeSize(.large)
+    }
+}
+
+private extension ChargeEntry {
+    var reportPowerNotice: String? {
+        guard !HistoryText.hasPowerMetrics(self) else { return nil }
+        if input.peak?.isFinite == true { return "有效功率时长不足，无法计算平均功率或能量。" }
+        return "本次监测未获取有效输入功率。"
     }
 }
