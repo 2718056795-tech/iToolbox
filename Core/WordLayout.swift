@@ -9,7 +9,11 @@ struct WordLayout {
         var right: Int
 
         func halfPoints(_ run: WordLine, height: Int, scale: CGFloat) -> Int {
-            max(2, min(1638, Int((run.fontSize * scale * 2).rounded()), height / 11))
+            let natural = Int((run.fontSize * scale * 2).rounded())
+            // Prefer original size for readability (bilingual labels, numbers).
+            // Only shrink modestly when the row is very tight to avoid overflow.
+            let limited = min(natural, max(natural * 3 / 4, height / 9))
+            return max(2, min(1638, limited))
         }
 
         /// Arial can be wider than the original PDF font. Estimate advances
@@ -85,7 +89,9 @@ struct WordLayout {
         }
 
         // Compare with the first fragment, so small baseline jitter cannot
-        // chain several consecutive lines into one row.
+        // chain several consecutive lines into one row. Tighter tolerance
+        // helps keep bilingual labels and centered values as independent rows
+        // so font size is not collapsed.
         lines.sort { $0.rect.midY < $1.rect.midY }
         var bands = [(center: Int, leading: Int, cells: [Cell])]()
         var start = 0
@@ -95,7 +101,7 @@ struct WordLayout {
             var end = start + 1
             while end < lines.count {
                 let next = lines[end]
-                let tolerance = min(first.rect.height, next.rect.height, first.fontSize, next.fontSize) * 0.55
+                let tolerance = min(first.rect.height, next.rect.height, first.fontSize, next.fontSize) * 0.35
                 if next.rect.midY - first.rect.midY > tolerance { break }
                 end += 1
             }
