@@ -26,9 +26,7 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.23（34）兼容版开发构建（c4d7e87）](https://github.com/2718056795-tech/iToolbox/actions/runs/51887813177)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,315,807 字节，SHA-256 为 `dde4cd2fc72d16400c01b6af60a19c860944c62c51f12ddc59ba613cf0283de5`。
-
-上方地址随 dev 版本更新。如果要保留这一版，请复制 [0.3.23（34）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/00665efa4e3942a5bbb3a8fb3306cd0b111ddbbd/Downloads/iToolbox-compatible.ipa)。两个地址都已匿名下载并逐字节核对。
+这是 [0.3.23（35）兼容版开发构建（234de88）](https://github.com/2718056795-tech/iToolbox/actions/runs/51891300425)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,319,445 字节，SHA-256 为 `4757db7a9d3e384c92e134476980b5c82e153ec32121f8ec256c5f2dd7a24f2a`。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
@@ -118,9 +116,9 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 **直接导入 TXT 或 Word**
 
-打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。轻点一份 TXT 或 DOCX 即可导入。应用读取副本并显示编辑器。编辑不会改动原件。旧版 DOC 请先用 Word 另存为 DOCX。
+打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。首次选择时轻点一份 TXT 或 DOCX 的缩略图，正文会进入编辑器。应用只编辑副本。旧版 DOC 请先用 Word 另存为 DOCX。
 
-如果选中文件后长时间停在系统选择器，先确认云盘原件已经下载，关闭选择器，再次选择这份文件。应用会请系统改用只读访问，然后在本机建立副本。仍然无响应时可以从系统「文件」拷贝原件后粘贴，也可点「按文件夹筛选」，授权原文件所在目录后选取文件。无需将文件发送给任何服务器。
+如果点选后仍停留在系统「文件」，先确认云盘原件已经下载，再关闭选择器并重新打开。重选时应用改为申请只读访问。看到勾选标记后，只选一份并点右上角的「打开」。部分宿主会改变系统选择器的样式。如果系统仍未返回，可以拷贝原件后粘贴，或按文件夹筛选，授权原文件所在目录后选取文件。无需将文件发送给任何服务器。
 
 **直接选择 3D 文件**
 
