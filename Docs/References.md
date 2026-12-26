@@ -1,23 +1,23 @@
 # iToolbox 开发参考与来源清单
 
-**0.3.23（36）** · [打包代码 177586c](https://github.com/2718056795-tech/iToolbox/tree/177586c31a5860bb9f6b1671f97735b0cf126c5c) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
+**0.3.23（37）** · [打包代码 d33bbfa](https://github.com/2718056795-tech/iToolbox/tree/d33bbfa09fe20fa911f9588d610ee599f1116ea2) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
 
 ## 开发和验收范围
 
-请按 iToolbox 0.3.23（36）开发一款原生 iPhone 工具箱，支持 iOS 17 及以上，保留「充电、文件、工具」三栏和各页滚动位置。用 SwiftUI、系统字体、SF Symbols 和薄荷绿强调色。文档、照片、音视频处理以本机为主，下载和模型安装再联网。只显示设备能实际读取的数据。按模块交付源码、许可、未签名兼容 IPA 和可核对的测试结果。
+请按 iToolbox 0.3.23（37）开发一款原生 iPhone 工具箱，支持 iOS 17 及以上，保留「充电、文件、工具」三栏和各页滚动位置。用 SwiftUI、系统字体、SF Symbols 和薄荷绿强调色。文档、照片、音视频处理以本机为主，下载和模型安装再联网。只显示设备能实际读取的数据。按模块交付源码、许可、未签名兼容 IPA 和可核对的测试结果。
 
 验收时从另一款应用的文件夹选入 TXT、DOCX、PDF，确认编辑器正文。Zemax 模式只接受 ZMX，CODE V 只接受 SEQ。用真实设备核对充电握手、后台恢复、文件权限和无线传输。链接下载应区分原图、预览、音轨和视频轨。充电器名称、连接方式、协商档位与上限直接显示，序列号仅在展开后显示。光学工具保留 Lens Data 与带限光检查的二维截面。3D 工具支持任意方向拖动和分别隐藏光线、零件、辅助曲线。
 
-下表收录 57 个外部 GitHub 项目，以及设计文章、网站、框架文档和工程入口。以提交记录、源码、许可证及设计资料为范围，未将未留记录的浏览经历算入。标注「补充文档」的是为交接新增的官方链接。
+下表收录 62 个外部 GitHub 仓库地址（含项目旧址），以及设计文章、网站、框架文档和工程入口。以提交记录、源码、许可证及设计资料为范围，未将未留记录的浏览经历算入。标注「补充文档」的是为交接新增的官方链接。
 
 ## 开发交接与版本基线
 
-交接前先核对版本、界面和许可。清单按 0.3.23（36）整理，对应应用代码 177586c。
+交接前先核对版本、界面和许可。清单按 0.3.23（37）整理，对应应用代码 d33bbfa。
 
 |类别|项目或网站|对应功能和范围|本项目定位|
 |---|---|---|---|
 |原始工程|[iToolbox · dev](https://github.com/2718056795-tech/iToolbox/tree/dev)|持续开发分支，可能比本清单更新。工程用 Swift 和 SwiftUI 编写，最低支持 iOS 17。|[`App/iToolboxApp.swift`](../App/iToolboxApp.swift)|
-|版本快照|[0.3.23 源码](https://github.com/2718056795-tech/iToolbox/tree/177586c31a5860bb9f6b1671f97735b0cf126c5c)|以此版本为准。三个底栏分别是充电、文件、工具。硬件与充电合并，没有总览、网速页或电量百分比。|[`README.md`](../README.md)|
+|版本快照|[0.3.23 源码](https://github.com/2718056795-tech/iToolbox/tree/d33bbfa09fe20fa911f9588d610ee599f1116ea2)|以此版本为准。三个底栏分别是充电、文件、工具。硬件与充电合并，没有总览、网速页或电量百分比。|[`README.md`](../README.md)|
 |界面规范|[布局与操作](../Docs/Design.md)|系统字体、SF Symbols、薄荷绿主色、浅雾背景。由内容决定布局，支持深浅色、大字和减弱动态效果。|[`App/UI/ToolboxStyle.swift`](../App/UI/ToolboxStyle.swift)|
 |界面实图|[模拟器截图](../Docs/Screens)|先看 Charge、FileTools、Tools，再看 Gallery、Optics 和 NotesTextResult，核对操作层级。|[`App/UI/ToolsView.swift`](../App/UI/ToolsView.swift)|
 |功能取舍|[技术选型记录](../Docs/TechnologyOptions.md)|对照每个模块的实际实现、适用范围和未采用的候选方案，避免把评估项目列为安装依赖。|[`FEATURES.md`](../FEATURES.md)|
@@ -73,7 +73,7 @@
 |移植公开模块|[yt-dlp · Pinterest](https://github.com/yt-dlp/yt-dlp/blob/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/extractor/pinterest.py)|公开 Pin 中的原图和视频。跳过封面、外站播放器和不含原图的数据。|[`Core/PinterestExtractor.swift`](../Core/PinterestExtractor.swift)|
 |文件类型|[file-type](https://github.com/sindresorhus/file-type/tree/5c400da13d4c03aefa9604f6fccefbd1da6dc689/source)|MIT。移植部分媒体签名及 EBML 类型判断，识别未带品牌标识的 QuickTime 文件。|[`Core/MediaTransfer.swift`](../Core/MediaTransfer.swift)|
 |容器格式对照|[FFmpeg · libavformat](https://github.com/FFmpeg/FFmpeg/tree/n6.1.2/libavformat)|对照 avidec、mov、matroskadec 中的数据块和轨道定义。用 FFmpeg 生成离线样本，应用未打包它。|[`Tests/MediaFormatSignatureTests.swift`](../Tests/MediaFormatSignatureTests.swift)|
-|接口项目|[FxTwitter](https://github.com/FixTweet/FxTwitter)|只使用在线公开接口读取 X 帖子。手机将帖子编号发给该服务，原件由媒体服务器提供。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|
+|历史地址|[FxTwitter · 已更名](https://github.com/FixTweet/FxTwitter)|旧仓库已迁到 FxEmbed/FxEmbed。仅接在线接口，无需运行项目端代码。原件仍由 X 媒体服务器提供。|[`Core/TweetAttachments.swift`](../Core/TweetAttachments.swift)|
 |已比较，未接入|[Keraunos](https://github.com/LiLiKazine/Keraunos)|对照 iOS 本机调用 yt-dlp 的完整方案。这里仅移植指定来源的逻辑，未内置 Python。|[`Docs/Downloads.md`](../Docs/Downloads.md)|
 |已比较，未接入|[cobalt](https://github.com/imputnet/cobalt)|比较在线解析服务。当前版本不经第三方通用中转站下载媒体。|[`Docs/Downloads.md`](../Docs/Downloads.md)|
 |已比较，未接入|[videoPick](https://github.com/mhqamx/videoPick)|比较移动端与 FastAPI 后端的分工。应用没有部署或依赖这一服务。|[`Docs/Downloads.md`](../Docs/Downloads.md)|
@@ -96,6 +96,24 @@
 |下载验证|[字幕画面 MP4](../UITests/Video/ITBCaptions.mp4)|项目自带的静音测试视频，可核对缺少音轨时的提示与画面字幕提取。|[`UITests/DownloadActionsTests.swift`](../UITests/DownloadActionsTests.swift)|
 |格式验证|[容器与无效文件](../Tests/MediaFormatSignatureTests.swift)|对照错误后缀、伪装网页、无画面音轨和损坏数据，不把识别到的文件头当成可播放保证。|[`Core/MediaTransfer.swift`](../Core/MediaTransfer.swift)|
 |下载验证|[18 条自测链接](../Docs/MediaCheck/README.md)|提供八种图片、八种视频及两组点播。支持本地回放和 HTTPS 下载后复核原件。|[`scripts/check-media.swift`](../scripts/check-media.swift)|
+
+## 公开原件与引用来源
+
+记录接口、上游样本和取舍。单独核对原帖与引用帖，预览和原件分别处理。没有打包搜索脚本或账号。
+
+|类别|项目或网站|对应功能和范围|本项目定位|
+|---|---|---|---|
+|流程参考|[muse-skill-scout](https://github.com/HUANG-J-J/muse-skill-scout/blob/9120a16265fd01f2ac7b5678e5f76dc9847eccd3/scout.py)|MIT。借鉴按编号查询公开帖和读取直接引用。不运行 Python、登录搜索或收集整串回复。|[`Core/TweetAttachments.swift`](../Core/TweetAttachments.swift)|
+|接口文档|[FxEmbed API](https://docs.fxembed.com/api/introduction/)|查询 X 公开单帖，按媒体类型和码率选择。同一附件的备用 MP4 不会串到别的帖子。|[`Core/MediaResolver.swift`](../Core/MediaResolver.swift)|
+|字段对照|[FxEmbed · Twitter 处理器](https://github.com/FxEmbed/FxEmbed/blob/0d4e9a66cacc315e1376e382df1ac79dc5cf5020/packages/atmosphere/src/providers/twitter/processor.ts)|对照转发、引用、不可用标记以及格式列表。Swift 仅处理服务器公开返回的字段。|[`Core/TweetAttachments.swift`](../Core/TweetAttachments.swift)|
+|用例来源|[yt-dlp · 引用帖问题](https://github.com/yt-dlp/yt-dlp/issues/14664)|样本含两段不同的视频。下载页分组供选择，笔记转写只读取本帖。|[`Tests/MediaSourceRoutingTests.swift`](../Tests/MediaSourceRoutingTests.swift)|
+|测试参考|[gallery-dl · Twitter](https://github.com/mikf/gallery-dl/blob/856b72931b3a51fda276e557fd6ad1d266db9940/test/results/twitter.py)|仅对照公开链接用例，包括已无法访问的引用帖。没有接入下载器或复制程序。|[`Tests/TweetAttachmentsTests.swift`](../Tests/TweetAttachmentsTests.swift)|
+|接口文档|[MediaWiki · Imageinfo](https://www.mediawiki.org/wiki/API:Imageinfo/en)|核对维基共享资源的单个文件、原件 URL、大小和格式。只取同一文件的缩略图。|[`Core/CommonsExtractor.swift`](../Core/CommonsExtractor.swift)|
+|请求规范|[Wikimedia · User-Agent](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy/en)|请求声明项目名称、版本和仓库地址，不附设备信息或用户标识。|[`Core/MediaTransfer.swift`](../Core/MediaTransfer.swift)|
+|接口文档|[Mastodon · Statuses](https://docs.joinmastodon.org/methods/statuses/#get)|仅接入 mastodon.social 单个本站公开帖，排除敏感、转发和外站内容。|[`Core/MastodonExtractor.swift`](../Core/MastodonExtractor.swift)|
+|附件字段|[Mastodon · MediaAttachment](https://docs.joinmastodon.org/entities/MediaAttachment/)|按附件编号匹配原件和预览。图片、视频和 GIFV 分别处理。|[`Core/MastodonExtractor.swift`](../Core/MastodonExtractor.swift)|
+|图片样本|[Postiz · 图片显示问题](https://github.com/gitroomhq/postiz-app/issues/412)|核验三张图片的公开帖子，取回一张 2560 × 1440 JPEG 和独立缩略图。|[`Tests/MastodonExtractorTests.swift`](../Tests/MastodonExtractorTests.swift)|
+|视频样本|[Mastodon · MP4 与 GIFV](https://github.com/mastodon/mastodon/issues/33006)|核对公开 MP4 附件。另据同仓库第 42115 号问题检查 GIFV。未下载整段视频。|[`Tests/MastodonExtractorTests.swift`](../Tests/MastodonExtractorTests.swift)|
 
 ## 点播与临时故障处理
 
@@ -120,7 +138,7 @@
 |---|---|---|---|
 |解析参考|[XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader)|对照小红书图集、视频与媒体地址结构。提取可用原件，不保证源站提供无水印文件。|[`Core/OriginalMedia.swift`](../Core/OriginalMedia.swift)|
 |公开样本|[X 动图样本](https://gist.github.com/takke/822125c6cc91d682da225df4b0edbc4e)|该公开样本实测得到 2.4 秒、25 帧的无声 MP4。预览和原件分别读取。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|
-|在线接口|[FxTwitter](https://api.fxtwitter.com/)|查询 X 公开帖子媒体。请求地址为 api.fxtwitter.com/status/ 加帖子编号。仅接在线接口。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|
+|在线接口|[FxTwitter](https://api.fxtwitter.com/)|默认查询 api.fxtwitter.com/2/status/ 加帖子编号。兼容旧版公开单帖接口。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|
 |内容来源|[X / Twitter](https://x.com/)|识别帖子及部分分享链接，动图可按视频处理，再本地转成 GIF。|[`Core/MediaResolver.swift`](../Core/MediaResolver.swift)|
 |链接兼容|[FixupX](https://fixupx.com/)|识别链接中的 X 帖子编号，统一请求 FxTwitter。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|
 |链接兼容|[VxTwitter](https://vxtwitter.com/)|兼容对应分享链接，未把该项目作为本地下载引擎。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|
