@@ -28,37 +28,92 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.23（40）兼容版开发构建（8dd3852）](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080764)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,408,532 字节，SHA-256 为 `d4e8ec9c31db612f840092399391902ef3deebd72d9577d8df923330a6e13591`。
 
+上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.23（40）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（39）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/fcbf5dbfd65a9dc2e41c22f8c6d8a9ecf1ec83ea/Downloads/iToolbox-compatible.ipa)。
+
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-下列截图来自 iPhone 15 Pro Max 模拟器。无线 U 盘截图来自 [0.3.13 选取文件实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51491804521/job/159129227679)，充电、文件、工具、3D、表格和思维导图截图来自 [0.3.12 导航与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51487814776/job/159115873859)。光学截面截图来自 [0.3.20 专业工具测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51807053184/job/160163194161)。模拟器没有充电传感器，未返回的数值留空。演示文件不随安装包发布。点击图片可查看原尺寸。
+下图是 [0.3.23（40）模拟器实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769) 中的原始画面，来自 iPhone 15 Pro Max 模拟器的[充电与专业工具](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042483)、[文件与工具导航](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042182)、[文件导入](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042462)和[媒体处理](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160491370894)。测试使用示例文件与合成图集，安装包不含这些演示数据。充电器、功率曲线和报告为模拟器合成测试数据，仅用于验证排版与操作。实际设备缺少读数时留空。点图片可查看原图。
 
 | 充电 | 文件 | 工具 |
 |:---:|:---:|:---:|
-| [![充电](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![文件](Docs/Screens/FileTools.png)](Docs/Screens/FileTools.png) | [![工具](Docs/Screens/Tools.png)](Docs/Screens/Tools.png) |
+| [![充电](Docs/Screens/AdapterShort.png)](Docs/Screens/AdapterShort.png) | [![文件](Docs/Screens/FileTools.png)](Docs/Screens/FileTools.png) | [![工具](Docs/Screens/Tools.png)](Docs/Screens/Tools.png) |
 
-| 3D 装配 | 单独查看零件 | 2D 截面与 Lens Data |
+<details>
+<summary>展开握手、未知充电器、窄屏、辅助字号与报告</summary>
+
+| 未返回充电器名称 | 辅助字号 | 320 点内容宽度 |
 |:---:|:---:|:---:|
-| [![3D 装配](Docs/Screens/CAD.png)](Docs/Screens/CAD.png) | [![单独查看零件](Docs/Screens/CADLens.png)](Docs/Screens/CADLens.png) | [![2D 截面与 Lens Data](Docs/Screens/Optics.png)](Docs/Screens/Optics.png) |
+| [![未返回充电器名称](Docs/Screens/Charge.png)](Docs/Screens/Charge.png) | [![辅助字号](Docs/Screens/ChargeLarge.png)](Docs/Screens/ChargeLarge.png) | [![320 点内容宽度](Docs/Screens/ChargeNarrow.png)](Docs/Screens/ChargeNarrow.png) |
 
-| 无线 U 盘选取结果 | 导出 Excel | 思维导图 |
+| 展开握手信息 | 没有充电读数 | 脱敏报告图片 |
 |:---:|:---:|:---:|
-| [![无线 U 盘选取结果](Docs/Screens/DriveSelection.png)](Docs/Screens/DriveSelection.png) | [![导出 Excel](Docs/Screens/Excel.png)](Docs/Screens/Excel.png) | [![思维导图](Docs/Screens/MindMap.png)](Docs/Screens/MindMap.png) |
+| [![展开握手信息](Docs/Screens/AdapterDetails.png)](Docs/Screens/AdapterDetails.png) | [![没有充电读数](Docs/Screens/ChargeNoInput.png)](Docs/Screens/ChargeNoInput.png) | [![脱敏报告图片](Docs/Screens/Report.png)](Docs/Screens/Report.png) |
 
-以下为早期版本的[页面与操作测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51357998925/job/158670506022)、[文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687234627)和[媒体处理测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51362795129/job/158687233859)截图。
+</details>
 
-| 选图保存 | 整理 PDF | 时间轴笔记 |
+<details>
+<summary>三维旋转、光线、图层与 Lens Data</summary>
+
+| STEP 与光线 | 水平拖动后 | 图层选择 |
 |:---:|:---:|:---:|
-| [![选图保存](Docs/Screens/Gallery.png)](Docs/Screens/Gallery.png) | [![整理 PDF](Docs/Screens/PDF.png)](Docs/Screens/PDF.png) | [![时间轴笔记](Docs/Screens/Timeline.png)](Docs/Screens/Timeline.png) |
+| [![STEP 与光线](Docs/Screens/CADBeam.png)](Docs/Screens/CADBeam.png) | [![水平拖动后](Docs/Screens/CADTurn.png)](Docs/Screens/CADTurn.png) | [![图层选择](Docs/Screens/CADLayers.png)](Docs/Screens/CADLayers.png) |
+
+| 只看光线 | 3D 装配 | 单独查看零件 |
+|:---:|:---:|:---:|
+| [![只看光线](Docs/Screens/CADRays.png)](Docs/Screens/CADRays.png) | [![3D 装配](Docs/Screens/CAD.png)](Docs/Screens/CAD.png) | [![单独查看零件](Docs/Screens/CADLens.png)](Docs/Screens/CADLens.png) |
+
+| 2D 截面与面表 | 通光与机械半径 | 选中面详情 |
+|:---:|:---:|:---:|
+| [![2D 截面与面表](Docs/Screens/Optics.png)](Docs/Screens/Optics.png) | [![通光与机械半径](Docs/Screens/OpticsAperture.png)](Docs/Screens/OpticsAperture.png) | [![选中面详情](Docs/Screens/OpticsDetail.png)](Docs/Screens/OpticsDetail.png) |
+
+| 处方 · 等宽居中 | 口径 · 保留已选面 | 面型 · 深色 |
+|:---:|:---:|:---:|
+| [![处方 · 等宽居中](Docs/Screens/GlassPrescription.png)](Docs/Screens/GlassPrescription.png) | [![口径 · 保留已选面](Docs/Screens/GlassAperture.png)](Docs/Screens/GlassAperture.png) | [![面型 · 深色](Docs/Screens/GlassShape.png)](Docs/Screens/GlassShape.png) |
+
+| 镜组与全范围 | 选择光线视场 |
+|:---:|:---:|
+| [![镜组与全范围](Docs/Screens/OpticsFull.png)](Docs/Screens/OpticsFull.png) | [![选择光线视场](Docs/Screens/OpticsFields.png)](Docs/Screens/OpticsFields.png) |
+
+| Zemax 截面 | CODE V 截面 |
+|:---:|:---:|
+| [![Zemax 截面](Docs/Screens/ZemaxResult.png)](Docs/Screens/ZemaxResult.png) | [![CODE V 截面](Docs/Screens/CodeVResult.png)](Docs/Screens/CodeVResult.png) |
+
+</details>
+
+<details>
+<summary>文件下载、转写与媒体处理</summary>
+
+| 勾选原图 | 预览图片 | 提取画面字幕 |
+|:---:|:---:|:---:|
+| [![勾选原图](Docs/Screens/Gallery.png)](Docs/Screens/Gallery.png) | [![预览图片](Docs/Screens/GalleryPreview.png)](Docs/Screens/GalleryPreview.png) | [![提取画面字幕](Docs/Screens/ScreenCaptions.png)](Docs/Screens/ScreenCaptions.png) |
+
+| 选择引用帖附件 | 预览来源 | 仅保存所选附件 |
+|:---:|:---:|:---:|
+| [![选择引用帖附件](Docs/Screens/DownloadQuote.png)](Docs/Screens/DownloadQuote.png) | [![预览来源](Docs/Screens/QuotePreview.png)](Docs/Screens/QuotePreview.png) | [![仅保存所选附件](Docs/Screens/QuoteSaved.png)](Docs/Screens/QuoteSaved.png) |
 
 | 选取视频片段 | 预览 GIF | 保存到相册 |
 |:---:|:---:|:---:|
 | [![选取视频片段](Docs/Screens/GIFEditor.png)](Docs/Screens/GIFEditor.png) | [![预览 GIF](Docs/Screens/GIFResult.png)](Docs/Screens/GIFResult.png) | [![保存到相册](Docs/Screens/GIFSaved.png)](Docs/Screens/GIFSaved.png) |
 
-| 可搜索 PDF | 抠图和换背景 | Whisper 模型 |
+| 无线 U 盘选取结果 | 提取表格为 Excel | 思维导图 |
 |:---:|:---:|:---:|
-| [![可搜索 PDF](Docs/Screens/SearchablePDF.png)](Docs/Screens/SearchablePDF.png) | [![抠图和换背景](Docs/Screens/Cutout.png)](Docs/Screens/Cutout.png) | [![Whisper 模型](Docs/Screens/WhisperInstalled.png)](Docs/Screens/WhisperInstalled.png) |
+| [![无线 U 盘选取结果](Docs/Screens/DriveSelection.png)](Docs/Screens/DriveSelection.png) | [![提取表格为 Excel](Docs/Screens/Excel.png)](Docs/Screens/Excel.png) | [![思维导图](Docs/Screens/MindMap.png)](Docs/Screens/MindMap.png) |
+
+| 整理 PDF | 可搜索 PDF | 时间轴笔记 |
+|:---:|:---:|:---:|
+| [![整理 PDF](Docs/Screens/PDF.png)](Docs/Screens/PDF.png) | [![可搜索 PDF](Docs/Screens/SearchablePDF.png)](Docs/Screens/SearchablePDF.png) | [![时间轴笔记](Docs/Screens/Timeline.png)](Docs/Screens/Timeline.png) |
+
+| Whisper 模型 | 本机录音转写 | 视频右声道转写 |
+|:---:|:---:|:---:|
+| [![Whisper 模型](Docs/Screens/WhisperInstalled.png)](Docs/Screens/WhisperInstalled.png) | [![本机录音转写](Docs/Screens/WhisperRecording.png)](Docs/Screens/WhisperRecording.png) | [![视频右声道转写](Docs/Screens/WhisperMovie.png)](Docs/Screens/WhisperMovie.png) |
+
+| 抠图和换背景 | 核对 CSV 导出 |
+|:---:|:---:|
+| [![抠图和换背景](Docs/Screens/Cutout.png)](Docs/Screens/Cutout.png) | [![核对 CSV 导出](Docs/Screens/CSV.png)](Docs/Screens/CSV.png) |
+
+</details>
 
 ## 用 Windows 下载并侧载
 
@@ -137,25 +192,27 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 独立安装时，系统可能仍显示灰色的其他文件。LiveContainer 可能放宽系统选择器显示的类型，应用会按当前模式检查选回的文件，并在格式不符时提示重新选择。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)
 
-以下是 0.3.14 的历史截图。左图为系统「文件」，中图与右图为已于 0.3.17 移除的光学目录筛选流程。[0.3.14 模拟器实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51503801810/job/159168511354)
+下图来自[0.3.23（40）的文件导入测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042462)。Zemax 和 CODE V 都从系统「文件」选择单个文件。CODE V 测试模拟了宿主环境的类型筛选，不代表已在 LiveContainer 真机验证。
 
-| 「文件」中仅 ZMX 可选 | 按文件夹只显示 ZMX | 切换到 CODE V 后只显示 SEQ |
+| 系统「文件」中选择 ZMX | Zemax 导入结果 | CODE V 导入结果 |
 |:---:|:---:|:---:|
-| [![其余五个文件灰显](Docs/Screens/ZemaxFiles.png)](Docs/Screens/ZemaxFiles.png) | [![仅列出 Zemax 文件](Docs/Screens/ZemaxFolder.png)](Docs/Screens/ZemaxFolder.png) | [![仅列出 CODE V 文件](Docs/Screens/CodeVFolder.png)](Docs/Screens/CodeVFolder.png) |
+| [![系统「文件」中选择 ZMX](Docs/Screens/ZemaxFiles.png)](Docs/Screens/ZemaxFiles.png) | [![Zemax 导入结果](Docs/Screens/ZemaxResult.png)](Docs/Screens/ZemaxResult.png) | [![CODE V 导入结果](Docs/Screens/CodeVResult.png)](Docs/Screens/CodeVResult.png) |
 
 ### 笔记直选实测
 
-[0.3.15（20）的 10 项文件导入测试通过](https://github.com/2718056795-tech/iToolbox/actions/runs/51540515514/job/159288049418)。以下是模拟器在「文件」中分别勾选 GBK 中文 TXT 和 Word 后的画面。两次都直接点「打开」进入编辑器，测试核对了正文。LiveContainer 真机和第三方云盘仍需实际设备验证。
+在「文件」里分别点选 GBK 中文 TXT、DOCX 和两页 PDF，验证编辑器中的正文。另测了取消后重选一份 TXT 并确认「打开」的流程。本轮 12 项文件导入测试均通过。此前系统「文件」曾在点选后没有交回文件，第三方云盘或 LiveContainer 中仍需实机检查。
 
-| TXT 勾选 | TXT 正文 | DOCX 勾选 | DOCX 正文 |
+| TXT 选取前 | TXT 正文 | DOCX 选取前 | DOCX 正文 |
 |:---:|:---:|:---:|:---:|
-| [![选中 TXT](Docs/Screens/NotesTextSelection.png)](Docs/Screens/NotesTextSelection.png) | [![TXT 正文](Docs/Screens/NotesTextResult.png)](Docs/Screens/NotesTextResult.png) | [![选中 Word](Docs/Screens/NotesWordSelection.png)](Docs/Screens/NotesWordSelection.png) | [![Word 正文](Docs/Screens/NotesWordResult.png)](Docs/Screens/NotesWordResult.png) |
+| [![TXT 选取前](Docs/Screens/NotesTextSelection.png)](Docs/Screens/NotesTextSelection.png) | [![TXT 正文](Docs/Screens/NotesTextResult.png)](Docs/Screens/NotesTextResult.png) | [![DOCX 选取前](Docs/Screens/NotesWordSelection.png)](Docs/Screens/NotesWordSelection.png) | [![DOCX 正文](Docs/Screens/NotesWordResult.png)](Docs/Screens/NotesWordResult.png) |
 
-下图为 PDF、Word 和文件夹导入示例。
+| 模拟容器布局直选 TXT | 取消后重选 TXT | 按文件夹导入 GBK 文本 |
+|:---:|:---:|:---:|
+| [![模拟容器布局直选 TXT](Docs/Screens/HostedNotesTextResult.png)](Docs/Screens/HostedNotesTextResult.png) | [![取消后重选 TXT](Docs/Screens/RecoveredText.png)](Docs/Screens/RecoveredText.png) | [![按文件夹导入 GBK 文本](Docs/Screens/ImportedText.png)](Docs/Screens/ImportedText.png) |
 
-| 按文件夹只显示 PDF | PDF 工具直接打开两页 | 笔记打开 Word | 按文件夹打开 GBK 文本 |
-|:---:|:---:|:---:|:---:|
-| [![只显示 PDF](Docs/Screens/PDFFilter.png)](Docs/Screens/PDFFilter.png) | [![两页 PDF](Docs/Screens/ImportedPDF.png)](Docs/Screens/ImportedPDF.png) | [![Word 正文](Docs/Screens/ImportedWord.png)](Docs/Screens/ImportedWord.png) | [![中文文本](Docs/Screens/ImportedText.png)](Docs/Screens/ImportedText.png) |
+| 笔记直选 PDF 正文 | 按文件夹筛选 PDF | PDF 工具打开两页 PDF |
+|:---:|:---:|:---:|
+| [![笔记直选 PDF 正文](Docs/Screens/NotesPDFResult.png)](Docs/Screens/NotesPDFResult.png) | [![按文件夹筛选 PDF](Docs/Screens/PDFFilter.png)](Docs/Screens/PDFFilter.png) | [![PDF 工具打开两页 PDF](Docs/Screens/ImportedPDF.png)](Docs/Screens/ImportedPDF.png) |
 
 可以用这份[离线导入测试包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Docs/ImportCheck.zip)检查安装环境，无需提供自己的文件。在 iPhone「文件」里点一下 ZIP 解压，再到 iToolbox 的「文件」或「工具」标签打开相应功能，按上述方式选中解压后的文件夹。测试文件不在 IPA 里。
 

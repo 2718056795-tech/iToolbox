@@ -4,7 +4,16 @@
 
 ### 0.3.23（40）
 
-- [Mac 兼容版构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080764)对应应用代码 8dd3852。已检查 arm64、最低 iOS 17.0、26.2 SDK 和包内 3D 资源。未签名兼容包没有扩展、测试入口或用户模型。[模拟器验收](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769)分四组单独运行。
+对应[应用提交 8dd3852](https://github.com/2718056795-tech/iToolbox/commit/8dd3852c11daf760e8619b6682c06488e0bef3b4)。[构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080764)和[模拟器工作流](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769)最终均成功。四组按最终结果共 54 项通过，跳过系统摘要和系统英语语音包两项。使用 iPhone 15 Pro Max 模拟器，文件、排版与导航为 iOS 26.2，媒体复测为 iOS 26.5。真实充电和宿主权限另行验收。
+
+- [媒体组首次运行](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042975)7 项通过，1 项失败。关闭模型设置后，画面仍显示英语，但界面测试等待关闭状态和语言值超时。仅对该组换用备用 Mac 节点，[同一提交复测](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160491370894)8 项全部通过，包括导入和删除模型、录音及视频转写、相册写入和视频转 GIF。
+- [文件导入与本机摘要](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042462)首次运行 14 项通过，系统未生成 Apple 智能摘要，跳过 1 项。文件导入 12 项全部通过，含笔记直选 TXT、DOCX 和两页 PDF 的编辑器正文、取消后重选 TXT、按文件夹筛选、无线 U 盘选取和粘贴、Zemax 与 CODE V 的格式限制。第 39 至 40 版未更改文件选取器。此前系统偶尔不交回文件的现象在本轮没有重现，不能保证所有云盘和宿主都能交付文件。
+- [Whisper 原生接口](Native/ITBWhisper.cpp)用项目固定的源码与 Small Q5_1 模型在 Linux 离线复测。两者 SHA-256 均已校验。用 FFmpeg 将测试录音与只有右声道有语音的视频转成 16 kHz 单声道，分别经过应用相同的 C++ 识别接口。两者均返回 0 至 4 秒的英文句子，各命中 7 个预期词。另核对了取消与不支持的语言。这个测试没有经过 iOS 系统文件选择或系统语音包。
+- [充电排版与专业工具](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042483)13 项通过。检查了不显示电量、无名称时仍显示协商档位、原地展开与跨标签保留、320 点内容宽度、辅助字号、报告脱敏、STEP 横拖与图层、Lens Data 等宽居中和滑动切换。读数为模拟器合成数据。
+- [导航与文档工具](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042182)19 项通过，模拟器不提供系统英语语音包，跳过 1 项。相册写入前逐字节核对选中的 840 × 840 受控样本原件，确认没有保存两张 420 × 420 的预览，系统写入成功后禁止重复保存。
+- [Mac 构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080764)对应[应用代码 8dd3852](https://github.com/2718056795-tech/iToolbox/tree/8dd3852c11daf760e8619b6682c06488e0bef3b4)。Xcode 26.3、iOS 26.2 SDK，492 项测试全部通过，其中包含 Linux 也能运行的 443 项。无线 U 盘另做本机回环，核对文件选取副本、浏览器上下行字节、权限切换和停止行为。
+- [未签名兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)和带小组件的未签名独立版已核对 arm64、最低 iOS 17.0、3D 资源和扩展差异。兼容包没有扩展、测试入口或用户模型。固定地址和 dev 地址已匿名下载，均与 Mac 产物逐字节一致。
+- 直接使用兼容包内的 3D 查看器，分别在 WebKit、Chromium 测试 WebGL 2 与软件预览。STEP、IGES、OBJ 和两种 STL 均能打开，损坏样本被拒绝。另测试了光线、辅助曲线、零件独显、横向和斜向旋转、缩放及双指扭转。手机触控、内存上限与容器权限仍需真机检查。
 - 直接看「充电」页的功率曲线下方即可。允许获取握手信息时，摘要显示产品名或已知的厂商、型号，下一行给出手机端连接方式和协商档位，右侧为协商上限。点开才显示序列号。若名称只有接口类型，优先采用同一份握手中的有效产品描述。连接方式不再另列为来源。
 - [选择充电器读数](Core/PowerSnapshotChoice.swift)时，任一状态明确拔线就清空握手。供电信息同时来自多个接口时，只有相互一致并且新增有效字段才整份采用更完整的数据。不会因为电压或功率相同就借用另一份数据的名称。测试覆盖拔线后的残留读数、重复序列号、旁白和历史文件。系统私有接口是否提供真实身份仍取决于机型和运行环境。
 - [X 下载](Docs/Downloads.md)把 large 作为预览尺寸，拦截跳转到其他图片的预览。两种 large 地址都实测取回了相同的 2502 × 1162 原图。相册测试在提交给系统前核对所选图片的完整字节。
@@ -12,6 +21,7 @@
 
 ### 0.3.23（39）
 
+- [文件导入与本机摘要](https://github.com/2718056795-tech/iToolbox/actions/runs/51901743862/job/160466567977)11 项通过，跳过 1 项系统摘要，3 项失败。笔记通过系统「文件」直选 TXT、PDF 和取消后重选 TXT 时均未收到文件。重选时勾选和「打开」可见，系统文件提供方报告书签错误 −1005。按文件夹选相同 TXT、模拟宿主直选 TXT、直选 DOCX 和 PDF 工具打开两页 PDF 均通过。
 - [文档与工具导航](https://github.com/2718056795-tech/iToolbox/actions/runs/51901743862/job/160466568160)19 项通过。模拟器没有提供系统英语语音包，跳过 1 项。使用合成附件，核对了本帖与引用帖并排、预览后保留勾选和只存一张到系统相册。排版与专业工具任务在开始前被更新的队列取代，不计为通过。
 - Mac 上 477 项测试和无线 U 盘回环通过。兼容版与独立版均已检查。[媒体处理](https://github.com/2718056795-tech/iToolbox/actions/runs/51901743862/job/160466567787)8 项通过，包括 Whisper 模型导入与英语录音转写、真实相册写入、视频转 GIF 和本地媒体转换。素材来自模拟器测试集。
 - [Mac 构建 29e15ef](https://github.com/2718056795-tech/iToolbox/actions/runs/51901743842)的[第 39 版兼容包](https://raw.githubusercontent.com/2718056795-tech/iToolbox/fcbf5dbfd65a9dc2e41c22f8c6d8a9ecf1ec83ea/Downloads/iToolbox-compatible.ipa)已核对最低 iOS 17.0、arm64 主程序和 26.2 SDK。包内没有系统扩展、测试入口或个人模型。[模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51901743862)独立运行。
