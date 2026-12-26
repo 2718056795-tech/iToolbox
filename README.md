@@ -28,9 +28,21 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 这是 [0.3.23（41）兼容版开发构建（8a6b7eb）](https://github.com/2718056795-tech/iToolbox/actions/runs/51914588636)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,408,778 字节，SHA-256 为 `6fe556873cd28b5e27564aa6957b92c7548a55f949fd10405d839b19c45b8b0c`。
 
+上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.23（41）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（40）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
+
+**第 41 版的页内切换**　按住「实体」往「线框」滑，文字会随滑块逐渐变色，松手才切换显示方式。也可以直接轻点选项。Lens Data、笔记和视频转 GIF 等页面使用同一控件。iOS 26 起采用系统透明玻璃。开启「降低透明度」或「增强对比度」时改用实色，开启「减弱动态效果」或低电量模式时关闭回弹和缩放。
+
+| 实体 · 向左拖回 | 线框 · 向右拖动 | 视频转 GIF · 浅色 |
+|:---:|:---:|:---:|
+| [![实体](Docs/Screens/CADGlassSolid.png)](Docs/Screens/CADGlassSolid.png) | [![线框](Docs/Screens/CADGlassWireframe.png)](Docs/Screens/CADGlassWireframe.png) | [![每秒帧数](Docs/Screens/GIFGlass.png)](Docs/Screens/GIFGlass.png) |
+
+以上为 iPhone 15 Pro Max 模拟器上的松手后画面。也可对照 Lens Data 同一「面型」选项的[第 40 版](Docs/Screens/GlassShape.png)和[第 41 版](Docs/Screens/LensGlass41.png)。
+
+### 第 40 版界面存档
 
 下图是 [0.3.23（40）模拟器实测](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769) 中的原始画面，来自 iPhone 15 Pro Max 模拟器的[充电与专业工具](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042483)、[文件与工具导航](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042182)、[文件导入](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160474042462)和[媒体处理](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769/job/160491370894)。测试使用示例文件与合成图集，安装包不含这些演示数据。充电器、功率曲线和报告为模拟器合成测试数据，仅用于验证排版与操作。实际设备缺少读数时留空。点图片可查看原图。
 

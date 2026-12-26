@@ -2,6 +2,16 @@
 
 “已完成”指逻辑已有自动化验证。“待真机验证”指已有实现，仍需在 iPhone 检查显示、系统交互或实测。“受限”指可用性受数据源、签名或系统能力限制。所有硬件读数均须以本机为准。未做 iOS 27.3 真机验收。底栏为「充电」「文件」「工具」。文件页提供下载与传输、文档处理、文档转换、文字与表格，工具页提供媒体处理、附近设备和专业工具。
 
+### 0.3.23（41）
+
+对应[应用提交 8a6b7eb](https://github.com/2718056795-tech/iToolbox/commit/8a6b7eb92b1a0fb19c4fdef67f3aeade363856bf)。[兼容版固定链接](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)与 dev 链接均已做无登录下载测试，返回的文件都与 [Mac 构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51914588636)的兼容包逐字节一致。兼容包未签名，面向已配置好的 LiveContainer。
+
+- 16 处页内分段控件共用 [GlassTabs](App/UI/GlassTabs.swift)。移除 iOS 26 滑块中心的白色和薄荷色叠层，保留轨道、边缘反光和选中文字。拖动在控件内更新，松手才提交一次选择。快速滑动参考方向和速度，纵向手势交给页面滚动。底栏和模型的透明设置保持原样。
+- [滑动测试](Tests/TabSlideTests.swift)覆盖偏心按下、反向拖动、从右到左布局、短距离抖动、快速松手和文字颜色过渡。Linux 调试和发布配置各 448 项测试通过。模拟器截图仅展示落点，实际手感及高刷新率表现仍需在手机上确认。
+- Xcode 26.3、iOS 26.2 SDK，Mac 端 497 项测试通过，另通过无线 U 盘回环测试。已核对兼容版和独立版的 arm64、iOS 17.0 最低版本、扩展配置以及包内的 3D 资源。两版均未签名。
+- [排版与专业工具](https://github.com/2718056795-tech/iToolbox/actions/runs/51914588597/job/160507416201)13 项通过。iPhone 15 Pro Max 模拟器上使用 iOS 26.2，打开 STEP 后从[实体](Docs/Screens/CADGlassSolid.png)拖到[线框](Docs/Screens/CADGlassWireframe.png)再反向拖回，并分别点按两项。另核对了 Lens Data 三项切换和等宽布局。同一「面型」截图里，选中文字与相邻底色的对比度从[第 40 版](Docs/Screens/GlassShape.png)约 3.6∶1 提高到[第 41 版](Docs/Screens/LensGlass41.png)约 6.3∶1。采样使用原图中文字实色像素和两侧背景中位色，仅代表这个画面。
+- [媒体组](https://github.com/2718056795-tech/iToolbox/actions/runs/51914588597/job/160507416230)8 项通过，包括切换原件类型、[视频转 GIF](Docs/Screens/GIFGlass.png)、导入 Whisper 模型后转写。[文件与摘要组](https://github.com/2718056795-tech/iToolbox/actions/runs/51914588597/job/160507416124)14 项通过，其中 12 项文件导入测试全部通过，包括笔记直接选择 TXT、DOCX 和 PDF。系统未生成 Apple 智能摘要，跳过 1 项。
+
 ### 0.3.23（40）
 
 对应[应用提交 8dd3852](https://github.com/2718056795-tech/iToolbox/commit/8dd3852c11daf760e8619b6682c06488e0bef3b4)。[构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080764)和[模拟器工作流](https://github.com/2718056795-tech/iToolbox/actions/runs/51904080769)最终均成功。四组按最终结果共 54 项通过，跳过系统摘要和系统英语语音包两项。使用 iPhone 15 Pro Max 模拟器，文件、排版与导航为 iOS 26.2，媒体复测为 iOS 26.5。真实充电和宿主权限另行验收。
