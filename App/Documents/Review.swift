@@ -54,9 +54,9 @@ struct PageSorter: View {
 }
 struct GridReview: View {
     @Binding var items: [ReviewTable]
-    var export: ([ExtractedTable], Bool) -> Void
+    var export: ([ExtractedTable], TableOutput) -> Void
     @State private var index = 0
-    @State private var csv = false
+    @State private var format: TableOutput = .excel
     @State private var join = false
     @State private var source: UIImage?
     @State private var zoom: CGFloat = 1
@@ -66,7 +66,7 @@ struct GridReview: View {
                 Picker(tr("表", "Table"), selection: $index) {
                     ForEach(items.indices, id: \.self) { i in Text("\(i+1) / \(items.count)").tag(i) }
                 }
-                GlassTabs("输出格式", selection: $csv, options: [false, true], title: { $0 ? "CSV" : "XLSX" })
+                GlassTabs("输出格式", selection: $format, options: TableOutput.allCases, title: { $0.shortTitle })
             }.padding(.horizontal)
             if let source {
                 GeometryReader { geo in
@@ -110,9 +110,9 @@ struct GridReview: View {
             }
             Button(tr("确认导出", "Confirm export")) {
                 if join {
-                    if let merged = ExtractedTable.joined(items.map(\.table)) { export([merged], csv) }
+                    if let merged = ExtractedTable.joined(items.map(\.table)) { export([merged], format) }
                 } else {
-                    export(items.map(\.table), csv)
+                    export(items.map(\.table), format)
                 }
             }.prominent().disabled(join && ExtractedTable.joined(items.map(\.table)) == nil)
         }.navigationTitle(tr("核对表格", "Review tables")).padding(.bottom)
@@ -286,8 +286,8 @@ struct ExtraOptions: View {
                     Text(tr("按页嵌入图片，保留可见版面。文字不可单独编辑，批注和表单可能不显示。",
                             "Embed page images. Text is not editable. Annotations and forms may be omitted."))
                 } else {
-                    Text(tr("正文按原页分页，扫描页本机识字。分栏、表格和字体不保留。遇到缺字可改选整页识字，请核对结果。",
-                            "Editable text with local OCR for scans. Layout, tables and fonts are not retained. Try OCR for missing characters."))
+                    Text(tr("正文按原页分页，扫描页本机识字。缺字可选整页识字。分栏和字体可能变化。要编辑单元格，请用「提取表格 → Word」。",
+                            "Editable text with local OCR for scans. Try OCR for missing characters. For editable cells, use Extract Tables → Word."))
                 }
             }
         }

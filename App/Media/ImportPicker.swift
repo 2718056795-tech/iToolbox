@@ -194,6 +194,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
 
         func cancel(_ id: UUID) {
             guard configuration?.route?.id == id else { return }
+            transfer.cancelled()
             ImportTrace.mark("cancel")
             finish(.cancelled)
         }

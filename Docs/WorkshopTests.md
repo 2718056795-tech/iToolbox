@@ -1,6 +1,22 @@
-# 文件页文档工具 · 0.3.24 验收
+# 文件页文档工具 · 分版本验证
 
 [实际操作](Workshop.md) · [30 项复测步骤](WorkshopCases.md) · [合成检查包](WorkshopCheck.zip) · [功能清单](DocumentMatrix.md)
+
+## Word 独立检查
+
+在装有 Swift、python-docx、Pillow、PyMuPDF、LibreOffice 与中日韩字体的机器运行 `bash scripts/check-word.sh`。使用合成内容编译发行版 Swift 写入器，再以独立库读取并修改。检查 DOCX 内部关系、每页方向、图片字节、文字顺序、表格结构和另存结果。没有安装 LibreOffice 时渲染步骤会明确跳过。
+
+Linux 已运行并通过下列项目。没有实际运行 Microsoft Word 或 Pages 客户端。
+
+- 三页正文保持空行、前导零、制表符、特殊符号和多语文字。修改后仍为三页。
+- 四页横竖混排，每页内嵌一幅图，无额外空白页。手动缩小一页图片后，LibreOffice 可能在页内靠上显示。
+- 两张独立的 Word 表格，第一张保留跨两行两列的合并，第二张在被覆盖的格子中补录文字并拆开该合并。校正值、数字文本、换行和制表符可读回。另保存一份修改后的 DOCX，两份在 LibreOffice 均为一页。
+
+从第 47 版起，`scripts/verify-workshop-output.py` 也对模拟器导出的 Word 表格逐格比对 CSV。对 45、46 版的旧样本请加 `--before-table-word`，第 44 版加 `--before-word`。
+
+## 第 45 版及第 46 版的修复依据
+
+[第 45 版构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51942968954)完成，macOS 核心 507 项通过。[常规回归](https://github.com/2718056795-tech/iToolbox/actions/runs/51942968957)布局通过 13 项，导入 15 项中通过 12 项、跳过 1 项、失败 2 项。笔记打开 PDF 与 TXT 时出现系统文件提供器的书签错误，点过「打开」后仍未收到文件回调。无证据证明是解码故障，也不能把宿主模拟当成在 LiveContainer 实测。另两组未获得运行机。第 46 版保留明确确认，并将笔记首次传输改回请求副本。
 
 ## 第 44 版补测与第 45 版改动依据
 

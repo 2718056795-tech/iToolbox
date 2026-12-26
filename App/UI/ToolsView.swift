@@ -84,7 +84,7 @@ enum Tool: String {
         case .pdf: return ("PDF 工具", "整理、压缩、裁剪、水印与签名", "doc.on.doc.fill", .red)
         case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕导出", "note.text", .indigo)
         case .imageText: return ("批量识字", "按图片顺序合并为一份笔记", "text.viewfinder", .toolboxTint)
-        case .table: return ("提取表格", "批量核对图片或 PDF，转 Excel、CSV", "tablecells", .blue)
+        case .table: return ("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells", .blue)
         case .toPDF: return (MediaJob.toPDF.rawValue, "调整顺序、纸张与目标大小", "photo.stack.fill", .orange)
         case .fromPDF: return (MediaJob.fromPDF.rawValue, "按页转 PNG、JPG 或拼成一张长图", "doc.richtext.fill", .teal)
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
@@ -176,7 +176,7 @@ extension Tool {
     func matches(_ query: String) -> Bool {
         let titles = DocumentTool.allCases.filter { Tool.owner(of: $0) == self }
             .map { $0.info.0 + " " + $0.info.1 }
-        let terms = [info.name, info.detail] + titles
+        let terms = [info.name, info.detail] + titles + (self == .table ? ["表格转 Word", "表格转 DOCX"] : [])
         let key = query.filter { !$0.isWhitespace }
         return terms.contains { $0.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(key) }
     }

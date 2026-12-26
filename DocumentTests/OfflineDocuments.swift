@@ -39,6 +39,7 @@ final class OfflineDocuments: XCTestCase {
         XCTAssertEqual(files.filter { $0.matches("PDF 转 JPG") }, [.fromPDF])
         XCTAssertEqual(files.filter { $0.matches("图片转PDF") }, [.toPDF])
         XCTAssertEqual(files.filter { $0.matches("表格转 Excel") }, [.table])
+        XCTAssertEqual(files.filter { $0.matches("表格转 Word") }, [.table])
         XCTAssertEqual(files.filter { $0.matches("图片识字") }, [.imageText])
         for action in DocumentTool.allCases {
             XCTAssertEqual(files.filter { $0 == Tool.owner(of: action) }.count, 1)

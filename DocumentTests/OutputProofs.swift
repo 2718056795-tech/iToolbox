@@ -155,7 +155,17 @@
             guard joined.rows.count == 7, joined.width == 3 else { return XCTFail("Missing cells") }
             joined.rows[4][0] = "手动核对 0001"
             keep(joined.csv(), "reviewed.csv")
-            try keep(ExcelWorkbook.write([joined], into: stage()), "reviewed.xlsx")
+            let reader = TableReader()
+            let excel = try await reader.export([joined], as: .excel, into: stage())
+            try keep(XCTUnwrap(excel.first), "reviewed.xlsx")
+            let word = try await reader.export([joined], as: .word, into: stage())
+            XCTAssertEqual(word.count, 1)
+            let result = try XCTUnwrap(word.first)
+            let xml = try OfficeText.archiveMember(Data(contentsOf: result), name: "word/document.xml")
+            let body = String(decoding: xml, as: UTF8.self)
+            XCTAssertTrue(body.contains("<w:tbl>"))
+            XCTAssertTrue(body.contains("手动核对 0001"))
+            try keep(result, "reviewed.docx")
         }
         func testLargeDocumentAndSelection() async throws {
             let source = root.appending(path: "mixed.pdf")

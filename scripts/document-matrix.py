@@ -11,9 +11,9 @@ def track(nums, state, method, risk, test, todo, lib="—"):
     for n in nums.split():
         status[n]=(state,method,lib,risk,test,todo)
 
-track("01","部分","PDFKit / Vision + WordDocument","可编辑正文不保版式，整页图片不可编辑，字体映射可能缺字","Swift 读回、文字与横竖版面检查","原生表格、段落及多栏阅读顺序")
+track("01","部分","PDFKit / Vision + WordDocument","正文、整页图与可编辑表格分别导出，复杂原版式不保真","Swift 读回、LibreOffice 文字、表格及横竖版面检查","图文融合、段落及多栏阅读顺序")
 track("43","部分","多图合成 + 本机逐页 OCR + WordDocument","工作流导出正文，不复刻原版式","模拟器用例见专项记录","弱光拍摄及段落还原")
-track("02 44","扩展","Vision + TableReader + ExcelWorkbook","原图校正、低置信提示、跨度与同表头拼接、30 页上限","XLSX / CSV 已用独立读取器核对","真实票据与混合语言验证")
+track("02 44","扩展","Vision + TableReader + ExcelWorkbook / WordDocument","原图校正、低置信提示、跨度与同表头拼接、30 页上限","XLSX / CSV 复读及 DOCX 单元格复读","真实票据与混合语言验证")
 track("04","扩展","PDFRaster 及 JPG 转码","旋转、裁框和透明底","模拟器重开 JPG、PNG","补 JPG 画质与跨应用验证")
 track("05 24","已有","PDFPageText + Vision","无文字页、混排和分栏","PDFProcessorTests","阅读顺序与低清扫描件")
 track("06","已有基础","DocumentMarkdown","单栏文本优先","核心测试","复杂版面与跨页表格")
@@ -42,7 +42,7 @@ track("95","新增基础","Recipe + DocumentStep","末步交互核对与手动�
 track("96","扩展","ShareLink + 独立版 Receive 扩展","扩展需 App Group，兼容版只向外分享","包结构检查，签名待测","独立签名真机接收")
 assert first <= set(status)
 
-out=["# iToolbox 100 项功能矩阵","","按 [原文件](offline100.md) 编号。★ 为本次指定的 30 项。离线与系统列是技术目标，真机验收另计。库列列出当前实现或评估候选，未发布项均需复审。状态依据第 45 版代码，验证范围见[测试报告](WorkshopTests.md)。SDK 表示 Apple 系统条款。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
+out=["# iToolbox 100 项功能矩阵","","按 [原文件](offline100.md) 编号。★ 为本次指定的 30 项。离线与系统列是技术目标，真机验收另计。库列列出当前实现或评估候选，未发布项均需复审。状态依据第 47 版代码，验证范围见[测试报告](WorkshopTests.md)。SDK 表示 Apple 系统条款。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
 for n,title,kind,body in rows:
     parts=body.split("。")
     method=parts[0]
@@ -54,6 +54,6 @@ for n,title,kind,body in rows:
     if n=="92": state,nextstep="未接入","仅用户选取系统文件"
     if n in status: state,method,lib,challenge,test,nextstep=status[n]
     license="SDK" if lib=="—" else {"iToolbox":"Apache-2.0","ZIPFoundation":"MIT","whisper.cpp":"MIT，模型另审"}.get(lib,"候选待审")
-    offline={"91":"否，局域网","92":"否，云","11":"仅本地 HTML"}.get(n,"需本机资源" if 76<=int(n)<=85 else "待验证" if kind=="难" else "可本地")
+    offline={"01":"可本地","43":"可本地","91":"否，局域网","92":"否，云","11":"仅本地 HTML"}.get(n,"需本机资源" if 76<=int(n)<=85 else "待验证" if kind=="难" else "可本地")
     out.append("|".join([n+(" ★" if n in first else ""),title.replace("⭐ ",""),state,method,offline,lib,{"78":"18+","02":"17+ / 26 结构","44":"17+ / 26 结构"}.get(n,"17+"),challenge,license,test,nextstep]))
 Path("Docs/DocumentMatrix.md").write_text("\n".join(out)+"\n")

@@ -185,6 +185,12 @@ struct PickerTransfer {
         return !retry
     }
 
+    // Opening Notes and cancelling before choosing anything is routine. Don't
+    // silently change its next selection to a bookmark request after a cancel.
+    mutating func cancelled() {
+        if unanswered == .documents { unanswered = nil }
+    }
+
     mutating func receivedFile() { unanswered = nil }
 }
 

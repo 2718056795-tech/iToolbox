@@ -367,11 +367,11 @@ struct Composer: View {
     {
         DocumentProduct(files: try PDFProcessor.export(pages, as: .combined, to: folder, progress: progress))
     }
-    private func exportTables(_ tables: [ExtractedTable], _ csv: Bool) {
+    private func exportTables(_ tables: [ExtractedTable], _ format: TableOutput) {
         guard review, pendingTableOutput == nil else { return }
         session.start { folder, progress in
             try PDFProcessor.check(progress)
-            let output = try await Self.workbook(tables, csv, folder)
+            let output = try await Self.workbook(tables, format, folder)
             try PDFProcessor.check(progress)
             pendingTableOutput = output
             review = false
@@ -384,11 +384,10 @@ struct Composer: View {
         session.preview = output
         showOutput = true
     }
-    nonisolated static func workbook(_ tables: [ExtractedTable], _ csv: Bool, _ folder: URL) async throws
+    nonisolated static func workbook(_ tables: [ExtractedTable], _ format: TableOutput, _ folder: URL) async throws
         -> DocumentProduct
     {
-        if csv { return DocumentProduct(files: try await TableReader().write(tables, into: folder)) }
-        return DocumentProduct(files: [try ExcelWorkbook.write(tables, into: folder)])
+        DocumentProduct(files: try await TableReader().export(tables, as: format, into: folder))
     }
     func run() {
         var action = step

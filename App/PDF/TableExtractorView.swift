@@ -1,21 +1,41 @@
 import SwiftUI
 import PhotosUI
 
-private enum TableOutput: String {
+enum TableOutput: String, CaseIterable, Sendable {
     case excel = "Excel"
     case csv = "CSV"
+    case word = "Word"
+
+    var shortTitle: String { self == .excel ? "XLSX" : rawValue }
+    var allTitle: String {
+        switch self {
+        case .excel: return "全部存入工作簿"
+        case .csv: return "导出全部 CSV"
+        case .word: return "全部存入 Word"
+        }
+    }
 
     var hint: String {
         switch self {
         case .excel: return "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
+        case .word: return "导出可编辑的 Word 表格（.docx）。只保留核对后的表格，不含原页其他内容。"
         case .csv: return "CSV 只保留数据。疑似公式的内容会加上单引号。"
         }
     }
 }
 
-private extension TableReader {
-    func writeWorkbook(_ tables: [ExtractedTable], into directory: URL) throws -> URL {
-        try ExcelWorkbook.write(tables, into: directory)
+extension TableReader {
+    /// Both table editors run all exports on the same serial worker as recognition.
+    func export(_ tables: [ExtractedTable], as format: TableOutput, into directory: URL) throws -> [URL] {
+        try Task.checkCancellation()
+        switch format {
+        case .excel: return [try ExcelWorkbook.write(tables, into: directory)]
+        case .csv: return try write(tables, into: directory)
+        case .word:
+            let output = directory.appendingPathComponent("表格.docx")
+            try WordDocument.writeTables(tables, to: output)
+            return [output]
+        }
     }
 }
 
@@ -151,11 +171,7 @@ private final class TableSession: ObservableObject {
         } else { items = all ? tables : [tables[selection]] }
         run("正在生成 \(format.rawValue)", exporting: true) { [self] in
             let folder = try MediaFolder()
-            let files: [URL]
-            switch format {
-            case .excel: files = [try await reader.writeWorkbook(items, into: folder.url)]
-            case .csv: files = try await reader.write(items, into: folder.url)
-            }
+            let files = try await reader.export(items, as: format, into: folder.url)
             try Task.checkCancellation()
             if save {
                 _ = try await Repository.shared.publish(files, name: nil, operation: DocumentTool.table.rawValue)
@@ -263,7 +279,7 @@ struct TableExtractorView: View {
             Panel {
                 Label(format == .images ? "票据与截图" : "PDF 表格", systemImage: "tablecells")
                     .font(.headline)
-                Text("识别完成后可核对行列，再导出为 Excel 或 CSV。")
+                Text("识别完成后可核对行列，再导出为 Excel、CSV 或 Word。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     if format == .images { photos = true } else { route = .files }
@@ -367,13 +383,14 @@ struct TableExtractorView: View {
     private var exportActions: some View {
         VStack(spacing: 8) {
             ImportNotice(message: $session.exportIssue)
-            GlassTabs("导出格式", selection: $output, options: [.excel, .csv],
-                      title: { $0 == .excel ? "Excel (.xlsx)" : "CSV" })
+            GlassTabs("导出格式", selection: $output, options: TableOutput.allCases,
+                      title: { $0 == .excel ? "Excel (.xlsx)" : $0.rawValue })
                 .accessibilityIdentifier("table-format")
-            // Size the footer for either explanation so switching formats
+            // Size the footer for the longest explanation so switching formats
             // doesn't move the segmented control under the user's finger.
             ZStack(alignment: .topLeading) {
                 Text(TableOutput.excel.hint).hidden().accessibilityHidden(true)
+                Text(TableOutput.word.hint).hidden().accessibilityHidden(true)
                 Text(TableOutput.csv.hint).hidden().accessibilityHidden(true)
                 Text(output.hint)
             }
@@ -388,7 +405,7 @@ struct TableExtractorView: View {
                 }
                 .tableAction().accessibilityIdentifier("table-export")
                 if session.tables.count > 1 {
-                    Button(join ? "合并导出" : (output == .excel ? "全部存入工作簿" : "导出全部 CSV")) {
+                    Button(join ? "合并导出" : output.allTitle) {
                         session.share(output, all: true, join: join)
                     }
                     .frame(minHeight: 44)

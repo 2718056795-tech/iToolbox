@@ -26,6 +26,7 @@ targets:
       - UITests/DocumentWorkshopTests.swift
       - UITests/FilteredImportTests.swift
       - UITests/PDFTests.swift
+      - UITests/TableExtractorTests.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).workshopui"

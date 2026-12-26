@@ -17,7 +17,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
         case .cards: return ("证件排版与水印", "ID on A4", "person.text.rectangle")
         case .ink: return ("提取透明签名", "Extract signature", "pencil.tip.crop.circle")
         case .filter: return ("扫描增强", "Clean scans", "camera.filters")
-        case .table: return ("表格转 Excel", "Table to Excel", "tablecells")
+        case .table: return ("表格转 Excel、Word", "Table to Excel or Word", "tablecells")
         case .compose: return ("图片转 PDF", "Images to PDF", "photo.stack")
         case .compress: return ("指定大小压缩", "Compress PDF", "arrow.down.right.and.arrow.up.left")
         case .merge: return ("合并 PDF", "Merge PDFs", "doc.on.doc")

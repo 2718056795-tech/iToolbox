@@ -4,16 +4,21 @@ import XCTest
 final class TableExtractorTests: XCTestCase {
     @MainActor
     func testReadTableEditAndShareCSV() {
-        checkExport(excel: false)
+        checkExport("CSV")
     }
 
     @MainActor
     func testReadTableEditAndShareExcel() {
-        checkExport(excel: true)
+        checkExport("Excel")
     }
 
     @MainActor
-    private func checkExport(excel: Bool) {
+    func testReadTableEditAndShareWord() {
+        checkExport("Word")
+    }
+
+    @MainActor
+    private func checkExport(_ name: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-table-fixture"]
@@ -33,18 +38,18 @@ final class TableExtractorTests: XCTestCase {
         let coffee = controls["table-cell-1-0"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 10))
         XCTAssertTrue((coffee.value as? String ?? "").lowercased().contains("coffee"))
-        let format = app.buttons[excel ? "Excel (.xlsx)" : "CSV"].firstMatch
+        let format = app.buttons[name == "Excel" ? "Excel (.xlsx)" : name].firstMatch
         let ready = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
         wait(for: [XCTNSPredicateExpectation(predicate: ready, object: format)], timeout: 15)
         let initialY = format.frame.midY
-        if !excel { format.tap() }
+        if name != "Excel" { format.tap() }
         let export = controls["table-export"].firstMatch
         let selection = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: format)
-        let label = NSPredicate(format: "label CONTAINS %@ AND isHittable == true", excel ? "Excel" : "CSV")
+        let label = NSPredicate(format: "label CONTAINS %@ AND isHittable == true", name)
         let output = XCTNSPredicateExpectation(predicate: label, object: export)
         let state = XCTWaiter.wait(for: [selection, output], timeout: 12)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        image.name = excel ? "iToolbox-Table-Excel" : "iToolbox-Table"
+        image.name = name == "CSV" ? "iToolbox-Table" : "iToolbox-Table-" + name
         image.lifetime = .keepAlways
         add(image)
         XCTAssertEqual(state, .completed, "选中的格式和导出按钮必须一致")
@@ -61,7 +66,7 @@ final class TableExtractorTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)],
              timeout: 8)
         XCTAssertTrue((coffee.value as? String ?? "").contains("99"))
-        XCTAssertTrue(export.label.contains(excel ? "Excel" : "CSV"))
+        XCTAssertTrue(export.label.contains(name))
         export.tap()
         let share = controls.matching(NSPredicate(format:
             "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label == %@ OR label == %@",

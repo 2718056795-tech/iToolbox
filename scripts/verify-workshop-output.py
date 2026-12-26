@@ -253,8 +253,27 @@ def word_output():
             assert Document(stream).paragraphs[0].text == "校对"
 
 
+@check
+def word_table():
+    path = root/"reviewed.docx"
+    with ZipFile(path) as z:
+        assert z.testzip() is None
+    doc = Document(path)
+    assert len(doc.tables) == 1 and not doc.inline_shapes
+    with (root/"reviewed.csv").open(encoding="utf-8-sig", newline="") as csv_file:
+        expected = list(csv.reader(csv_file))
+    assert [[cell.text for cell in row.cells] for row in doc.tables[0].rows] == expected
+    assert doc.tables[0].cell(4, 0).text == "手动核对 0001"
+    doc.tables[0].cell(3, 2).text = "001.75"
+    stream = BytesIO()
+    doc.save(stream)
+    assert Document(stream).tables[0].cell(3, 2).text == "001.75"
+
+
 failed = []
 for case in cases:
+    if case.__name__ == "word_table" and ("--before-table-word" in sys.argv or "--before-word" in sys.argv):
+        continue
     if case.__name__ == "word_output" and "--before-word" in sys.argv:
         continue
     try:

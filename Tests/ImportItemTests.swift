@@ -43,7 +43,17 @@ final class ImportItemTests: XCTestCase {
         }
     }
 
-    func testNotesRequestsCopyAndOnlyRetriesInPlaceOnExplicitReopen() {
+    func testCancellingNotesKeepsCopyAndDoesNotChangePDFRecovery() {
+        var transfer = PickerTransfer()
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
+        transfer.cancelled()
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.pdf, folder: false))
+        transfer.cancelled()
+        XCTAssertFalse(transfer.begin(.pdf, folder: false))
+    }
+
+    func testNotesOnlyTriesInPlaceAfterMissingResponse() {
         var transfer = PickerTransfer()
         XCTAssertTrue(transfer.begin(.documents, folder: false))
         XCTAssertFalse(transfer.begin(.documents, folder: false))

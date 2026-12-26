@@ -19,6 +19,13 @@ try WordDocument.write(to: folder.appendingPathComponent("editable.docx")) { wri
     try writer.append(text: "尾\u{C}\u{FFFE}\u{FFFF}页 0099")
 }
 
+let spans = [ExtractedTable.Cell(rows: 0...1, columns: 0...1, text: "original")]
+let table = ExtractedTable(page: 1, number: 1, estimated: false,
+    rows: [["核对 & <A>", "", "00125"], ["", "", "-12.05"], ["3.5%", "001\tA", "1.0E-8\nB"]], merged: spans)
+var revised = table
+revised.rows[1][1] = "kept"
+try WordDocument.writeTables([table, revised], to: folder.appendingPathComponent("tables.docx"))
+
 let sizes = try JSONDecoder().decode([CGSize].self, from: Data(CommandLine.arguments[1].utf8))
 try WordDocument.write(to: folder.appendingPathComponent("layout.docx")) { writer in
     for (index, size) in sizes.enumerated() {
@@ -28,7 +35,7 @@ try WordDocument.write(to: folder.appendingPathComponent("layout.docx")) { write
 }
 SWIFT
 
-sources=(Core/{WordDocument,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
+sources=(Core/{WordDocument,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
 if [[ $OSTYPE == darwin* ]]; then
     # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
     sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch}.swift)
@@ -110,6 +117,19 @@ def image_sizes(doc):
     return [(s.width.pt, s.height.pt) for s in doc.inline_shapes]
 
 
+tables = reopen("tables.docx", 0)
+assert len(tables.tables) == 2
+a, b = tables.tables
+assert len(a.rows) == len(a.columns) == 3
+assert a.cell(0, 0)._tc is a.cell(1, 1)._tc
+assert a.cell(1, 1).text == "核对 & <A>" and a.cell(0, 2).text == "00125"
+assert b.cell(0, 0)._tc is not b.cell(1, 1)._tc and b.cell(1, 1).text == "kept"
+assert [c.text for c in a.rows[2].cells] == ["3.5%", "001\tA", "1.0E-8\nB"]
+a.cell(0, 0).text = "00011"
+tables.save("tables-edited.docx")
+assert reopen("tables-edited.docx", 0).tables[0].cell(1, 1).text == "00011"
+print("PASS tables: native cells, safe spans, edited values, separate tables")
+
 text = editable("editable.docx", pages)
 text.paragraphs[-1].text = "校对 <B> 0007"
 text.save("editable-edited.docx")
@@ -139,8 +159,18 @@ import fitz
 
 profile = (Path.cwd() / "lo-profile").as_uri()
 subprocess.run([soffice, f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",
-                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx"],
+                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx", "tables.docx", "tables-edited.docx"],
                check=True, timeout=90)
+
+for name, copies in [("tables.pdf", 2), ("tables-edited.pdf", 1)]:
+    with fitz.open(name) as pdf:
+        assert len(pdf) == 1
+        content = pdf[0].get_text()
+        for key in ("00125", "-12.05", "3.5%", "1.0E-8"):
+            assert content.count(key) == 2, key
+        assert content.count("kept") == 1 and content.count("<A>") == copies
+        assert content.count("00011") == 2 - copies
+        print("PASS", name, "merged and unmerged table content")
 
 for name, expected in [("editable.pdf", pages), ("editable-edited.pdf", revised)]:
     with fitz.open(name) as pdf:
