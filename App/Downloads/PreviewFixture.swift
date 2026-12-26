@@ -10,12 +10,15 @@ enum PreviewFixture {
         && ProcessInfo.processInfo.arguments.contains("-itb-actions-fixture")
     static let pin = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-pin-fixture")
+    static let quote = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
+        && ProcessInfo.processInfo.arguments.contains("-itb-quote-fixture")
     static let missingOriginal = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-download-failure-fixture")
-    static let enabled = photos || captions || pin || missingOriginal
+    static let enabled = photos || captions || pin || quote || missingOriginal
         || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
     static var pageURL: String {
         if photos { return "https://x.com/i/status/42" }
+        if quote { return "https://x.com/coast_main/status/43?s=20" }
         if pin { return "https://www.pinterest.com/pin/1001/" }
         if captions { return "https://example.invalid/captions.mp4" }
         if missingOriginal { return "https://example.invalid/unavailable-gallery" }
@@ -30,7 +33,7 @@ enum PreviewFixture {
     private final class GalleryProtocol: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool {
             // No fixture request may reach the public network.
-            PreviewFixture.photos || PreviewFixture.pin ||
+            PreviewFixture.photos || PreviewFixture.pin || PreviewFixture.quote ||
                 (request.url?.scheme == "https" && request.url?.host == "example.invalid")
         }
 
@@ -62,17 +65,39 @@ enum PreviewFixture {
                 }
                 content = PreviewFixture.landscape("2.png")
                 mime = "image/png"
-            case "/status/42" where PreviewFixture.photos:
+            case "/2/status/42" where PreviewFixture.photos && url.host == "api.fxtwitter.com":
                 content = Data("""
-                    {"tweet":{"media":{"all":[
+                    {"code":200,"status":{"id":"42","type":"status","possibly_sensitive":false,
+                      "author":{"screen_name":"coast_main","protected":false},"media":{"all":[
                       {"type":"photo","url":"https://pbs.twimg.com/media/fixture.png"},
                       {"type":"animated_gif","url":"https://video.twimg.com/movie.mov",
                        "thumbnail_url":"https://pbs.twimg.com/media/cover.png"}
                     ]}}}
                     """.utf8)
                 mime = "application/json; charset=utf-8"
+            case "/2/status/43" where PreviewFixture.quote && url.host == "api.fxtwitter.com" && url.query == nil:
+                content = Data("""
+                    {"code":200,"status":{"id":"43","type":"status","possibly_sensitive":false,
+                      "author":{"screen_name":"coast_main","protected":false},"media":{"all":[
+                        {"type":"photo","url":"https://pbs.twimg.com/media/quote-original.png"}
+                      ]},
+                      "quote":{"id":"44","type":"status","possibly_sensitive":false,
+                        "author":{"screen_name":"coast_quote","protected":false},"media":{"all":[
+                          {"type":"photo","url":"https://pbs.twimg.com/media/quote-cited.png"}
+                        ]}
+                      }
+                    }}
+                    """.utf8)
+                mime = "application/json; charset=utf-8"
             case "/media/fixture.png", "/media/cover.png":
                 content = PreviewFixture.landscape(url.path.hasSuffix("cover.png") ? "2.png" : "1.png")
+                mime = "image/png"
+            case "/media/quote-original.png", "/media/quote-cited.png":
+                guard PreviewFixture.quote, url.host == "pbs.twimg.com" else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+                    return
+                }
+                content = PreviewFixture.landscape(url.path.hasSuffix("quote-cited.png") ? "2.png" : "1.png")
                 mime = "image/png"
             case "/movie.mov" where PreviewFixture.photos:
                 do { content = try MediaOperationSample.sampleVideo() }

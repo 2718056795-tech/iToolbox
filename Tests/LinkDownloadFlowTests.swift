@@ -7,7 +7,7 @@ final class LinkDownloadFlowTests: XCTestCase {
     func testBothTweetAnimationTypesPreserveMP4() async throws {
         for type in ["gif", "animated_gif", "video"] {
             let data = Data("""
-            {"tweet":{"media":{"all":[{"type":"\(type)","url":"https://video.twimg.com/video/sample.mp4"}]}}}
+            {"tweet":{"id":"123","media":{"all":[{"type":"\(type)","url":"https://video.twimg.com/video/sample.mp4"}]}}}
             """.utf8)
             let items = try await MediaResolver.resolve("https://x.com/i/status/123") { _,_,_ in .page(data) }
             XCTAssertEqual(items.count, 1)
@@ -18,7 +18,7 @@ final class LinkDownloadFlowTests: XCTestCase {
 
     func testTranscriptionSkipsPhotoAndSilentAnimationInMixedPost() async throws {
         let data = Data("""
-        {"tweet":{"media":{"all":[
+        {"tweet":{"id":"123","media":{"all":[
           {"type":"photo","url":"https://pbs.twimg.com/media/sample.jpg"},
           {"type":"animated_gif","url":"https://video.twimg.com/video/animation.mp4"},
           {"type":"video","url":"https://video.twimg.com/video/talk.mp4"}

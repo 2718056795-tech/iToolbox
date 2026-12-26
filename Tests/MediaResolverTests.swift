@@ -26,7 +26,7 @@ final class MediaResolverTests: XCTestCase {
 
     func testTweetFromRedirectUsesIDOnlyAndKeepsOrder() async throws {
         let tweet = #"""
-        {"code":200,"tweet":{"media":{"all":[
+        {"code":200,"tweet":{"id":"123","media":{"all":[
           {"type":"photo","url":"https://pbs.twimg.com/media/img.jpg"},
           {"type":"video","url":"https://video.twimg.com/low.mp4","variants":[
             {"content_type":"application/x-mpegURL","url":"https://video.twimg.com/list.m3u8"},
@@ -40,7 +40,7 @@ final class MediaResolverTests: XCTestCase {
             XCTAssertNil(referer)
             XCTAssertNil(target)
             if url.host == "t.co" { return .redirect(URL(string: "https://twitter.com/foo/status/123/video/1?share=private")!) }
-            XCTAssertEqual(url.absoluteString, "https://api.fxtwitter.com/status/123")
+            XCTAssertEqual(url.absoluteString, "https://api.fxtwitter.com/2/status/123")
             return .page(Data(tweet.utf8))
         }
         XCTAssertEqual(media.map(\.url.lastPathComponent), ["img.jpg", "high.mp4"])

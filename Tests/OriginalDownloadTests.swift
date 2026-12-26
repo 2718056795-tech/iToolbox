@@ -55,7 +55,7 @@ final class OriginalDownloadTests: XCTestCase {
 
     func testOriginalXPhotoAndPreviewSizesAreSeparate() async throws {
         let media = try await MediaResolver.resolve("https://x.com/i/status/42") { _, _, _ in
-            .page(Data(#"{"tweet":{"media":{"all":[{"type":"photo","url":"https://pbs.twimg.com/media/post?format=jpg&name=large"}]}}}"#.utf8))
+            .page(Data(#"{"tweet":{"id":"42","media":{"all":[{"type":"photo","url":"https://pbs.twimg.com/media/post?format=jpg&name=large"}]}}}"#.utf8))
         }
         XCTAssertEqual(media.first?.url.query, "format=jpg&name=orig")
         XCTAssertEqual(media.first?.previewURL?.query, "format=jpg&name=small")
@@ -90,7 +90,8 @@ final class OriginalDownloadTests: XCTestCase {
     }
 
     func testDirectXThumbnailNeverBecomesExportAlternative() async throws {
-        for suffix in ["?format=jpg&name=small", "?name=thumb", ".jpg:small", ".jpg:thumb"] {
+        for suffix in ["?format=jpg&name=small", "?name=thumb", ".jpg:small", ".jpg:thumb",
+                       ".jpg:medium", "?name=360x360", "?name=medium", "?NAME=120x120"] {
             let url = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/example" + suffix))
             let items = try await MediaResolver.resolve(url.absoluteString) { _, _, _ in
                 XCTFail("Do not probe a thumbnail as an export")

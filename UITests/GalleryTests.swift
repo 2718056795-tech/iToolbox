@@ -78,5 +78,71 @@ final class GalleryTests: XCTestCase {
         XCTAssertEqual(third.value as? String, "未选")
         // Never launch Photos or request authorization in the simulator.
     }
+
+    @MainActor
+    func testQuotedAttachmentSelectionAndPreviewSource() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-quote-fixture"]
+        app.launch()
+
+        func find(_ identifier: String) -> XCUIElement {
+            let item = app.descendants(matching: .any)[identifier].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), "缺少 \(identifier)")
+            return item
+        }
+
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        let ready = NSPredicate(format: "isHittable == true")
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: files)], timeout: 12)
+        files.tap()
+        find("tool-链接下载").tap()
+        find("link-resolve").tap()
+
+        let original = find("link-item-1")
+        let quote = find("link-item-2")
+        let originalSource = "本帖附件"
+        let quoteSource = "引用帖附件 · @coast_quote"
+        XCTAssertTrue(app.staticTexts[originalSource].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts[quoteSource].firstMatch.exists)
+        XCTAssertTrue(original.label.contains(originalSource))
+        XCTAssertTrue(quote.label.contains(quoteSource))
+        XCTAssertEqual(original.value as? String, "未选")
+        XCTAssertEqual(quote.value as? String, "未选")
+        let share = find("link-share")
+        XCTAssertFalse(share.isEnabled)
+
+        if !quote.isHittable { app.swipeUp() }
+        XCTAssertTrue(quote.isHittable)
+        quote.tap()
+        let selected = NSPredicate(format: "value == %@", "已选")
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: quote)], timeout: 8)
+        XCTAssertEqual(original.value as? String, "未选")
+        XCTAssertTrue(share.isEnabled)
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "iToolbox-DownloadQuote"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let preview = find("link-preview")
+        if !preview.isHittable { app.swipeDown() }
+        XCTAssertTrue(preview.isHittable)
+        preview.tap()
+        let source = find("link-preview-origin")
+        XCTAssertEqual(source.label, quoteSource)
+        XCTAssertTrue(find("link-preview-image-2").label.contains(quoteSource))
+        XCTAssertEqual(find("link-preview-select").value as? String, "已选")
+        find("link-preview-prev").tap()
+        XCTAssertTrue(find("link-preview-image-1").label.contains(originalSource))
+        XCTAssertEqual(source.label, originalSource)
+        XCTAssertEqual(find("link-preview-select").value as? String, "未选")
+
+        find("link-preview-done").tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        XCTAssertEqual(original.value as? String, "未选")
+        XCTAssertEqual(quote.value as? String, "已选")
+        XCTAssertTrue(share.isEnabled)
+    }
 }
 #endif

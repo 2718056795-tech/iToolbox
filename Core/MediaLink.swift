@@ -2,6 +2,17 @@ import Foundation
 
 enum MediaKind: Hashable, Sendable { case image, video, hls }
 
+enum MediaOrigin: Hashable, Sendable {
+    case original
+    case quoted(String?)
+    case reposted(String?)
+
+    var isQuote: Bool {
+        if case .quoted = self { return true }
+        return false
+    }
+}
+
 struct MediaLink: Identifiable, Hashable, Sendable {
     let url: URL
     let kind: MediaKind
@@ -12,16 +23,20 @@ struct MediaLink: Identifiable, Hashable, Sendable {
     let fallbackPlaylist: URL?
     let previewURL: URL?
     let detectedFormat: MediaFormat?
+    let origin: MediaOrigin
+    /// Present only when the source publishes the exact original byte count.
+    let originalBytes: Int?
     var id: URL { url }
-    // X serves animated GIFs as silent MP4. Keep them available to the
-    // downloader but don't let one mask a later video in the same post.
+    // X GIFs and Mastodon GIFV are silent videos. Keep them available for
+    // saving but don't let them mask a later video in the same post.
     var fileOnly: Bool {
         detectedFormat?.requiresFileTransfer ?? (kind == .video && MediaFormat.requiresFileTransfer(url.pathExtension))
     }
     var canTranscribe: Bool { kind != .image && !isAnimated && !fileOnly }
 
     init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false, alternatives: [URL] = [],
-         previewURL: URL? = nil, detectedFormat: MediaFormat? = nil, fallbackPlaylist: URL? = nil) {
+         previewURL: URL? = nil, detectedFormat: MediaFormat? = nil, fallbackPlaylist: URL? = nil,
+         origin: MediaOrigin = .original, originalBytes: Int? = nil) {
         self.url = url
         self.kind = kind
         self.referer = referer
@@ -30,17 +45,20 @@ struct MediaLink: Identifiable, Hashable, Sendable {
         self.fallbackPlaylist = fallbackPlaylist
         self.previewURL = previewURL
         self.detectedFormat = detectedFormat
+        self.origin = origin
+        self.originalBytes = originalBytes
     }
 }
 
 enum LinkError: Error, LocalizedError {
-    case watermarked, retryLater, serviceUnavailable(Int)
+    case watermarked, previewOnly, retryLater, serviceUnavailable(Int)
     case invalid, redirect, oversized, invalidFile, tooLarge, storage, noMedia(String), http(Int)
 
     var errorDescription: String? {
         switch self {
         case .retryLater, .serviceUnavailable: return "网站暂时无法提供内容，请稍后重试。"
         case .watermarked: return "未找到可用的无水印原文件，已跳过带平台水印的版本。请尝试重新分享原帖。"
+        case .previewOnly: return "链接指向缩略图。请粘贴原帖、文件页或原件链接。"
         case .invalid: return "请粘贴包含完整网址的公开分享链接，仅支持 HTTPS 公网域名。"
         case .redirect: return "链接跳转异常，请尝试原帖的完整地址。"
         case .oversized: return "页面过大，无法解析。请换用作品分享链接或媒体直链。"
@@ -50,6 +68,15 @@ enum LinkError: Error, LocalizedError {
         case .noMedia(let name):
             if name == "小红书" || name == "抖音" {
                 return "\(name)未提供可下载的无水印源文件。请确认作品公开可访问，或重新复制分享链接。"
+            }
+            if name == "维基共享资源文件页" || name == "维基共享资源" {
+                return "没有找到可下载的原件。请复制维基共享资源中单个文件的 File: 页面链接。"
+            }
+            if name == "X" || name == "X 公开帖子" {
+                return "这条 X 链接没有可下载的公开附件。请使用具体的帖子链接，并确认原帖可访问。"
+            }
+            if name == "mastodon.social" || name == "Mastodon" {
+                return "请使用 mastodon.social 本站公开原帖的链接。转发、敏感内容及其他实例的帖子暂不支持。"
             }
             return "\(name)未提供可直接下载的公开图片或视频。请检查帖子是否需登录、已失效或仅支持在线播放。"
         case .http(401), .http(403), .http(412): return "网站限制了访问，可能需要登录或重新复制分享链接。"
@@ -76,15 +103,24 @@ enum ShareURL {
         guard text.utf8.count <= 65_536 else { throw LinkError.invalid }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.range(of: #"(?i)^https?://[^\s<>"“”‘’「」【】（）。，、；！？]+$"#, options: .regularExpression) != nil,
-           let standalone = URL(string: trimmed) {
+           let standalone = pastedURL(trimmed) {
             return try secure(standalone)
         }
-        let pattern = #"(?i)https?://[^\s<>"“”‘’「」【】（）。，、；！？\p{Han}]+"#
+        let pattern = #"(?i)https?://(?:commons(?:\.m)?\.wikimedia\.org/(?:wiki/|w/index\.php\?)[^\s<>"“”‘’「」【】（）。，、；！？]+|[^\s<>"“”‘’「」【】（）。，、；！？\p{Han}]+)"#
         guard let match = text.range(of: pattern, options: .regularExpression),
-              let url = URL(string: String(text[match]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!')]}"))) else {
+              let url = pastedURL(String(text[match]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!')]}"))) else {
             throw LinkError.invalid
         }
         return try secure(url)
+    }
+
+    private static func pastedURL(_ text: String) -> URL? {
+        // Foundation can escape an existing %20 a second time when the pasted
+        // path also contains literal Unicode. Encode Unicode before URL parsing.
+        guard text.utf8.contains(where: { $0 >= 128 }), text.contains("%") else { return URL(string: text) }
+        var allowed = CharacterSet.urlFragmentAllowed
+        allowed.insert(charactersIn: "%#[]")
+        return text.addingPercentEncoding(withAllowedCharacters: allowed).flatMap { URL(string: $0) }
     }
 
     // Apply the same rules to page links, redirect targets and URLs extracted from untrusted metadata.
@@ -121,14 +157,43 @@ enum ShareURL {
         matches(url, "douyin.com", "iesdouyin.com")
     }
 
+    /// A thumbnail is valid for the gallery, never a substitute for the selected
+    /// file. These paths lack a reliable mapping back to the original asset.
+    static func isPreviewOnly(_ url: URL) -> Bool {
+        switch url.host?.lowercased() {
+        case "thumb.wikimedia.org":
+            return true
+        case "upload.wikimedia.org":
+            return url.path.hasPrefix("/wikipedia/commons/thumb/")
+        case "files.mastodon.social":
+            return url.path.hasPrefix("/media_attachments/files/") &&
+                ["small", "preview"].contains(url.deletingLastPathComponent().lastPathComponent)
+        default:
+            return false
+        }
+    }
+
+    /// Accept only public post identifiers. The query, handle, and any share token
+    /// stay on the device, including for a pasted FxTwitter API link.
+    static func xPostID(_ url: URL) -> String? {
+        guard matches(url, "x.com", "twitter.com", "fxtwitter.com", "fixupx.com", "vxtwitter.com") else { return nil }
+        let parts = url.pathComponents
+        guard let index = parts.firstIndex(where: { ["status", "statuses"].contains($0.lowercased()) }),
+              parts.indices.contains(index + 1) else { return nil }
+        let id = parts[index + 1]
+        guard id.utf8.count <= 20, numericID(id) else { return nil }
+        if url.host?.lowercased() == "api.fxtwitter.com" {
+            guard url.path == "/2/status/" + id || url.path == "/status/" + id else { return nil }
+        }
+        return id
+    }
+
     static func requestURL(for url: URL) -> URL {
         let parts = url.pathComponents
-        if matches(url, "x.com", "twitter.com", "fxtwitter.com", "fixupx.com", "vxtwitter.com"),
-           !matches(url, "api.fxtwitter.com"),
-           let status = parts.firstIndex(where: { $0 == "status" || $0 == "statuses" }),
-           parts.indices.contains(status + 1), numericID(parts[status + 1]),
-           let query = URL(string: "https://api.fxtwitter.com/status/" + parts[status + 1]) {
-            return query
+        if let id = xPostID(url) {
+            let legacy = url.host?.lowercased() == "api.fxtwitter.com" && url.path.hasPrefix("/status/")
+            let path = legacy ? "/status/" : "/2/status/"
+            if let api = URL(string: "https://api.fxtwitter.com" + path + id) { return api }
         }
         if matches(url, "douyin.com") {
             let modal = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "modal_id" }?.value
@@ -150,48 +215,17 @@ enum ShareURL {
 }
 
 enum TweetMedia {
-    private typealias Object = [String: Any]
-
-    static func parse(_ data: Data) throws -> [MediaLink] {
-        guard let response = try JSONSerialization.jsonObject(with: data) as? Object else {
-            throw LinkError.noMedia("X")
-        }
-        if let code = response["code"] as? Int, code != 200 { throw LinkError.http(code) }
-        guard let tweet = response["tweet"] as? Object, let media = tweet["media"] as? Object else { return [] }
-        let photos = media["photos"] as? [Object] ?? []
-        let videos = media["videos"] as? [Object] ?? []
-        let items = media["all"] as? [Object] ?? photos + videos
-        return items.compactMap { item in
-            guard let type = item["type"] as? String else { return nil }
-            switch type {
-            case "photo", "image":
-                return link(item, .image)
-            case "video", "gif", "animated_gif":
-                let variants = (item["variants"] as? [Object] ?? []).filter { $0["content_type"] as? String == "video/mp4" }
-                let ordered = variants.sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
-                guard let file = (ordered + [item]).compactMap({ link($0, .video) }).first else { return nil }
-                let cover = (item["thumbnail_url"] as? String).flatMap { URL(string: $0) }
-                let preview = cover.flatMap { ShareURL.matches($0, "twimg.com") ? $0 : nil }
-                return MediaLink(url: file.url, kind: file.kind, referer: nil, isAnimated: type != "video",
-                                 previewURL: preview)
-            default: return nil
-            }
-        }
-    }
-
-    private static func link(_ entry: Object, _ kind: MediaKind) -> MediaLink? {
-        guard let value = entry["url"] as? String, let url = URL(string: value),
-              ShareURL.matches(url, "twimg.com"), url.pathExtension.lowercased() != "m3u8" else { return nil }
-        return MediaLink(url: url, kind: kind, referer: nil)
-    }
-
     static func isThumbnail(_ url: URL) -> Bool {
         guard url.host?.lowercased() == "pbs.twimg.com", url.path.hasPrefix("/media/"),
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-        let path = parts.path.lowercased()
-        if path.hasSuffix(":small") || path.hasSuffix(":thumb") { return true }
+        func scaled(_ value: String) -> Bool {
+            let value = value.lowercased()
+            return ["small", "thumb", "medium"].contains(value)
+                || value.range(of: #"^[0-9]{1,5}x[0-9]{1,5}$"#, options: .regularExpression) != nil
+        }
+        if let colon = parts.path.lastIndex(of: ":"), scaled(String(parts.path[parts.path.index(after: colon)...])) { return true }
         return parts.queryItems?.contains {
-            $0.name == "name" && ["small", "thumb"].contains($0.value?.lowercased() ?? "")
+            $0.name.lowercased() == "name" && scaled($0.value ?? "")
         } == true
     }
 
@@ -200,7 +234,7 @@ enum TweetMedia {
         guard url.host?.lowercased() == "pbs.twimg.com", url.path.hasPrefix("/media/"),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         var query = parts.queryItems ?? []
-        query.removeAll { $0.name == "name" }
+        query.removeAll { $0.name.lowercased() == "name" }
         if let colon = parts.path.lastIndex(of: ":") {
             parts.path = String(parts.path[..<colon])
         }

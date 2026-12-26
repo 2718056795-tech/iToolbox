@@ -7,8 +7,12 @@ import ImageIO
 enum MediaResolver {
     typealias Fetch = (URL, URL?, URL?) async throws -> MediaResponse
 
-    static func resolve(_ text: String, fetch: Fetch = MediaTransfer.get) async throws -> [MediaLink] {
+    // Only a picker where the user can see and select the source should surface
+    // quote attachments. Automatic consumers such as Notes stay on the given post.
+    static func resolve(_ text: String, includeQuote: Bool = false,
+                        fetch: Fetch = MediaTransfer.get) async throws -> [MediaLink] {
         let initial = try ShareURL.extract(text)
+        guard !ShareURL.isPreviewOnly(initial) else { throw LinkError.previewOnly }
         // A pasted preview identifies the source without probing a single CDN. Keep the
         // lightweight preview for the grid and all source hosts for download retries.
         if ChineseMediaParser.isRedPreview(initial) || TweetMedia.isThumbnail(initial) {
@@ -19,10 +23,25 @@ enum MediaResolver {
             return [item]
         }
         var originalSite = postSite(for: initial)
+        var expectedPost = ShareURL.xPostID(initial)
         let (response, url) = try await follow(pinterestCanonicalURL(initial) ?? initial) { request, referer, destination in
             if originalSite == nil { originalSite = postSite(for: request) }
+            if let id = ShareURL.xPostID(request) {
+                guard expectedPost == nil || expectedPost == id else { throw LinkError.noMedia("X") }
+                expectedPost = id
+            }
             let response = try await fetch(request, referer, destination)
             guard case .redirect(let target) = response else { return response }
+            // Title aliases are in the JSON. Neither single-item endpoint
+            // should send us to a different page, instance, or thumbnail.
+            if originalSite == .commons || originalSite == .mastodon { throw LinkError.redirect }
+            if originalSite == .x, expectedPost != nil {
+                guard ShareURL.xPostID(target) == expectedPost ||
+                        TweetMedia.photo(target, size: "orig") != nil ||
+                        target.host?.lowercased() == "video.twimg.com" else {
+                    throw LinkError.noMedia("X")
+                }
+            }
             if let originalSite, let newSite = postSite(for: target), originalSite != newSite {
                 throw LinkError.noMedia("此分享页")
             }
@@ -52,7 +71,13 @@ enum MediaResolver {
             }
             var links: [MediaLink]
             let name: String
-            if let posts = try PublicPostExtractor.parse(data, responseURL: url) {
+            if let attachments = try MastodonExtractor.parse(data, responseURL: url) {
+                name = "mastodon.social"
+                links = attachments
+            } else if let originals = try CommonsExtractor.parse(data, responseURL: url) {
+                name = "维基共享资源"
+                links = originals
+            } else if let posts = try PublicPostExtractor.parse(data, responseURL: url) {
                 name = ShareURL.matches(url, "bsky.app") ? "Bluesky" : "Streamable"
                 links = posts
             } else if let pin = try PinterestExtractor.parse(data, responseURL: url) {
@@ -63,7 +88,8 @@ enum MediaResolver {
                 links = post.links
             } else if url.host?.lowercased() == "api.fxtwitter.com" {
                 name = "X"
-                do { links = try TweetMedia.parse(data) }
+                guard let expectedPost else { throw LinkError.noMedia(name) }
+                do { links = try TweetAttachments.parse(data, expectedID: expectedPost, includeQuote: includeQuote) }
                 catch let error as LinkError { throw error }
                 catch { throw LinkError.noMedia(name) }
             } else {
@@ -96,7 +122,8 @@ enum MediaResolver {
                 }
                 guard let link = source(candidates, kind: item.kind, referer: item.referer,
                                         isAnimated: item.isAnimated, preview: item.previewURL,
-                                        format: item.detectedFormat, fallback: item.fallbackPlaylist),
+                                        format: item.detectedFormat, fallback: item.fallbackPlaylist,
+                                        origin: item.origin, originalBytes: item.originalBytes),
                       seen.insert(link.url).inserted else { return nil }
                 return link
             }
@@ -106,12 +133,14 @@ enum MediaResolver {
     }
 
     private enum PostSite: Equatable {
-        case bluesky, streamable, haokan, cctv, pinterest, kuaishou, x, red, douyin
+        case bluesky, streamable, haokan, cctv, pinterest, kuaishou, x, red, douyin, commons, mastodon
     }
 
     private static func postSite(for url: URL) -> PostSite? {
+        if CommonsExtractor.isSite(url) { return .commons }
         let host = url.host?.lowercased() ?? ""
         switch host {
+        case "mastodon.social": return .mastodon
         case "bsky.app", "www.bsky.app", "public.api.bsky.app", "main.bsky.dev", "www.main.bsky.dev": return .bluesky
         case "streamable.com", "www.streamable.com", "ajax.streamable.com": return .streamable
         case "haokan.baidu.com": return .haokan
@@ -143,6 +172,8 @@ enum MediaResolver {
 
     private static func directMedia(_ url: URL, kind: MediaKind, belongsTo site: PostSite) -> Bool {
         switch site {
+        case .commons, .mastodon:
+            return false // A page must resolve to a checked, single-source API record.
         case .bluesky:
             let host = url.host?.lowercased() ?? ""
             if kind == .image { return host == "cdn.bsky.app" && url.path.hasPrefix("/img/feed_fullsize/") }
@@ -160,7 +191,7 @@ enum MediaResolver {
             return kind == .video && ShareURL.matches(url, "kwimgs.com", "yximgs.com", "ks-cdn.com", "kwaicdn.com", "gifshow.com")
         case .x:
             if kind == .image { return TweetMedia.photo(url, size: "orig") != nil }
-            return kind == .video && ShareURL.matches(url, "twimg.com")
+            return kind == .video && url.host?.lowercased() == "video.twimg.com"
         case .red:
             return kind != .image && ShareURL.matches(url, "xiaohongshu.com", "rednote.com", "rednotecdn.com", "xhscdn.com")
         case .douyin:
@@ -171,20 +202,22 @@ enum MediaResolver {
 
     private static func source(_ candidates: [URL], kind: MediaKind, referer: URL?,
                                isAnimated: Bool = false, preview: URL? = nil, format: MediaFormat? = nil,
-                               fallback: URL? = nil) -> MediaLink? {
+                               fallback: URL? = nil, origin: MediaOrigin = .original, originalBytes: Int? = nil) -> MediaLink? {
         let original = kind == .image ? candidates.first.flatMap { TweetMedia.photo($0, size: "orig") } : nil
         let previewURL = preview.flatMap { try? ShareURL.secure($0) }
             ?? original.flatMap { TweetMedia.photo($0, size: "small") }
         let all = (original.map { [$0] } ?? []) + candidates
         var seen = Set<URL>()
         let safe = all.compactMap { try? ShareURL.secure($0) }.filter {
-            !ChineseMediaParser.isWatermarked($0) && !TweetMedia.isThumbnail($0) && seen.insert($0).inserted
+            !ChineseMediaParser.isWatermarked($0) && !TweetMedia.isThumbnail($0)
+                && !ShareURL.isPreviewOnly($0) && seen.insert($0).inserted
         }
         guard let first = safe.first else { return nil }
         return MediaLink(url: first, kind: kind, referer: referer.flatMap(ShareURL.origin),
                          isAnimated: isAnimated, alternatives: Array(safe.dropFirst().prefix(3)),
                          previewURL: previewURL, detectedFormat: format,
-                         fallbackPlaylist: fallback.flatMap { try? ShareURL.secure($0) })
+                         fallbackPlaylist: fallback.flatMap { try? ShareURL.secure($0) },
+                         origin: origin, originalBytes: originalBytes)
     }
 
     // Thumbnail bytes stay in memory and are never used as a fallback for an export.
@@ -227,7 +260,7 @@ enum MediaResolver {
                 return try await save(candidate, for: item, in: directory, index: index, fetch: transfer)
             } catch let error as LinkError {
                 switch error {
-                case .invalidFile, .watermarked, .redirect, .http(403), .http(404), .http(410), .http(500...599):
+                case .invalidFile, .watermarked, .previewOnly, .redirect, .http(403), .http(404), .http(410), .http(500...599):
                     lastError = error
                 default: throw error
                 }
@@ -246,6 +279,10 @@ enum MediaResolver {
         let (response, _) = try await follow(candidate, referer: item.referer, destination: part, fetch: fetch)
         try Task.checkCancellation()
         guard case .media(let format) = response, format.kind == item.kind else { throw LinkError.invalidFile }
+        if let expected = item.originalBytes {
+            let values = try part.resourceValues(forKeys: [.fileSizeKey])
+            guard expected == values.fileSize else { throw LinkError.invalidFile }
+        }
         // AVFoundation may use the local extension to choose a demuxer.
         let typed = part.appendingPathExtension(format.ext)
         try FileManager.default.moveItem(at: part, to: typed)
@@ -285,6 +322,17 @@ enum MediaResolver {
     }
 
     private static func pageRequest(for url: URL) throws -> URL {
+        if url.host?.lowercased() == "mastodon.social" {
+            guard let request = MastodonExtractor.request(for: url) else { throw LinkError.noMedia("mastodon.social") }
+            return try ShareURL.secure(request)
+        }
+        if CommonsExtractor.isSite(url) {
+            guard let request = CommonsExtractor.request(for: url) else { throw LinkError.noMedia("维基共享资源文件页") }
+            return try ShareURL.secure(request)
+        }
+        if postSite(for: url) == .x && ShareURL.xPostID(url) == nil {
+            throw LinkError.noMedia("X 公开帖子")
+        }
         if let mapped = PublicPostExtractor.request(for: url) ?? PinterestExtractor.request(for: url)
             ?? ParseVideoExtractor.request(for: url) {
             return try ShareURL.secure(mapped)
@@ -300,7 +348,15 @@ enum MediaResolver {
         for _ in 0..<9 {
             try Task.checkCancellation()
             var target = try ShareURL.secure(next)
+            if !preview && ShareURL.isPreviewOnly(target) { throw LinkError.previewOnly }
             if destination != nil && TweetMedia.isThumbnail(target) { throw LinkError.invalidFile }
+            // These CDNs identify the original by its path. Do not store an
+            // avatar, thumbnail, or a different attachment after a redirect.
+            if destination != nil, let host = url.host?.lowercased(),
+               ["pbs.twimg.com", "video.twimg.com", "upload.wikimedia.org", "files.mastodon.social"].contains(host),
+               host != target.host?.lowercased() || url.path != target.path {
+                throw LinkError.invalidFile
+            }
             if !preview && ChineseMediaParser.isWatermarked(target) {
                 // A CDN can redirect a clean-looking URL to a marked rendition. Never save that.
                 guard destination == nil else { throw LinkError.watermarked }

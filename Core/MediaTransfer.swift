@@ -396,10 +396,21 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
         try await get(url, referer: referer, destination: destination, progress: nil)
     }
 
+    // Wikimedia requests identify the application and a public contact address.
+    // Never include a device ID, filename, or the user's account in the agent.
+    static func userAgent(for url: URL) -> String {
+        if ShareURL.matches(url, "wikimedia.org") {
+            let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            let version = raw.flatMap { $0.range(of: #"^[0-9]+(\.[0-9]+){0,3}$"#, options: .regularExpression) == nil ? nil : $0 }
+            return "iToolbox/\(version ?? "1") (https://github.com/2718056795-tech/iToolbox)"
+        }
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    }
+
     static func get(_ url: URL, referer: URL?, destination: URL?, progress: Progress?, purpose: Purpose = .normal) async throws -> MediaResponse {
         try Task.checkCancellation()
         var request = URLRequest(url: try ShareURL.secure(url))
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent(for: url), forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9,en;q=0.6", forHTTPHeaderField: "Accept-Language")
         // Match the upstream public PinResource request only. Redirects create fresh requests.
         if purpose == .normal, destination == nil, url.host?.lowercased() == "www.pinterest.com",

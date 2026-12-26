@@ -209,27 +209,7 @@ struct LinkDownloadView: View {
             }
             // If there is no room for a dock, keep actions near the selection count.
             if largeGallery && !dockActions { resultActions }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: columnCount), spacing: 7) {
-                ForEach(session.items) { item in
-                    Button { session.toggle(item.id) } label: {
-                        MediaTile(link: item.link, localFile: item.file?.url, index: item.id,
-                                  selected: item.selected, saved: item.saved, single: session.items.count == 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.title)
-                    .accessibilityValue((item.saved ? "已保存，" : "") + (item.selected ? "已选" : "未选"))
-                    .accessibilityAction(named: Text("预览")) { preview = item }
-                    .contextMenu {
-                        Button { preview = item } label: { Label("预览", systemImage: "eye") }
-                        Button { session.toggle(item.id) } label: {
-                            Label(item.selected ? "取消选择" : "选择", systemImage: item.selected ? "circle" : "checkmark.circle")
-                        }
-                    }
-                    .accessibilityIdentifier("link-item-\(item.id)")
-                }
-            }
-            .id(session.batch)
-            .disabled(session.busy || stale)
+            galleryGrid
             if !largeGallery { resultActions }
             if !stale && session.selectedCount > 0 {
                 if session.actions.count <= 1 && session.selectedCount > 1 {
@@ -256,6 +236,52 @@ struct LinkDownloadView: View {
                 }
             }
         }
+    }
+
+    private var galleryGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: columnCount), spacing: 7) {
+            if session.showsOrigins {
+                ForEach(galleryOrigins, id: \.self) { origin in
+                    Section {
+                        ForEach(session.items.filter { $0.link.origin == origin }) {
+                            galleryTile($0, includingOrigin: true)
+                        }
+                    } header: {
+                        Text(verbatim: origin.downloadSourceTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
+            } else {
+                ForEach(session.items) { galleryTile($0, includingOrigin: false) }
+            }
+        }
+        .id(session.batch)
+        .disabled(session.busy || stale)
+    }
+
+    private var galleryOrigins: [MediaOrigin] {
+        var seen = Set<MediaOrigin>()
+        return session.items.map(\.link.origin).filter { seen.insert($0).inserted }
+    }
+
+    private func galleryTile(_ item: DownloadChoice, includingOrigin: Bool) -> some View {
+        Button { session.toggle(item.id) } label: {
+            MediaTile(link: item.link, localFile: item.file?.url, index: item.id,
+                      selected: item.selected, saved: item.saved, single: session.items.count == 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.accessibilityTitle(includingOrigin: includingOrigin))
+        .accessibilityValue((item.saved ? "已保存，" : "") + (item.selected ? "已选" : "未选"))
+        .accessibilityAction(named: Text("预览")) { preview = item }
+        .contextMenu {
+            Button { preview = item } label: { Label("预览", systemImage: "eye") }
+            Button { session.toggle(item.id) } label: {
+                Label(item.selected ? "取消选择" : "选择", systemImage: item.selected ? "circle" : "checkmark.circle")
+            }
+        }
+        .accessibilityIdentifier("link-item-\(item.id)")
     }
 
     private var resultActions: some View {
@@ -401,7 +427,7 @@ struct LinkDownloadView: View {
     private var privacy: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Image(systemName: "hand.raised").accessibilityHidden(true)
-            Text("仅解析第一条公开链接并加载预览。X 帖子通过 FxTwitter 查询。只保存你有权下载的内容。")
+            Text("仅解析第一条公开链接并加载预览。X 只取本帖和一层公开引用的媒体，查询时仅将帖号发给 FxTwitter。只保存你有权下载的内容。")
         }
         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -411,8 +437,9 @@ struct LinkDownloadView: View {
         Panel {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
-                    limit("公开分享", "小红书、抖音、快手、X、Pinterest、Bluesky 的公开作品，以及好看视频、Streamable 和央视网点播。需要登录或验证时无法获取原件。")
-                    limit("原图与动图", "优先取原件，跳过可识别的平台水印版本。画面内的标识会保留。X 动图原件为 MP4，另存为 GIF 最多抽取 80 帧。")
+                    limit("公开分享", "可尝试小红书、抖音、快手、X、Pinterest、Bluesky、好看视频、Streamable 和央视网点播。需要登录或验证时无法获取原件。")
+                    limit("公开附件", "维基共享资源请复制单个文件页。Mastodon 目前只支持 mastodon.social 本站的公开原帖，跳过敏感内容和转发。")
+                    limit("原图与动图", "优先取原件，跳过可识别的平台水印版本。画面内的标识会保留。X 动图和 Mastodon GIFV 可保留视频原件，另存为 GIF 最多抽取 80 帧。")
                     limit("文件直链", "JPG、PNG、GIF、WebP、HEIC、AVIF、TIFF、BMP，以及 MP4、MOV、M4V、3GP、3G2。AVI、MKV、WebM 和系统无法解码的视频可存到“文件”或分享。")
                     limit("M3U8 点播", "仅限未加密、音画合一的连续点播，最多 3000 个分片。不支持直播或字节范围分片。无法转成 MP4 时可保留 TS。")
                     Text("单个文件最多 512 MB。请保持应用在前台，离开前保存所需文件。")

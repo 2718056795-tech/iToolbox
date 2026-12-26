@@ -215,10 +215,18 @@ struct DownloadPreview: View {
         NavigationStack {
             if let index = session.items.firstIndex(where: { $0.id == selection }) {
                 let current = session.items[index]
+                let showsOrigin = session.showsOrigins
                 VStack(spacing: 12) {
+                    if showsOrigin {
+                        Text(verbatim: current.link.origin.downloadSourceTitle)
+                            .font(.subheadline.weight(.medium))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .accessibilityIdentifier("link-preview-origin")
+                    }
                     TabView(selection: $selection) {
                         ForEach(session.items) { item in
-                            PosterPage(item: item, active: item.id == selection)
+                            PosterPage(item: item, active: item.id == selection, showsOrigin: showsOrigin)
                                 .tag(item.id)
                         }
                     }
@@ -284,6 +292,7 @@ private struct PosterPage: View {
 
     let item: DownloadChoice
     let active: Bool
+    let showsOrigin: Bool
     @State private var image: CGImage?
     @State private var failed = false
     @State private var retry = 0
@@ -301,7 +310,7 @@ private struct PosterPage: View {
                                   mayFetchCover: scenePhase == .active && (item.file == nil || retry > 0))
         ZStack {
             if let image {
-                Image(image, scale: 1, label: Text(item.title))
+                Image(image, scale: 1, label: Text(item.accessibilityTitle(includingOrigin: showsOrigin)))
                     .resizable().scaledToFit()
                     .accessibilityIdentifier("link-preview-image-\(item.id)")
             } else if let message = unavailablePosterMessage {

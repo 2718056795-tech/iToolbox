@@ -2,6 +2,16 @@ import SwiftUI
 import Photos
 import AVFoundation
 
+extension MediaOrigin {
+    var downloadSourceTitle: String {
+        switch self {
+        case .original: return "本帖附件"
+        case .quoted(let author): return author.map { "引用帖附件 · @\($0)" } ?? "引用帖附件"
+        case .reposted(let author): return author.map { "转发原帖附件 · @\($0)" } ?? "转发原帖附件"
+        }
+    }
+}
+
 struct DownloadChoice: Identifiable {
     let id: Int
     let link: MediaLink
@@ -24,9 +34,13 @@ struct DownloadChoice: Identifiable {
             (file.map { MediaFormat.requiresFileTransfer($0.url.pathExtension) } ?? link.fileOnly)
     }
     var title: String {
-        if link.isAnimated { return "X 动图 \(id)" }
+        if link.isAnimated { return link.url.host == "files.mastodon.social" ? "动图 \(id)" : "X 动图 \(id)" }
         if link.kind == .hls { return "M3U8 点播 \(id)" }
         return link.kind == .image ? "图片 \(id)" : "视频 \(id)"
+    }
+
+    func accessibilityTitle(includingOrigin: Bool) -> String {
+        includingOrigin ? "\(title)，\(link.origin.downloadSourceTitle)" : title
     }
 }
 
@@ -54,6 +68,7 @@ final class LinkSession: ObservableObject {
 
     var busy: Bool { !status.isEmpty }
     var selectedCount: Int { items.filter(\.selected).count }
+    var showsOrigins: Bool { items.contains { $0.link.origin != .original } }
     var eligibleCount: Int { items.filter { $0.selected && !$0.saved && !$0.requiresFileTransfer }.count }
     var mustShareSelection: Bool {
         let selection = items.filter(\.selected)
@@ -108,14 +123,14 @@ final class LinkSession: ObservableObject {
 
     func resolve(_ text: String) {
         begin("正在解析链接…") { [self] in
-            let links = try await MediaResolver.resolve(text)
+            let links = try await MediaResolver.resolve(text, includeQuote: true)
             try Task.checkCancellation()
             guard !links.isEmpty else { throw MediaFailure("未找到可下载的公开图片或视频。") }
             shareVideoCheck?.cancel()
             source = text
             batch = UUID()
             items = links.enumerated().map { index, link in
-                DownloadChoice(id: index + 1, link: link, selected: links.count == 1)
+                DownloadChoice(id: index + 1, link: link, selected: links.count == 1 && !link.origin.isQuote)
             }
         }
     }
