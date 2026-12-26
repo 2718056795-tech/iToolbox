@@ -32,9 +32,11 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.24（44）兼容版开发构建（acda113）](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713068)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,072,209 字节，SHA-256 为 `7292fdf8d4b127e23ac7f3c8f434bc36e1bfff6c020a9ab3398b19afad8df2e9`。
+这是 [0.3.27（47）兼容版开发构建（0d4ad2f）](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986537)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,122,433 字节，SHA-256 为 `8a4682cf0afc8836af4247866335be60b23cd60f429f41adf2c2009e85555f9d`。
 
-上方地址随 dev 版本更新。也可复制 [0.3.24（44）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)。此前构建有 [第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+**测试范围**　已通过模拟器的文档专项和独立文件检查。iOS 27 真机与 LiveContainer 仍待验证。TXT 直选若停在「文件」请退出选择器，改用「按文件夹筛选」。[详情和失败截图](Docs/WorkshopTests.md)
+
+上方地址随 dev 版本更新。此前构建有 [第 44 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)、[第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
