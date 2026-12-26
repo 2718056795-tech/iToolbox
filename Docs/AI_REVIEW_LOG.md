@@ -23,7 +23,7 @@
 | 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 7 轮记录与提交索引 |
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复图文混排丢字，并加入 PDF 隐私体检 |
 | 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
-| 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进可见区域后再点按 |
+| 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081](https://github.com/2718056795-tech/iToolbox/commit/0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进可见区域后再点按 |
 
 ## 1. 上一版 Grok 改动审计
 
