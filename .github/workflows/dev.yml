@@ -2,6 +2,14 @@ name: iToolbox dev
 on:
   push:
     branches: [dev]
+    # Test-only workshop changes have their own simulator job. App changes still run all suites.
+    paths-ignore:
+      - DocumentTests/**
+      - document-tests.yml
+      - scripts/test-workshop.sh
+      - .github/workflows/documents.yml
+      - .github/workflows/dev.yml
+      - .github/workflows/dev-ui.yml
   workflow_dispatch:
 permissions:
   contents: read

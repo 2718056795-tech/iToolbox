@@ -1,0 +1,44 @@
+name: iToolbox document tests
+on:
+  push:
+    branches: [dev]
+    paths:
+      - App/Documents/**
+      - App/PDF/**
+      - Core/PDF*.swift
+      - Core/ExcelWorkbook.swift
+      - Core/ExtractedTable.swift
+      - DocumentTests/**
+      - UITests/DocumentWorkshopTests.swift
+      - document-tests.yml
+      - scripts/test-workshop.sh
+      - .github/workflows/documents.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  documents:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: macos-26
+    timeout-minutes: 35
+    concurrency:
+      group: itoolbox-documents-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-xcodegen.sh
+      - run: bash scripts/test-workshop.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workshop-results
+          path: |
+            dist/workshop.log
+            dist/screens
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workshop-xcresult
+          path: dist/Documents.xcresult

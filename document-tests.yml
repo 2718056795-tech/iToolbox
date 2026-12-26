@@ -1,0 +1,32 @@
+include: [project.yml]
+targets:
+  DocumentTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [DocumentTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).documenttests"
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: iToolbox
+  WorkshopUI:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests/DocumentWorkshopTests.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).workshopui"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: iToolbox
+    dependencies:
+      - target: iToolbox
+schemes:
+  Workshop:
+    build:
+      targets:
+        iToolbox: all
+        DocumentTests: [test]
+        WorkshopUI: [test]
+    test:
+      targets: [DocumentTests, WorkshopUI]
