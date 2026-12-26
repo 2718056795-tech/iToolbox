@@ -35,3 +35,11 @@ Xcode 26.6、iOS 26.5 模拟器。按 [Apple 辅助功能指南](https://develop
 - 本地 Swift 核心测试 475 项通过。文档专项 36 项通过，包含两项新增配色与图标用例。另有 4 项文档界面用例通过。
 - 用 [独立校验程序](../scripts/verify-workshop-output.py) 复读本次模拟器输出，12 组通过，包括图片顺序、PDF 压缩、签名、证件、OCR、表格、Word 与保存到相册。样本 PDF 和 TXT 中的「页」字形均使用兼容码位 U+2EDA，普通汉字精确匹配仍有差异。
 - 未验证 iOS 17、iOS 27、实体 iPhone、LiveContainer、桌面小组件的实际显示及开启「降低透明度」后的实机效果。截图和配色测试没有覆盖所有背景下的系统控件。
+
+## 后续截图发现的问题
+
+[第 48 版界面回归首轮](https://github.com/2718056795-tech/iToolbox/actions/runs/51960513111/attempts/1)使用 iOS 26.2 模拟器。导航组 22 项通过，缺少语音资源的 1 项跳过。布局、媒体组没有获得 GitHub 托管运行机。两次补测提交仍在排队时，改由含修复的第 49 版重跑。
+
+[PDF 分享弹窗原图](Screens/Colors48/Dark-Share.png)中，「存到文件或分享」的按钮底色继承了深色模式下较亮的链接色。白字 #FFFFFF 对 #6BBFFF 的对比度仅 2.00∶1。上面的 5.34∶1 只适用于正确选用主按钮色的地方。第 49 版统一实心按钮的前景和底色，增加实际按钮截图检查。
+
+文件导入组的 12 项中 9 项通过。笔记工作区有 3 项未收到文件回调，依次为 [PDF](Screens/Colors48/Files-Notes-01-Pages-Failure.png)、[TXT](Screens/Colors48/Files-Notes-04-Windows-Failure.png)和[取消后再选 TXT](Screens/Colors48/Files-Notes-Reopen-04-Windows-Failure.png)。两次 TXT 日志有文件提供方的 NSFileProviderErrorDomain -1005 事件，尚不能确定唯一原因。同一 TXT 通过[按文件夹筛选](Screens/Colors48/Files-Folder-04-Windows-Imported.png)读取到预期中文，专用 PDF 工具也读取到两页。另有 2 项摘要测试通过、1 项设备模型测试跳过。保留本次结果，后续版本单列验证。
