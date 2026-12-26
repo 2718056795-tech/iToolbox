@@ -54,4 +54,46 @@ final class TabSlideTests: XCTestCase {
             }
         }
     }
+
+    func testFastReleaseCanAdvanceAShortDragThatWouldOtherwiseSnapBack() {
+        let slide = TabSlide(count: 4, selected: 1, start: 0.49, reversed: false)
+        XCTAssertEqual(slide.position(at: 0.545), 1.22, accuracy: 1e-8)
+        XCTAssertEqual(slide.target(at: 0.545, velocity: 0.2), 1)
+        XCTAssertEqual(slide.target(at: 0.545, velocity: 2), 2)
+        XCTAssertEqual(slide.target(at: 0.435, velocity: -2), 0)
+    }
+
+    func testReleaseIgnoresJitterAndVelocityThatOpposesTheDrag() {
+        let slide = TabSlide(count: 4, selected: 1, start: 0.375, reversed: false)
+        XCTAssertEqual(slide.target(at: 0.405, velocity: 8), 1)
+        XCTAssertEqual(slide.target(at: 0.43, velocity: -8), 1)
+        XCTAssertEqual(slide.target(at: 0.55, velocity: -8), 2)
+        XCTAssertEqual(slide.target(at: 0.43, velocity: .infinity), 1)
+    }
+
+    func testMomentumStaysWithinOneTabOfTheReleasePosition() {
+        let slide = TabSlide(count: 6, selected: 0, start: 1.0 / 12, reversed: false)
+        XCTAssertEqual(slide.target(at: 0.62, velocity: 0), 3)
+        XCTAssertEqual(slide.target(at: 0.62, velocity: 100), 4)
+        XCTAssertEqual(slide.target(at: 0.75, velocity: 100), 4)
+        XCTAssertEqual(slide.target(at: 1, velocity: 100), 5)
+    }
+
+    func testMomentumUsesPhysicalVelocityInRightToLeftLayouts() {
+        let slide = TabSlide(count: 4, selected: 1, start: 0.625, reversed: true)
+        XCTAssertEqual(slide.target(at: 0.57, velocity: -2), 2)
+        XCTAssertEqual(slide.target(at: 0.57, velocity: 2), 1)
+        XCTAssertEqual(slide.target(at: 0.68, velocity: 2), 0)
+    }
+
+    func testSelectionWeightsBlendBetweenAdjacentTabs() {
+        XCTAssertEqual(TabSlide.weight(for: 1, at: 1), 1)
+        XCTAssertEqual(TabSlide.weight(for: 0, at: 1), 0)
+        XCTAssertEqual(TabSlide.weight(for: 1, at: 1.25), 0.84375)
+        XCTAssertEqual(TabSlide.weight(for: 2, at: 1.25), 0.15625)
+        XCTAssertEqual(TabSlide.weight(for: 1, at: 1.5), 0.5)
+        XCTAssertEqual(TabSlide.weight(for: 2, at: 1.5), 0.5)
+        XCTAssertEqual(TabSlide.weight(for: 3, at: 1.5), 0)
+        XCTAssertEqual(TabSlide.weight(for: 1, at: .nan), 0)
+    }
 }

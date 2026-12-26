@@ -9,10 +9,12 @@ final class CADAndOpticsTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", fixture]
         // Capture both appearances without changing the user's saved setting.
-        if fixture.hasPrefix("-itb-optics-") {
+        if fixture.hasPrefix("-itb-optics-") || fixture == "-itb-cad-fixture" {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
         }
-        if fixture == "-itb-optics-fixture" { app.launchArguments += ["-appearance", "2"] }
+        if fixture == "-itb-optics-fixture" || fixture == "-itb-cad-fixture" {
+            app.launchArguments += ["-appearance", "2"]
+        }
         if fixture == "-itb-optics-rays-fixture" { app.launchArguments += ["-appearance", "1"] }
         app.launch()
         let tab = app.tabBars.buttons["工具"].firstMatch
@@ -78,6 +80,40 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(size.label.contains("36"), "取消更换文件后应保留当前零件与尺寸")
         all.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: all)], timeout: 10)
+
+        let solid = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "cad-mode-solid", "实体")).firstMatch
+        let wireframe = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "cad-mode-wireframe", "线框")).firstMatch
+        XCTAssertTrue(solid.waitForExistence(timeout: 10))
+        if !solid.isHittable || !wireframe.isHittable {
+            let details = app.scrollViews.containing(.any, identifier: "cad-size").firstMatch
+            XCTAssertTrue(details.isHittable)
+            details.swipeUp()
+        }
+        XCTAssertTrue(solid.isHittable && wireframe.isHittable)
+        XCTAssertTrue(solid.isSelected)
+        XCTAssertFalse(wireframe.isSelected)
+
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        let solidCenter = solid.coordinate(withNormalizedOffset: center)
+        let wireframeCenter = wireframe.coordinate(withNormalizedOffset: center)
+        let selected = NSPredicate(format: "isSelected == true")
+        solidCenter.press(forDuration: 0.1, thenDragTo: wireframeCenter)
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: wireframe)], timeout: 10)
+        XCTAssertFalse(solid.isSelected)
+        capture("CAD-Glass-Wireframe")
+
+        wireframeCenter.press(forDuration: 0.1, thenDragTo: solidCenter)
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: solid)], timeout: 10)
+        XCTAssertFalse(wireframe.isSelected)
+        capture("CAD-Glass-Solid")
+
+        wireframe.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: wireframe)], timeout: 10)
+        solid.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: selected, object: solid)], timeout: 10)
+        XCTAssertFalse(wireframe.isSelected)
     }
 
     @MainActor

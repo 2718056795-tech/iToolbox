@@ -268,7 +268,8 @@ struct CADView: View {
                 }
                 if model.hasSurfaces {
                     GlassTabs("显示方式", selection: $wireframe, options: [false, true],
-                              title: { $0 ? "线框" : "实体" })
+                              title: { $0 ? "线框" : "实体" },
+                              identifier: { $0 ? "cad-mode-wireframe" : "cad-mode-solid" })
                         .accessibilityIdentifier("cad-drawing-mode")
                 }
                 if model.limited {
