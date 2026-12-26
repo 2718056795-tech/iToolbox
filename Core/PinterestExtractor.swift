@@ -53,7 +53,8 @@ enum PinterestExtractor {
                               previewURL: preview ?? imageURL(images["orig"]))]
         }
         // A cover for a story, carousel, or external embed isn't the pinned original.
-        guard pin["story_pin_data"] as? Object == nil, pin["carousel_data"] as? Object == nil,
+        guard pin["is_video"] as? Bool != true, pin["videos"] as? Object == nil,
+              pin["story_pin_data"] as? Object == nil, pin["carousel_data"] as? Object == nil,
               (pin["embed"] as? Object)?["src"] as? String == nil,
               let original = imageURL(images["orig"]), original.path.hasPrefix("/originals/")
         else { throw LinkError.noMedia(label) }

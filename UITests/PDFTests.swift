@@ -2,29 +2,70 @@
 import XCTest
 
 extension XCTestCase {
-    /// SwiftUI menus can expose the same action as a Button or a PopUpButton.
-    /// Wait for the popup animation instead of swiping the menu away.
     @MainActor
-    func choosePDFExport(in app: XCUIApplication, identifier: String, label: String) {
-        let item = app.descendants(matching: .any).matching(NSPredicate(
+    func choosePDFExport(in app: XCUIApplication, identifier: String, label: String,
+                         file: StaticString = #filePath, line: UInt = #line) {
+        let started = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier == %@ OR identifier == %@ OR label == %@",
+            "pdf-export-progress", "pdf-output-detail", "无法完成操作"))
+            .firstMatch
+        chooseMenuAction(in: app, item: menuItem(in: app, identifier: identifier, label: label),
+                         label: label, acknowledgement: started, file: file, line: line)
+    }
+
+    @MainActor
+    func menuItem(in app: XCUIApplication, identifier: String, label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == %@ OR label == %@", identifier, label)).firstMatch
+    }
+
+    @MainActor
+    func chooseMenuAction(in app: XCUIApplication, item: XCUIElement, label: String,
+                          acknowledgement: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let name = "iToolbox-Menu-" + label
+        func rowIsVisible() -> Bool {
+            guard item.exists, item.isEnabled else { return false }
+            let frame = item.frame
+            return !frame.isEmpty && app.frame.contains(frame)
+        }
+
+        guard !acknowledgement.exists else {
+            return failInteraction(in: app, name: name, reason: "点按「\(label)」前已有操作结果或进度",
+                                   file: file, line: line)
+        }
         let ready = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true"),
             object: item)
         if XCTWaiter.wait(for: [ready], timeout: 8) == .completed {
             item.tap()
-            return
+            if acknowledgement.waitForExistence(timeout: 4) { return }
         }
-        // Some iOS 26 popup rows report no hit point. Use only the center
-        // of the identified, enabled row if its bounds are still on screen.
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "iToolbox-PDF-Menu-" + identifier
-        shot.lifetime = .keepAlways
-        add(shot)
-        guard item.exists, item.isEnabled, !item.frame.isEmpty, app.frame.contains(item.frame) else {
-            return XCTFail("导出菜单中没有可用的「\(label)」")
+        if acknowledgement.exists { return }
+        // The native popup may expose a stale hit point. Use the row's current
+        // center once, while the same enabled row is still on screen.
+        if rowIsVisible(), !acknowledgement.exists {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
-        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard acknowledgement.waitForExistence(timeout: 6) else {
+            let reason = rowIsVisible()
+                ? "「\(label)」仍在菜单中，未出现操作进度或结果"
+                : "「\(label)」的菜单项已不可见，未出现操作进度或结果"
+            return failInteraction(in: app, name: name, reason: reason, file: file, line: line)
+        }
+    }
+
+    @MainActor
+    func failInteraction(in app: XCUIApplication, name: String, reason: String,
+                         file: StaticString = #filePath, line: UInt = #line) {
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = name + "-Accessibility"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+        XCTFail(reason, file: file, line: line)
     }
 }
 

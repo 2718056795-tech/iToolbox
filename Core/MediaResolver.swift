@@ -22,6 +22,9 @@ enum MediaResolver {
         try Task.checkCancellation()
         switch response {
         case .media(let format):
+            if format.kind == .image, isPost(initial) {
+                throw LinkError.noMedia("此分享页")
+            }
             let candidates = ChineseMediaParser.originalLinks(for: url, kind: format.kind)
             guard let original = source(candidates, kind: format.kind, referer: nil, format: format) else {
                 throw LinkError.watermarked
@@ -30,6 +33,8 @@ enum MediaResolver {
         case .redirect: throw LinkError.redirect
         case .page(let data):
             if HLSDownloader.isPlaylist(data) {
+                // Reject unsupported direct playlists before presenting a Save button.
+                _ = try HLSPlaylist.parse(data, pageURL: url)
                 return [MediaLink(url: url, kind: .hls, referer: nil)]
             }
             var links: [MediaLink]
@@ -60,8 +65,7 @@ enum MediaResolver {
                 } else {
                     // Unmatched landing pages and access gates can advertise an app icon or avatar
                     // instead of the posted media. Don't pass them through to generic image lookup.
-                    if ShareURL.matches(url, "pinterest.com", "pin.it", "bsky.app", "streamable.com",
-                                        "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com") {
+                    if isPost(initial) || isPost(url) {
                         throw LinkError.noMedia("此分享页")
                     }
                     name = "此网页"
@@ -79,7 +83,8 @@ enum MediaResolver {
                 }
                 guard let link = source(candidates, kind: item.kind, referer: item.referer,
                                         isAnimated: item.isAnimated, preview: item.previewURL,
-                                        format: item.detectedFormat), seen.insert(link.url).inserted else { return nil }
+                                        format: item.detectedFormat, fallback: item.fallbackPlaylist),
+                      seen.insert(link.url).inserted else { return nil }
                 return link
             }
             guard !valid.isEmpty else { throw LinkError.noMedia(name) }
@@ -87,8 +92,21 @@ enum MediaResolver {
         }
     }
 
+    /// Keep the original site's identity across redirects to a login or verification page.
+    /// Direct CDN URLs (including cdn.bsky.app) must remain available as media.
+    private static func isPost(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        if ["bsky.app", "www.bsky.app", "public.api.bsky.app", "main.bsky.dev", "www.main.bsky.dev",
+            "streamable.com", "www.streamable.com", "ajax.streamable.com",
+            "haokan.baidu.com", "tv.cctv.com"].contains(host) { return true }
+        return ShareURL.isRed(url) || ShareURL.isDouyin(url) ||
+            ShareURL.matches(url, "pinterest.com", "pin.it", "kuaishou.com", "x.com", "twitter.com",
+                             "fxtwitter.com", "vxtwitter.com", "fixupx.com")
+    }
+
     private static func source(_ candidates: [URL], kind: MediaKind, referer: URL?,
-                               isAnimated: Bool = false, preview: URL? = nil, format: MediaFormat? = nil) -> MediaLink? {
+                               isAnimated: Bool = false, preview: URL? = nil, format: MediaFormat? = nil,
+                               fallback: URL? = nil) -> MediaLink? {
         let original = kind == .image ? candidates.first.flatMap { TweetMedia.photo($0, size: "orig") } : nil
         let previewURL = preview.flatMap { try? ShareURL.secure($0) }
             ?? original.flatMap { TweetMedia.photo($0, size: "small") }
@@ -100,7 +118,8 @@ enum MediaResolver {
         guard let first = safe.first else { return nil }
         return MediaLink(url: first, kind: kind, referer: referer.flatMap(ShareURL.origin),
                          isAnimated: isAnimated, alternatives: Array(safe.dropFirst().prefix(3)),
-                         previewURL: previewURL, detectedFormat: format)
+                         previewURL: previewURL, detectedFormat: format,
+                         fallbackPlaylist: fallback.flatMap { try? ShareURL.secure($0) })
     }
 
     // Thumbnail bytes stay in memory and are never used as a fallback for an export.
@@ -124,18 +143,22 @@ enum MediaResolver {
 
     static func download(_ item: MediaLink, to directory: URL, index: Int, progress: Progress? = nil,
                          fetch: Fetch? = nil) async throws -> URL {
-        if item.kind == .hls {
-            return try await HLSDownloader.save(item, to: directory, index: index, progress: progress, fetch: fetch)
-        }
         let transfer: Fetch = fetch ?? { url, origin, path in
             try await MediaTransfer.get(url, referer: origin, destination: path, progress: progress)
         }
         var lastError: Error = LinkError.watermarked
-        for candidate in [item.url] + item.alternatives {
+        let sources = ([item.url] + item.alternatives).map { ($0, item.kind) }
+            + (item.fallbackPlaylist.map { [($0, MediaKind.hls)] } ?? [])
+        for (candidate, kind) in sources {
             try Task.checkCancellation()
             progress?.completedUnitCount = 0
             progress?.totalUnitCount = -1
             do {
+                if kind == .hls {
+                    progress?.kind = nil
+                    let stream = MediaLink(url: candidate, kind: .hls, referer: item.referer)
+                    return try await HLSDownloader.save(stream, to: directory, index: index, progress: progress, fetch: fetch)
+                }
                 return try await save(candidate, for: item, in: directory, index: index, fetch: transfer)
             } catch let error as LinkError {
                 switch error {
@@ -182,6 +205,10 @@ enum MediaResolver {
                 // Preserve the original as a file when its structure is present.
                 guard try format.validatesVideoContainer(at: typed) else { throw LinkError.invalidFile }
             }
+        }
+        #else
+        if item.kind == .video && !format.requiresFileTransfer {
+            guard try format.validatesVideoContainer(at: typed) else { throw LinkError.invalidFile }
         }
         #endif
         try Task.checkCancellation()

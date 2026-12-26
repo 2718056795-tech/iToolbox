@@ -158,6 +158,21 @@ enum ImportFormat: Sendable, Equatable {
     }
 }
 
+/// Files can stall before delivering any URL for a requested copy. If the user
+/// cancels and explicitly selects again, ask for a scoped read on that attempt.
+/// Never carry a URL, a grant or a mode change between tools.
+struct PickerTransfer {
+    private var lastCopy: ImportFormat?
+
+    mutating func begin(_ format: ImportFormat, folder: Bool) -> Bool {
+        let copy = !folder && format.requestDocumentCopy && lastCopy != format
+        lastCopy = copy ? format : nil
+        return copy
+    }
+
+    mutating func receivedFile() { lastCopy = nil }
+}
+
 enum ImportFailure: LocalizedError {
     case directory, unavailable, empty, writing, message(String)
 

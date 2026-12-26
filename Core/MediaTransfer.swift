@@ -8,6 +8,7 @@ struct MediaFormat: Hashable, Sendable {
     let kind: MediaKind
     let ext: String
     static let probeLength = 4100
+    static let maximumFileBytes = 512_000_000
 
     var requiresFileTransfer: Bool { Self.requiresFileTransfer(ext) }
 
@@ -38,7 +39,14 @@ struct MediaFormat: Hashable, Sendable {
             default: return nil
             }
         }
-        guard b[4...].starts(with: "ftyp".utf8) else { return nil }
+        let leadingAtom = String(decoding: b[4..<8], as: UTF8.self)
+        // QuickTime variants in file-type's source/index.js can omit the brand box.
+        if ["free", "mdat", "moov", "wide"].contains(leadingAtom) {
+            guard let atom = atomSize(b, remaining: maximumFileBytes, allowsToEnd: false),
+                  !["mdat", "moov"].contains(leadingAtom) || atom.length > atom.header else { return nil }
+            return .init(kind: .video, ext: "mov")
+        }
+        guard leadingAtom == "ftyp" else { return nil }
         let brand = String(decoding: b[8...11], as: UTF8.self)
             .replacingOccurrences(of: "\0", with: " ").trimmingCharacters(in: .whitespaces)
         switch brand {
@@ -73,7 +81,7 @@ struct MediaFormat: Hashable, Sendable {
         return nil
     }
 
-    private static func ebmlField(_ bytes: [UInt8], offset: inout Int, unmask: Bool, allowUnknown: Bool = false) -> Int? {
+    private static func ebmlField(_ bytes: [UInt8], offset: inout Int, unmask: Bool, allowUnknown: Bool = false, trackNumber: Bool = false) -> Int? {
         guard offset < bytes.count, bytes[offset] != 0 else { return nil }
         let first = bytes[offset]
         let width = first.leadingZeroBitCount + 1
@@ -82,8 +90,25 @@ struct MediaFormat: Hashable, Sendable {
         var value = Int(unmask ? first ^ marker : first)
         for byte in bytes[(offset + 1)..<(offset + width)] { value = (value << 8) | Int(byte) }
         offset += width
-        if unmask, value == (1 << (7 * width)) - 1 { return allowUnknown ? -1 : nil }
+        if unmask, !trackNumber, value == (1 << (7 * width)) - 1 { return allowUnknown ? -1 : nil }
         return value
+    }
+
+    private static func atomSize(_ bytes: [UInt8], remaining: Int, allowsToEnd: Bool) -> (length: Int, header: Int)? {
+        guard bytes.count >= 8 else { return nil }
+        let short = bytes[..<4].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        let length: UInt64
+        let header = short == 1 ? 16 : 8
+        if short == 1 {
+            guard bytes.count >= 16 else { return nil }
+            length = bytes[8..<16].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        } else if short == 0, allowsToEnd {
+            length = UInt64(remaining)
+        } else {
+            length = short
+        }
+        guard length >= UInt64(header), length <= UInt64(remaining) else { return nil }
+        return (Int(length), header)
     }
 
     /// Reject truncated containers before exporting files that require another player.
@@ -96,27 +121,8 @@ struct MediaFormat: Hashable, Sendable {
         guard size > 12, Self.detect(Data(bytes)) == self else { return false }
         switch ext {
         case "avi":
-            let declared = bytes[4..<8].reversed().reduce(0) { ($0 << 8) | Int($1) }
-            guard declared >= 16, declared <= size - 8 else { return false }
-            let end = declared + 8
-            var position = 12
-            var header = false
-            var payload = false
-            // OpenDML AVI may append more RIFF chunks after the first movie list.
-            for _ in 0..<4096 where position <= end - 8 {
-                try file.seek(toOffset: UInt64(position))
-                let chunk = Array(try file.read(upToCount: 12) ?? Data())
-                guard chunk.count >= 8 else { break }
-                let length = chunk[4..<8].reversed().reduce(0) { ($0 << 8) | Int($1) }
-                guard length <= end - position - 8 else { return false }
-                if length > 4, chunk.starts(with: "LIST".utf8), chunk.count == 12 {
-                    if chunk[8...].starts(with: "hdrl".utf8) { header = true }
-                    if chunk[8...].starts(with: "movi".utf8) { payload = true }
-                }
-                if header, payload { return true }
-                position += 8 + length + (length % 2)
-            }
-            return false
+            var avi = AVIInspection(file: file)
+            return try avi.hasVideo(size: size)
         case "webm", "mkv":
             var offset = 4
             guard let length = Self.ebmlField(bytes, offset: &offset, unmask: true),
@@ -126,48 +132,229 @@ struct MediaFormat: Hashable, Sendable {
                   let segmentLength = Self.ebmlField(bytes, offset: &offset, unmask: true, allowUnknown: true),
                   segmentLength <= size - offset else { return false }
             let end = segmentLength == -1 ? size : offset + segmentLength
-            var tracks = false
-            for _ in 0..<4096 where offset < end {
-                try file.seek(toOffset: UInt64(offset))
-                let element = Array(try file.read(upToCount: 12) ?? Data())
-                var headerLength = 0
-                guard let id = Self.ebmlField(element, offset: &headerLength, unmask: false),
-                      let length = Self.ebmlField(element, offset: &headerLength, unmask: true, allowUnknown: true),
-                      length <= end - offset - headerLength else { return false }
-                if id == 0x1654ae6b, length > 0 { tracks = true }
-                if id == 0x1f43b675, tracks {
-                    return length != 0 && offset + headerLength < end
-                }
-                guard length >= 0 else { return false }
-                offset += headerLength + length
-            }
-            return false
+            return try Self.hasEBMLVideo(file, segment: offset..<end)
         default:
-            var offset = 0
-            var header = false
-            var payload = false
-            // ISO BMFF boxes can be larger than the probe. Seek past them without loading their data.
-            for _ in 0..<4096 where offset <= size - 8 {
+            return try Self.hasMovieVideo(file, size: size)
+        }
+    }
+
+    // Format references: FFmpeg n6.1.2 libavformat/mov.c (mov_read_hdlr),
+    // matroska.h and matroskadec.c. Both formats also carry audio-only files.
+    // Only inspect metadata at known offsets. Bound seeks even with many nested entries.
+    private static func hasMovieVideo(_ file: FileHandle, size: Int) throws -> Bool {
+        var remaining = 8_192
+        var video = false
+        var media = false
+        let path = ["moov", "trak", "mdia", "hdlr"]
+        func inspect(_ range: Range<Int>, level: Int) throws {
+            var offset = range.lowerBound
+            while remaining > 0, offset <= range.upperBound - 8 {
+                remaining -= 1
+                try Task.checkCancellation()
                 try file.seek(toOffset: UInt64(offset))
-                let box = Array(try file.read(upToCount: 16) ?? Data())
-                guard box.count >= 8 else { break }
-                let shortLength = box[..<4].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-                let kind = String(decoding: box[4..<8], as: UTF8.self)
-                let headerLength = shortLength == 1 ? 16 : 8
-                let length: UInt64
-                if shortLength == 1, box.count >= 16 {
-                    length = box[8..<16].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-                } else {
-                    length = shortLength == 0 ? UInt64(size - offset) : shortLength
+                let bytes = Array(try file.read(upToCount: 28) ?? Data())
+                guard let atom = atomSize(bytes, remaining: range.upperBound - offset, allowsToEnd: true) else { return }
+                let tag = String(decoding: bytes[4..<8], as: UTF8.self)
+                if level == 0, tag == "mdat", atom.length > atom.header { media = true }
+                if !video, tag == path[level] {
+                    if level == path.count - 1 {
+                        let subtype = atom.header + 8
+                        video = min(atom.length, bytes.count) >= subtype + 4
+                            && bytes[subtype..<(subtype + 4)].elementsEqual("vide".utf8)
+                    } else {
+                        try inspect((offset + atom.header)..<(offset + atom.length), level: level + 1)
+                    }
                 }
-                guard length >= UInt64(headerLength), length <= UInt64(size - offset) else { return false }
-                if kind == "moov", length > UInt64(headerLength) { header = true }
-                if kind == "mdat", length > UInt64(headerLength) { payload = true }
-                if header, payload { return true }
-                offset += Int(length)
+                if video && (level > 0 || media) { return }
+                offset += atom.length
+            }
+        }
+        try inspect(0..<size, level: 0)
+        return video && media
+    }
+
+    private static func hasEBMLVideo(_ file: FileHandle, segment: Range<Int>) throws -> Bool {
+        var remaining = 16_384
+        var videoTracks = Set<Int>()
+        var observedBlocks = Set<Int>()
+        // Fixed hierarchy. Unknown sizes are only valid for Segment and Cluster.
+        enum Container { case segment, tracks, entry, cluster, blockGroup }
+        func inspect(_ range: Range<Int>, in parent: Container) throws -> Bool {
+            var track: Int?
+            var isVideo = false
+            var offset = range.lowerBound
+            while remaining > 0, offset < range.upperBound {
+                remaining -= 1
+                try Task.checkCancellation()
+                try file.seek(toOffset: UInt64(offset))
+                let bytes = Array(try file.read(upToCount: min(24, range.upperBound - offset)) ?? Data())
+                var start = 0
+                guard let id = ebmlField(bytes, offset: &start, unmask: false),
+                      let size = ebmlField(bytes, offset: &start, unmask: true,
+                                           allowUnknown: parent == .segment && id == 0x1f43b675),
+                      size <= range.upperBound - offset - start else { return false }
+                let end = size == -1 ? range.upperBound : offset + start + size
+                let content = (offset + start)..<end
+                switch (parent, id) {
+                case (.segment, 0x1654ae6b):
+                    if try inspect(content, in: .tracks) { return true }
+                case (.tracks, 0xae):
+                    if try inspect(content, in: .entry) { return true }
+                case (.entry, 0x83), (.entry, 0xd7):
+                    guard (1...8).contains(size), start + size <= bytes.count else { return false }
+                    let value = bytes[start..<(start + size)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                    if id == 0x83 { isVideo = value == 1 } else { track = Int(exactly: value) }
+                case (.segment, 0x1f43b675):
+                    if try inspect(content, in: .cluster) { return true }
+                case (.cluster, 0xa0):
+                    if try inspect(content, in: .blockGroup) { return true }
+                case (.cluster, 0xa3), (.blockGroup, 0xa1):
+                    // VINT track number, two-byte timestamp, flags, nonempty frame.
+                    var cursor = start
+                    if let number = ebmlField(bytes, offset: &cursor, unmask: true, trackNumber: true),
+                       number > 0, cursor + 3 < start + size {
+                        if videoTracks.contains(number) { return true }
+                        observedBlocks.insert(number)
+                    }
+                default: break
+                }
+                offset = end
+            }
+            if parent == .entry, let track, track > 0, isVideo {
+                if observedBlocks.contains(track) { return true }
+                videoTracks.insert(track)
             }
             return false
         }
+        return try inspect(segment, in: .segment)
+    }
+}
+
+/// RIFF/AVI and OpenDML framing. Stream IDs and DV types follow the public AVI
+/// demuxer in FFmpeg n6.1.2, libavformat/avidec.c (strh and get_stream_idx).
+private struct AVIInspection {
+    private struct Chunk {
+        let tag: String
+        let type: String?
+        let contents: Range<Int>
+        let next: Int
+    }
+
+    let file: FileHandle
+    private var remainingChunks = 16_384
+
+    init(file: FileHandle) { self.file = file }
+
+    mutating func hasVideo(size: Int) throws -> Bool {
+        var position = 0
+        var tracks = Set<Int>()
+        while position < size {
+            guard let riff = try chunk(at: position, limit: size), riff.tag == "RIFF",
+                  riff.type == (position == 0 ? "AVI " : "AVIX") else { return false }
+            var child = riff.contents.lowerBound
+            while child < riff.contents.upperBound {
+                guard let list = try chunk(at: child, limit: riff.contents.upperBound) else { return false }
+                if list.type == "hdrl", position == 0 {
+                    tracks = try videoTracks(in: list.contents)
+                }
+                if list.type == "movi", !tracks.isEmpty,
+                   try hasVideoChunk(in: list.contents, tracks: tracks, depth: 0) { return true }
+                child = list.next
+            }
+            position = riff.next
+        }
+        return false
+    }
+
+    private mutating func videoTracks(in range: Range<Int>) throws -> Set<Int> {
+        var result = Set<Int>()
+        var stream = 0
+        var position = range.lowerBound
+        while position < range.upperBound, stream < 100 {
+            guard let list = try chunk(at: position, limit: range.upperBound) else { return [] }
+            if list.type == "strl" {
+                if try isVideoStream(list.contents) { result.insert(stream) }
+                stream += 1
+            }
+            position = list.next
+        }
+        return result
+    }
+
+    private mutating func isVideoStream(_ range: Range<Int>) throws -> Bool {
+        var position = range.lowerBound
+        var hasVideoHeader = false
+        var hasBitmapFormat = false
+        while position < range.upperBound {
+            guard let section = try chunk(at: position, limit: range.upperBound) else { return false }
+            if section.tag == "strh", section.contents.count >= 36 {
+                let fields = try read(section.contents.lowerBound, count: 8)
+                guard fields.count == 8 else { return false }
+                let streamType = String(decoding: fields[..<4], as: UTF8.self)
+                let handler = String(decoding: fields[4..<8], as: UTF8.self)
+                if ["iavs", "ivas"].contains(streamType), ["dvsd", "dvhd", "dvsl"].contains(handler) { return true }
+                hasVideoHeader = streamType == "vids" && section.contents.count >= 48
+            }
+            if section.tag == "strf", section.contents.count >= 40 {
+                let bitmap = try read(section.contents.lowerBound, count: 12)
+                guard bitmap.count == 12 else { return false }
+                let headerSize = littleEndian(bitmap[..<4])
+                hasBitmapFormat = headerSize >= 40 && headerSize <= section.contents.count
+                    && littleEndian(bitmap[4..<8]) != 0 && littleEndian(bitmap[8..<12]) != 0
+            }
+            position = section.next
+        }
+        return hasVideoHeader && hasBitmapFormat
+    }
+
+    private mutating func hasVideoChunk(in range: Range<Int>, tracks: Set<Int>, depth: Int) throws -> Bool {
+        guard depth < 8 else { return false }
+        var position = range.lowerBound
+        while position < range.upperBound {
+            guard let frame = try chunk(at: position, limit: range.upperBound) else { return false }
+            let id = Array(frame.tag.utf8.prefix(2))
+            if !frame.contents.isEmpty, id.count == 2, (48...57).contains(id[0]), (48...57).contains(id[1]),
+               frame.tag.hasSuffix("db") || frame.tag.hasSuffix("dc") {
+                let stream = Int(id[0] - 48) * 10 + Int(id[1] - 48)
+                if tracks.contains(stream) { return true }
+            }
+            if frame.type == "rec ", try hasVideoChunk(in: frame.contents, tracks: tracks, depth: depth + 1) {
+                return true
+            }
+            position = frame.next
+        }
+        return false
+    }
+
+    private mutating func chunk(at position: Int, limit: Int) throws -> Chunk? {
+        guard remainingChunks > 0, limit - position >= 8 else { return nil }
+        remainingChunks -= 1
+        let header = try read(position, count: min(12, limit - position))
+        guard header.count >= 8 else { return nil }
+        let tag = String(decoding: header[..<4], as: UTF8.self)
+        let length = littleEndian(header[4..<8])
+        var start = position + 8
+        let padding = length % 2
+        guard length <= limit - start - padding else { return nil }
+        let end = start + length
+        let type: String?
+        if tag == "LIST" || tag == "RIFF" {
+            guard length >= 4, header.count >= 12 else { return nil }
+            type = String(decoding: header[8..<12], as: UTF8.self)
+            start += 4
+        } else {
+            type = nil
+        }
+        return Chunk(tag: tag, type: type, contents: start..<end, next: end + padding)
+    }
+
+    private func read(_ offset: Int, count: Int) throws -> [UInt8] {
+        try file.seek(toOffset: UInt64(offset))
+        return Array(try file.read(upToCount: count) ?? Data())
+    }
+
+    private func littleEndian(_ bytes: ArraySlice<UInt8>) -> Int {
+        bytes.reversed().reduce(0) { ($0 << 8) | Int($1) }
     }
 }
 
@@ -282,7 +469,7 @@ private final class Transfer {
     let purpose: MediaTransfer.Purpose
     var fileLimit: Int {
         switch purpose {
-        case .normal: return 512_000_000
+        case .normal: return MediaFormat.maximumFileBytes
         case .segment: return 32_000_000
         case .preview: return 4_000_000
         }

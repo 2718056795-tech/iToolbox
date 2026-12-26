@@ -32,6 +32,7 @@ final class PublicPostExtractorTests: XCTestCase {
         XCTAssertEqual(item.kind, .video)
         XCTAssertEqual(item.url.absoluteString, "https://cdn-east.streamable.com/video/high.mp4?token=a%2Bb")
         XCTAssertEqual(item.alternatives.map(\.lastPathComponent), ["low.mp4"])
+        XCTAssertEqual(item.fallbackPlaylist?.lastPathComponent, "index.m3u8")
         XCTAssertEqual(item.previewURL?.lastPathComponent, "cover.jpg")
         XCTAssertEqual(item.referer?.absoluteString, "https://streamable.com/")
     }
@@ -53,6 +54,54 @@ final class PublicPostExtractorTests: XCTestCase {
         let links = try XCTUnwrap(PublicPostExtractor.parse(Data(json.utf8), responseURL: request))
         XCTAssertEqual(links.map(\.kind), [.hls])
         XCTAssertEqual(links.first?.url.lastPathComponent, "index.m3u8")
+    }
+
+    func testPublicPlaylistFallbackAfterUnavailableMP4UsesHLSChecks() async throws {
+        let json = #"{"status":2,"files":{"mp4":{"url":"https://cdn.streamable.com/movie.mp4"},"hls":{"url":"https://cdn.streamable.com/main.m3u8"}}}"#
+        let links = try await MediaResolver.resolve("https://streamable.com/testclip") { _, _, _ in
+            .page(Data(json.utf8))
+        }
+        let item = try XCTUnwrap(links.first)
+        XCTAssertEqual(item.fallbackPlaylist?.lastPathComponent, "main.m3u8")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var visits: [String] = []
+        var packet = Data([0x47, 0x41, 0, 0x10])
+        packet.append(Data(repeating: 0, count: 184))
+        let chunk = packet + packet + packet
+        let output = try await MediaResolver.download(item, to: temp, index: 1, progress: Progress(totalUnitCount: -1)) { url, _, file in
+            visits.append(url.lastPathComponent)
+            switch url.lastPathComponent {
+            case "movie.mp4": XCTAssertNotNil(file); throw LinkError.http(403)
+            case "main.m3u8":
+                XCTAssertNil(file)
+                return .page(Data("#EXTM3U\n#EXTINF:2,\npart.ts\n#EXT-X-ENDLIST".utf8))
+            case "part.ts": return .page(chunk)
+            default: throw LinkError.invalidFile
+            }
+        }
+        XCTAssertEqual(visits, ["movie.mp4", "main.m3u8", "part.ts"])
+        XCTAssertEqual(try Data(contentsOf: output), chunk)
+        visits = []
+        do {
+            _ = try await MediaResolver.download(item, to: temp, index: 2) { url, _, _ in
+                visits.append(url.lastPathComponent)
+                if url.pathExtension == "mp4" { throw LinkError.http(410) }
+                return .page(Data("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\npart.ts\n#EXT-X-ENDLIST".utf8))
+            }
+            XCTFail("Protected fallback accepted")
+        } catch HLSPlaylist.Issue.protectedContent {}
+        XCTAssertEqual(visits, ["movie.mp4","main.m3u8"])
+        visits = []
+        do {
+            _ = try await MediaResolver.download(item, to: temp, index: 3) { url, _, _ in
+                visits.append(url.lastPathComponent)
+                throw LinkError.storage
+            }
+            XCTFail("Local failure retried")
+        } catch LinkError.storage {}
+        XCTAssertEqual(visits, ["movie.mp4"])
     }
 
     func testBlueskyShareUsesPublicThreadOnly() throws {

@@ -94,6 +94,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
         private var callback: RequestDelegate?
         private var active: UIDocumentPickerViewController?
         private var handingOffFolder = false
+        private var transfer = PickerTransfer()
 
         override func loadView() {
             let anchor = UIView()
@@ -137,7 +138,6 @@ private struct ImportPicker: UIViewControllerRepresentable {
             #endif
 
             // A folder grant always opens in place.
-            let copy = !folder && configuration.format.requestDocumentCopy
             let types = folder ? [UTType.folder] : configuration.format.contentTypes
             guard !types.isEmpty else {
                 finish(.invalid(configuration.format.usesOnlySingleFilePicker
@@ -145,6 +145,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
                     : "系统没有识别此文件类型，请按文件夹筛选。"))
                 return
             }
+            let copy = transfer.begin(configuration.format, folder: folder)
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = configuration.format.showsOpenButton(
                 folder: folder, multiple: configuration.multiple, singleTap: route.singleTap)
@@ -171,6 +172,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
                     : "系统没有返回文件，请重新选择或从「文件」拷贝后粘贴。"))
                 return
             }
+            transfer.receivedFile()
             if configuration.route?.isFolder == true {
                 guard urls.count == 1, let first = urls.first, first.isFileURL else {
                     finish(.invalid("请一次选择一个文件夹。"))
@@ -426,7 +428,7 @@ struct ImportAlternatives: View {
         .alert("导入帮助", isPresented: $help) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("请先在「文件」中下载云端原件。容器可能让其他格式也能被选中。选取文件夹后，应用只列出当前目录中的\(format.label)。\n\n如在 LiveContainer 点「打开」没反应，请在 iToolbox 单独设置里开启「修复文件导入」后重启应用。旧方法可能复制整份文件夹，建议改用单文件或粘贴。")
+            Text("先在「文件」中下载云端原件。点「打开」后没有返回，可关闭选择器，再选一次同一份文件。应用只处理本机副本。\n\n容器可能放宽格式限制。按文件夹筛选只列出当前目录中的\(format.label)。旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
         }
         .onDrop(of: format.contentTypes, isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }

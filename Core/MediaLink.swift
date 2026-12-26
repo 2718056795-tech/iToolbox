@@ -8,6 +8,8 @@ struct MediaLink: Identifiable, Hashable, Sendable {
     let referer: URL?
     let isAnimated: Bool
     let alternatives: [URL]
+    /// A public HLS rendition of this same video, distinct from alternative file URLs.
+    let fallbackPlaylist: URL?
     let previewURL: URL?
     let detectedFormat: MediaFormat?
     var id: URL { url }
@@ -19,12 +21,13 @@ struct MediaLink: Identifiable, Hashable, Sendable {
     var canTranscribe: Bool { kind != .image && !isAnimated && !fileOnly }
 
     init(url: URL, kind: MediaKind, referer: URL?, isAnimated: Bool = false, alternatives: [URL] = [],
-         previewURL: URL? = nil, detectedFormat: MediaFormat? = nil) {
+         previewURL: URL? = nil, detectedFormat: MediaFormat? = nil, fallbackPlaylist: URL? = nil) {
         self.url = url
         self.kind = kind
         self.referer = referer
         self.isAnimated = isAnimated
         self.alternatives = alternatives
+        self.fallbackPlaylist = fallbackPlaylist
         self.previewURL = previewURL
         self.detectedFormat = detectedFormat
     }
@@ -48,7 +51,7 @@ enum LinkError: Error, LocalizedError {
                 return "\(name)未提供可下载的无水印源文件。请确认作品公开可访问，或重新复制分享链接。"
             }
             return "\(name)未提供可直接下载的公开图片或视频。请检查帖子是否需登录、已失效或仅支持在线播放。"
-        case .http(401), .http(403): return "网站限制了访问，可能需要登录或重新复制分享链接。"
+        case .http(401), .http(403), .http(412): return "网站限制了访问，可能需要登录或重新复制分享链接。"
         case .http(404), .http(410): return "没有找到内容，请检查链接是否已过期或作品已删除。"
         case .http(429): return "网站暂时限制了访问频率，请稍后再试。"
         case .http(let status): return "网站未能返回内容（HTTP \(status)），请稍后再试。"

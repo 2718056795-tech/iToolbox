@@ -22,20 +22,25 @@ final class DownloadActionsTests: XCTestCase {
         tap("tool-链接下载")
         tap("link-resolve")
         tap("link-continue")
-        let audio = controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-            "link-open-提取音频", "提取音频")).firstMatch
-        XCTAssertTrue(audio.waitForExistence(timeout: 8))
-        audio.tap()
+        let audio = menuItem(in: app, identifier: "link-open-提取音频", label: "提取音频")
+        let audioStarted = controls.matching(NSPredicate(format:
+            "identifier == %@ OR identifier == %@", "link-cancel", "link-message")).firstMatch
+        chooseMenuAction(in: app, item: audio, label: "提取音频", acknowledgement: audioStarted)
         let noAudio = controls["link-message"].firstMatch
-        XCTAssertTrue(noAudio.waitForExistence(timeout: 20), "没有提示视频缺少音轨")
-        XCTAssertTrue(noAudio.label.contains("没有音轨"), noAudio.label)
+        guard noAudio.waitForExistence(timeout: 20), noAudio.label.contains("没有音轨") else {
+            let message = noAudio.exists ? noAudio.label : "无提示"
+            return failInteraction(in: app, name: "iToolbox-AudioTrack", reason: "未提示视频缺少音轨，实际状态：\(message)")
+        }
         tap("link-continue")
-        XCTAssertFalse(controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-            "link-open-提取音频", "提取音频")).firstMatch.exists)
-        let action = controls.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-            "link-open-提取画面字幕", "提取画面字幕")).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 8))
-        action.tap()
+        let action = menuItem(in: app, identifier: "link-open-提取画面字幕", label: "提取画面字幕")
+        let screenCaptionsStarted = controls.matching(NSPredicate(format:
+            "identifier == %@ OR identifier == %@", "link-cancel", "screen-current")).firstMatch
+        guard action.waitForExistence(timeout: 8), action.isEnabled, !action.frame.isEmpty,
+              app.frame.contains(action.frame), !audio.exists else {
+            return failInteraction(in: app, name: "iToolbox-SilentVideoMenu",
+                                   reason: "无声视频的处理菜单应显示「提取画面字幕」并隐藏「提取音频」")
+        }
+        chooseMenuAction(in: app, item: action, label: "提取画面字幕", acknowledgement: screenCaptionsStarted)
         tap("screen-current")
         let editor = controls["notes-editor"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 180))

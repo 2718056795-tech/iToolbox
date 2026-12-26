@@ -82,8 +82,8 @@ final class NavigationTests: XCTestCase {
         checkPage("设置")
         XCTAssertFalse(app.staticTexts["首页卡片"].firstMatch.exists)
         XCTAssertFalse(app.staticTexts["系统显示"].firstMatch.exists)
-        XCTAssertFalse(app.switches["实时活动"].firstMatch.exists)
-        XCTAssertFalse(app.switches["桌面小组件"].firstMatch.exists)
+        XCTAssertFalse(app.switches["锁屏与灵动岛实时活动"].firstMatch.exists)
+        XCTAssertFalse(app.switches["更新桌面小组件"].firstMatch.exists)
         app.buttons["完成"].firstMatch.tap()
         checkPage("充电")
 

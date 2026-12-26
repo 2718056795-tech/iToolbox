@@ -49,6 +49,7 @@ final class ParseVideoExtractorTests: XCTestCase {
         for state in [
             #"{"p":{"result":0,"photo":{"coverUrls":[{"url":"https://p.yximgs.com/p.jpg"}]}}}"#,
             #"{"p":{"result":1,"photo":{"mainMvUrls":[{"url":"https://evil.invalid/photo.mp4"}]}}}"#,
+            #"{"p":{"result":1,"photo":{"ext_params":{"atlas":{"list":[]}},"mainMvUrls":[{"url":"https://mv.kwimgs.com/background.mp4"}]}}}"#,
             #"{"p":{"result":1,"photo":{"ext_params":{"atlas":{"cdn":["a.yximgs.com@invalid.example"],"list":["a.png"]}}}}}"#,
             "{\"one\":\(post),\"two\":\(post)}"
         ] {
@@ -125,6 +126,27 @@ final class ParseVideoExtractorTests: XCTestCase {
         await unavailable(cctvPage, name: "央视网", payload: #"var guid="bad";"#)
     }
 
+    func testCCTVNewsLookupAcceptsOnlyBoundedSameHostRedirects() async throws {
+        let response = try await MediaResolver.resolve(cctvPage) { url, _, _ in
+            if url.host == "tv.cctv.com" { return self.page(self.cctvHTML) }
+            if url.path == "/playback" { return self.page(self.cctvReply) }
+            return .redirect(URL(string: "https://vdn.apps.cntv.cn/playback")!)
+        }
+        XCTAssertEqual(response.first?.kind, .hls)
+        for redirect in ["https://other.example.org/playback", "https://vdn.apps.cntv.cn/loop"] {
+            var count = 0
+            do {
+                _ = try await MediaResolver.resolve(cctvPage) { url, _, _ in
+                    if url.host == "tv.cctv.com" { return self.page(self.cctvHTML) }
+                    XCTAssertEqual(url.host, "vdn.apps.cntv.cn")
+                    count += 1
+                    return .redirect(URL(string: redirect)!)
+                }
+                XCTFail("Unexpected redirect accepted")
+            } catch LinkError.redirect { XCTAssertLessThanOrEqual(count, 2) }
+        }
+    }
+
     func testPinShortLinkRewritesAfterEachRedirect() async throws {
         let r = try await MediaResolver.resolve("https://pin.it/test?tracking=ignored") { url, _, _ in
             switch url.host {
@@ -159,7 +181,7 @@ final class ParseVideoExtractorTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(actualMP4.first).canTranscribe)
     }
 
-    func testUnsupportedOrLoginPagesDoNotSellAnIconAsAnOriginal() async {
+    func testUnsupportedOrLoginPagesNeverExportAnIconAsAnOriginal() async {
         for domain in ["www.pinterest.com","bsky.app","x.com","www.bilibili.com","weibo.com"] {
             do {
                 _ = try await MediaResolver.resolve("https://\(domain)/login") { _, _, _ in
@@ -168,6 +190,44 @@ final class ParseVideoExtractorTests: XCTestCase {
                 XCTFail("Saved an unrelated poster from \(domain)")
             } catch LinkError.noMedia {}
             catch { XCTFail("Unexpected \(error)") }
+        }
+    }
+
+    func testBlockedPostsDoNotChangeIntoImagesAcrossRedirects() async throws {
+        for page in ["https://pin.it/Example", "https://main.bsky.dev/profile/test.example/post/3123456789023",
+                     "https://streamable.com/example", "https://v.kuaishou.com/abc", "https://xhslink.com/post"] {
+            for direct in [true, false] {
+                do {
+                    _ = try await MediaResolver.resolve(page) { url, _, _ in
+                        if url.host == "verify.example.net" {
+                            if direct { return .media(.init(kind: .image, ext: "jpg")) }
+                            return self.page(#"<meta property="og:image" content="https://img.example.net/banner.jpg">"#)
+                        }
+                        return .redirect(URL(string:"https://verify.example.net/login")!)
+                    }
+                    XCTFail("Blocked page produced a download")
+                } catch LinkError.noMedia {}
+            }
+        }
+        let direct = try await MediaResolver.resolve("https://cdn.bsky.app/photo.jpg") { _, _, _ in
+            .media(.init(kind: .image, ext: "jpg"))
+        }
+        XCTAssertEqual(direct.first?.kind, .image)
+    }
+
+    func testDirectUnsupportedM3U8StopsAtResolution() async {
+        for tag in ["#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n", "#EXT-X-BYTERANGE:100@0\n", ""] {
+            var count = 0
+            do {
+                _ = try await MediaResolver.resolve("https://cdn.example.org/vod.m3u8") { _, _, _ in
+                    count += 1
+                    return self.page("#EXTM3U\n\(tag)#EXTINF:3,\npart.ts\n")
+                }
+                XCTFail("Unsupported playlist presented a Save action")
+            } catch let issue as HLSPlaylist.Issue {
+                XCTAssertEqual(issue, tag.isEmpty ? .live : tag.contains("KEY") ? .protectedContent : .byteRange)
+            } catch { XCTFail("Unexpected \(error)") }
+            XCTAssertEqual(count, 1)
         }
     }
 

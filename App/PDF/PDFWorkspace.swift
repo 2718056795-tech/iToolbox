@@ -268,6 +268,7 @@ struct PDFWorkspace: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(session.isCancelling ? "正在取消…" : session.status)
                         .font(.subheadline).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("pdf-export-progress")
                     if let progress = session.progress, !session.isCancelling {
                         WorkProgressView(progress: progress)
                     } else {

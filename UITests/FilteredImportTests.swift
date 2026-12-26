@@ -169,43 +169,60 @@ final class FilteredImportTests: XCTestCase {
         let note = editor.value as? String ?? ""
         XCTAssertTrue(note.contains("海边的灯塔") && note.contains("01:26"))
         capture("Notes-Subtitles")
+        assertTranslationUnavailable(in: app)
         let format = app.segmentedControls.buttons["字幕 SRT"].firstMatch
         XCTAssertTrue(format.waitForExistence(timeout: 8))
-        if !format.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !format.isHittable { app.swipeDown() }
+        XCTAssertTrue(format.isHittable, "无法选择原文字幕 SRT")
         format.tap()
         let export = app.descendants(matching: .any)["notes-export"].firstMatch
         XCTAssertEqual(export.label, "导出 SRT")
         if !export.isHittable { app.swipeUp() }
         capture("Notes-SRT")
-        export.tap()
         let sheet = app.descendants(matching: .any).matching(NSPredicate(format:
-            "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@",
-            "ITBPickerCues.srt", "存储到", "Save to Files"))
-        XCTAssertTrue(sheet.firstMatch.waitForExistence(timeout: 25), "未能打开 SRT 分享页")
+            "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label == %@ OR label == %@",
+            "存储到", "Save to Files", "拷贝", "Copy")).firstMatch
+        XCTAssertFalse(sheet.exists)
+        export.tap()
+        guard sheet.waitForExistence(timeout: 25) else {
+            return failInteraction(in: app, name: "iToolbox-OriginalSRTShare", reason: "未能打开原 SRT 的系统分享页")
+        }
         capture("Notes-SRT-Export")
     }
 
     @MainActor
-    func testUnavailableTranslationStillHasOriginalSubtitleExport() {
-        let app = openFolder(in: "笔记与转写", mode: "字幕")
-        let file = row("ITBPickerCues.srt", in: app)
-        XCTAssertTrue(file.waitForExistence(timeout: 12))
-        file.tap()
+    private func assertTranslationUnavailable(in app: XCUIApplication) {
         let elements = app.descendants(matching: .any)
-        XCTAssertTrue(elements["notes-editor"].firstMatch.waitForExistence(timeout: 15))
         let panel = elements["notes-bilingual"].firstMatch
         let unavailable = elements["notes-translation-unavailable"].firstMatch
-        if #available(iOS 18.0, *) {
-            XCTAssertTrue(panel.waitForExistence(timeout: 8))
-            for _ in 0..<3 where !panel.isHittable { app.swipeUp() }
-            XCTAssertTrue(panel.isHittable)
-            panel.tap()
-            XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
-            XCTAssertTrue(unavailable.label.contains("模拟器"))
-        } else {
+        let expected: String
+        if #unavailable(iOS 18.0) {
             XCTAssertFalse(panel.exists)
-            XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
-            XCTAssertTrue(unavailable.label.contains("iOS 18"))
+            expected = "iOS 18"
+        } else {
+            expected = "模拟器"
+            guard panel.waitForExistence(timeout: 8) else {
+                return failInteraction(in: app, name: "iToolbox-TranslationToggle", reason: "缺少双语字幕折叠入口")
+            }
+            for _ in 0..<3 where !panel.isHittable { app.swipeUp() }
+            guard panel.isHittable else {
+                return failInteraction(in: app, name: "iToolbox-TranslationToggle", reason: "双语字幕折叠入口无法点按")
+            }
+            panel.tap()
+            let expanded = elements.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                "notes-translation-unavailable", "正在检查翻译语言包…")).firstMatch
+            if !expanded.waitForExistence(timeout: 3), !expanded.exists, panel.isHittable {
+                // A standalone DisclosureGroup may use only its trailing chevron as the toggle.
+                let toggle = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@",
+                    "notes-bilingual", "双语字幕")).firstMatch
+                let row = toggle.isHittable ? toggle : panel
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+            }
+        }
+        guard unavailable.waitForExistence(timeout: 8), unavailable.label.contains(expected) else {
+            let actual = unavailable.exists ? unavailable.label : "无提示"
+            return failInteraction(in: app, name: "iToolbox-TranslationUnavailable",
+                                   reason: "未显示翻译不可用提示「\(expected)」，实际状态：\(actual)")
         }
         XCTAssertFalse(elements["notes-translate"].firstMatch.exists)
         XCTAssertFalse(elements["notes-export-bilingual"].firstMatch.exists)

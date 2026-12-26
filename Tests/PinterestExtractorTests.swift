@@ -96,6 +96,10 @@ final class PinterestExtractorTests: XCTestCase {
             "embed": {"src": "https://example.org/video"},
             "images": {"orig": {"url": "https://i.pinimg.com/originals/cover.jpg"}}
             """) }
+        assertUnavailable { _ = try self.parse("""
+            "is_video": true, "videos": null,
+            "images": {"orig": {"url": "https://i.pinimg.com/originals/cover.jpg"}}
+            """) }
     }
 
     private func parse(_ properties: String, responseID: String = "1001") throws -> [MediaLink] {

@@ -18,6 +18,12 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testNotesFromTextThroughFilesAfterCancellingCopy() {
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
+                    cancelBeforeSelection: true)
+    }
+
+    @MainActor
     func testNotesFromTextThroughSystemFolderGrant() {
         checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]), selectDirectory: true)
     }
@@ -84,7 +90,8 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
-    private func checkImport(_ filename: String, in destination: Destination = .pdf, selectDirectory: Bool = false, hosted: Bool = false) {
+    private func checkImport(_ filename: String, in destination: Destination = .pdf, selectDirectory: Bool = false,
+                             hosted: Bool = false, cancelBeforeSelection: Bool = false) {
         continueAfterFailure = false
         let name: String, tool: String, importID: String
         switch destination {
@@ -102,7 +109,7 @@ final class FileImportTests: XCTestCase {
 
         func capture(_ stage: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            let screen = selectDirectory ? "Folder" : name
+            let screen = selectDirectory ? "Folder" : cancelBeforeSelection ? name + "-Reopen" : name
             attachment.name = "iToolbox-Files-\(screen)-\(filename)-\(stage)"
             attachment.lifetime = .keepAlways
             add(attachment)
@@ -274,7 +281,13 @@ final class FileImportTests: XCTestCase {
         if !showFile() {
             // A cold launch can leave an empty sheet before any file was tapped.
             capture("ColdStart")
+            if cancelBeforeSelection { return fail("未出现可取消的首次文件选择") }
             guard reopenPicker() else { return fail("重试后系统选取器仍未显示 \(filename)") }
+        }
+        if cancelBeforeSelection {
+            capture("BeforeCancel")
+            guard reopenPicker() else { return fail("取消后无法重新打开系统文件选择器") }
+            XCTAssertFalse(result.exists, "取消操作不应自动读取任何文件")
         }
         capture("Picker")
         if selectDirectory {
@@ -350,6 +363,7 @@ final class FileImportTests: XCTestCase {
         // Retry the actual user action only if that sheet is still active.
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
+            if cancelBeforeSelection { return fail("取消后重新直选未读到 \(filename)") }
             if file.exists && file.isHittable {
                 capture("Retry")
                 if !singleSelection {

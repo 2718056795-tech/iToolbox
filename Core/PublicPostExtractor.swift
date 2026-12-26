@@ -68,17 +68,19 @@ enum PublicPostExtractor {
             return StreamableVariant(key: key, url: url, kind: kind, height: integer(entry["height"]) ?? 0,
                                      width: integer(entry["width"]) ?? 0, bitrate: integer(entry["bitrate"]) ?? 0)
         }
-        guard let primary = variants.sorted(by: StreamableVariant.precedes).first else {
+        let ordered = variants.sorted(by: StreamableVariant.precedes)
+        guard let primary = ordered.first else {
             throw LinkError.noMedia("Streamable")
         }
         var seen: Set<URL> = [primary.url]
-        let alternatives = variants.filter { $0.kind == primary.kind }.sorted(by: StreamableVariant.precedes)
+        let alternatives = ordered.filter { $0.kind == primary.kind }
             .compactMap { seen.insert($0.url).inserted ? $0.url : nil }
+        let fallback = primary.kind == .video ? ordered.first(where: { $0.kind == .hls })?.url : nil
         let preview = mediaURL(object["thumbnail_url"]).flatMap { url in
             ShareURL.matches(url, "streamable.com") && isImage(url) ? url : nil
         }
         return [MediaLink(url: primary.url, kind: primary.kind, referer: origin("streamable.com"),
-                          alternatives: Array(alternatives.prefix(3)), previewURL: preview)]
+                          alternatives: Array(alternatives.prefix(3)), previewURL: preview, fallbackPlaylist: fallback)]
     }
 
     private struct StreamableVariant {

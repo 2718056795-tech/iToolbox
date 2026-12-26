@@ -6,6 +6,24 @@ import UniformTypeIdentifiers
 @testable import ToolboxCore
 
 final class ImportItemTests: XCTestCase {
+    func testOnlyAnUnansweredFileRequestChangesTheNextTransfer() {
+        var picker = PickerTransfer()
+        for format in [ImportFormat.documents, .pdf, .subtitles, .drive, .zemax, .codeV, .cad] {
+            XCTAssertTrue(picker.begin(format, folder: false))
+            XCTAssertFalse(picker.begin(format, folder: false))
+            XCTAssertTrue(picker.begin(format, folder: false))
+            picker.receivedFile()
+            XCTAssertTrue(picker.begin(format, folder: false))
+        }
+        XCTAssertFalse(picker.begin(.cad, folder: true))
+        XCTAssertTrue(picker.begin(.cad, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
+        XCTAssertFalse(picker.begin(.documents, folder: true))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
+        XCTAssertFalse(picker.begin(.movies, folder: false))
+        XCTAssertFalse(picker.begin(.movies, folder: false))
+    }
+
     func testPickerCopyPolicyForEachTool() {
         for format in [ImportFormat.pdf, .documents, .subtitles, .drive, .cad, .zemax, .codeV] {
             XCTAssertTrue(format.requestDocumentCopy)

@@ -53,10 +53,10 @@ enum ParseVideoExtractor {
             else { return nil }
             return url
         }
-        if let extra = photo["ext_params"] as? Object, let atlas = extra["atlas"] as? Object,
-           let paths = atlas["list"] as? [String], !paths.isEmpty {
+        if let extra = photo["ext_params"] as? Object, let atlas = extra["atlas"] as? Object {
             // The MP4 on an album page can be a background clip. Preserve image order.
-            guard let cdn = atlas["cdn"] as? [String] else { throw error }
+            guard let paths = atlas["list"] as? [String], !paths.isEmpty,
+                  let cdn = atlas["cdn"] as? [String] else { throw error }
             let hosts = cdn.prefix(4).filter { host in
                 guard let probe = media("https://" + host + "/") else { return false }
                 return probe.host?.lowercased() == host.lowercased()
@@ -109,10 +109,9 @@ enum ParseVideoExtractor {
               let tag = text.range(of: #"\bvar\s+guid\s*=\s*"[0-9A-Fa-f]{32}""#, options: .regularExpression),
               let id = text[tag].split(separator: "\"").last,
               let api = URL(string: "https://vdn.apps.cntv.cn/api/getHttpVideoInfo.do?pid=" + id) else { throw error }
+        let bytes = try await metadata(api, origin: ShareURL.origin(page), fetch: fetch)
         try Task.checkCancellation()
-        let response = try await fetch(api, ShareURL.origin(page), nil)
-        try Task.checkCancellation()
-        guard case .page(let bytes) = response, let reply = try? JSONSerialization.jsonObject(with: bytes) as? Object,
+        guard let reply = try? JSONSerialization.jsonObject(with: bytes) as? Object,
               status(reply["status"]) == "001",
               reply["is_invalid_copyright"] == nil || status(reply["is_invalid_copyright"]) == "0",
               let playlist = secure(reply["hls_url"]), playlist.pathExtension.lowercased() == "m3u8",
@@ -120,6 +119,24 @@ enum ParseVideoExtractor {
         else { throw error }
         let preview = secure(reply["image"]).flatMap { ShareURL.matches($0, "cctvpic.com") ? $0 : nil }
         return [MediaLink(url: playlist, kind: .hls, referer: page, previewURL: preview)]
+    }
+
+    private static func metadata(_ api: URL, origin: URL?, fetch: MediaResolver.Fetch) async throws -> Data {
+        var next = api
+        var visited = Set<URL>()
+        for _ in 0..<4 {
+            try Task.checkCancellation()
+            let request = try ShareURL.secure(next)
+            guard request.host?.lowercased() == api.host?.lowercased(), visited.insert(request).inserted else {
+                throw LinkError.redirect
+            }
+            switch try await fetch(request, origin, nil) {
+            case .page(let bytes): return bytes
+            case .redirect(let redirect): next = redirect
+            case .media: throw LinkError.noMedia("央视网")
+            }
+        }
+        throw LinkError.redirect
     }
 
     private static func secure(_ raw: Any?) -> URL? {

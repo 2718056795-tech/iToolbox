@@ -57,8 +57,8 @@ final class SearchablePDFTests: XCTestCase {
             return XCTFail("纯图片 PDF 的本机识别或文字层验证失败，\(message)")
         }
         guard finished, outcome.identifier == "pdf-output-detail" else {
-            capture("-Timeout")
-            return XCTFail("未收到可搜索 PDF 导出结果，检查模拟器本机文字识别与导出进度")
+            return failInteraction(in: app, name: "iToolbox-SearchablePDF-Timeout",
+                                   reason: "可搜索 PDF 导出已触发，90 秒内未收到结果或错误提示")
         }
         XCTAssertEqual(outcome.label, "可搜索.pdf")
         XCTAssertTrue(app.staticTexts["已生成 1 个文件"].firstMatch.waitForExistence(timeout: 5))
