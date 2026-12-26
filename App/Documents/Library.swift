@@ -50,12 +50,12 @@ enum DocumentDisk {
         }
         return value
     }
-    static func available(_ folder: URL, _ name: String, _ ext: String) throws -> URL {
+    static func available(_ folder: URL, _ name: String, _ ext: String, excluding names: Set<String> = []) throws -> URL {
         let base = try safe(name)
         var i = 1
         while true {
             let file = folder.appendingPathComponent(base + (i == 1 ? "" : " (\(i))") + (ext.isEmpty ? "" : "." + ext))
-            if !fm.fileExists(atPath: file.path) { return file }
+            if !names.contains(file.lastPathComponent.lowercased()), !fm.fileExists(atPath: file.path) { return file }
             i += 1
         }
     }

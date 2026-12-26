@@ -110,6 +110,18 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertTrue(row("第002页.png", in: app).exists)
         XCTAssertFalse(save.exists)
         capture("PDFToImages")
+
+        let share = app.buttons["保存或分享全部"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        let longImage = app.buttons["长图"].firstMatch
+        if !longImage.isHittable { app.swipeDown() }
+        XCTAssertTrue(longImage.waitForExistence(timeout: 5))
+        longImage.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: share)],
+             timeout: 5)
+        XCTAssertFalse(row("第001页.png", in: app).exists)
+        XCTAssertFalse(row("第002页.png", in: app).exists)
+        XCTAssertTrue(app.buttons["media-generate"].firstMatch.isEnabled)
     }
 
     @MainActor

@@ -38,26 +38,43 @@ import VisionKit
     }
     func receive(_ items: [ImportItem]) {
         start { folder, progress in
-            self.files += try await Self.stage(items, in: folder, progress: progress)
+            // Each picker request has a different job directory. ZIP entries
+            // share one namespace across all selections in this session.
+            let names = Set(self.files.map { $0.lastPathComponent.lowercased() })
+            let batch = try await Self.stage(items, in: folder, progress: progress, excluding: names)
+            self.files += batch
         }
     }
-    nonisolated static func stage(_ items: [ImportItem], in folder: URL, progress: Progress) async throws -> [URL] {
+    nonisolated static func stage(_ items: [ImportItem], in folder: URL, progress: Progress,
+                                  excluding names: Set<String> = []) async throws -> [URL] {
         guard !items.isEmpty else { throw ImportFailure.unavailable }
+        var reserved = names
         var files = [URL]()
+        var complete = false
+        defer {
+            if !complete {
+                for file in files { DocumentDisk.clean(file) }
+            }
+        }
         progress.totalUnitCount = Int64(items.count)
         for item in items {
             do {
                 try PDFProcessor.check(progress)
                 let copy = try await item.copy(into: folder)
-                let name = URL(fileURLWithPath: try DocumentDisk.safe(copy.name))
-                let dst = try DocumentDisk.available(folder, name.stem, name.pathExtension)
+                var moved = false
+                defer { if !moved { DocumentDisk.clean(copy.url) } }
+                let name = URL(fileURLWithPath: try DocumentDisk.safe(copy.name), isDirectory: false)
+                let dst = try DocumentDisk.available(folder, name.stem, name.pathExtension, excluding: reserved)
                 try FileManager.default.moveItem(at: copy.url, to: dst)
+                moved = true
                 files.append(dst)
+                reserved.insert(dst.lastPathComponent.lowercased())
                 progress.completedUnitCount += 1
             } catch is CancellationError { throw CancellationError() }
             catch { throw ImportFailure.message(item.describe(error)) }
         }
         try PDFProcessor.check(progress)
+        complete = true
         return files
     }
     func finish() {
@@ -106,6 +123,7 @@ struct Composer: View {
     @State var custom = "1500"
     @State var showOutput = false
     @State var review = false
+    @State private var pendingTableOutput: DocumentProduct?
     @Environment(DocumentLibrary.self) var library
     @Environment(\.dismiss) var dismiss
     init(launch: DocumentLaunch) {
@@ -219,7 +237,7 @@ struct Composer: View {
                         .toolbar { Button(tr("完成", "Done")) { dismiss() }.accessibilityIdentifier("done") }
                     }
                 }
-                .sheet(isPresented: $review) {
+                .sheet(isPresented: $review, onDismiss: presentTableOutput) {
                     NavigationStack {
                         if let product = session.preview {
                             if let book = product.book {
@@ -230,19 +248,20 @@ struct Composer: View {
                                         showOutput = true
                                     }
                                 }
-                            } else if !product.tables.isEmpty {
-                                GridReview(items: product.tables) { tables, csv in
-                                    review = false
-                                    session.start { folder, p in
-                                        session.preview = try await Self.workbook(tables, csv, folder)
-                                        showOutput = true
+                            } else if !product.tables.isEmpty, let draft = Binding($session.preview) {
+                                let busy = session.work != nil || pendingTableOutput != nil
+                                GridReview(items: draft.tables, export: exportTables)
+                                    .disabled(busy)
+                                    .interactiveDismissDisabled(busy)
+                                    .safeAreaInset(edge: .bottom) {
+                                        if session.work != nil { bottom }
                                     }
-                                }
+                                    .problem($session.failure)
                             }
                         }
                     }
                 }
-                .problem($session.failure)
+                .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
         .interactiveDismissDisabled(session.work != nil)
         .onDisappear { if !scanning { session.finish() } }
@@ -347,6 +366,23 @@ struct Composer: View {
         -> DocumentProduct
     {
         DocumentProduct(files: try PDFProcessor.export(pages, as: .combined, to: folder, progress: progress))
+    }
+    private func exportTables(_ tables: [ExtractedTable], _ csv: Bool) {
+        guard review, pendingTableOutput == nil else { return }
+        session.start { folder, progress in
+            try PDFProcessor.check(progress)
+            let output = try await Self.workbook(tables, csv, folder)
+            try PDFProcessor.check(progress)
+            pendingTableOutput = output
+            review = false
+        }
+    }
+    private func presentTableOutput() {
+        // Keep the draft bound to the grid until the sheet has finished dismissing.
+        guard let output = pendingTableOutput else { return }
+        pendingTableOutput = nil
+        session.preview = output
+        showOutput = true
     }
     nonisolated static func workbook(_ tables: [ExtractedTable], _ csv: Bool, _ folder: URL) async throws
         -> DocumentProduct

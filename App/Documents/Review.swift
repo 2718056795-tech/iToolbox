@@ -53,7 +53,7 @@ struct PageSorter: View {
     }
 }
 struct GridReview: View {
-    @State var items: [ReviewTable]
+    @Binding var items: [ReviewTable]
     var export: ([ExtractedTable], Bool) -> Void
     @State private var index = 0
     @State private var csv = false

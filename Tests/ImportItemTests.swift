@@ -17,9 +17,9 @@ final class ImportItemTests: XCTestCase {
         }
         XCTAssertFalse(picker.begin(.cad, folder: true))
         XCTAssertTrue(picker.begin(.cad, folder: false))
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
         XCTAssertFalse(picker.begin(.documents, folder: true))
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
         XCTAssertFalse(picker.begin(.movies, folder: false))
         XCTAssertFalse(picker.begin(.movies, folder: false))
     }
@@ -43,17 +43,17 @@ final class ImportItemTests: XCTestCase {
         }
     }
 
-    func testNotesOpensInPlaceAndOnlyRetriesCopyOnExplicitReopen() {
+    func testNotesRequestsCopyAndOnlyRetriesInPlaceOnExplicitReopen() {
         var transfer = PickerTransfer()
-        XCTAssertFalse(transfer.begin(.documents, folder: false))
         XCTAssertTrue(transfer.begin(.documents, folder: false))
         XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
         transfer.receivedFile()
-        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
         XCTAssertFalse(transfer.begin(.documents, folder: true))
-        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
         XCTAssertTrue(transfer.begin(.pdf, folder: false))
-        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
     }
 
     func testWorkshopFilterDoesNotApplyDriveRestrictions() {

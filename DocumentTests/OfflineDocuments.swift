@@ -134,6 +134,38 @@ final class OfflineDocuments: XCTestCase {
         let output = try await run(.unzip, zip.files)
         XCTAssertEqual(try output.files.map { try Data(contentsOf: $0) }, try inputs.map { try Data(contentsOf: $0) })
     }
+    func testSplitThenZIPKeepsBothPDFsInOrder() async throws {
+        let labels = ["ALPHA", "BRAVO"]
+        let inputs = try labels.map { label in
+            let file = folder.appending(path: label + ".pdf")
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 200)).writePDF(to: file) { ctx in
+                ctx.beginPage()
+                (label as NSString).draw(at: CGPoint(x: 30, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+            }
+            return file
+        }
+        let recipe = Recipe(name: "拆页归档", steps: [.init(tool: .split), .init(tool: .zip)])
+        let archive = try await recipe.run(inputs, folder: stage(), progress: Progress(totalUnitCount: 1))
+        let output = try await run(.unzip, archive.files)
+        XCTAssertEqual(output.files.map(\.lastPathComponent), ["第001页.pdf", "第001页 (2).pdf"])
+        for (file, label) in zip(output.files, labels) {
+            let pdf = try XCTUnwrap(PDFDocument(url: file))
+            XCTAssertEqual(pdf.pageCount, 1)
+            XCTAssertEqual(pdf.page(at: 0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines), label)
+        }
+    }
+    func testZIPReservesExistingSuffixesIgnoringCase() async throws {
+        let names = ["A.txt", "a (2).txt", "a.txt"]
+        let inputs = try names.map { name in
+            let file = try stage().appending(path: name)
+            try Data(name.utf8).write(to: file)
+            return file
+        }
+        let archive = try await run(.zip, inputs)
+        let output = try await run(.unzip, archive.files)
+        XCTAssertEqual(output.files.map(\.lastPathComponent), ["A.txt", "a (2).txt", "a (3).txt"])
+        XCTAssertEqual(try output.files.map { try Data(contentsOf: $0) }, names.map { Data($0.utf8) })
+    }
     func testBadInputAndCancellation() throws {
         let invalid = folder.appending(path: "bad.pdf")
         try Data([1, 2, 3]).write(to: invalid)

@@ -133,7 +133,10 @@ enum ImportFormat: Sendable, Equatable {
     func importName(for url: URL) throws -> URL {
         guard url.isFileURL else { throw ImportFailure.unavailable }
         // A host may return a temporary copy even for an in-place request.
-        if self != .drive, requestDocumentCopy, !url.hasDirectoryPath {
+        // Recovery is about the returned name, independent of asCopy. Generic
+        // file transfers must preserve a literal .tmp or .temp suffix.
+        let recover = requestDocumentCopy || self == .images || self == .tableSources || self == .zipArchive
+        if recover, self != .drive, !url.hasDirectoryPath {
             let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
             let candidate = temporary ? url.deletingPathExtension() : url
             if temporary, accepts(candidate) { return candidate }
@@ -167,8 +170,8 @@ enum ImportFormat: Sendable, Equatable {
     }
 }
 
-/// Alternate only on an explicit retry. For Notes, prefer a coordinated read:
-/// some providers never deliver a temporary document on the first selection.
+/// Prefer a copy. If the provider never handed off a URL, allow the user
+/// to reopen explicitly and try scoped access instead. Never retry in secret.
 struct PickerTransfer {
     private var unanswered: ImportFormat?
 
@@ -179,7 +182,7 @@ struct PickerTransfer {
         }
         let retry = unanswered == format
         unanswered = retry ? nil : format
-        return format == .documents ? retry : !retry
+        return !retry
     }
 
     mutating func receivedFile() { unanswered = nil }

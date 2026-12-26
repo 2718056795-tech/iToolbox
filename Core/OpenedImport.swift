@@ -12,10 +12,52 @@ final class OpenedImport {
     private let fileExtension: String
     private let checkPDFHeader: Bool
     private let handle: FileHandle
-    private let length: Int64
+    private let version: Version
     private let access: FileAccess
 
-    init(_ url: URL, format: ImportFormat, suggestedName: String? = nil, access: FileAccess? = nil) throws {
+    // A handle pins the inode, not its contents. Ignore ctime and link count:
+    // unlinking or renaming a provider copy is legitimate after the callback.
+    struct Version: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let length: Int64
+        let seconds: time_t
+        let nanoseconds: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            length = Int64(info.st_size)
+            #if canImport(Darwin)
+            let modified = info.st_mtimespec
+            #else
+            let modified = info.st_mtim
+            #endif
+            seconds = modified.tv_sec
+            nanoseconds = modified.tv_nsec
+        }
+
+        // Only used for local overflow selections. Never open a link or
+        // request a cloud download while the picker delegate is running.
+        init(at url: URL) throws {
+            var info = stat()
+            guard url.isFileURL, url.withUnsafeFileSystemRepresentation({ path in
+                guard let path else { return false }
+                return lstat(path, &info) == 0
+            }) else { throw ImportFailure.unavailable }
+            guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw ImportFailure.directory }
+            self.init(info)
+        }
+
+        func check(_ info: stat) throws {
+            guard self == Version(info) else {
+                throw ImportFailure.message("选取后文件已更改，请重新选择。")
+            }
+        }
+    }
+
+    init(_ url: URL, format: ImportFormat, suggestedName: String? = nil, access: FileAccess? = nil,
+         expected: Version? = nil) throws {
         guard url.isFileURL else { throw ImportFailure.unavailable }
         let supplied = suggestedName.map { URL(fileURLWithPath: $0, isDirectory: false) } ?? url
         let file = try format.importName(for: supplied)
@@ -33,13 +75,14 @@ final class OpenedImport {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw ImportFailure.unavailable }
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw ImportFailure.directory }
+        try expected?.check(info)
         let bytes = Int64(info.st_size)
         guard bytes > 0 || (format == .drive && bytes == 0) else { throw ImportFailure.empty }
         if let limit = format.megabyteLimit(for: file), bytes > Int64(limit) * 1_048_576 {
             throw ImportFailure.message("此类文件最多支持 \(limit) MB，请先拆分文件。")
         }
         self.handle = input
-        self.length = bytes
+        self.version = Version(info)
     }
 
     /// One transfer per selection. Never reuse a supplied path for output.
@@ -68,7 +111,7 @@ final class OpenedImport {
         defer { if !complete { try? FileManager.default.removeItem(at: target) } }
         guard let output = try? FileHandle(forWritingTo: target) else { throw ImportFailure.writing }
         defer { try? output.close() }
-        var remaining = length
+        var remaining = version.length
         while remaining > 0 {
             try Task.checkCancellation()
             let count = Int(min(remaining, 512 * 1024))
@@ -81,6 +124,9 @@ final class OpenedImport {
         }
         // A growing file is not an exact copy. Never announce it as complete.
         guard try handle.read(upToCount: 1)?.isEmpty != false else { throw ImportFailure.unavailable }
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { throw ImportFailure.unavailable }
+        try version.check(info)
         do { try output.close() } catch { throw ImportFailure.writing }
         try Task.checkCancellation()
         complete = true

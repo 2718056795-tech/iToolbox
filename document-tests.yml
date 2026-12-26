@@ -12,7 +12,7 @@ targets:
   DocumentTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [DocumentTests]
+    sources: [DocumentTests, Tests/DocumentIntakeRegressionTests.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).documenttests"

@@ -288,7 +288,7 @@ struct DocumentImport: ViewModifier {
                 receive([item])
             }) { folder in
                 FilteredFileList(folder: folder, format: format, multiple: multiple) { urls in
-                    let items = urls.map { ImportItem.selected($0, in: folder, format: format) }
+                    let items = ImportItem.documents(urls, format: format, in: folder)
                     // Model selection is nested in the resources sheet. Retain
                     // the directory grant now, but wait until the inner list
                     // has closed before changing the controls presenting it.
@@ -318,7 +318,7 @@ private struct HostedImportBrowser: View {
             if let folder {
                 FilteredFileList(folder: folder, format: format, multiple: multiple,
                                  changeFolder: { route = .folder }) { urls in
-                    receive(urls.map { ImportItem.selected($0, in: folder, format: format) })
+                    receive(ImportItem.documents(urls, format: format, in: folder))
                 }
                 .id(folder.id)
             } else {

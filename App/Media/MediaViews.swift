@@ -481,6 +481,7 @@ struct MediaWorkbench: View {
         .onChange(of: session.size) { session.settingsChanged() }
         .onChange(of: session.multiplier) { session.settingsChanged() }
         .onChange(of: prefix) { session.settingsChanged() }
+        .onChange(of: pageImage) { session.resetResults() }
         .sheet(isPresented: $photos) {
             MediaPicker(mode: mode, onSelection: receivePhotos).ignoresSafeArea()
         }

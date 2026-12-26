@@ -18,13 +18,19 @@ struct ImportItem {
     let name: String
     private let transfer: (URL) async throws -> Copy
 
-    static func picked(_ url: URL, format: ImportFormat, captureNow: Bool = true) -> Self {
-        // Keep handles for transient host files. Large batches use the picker's
-        // copy-on-import lifetime and open one at a time to avoid exhausting FDs.
-        let access = FileAccess(url: url)
-        let captured = captureNow ? Result { try OpenedImport(url, format: format, access: access) } : nil
+    static func picked(_ url: URL, format: ImportFormat, captureNow: Bool = true, access: FileAccess? = nil) -> Self {
+        let grant = access ?? FileAccess(url: url)
+        let open: () throws -> OpenedImport
+        if captureNow {
+            let captured = Result { try OpenedImport(url, format: format, access: grant) }
+            open = { try captured.get() }
+        } else {
+            // Past the handle budget, don't silently read a replacement.
+            let version = Result { try OpenedImport.Version(at: url) }
+            open = { try OpenedImport(url, format: format, access: grant, expected: version.get()) }
+        }
         return Self(name: url.lastPathComponent) { directory in
-            let input = try captured?.get() ?? OpenedImport(url, format: format, access: access)
+            let input = try open()
             return (try input.copy(into: directory), input.name)
         }
     }
@@ -42,28 +48,29 @@ struct ImportItem {
     #if canImport(UniformTypeIdentifiers)
     // Some hosts map HOME/Inbox to a per-app subdirectory of TMPDIR. Only
     // resolve aliases of our known roots, never the selected file itself.
-    private static let transientRoots: (inboxes: Set<String>, temporary: Set<String>) = {
+    private static let transientRoots: Set<String> = {
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         func aliases(_ roots: [URL]) -> Set<String> {
             Set(roots.flatMap { [$0.standardizedFileURL.path, $0.resolvingSymlinksInPath().path] }
                 .filter { !$0.isEmpty && $0 != "/" })
         }
-        return (aliases([URL.documentsDirectory, home].map { $0.appendingPathComponent("Inbox", isDirectory: true) }),
-                aliases([FileManager.default.temporaryDirectory, home.appendingPathComponent("tmp", isDirectory: true)]))
+        let inboxes = [URL.documentsDirectory, home].map { $0.appendingPathComponent("Inbox", isDirectory: true) }
+        return aliases(inboxes + [FileManager.default.temporaryDirectory, home.appendingPathComponent("tmp", isDirectory: true)])
     }()
 
-    static func documents(_ urls: [URL], format: ImportFormat) -> [Self] {
+    static func documents(_ urls: [URL], format: ImportFormat, in folder: FilteredFolder? = nil) -> [Self] {
         // Never lose the first file's immediate handle just because the user
         // selected another one. Keep bounded descriptors plus *all* grants.
         urls.enumerated().map { index, url in
-            document(url, format: format, captureCopyNow: index < 64)
+            document(url, format: format, captureCopyNow: index < 64, in: folder)
         }
     }
 
-    static func document(_ url: URL, format: ImportFormat, captureCopyNow: Bool = true) -> Self {
+    static func document(_ url: URL, format: ImportFormat, captureCopyNow: Bool = true,
+                         in folder: FilteredFolder? = nil) -> Self {
         // Some containers force copy mode for every document picker. Avoid
         // coordinating the container's own transient Inbox or tmp files.
-        if format == .drive, captureCopyNow {
+        if folder == nil, format == .drive, captureCopyNow {
             let grant = FileAccess(url: url)
             if let file = capturedDriveCopy(url, access: grant) { return file }
             // A provider may still require a coordinated read to download
@@ -71,15 +78,17 @@ struct ImportItem {
             return coordinated(url, access: grant, format: format)
         }
         let parent = url.deletingLastPathComponent().standardizedFileURL.path
-        if transientRoots.inboxes.contains(parent) ||
-            transientRoots.temporary.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) {
-            return .picked(url, format: format, captureNow: captureCopyNow)
+        // Forced copies of folders can also be transient. Retain the parent
+        // grant, and only capture the explicitly selected children.
+        let grant = folder?.access ?? FileAccess(url: url)
+        if transientRoots.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) {
+            return .picked(url, format: format, captureNow: captureCopyNow, access: grant)
         }
-        return coordinated(url, access: FileAccess(url: url), format: format)
+        return coordinated(url, access: grant, format: format)
     }
 
     static func selected(_ url: URL, in folder: FilteredFolder, format: ImportFormat) -> Self {
-        coordinated(url, access: folder.access, format: format)
+        document(url, format: format, in: folder)
     }
 
     private static func coordinated(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {

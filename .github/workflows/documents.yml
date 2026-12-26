@@ -10,6 +10,8 @@ on:
       - Core/WordDocument.swift
       - Core/OfficeArchive.swift
       - Core/Import*.swift
+      - Core/OpenedImport.swift
+      - Tests/DocumentIntakeRegressionTests.swift
       - Core/ExtractedTable.swift
       - DocumentTests/**
       - UITests/DocumentWorkshopTests.swift

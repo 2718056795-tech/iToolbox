@@ -45,9 +45,9 @@ jobs:
     concurrency:
       group: itoolbox-${{ matrix.queue || matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
       cancel-in-progress: false
-    # Use the two Apple silicon pools for UI tests. The Intel runner handles
-    # release builds but can time out loading the simulator accessibility service.
-    runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 4) && matrix.fallback || matrix.runner }}
+    # An explicit marker lets file-import tests use Intel during Arm queue outages.
+    # A rerun always returns to an Apple Silicon pool.
+    runs-on: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') && matrix.suite == 'imports' && 'macos-15-intel' || (github.run_attempt == 2 || github.run_attempt == 4) && matrix.fallback || matrix.runner }}
     timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
