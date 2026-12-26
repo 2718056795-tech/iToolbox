@@ -4,7 +4,7 @@ import Foundation
 /// download the initialization segment once, then each segment in playlist order.
 enum HLSPlaylist: Equatable, Sendable {
     case master(URL)
-    case media(initialization: URL?, segments: [URL])
+    case media(initialization: URL?, segments: [URL], duration: Double)
 
     enum Issue: Error, LocalizedError {
         case invalid, protectedContent, live, separateAudio, byteRange, discontinuous, tooMany, missingMap
@@ -48,6 +48,7 @@ enum HLSPlaylist: Equatable, Sendable {
         var nextVariant: Attributes?
         var initialization: URL?
         var segments: [URL] = []
+        var duration: Double = 0
         var nextSegment = false
         var ended = false
         for raw in lines.dropFirst() {
@@ -109,6 +110,8 @@ enum HLSPlaylist: Equatable, Sendable {
                 let length = payload.prefix(while: { $0 != "," }).trimmingCharacters(in: .whitespaces)
                 guard let seconds = Double(length), seconds.isFinite, seconds > 0,
                       !nextSegment, variants.isEmpty, nextVariant == nil, !ended else { throw Issue.invalid }
+                duration += seconds
+                guard duration.isFinite else { throw Issue.invalid }
                 nextSegment = true
             case "#EXT-X-ENDLIST":
                 guard !nextSegment, nextVariant == nil, variants.isEmpty, !ended else { throw Issue.invalid }
@@ -121,7 +124,7 @@ enum HLSPlaylist: Equatable, Sendable {
         if !variants.isEmpty { return .master(try preferred(variants, muxedGroups: muxedGroups)) }
         guard ended else { throw Issue.live }
         guard !segments.isEmpty else { throw Issue.invalid }
-        return .media(initialization: initialization, segments: segments)
+        return .media(initialization: initialization, segments: segments, duration: duration)
     }
 
     /// Quoted CODECS, names and signed URI values can contain commas and equals signs.

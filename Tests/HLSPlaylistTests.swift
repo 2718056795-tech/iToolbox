@@ -56,7 +56,8 @@ final class HLSPlaylistTests: XCTestCase {
         let list = try HLSPlaylist.parse(Data(text.utf8), pageURL: base)
         let first = URL(string: "https://cdn.example.com/video/part.ts")!
         let second = URL(string: "https://elsewhere.example.org/part.ts")!
-        XCTAssertEqual(list, .media(initialization: nil, segments: [first, second, first]))
+        XCTAssertEqual(list, .media(initialization: nil, segments: [first, second, first], duration: 15.2))
+        reject(String(repeating: "#EXTINF:1e308,\nvideo.ts\n", count: 2) + end, .invalid)
     }
 
     func testFragmentedMP4MapWithCommaAndEqualsSigns() throws {
@@ -71,7 +72,7 @@ final class HLSPlaylistTests: XCTestCase {
         """#
         let map = URL(string: "https://cdn.example.com/init.mp4?x=1,2&y=b=")!
         let segments = ["clip1.m4s", "clip2.m4s"].map { URL(string: "https://cdn.example.com/video/" + $0)! }
-        XCTAssertEqual(try parse(list), .media(initialization: map, segments: segments))
+        XCTAssertEqual(try parse(list), .media(initialization: map, segments: segments, duration: 3))
         reject("#EXTINF:1,\nclip1.m4s\n" + end, .missingMap)
         reject(segment + "#EXT-X-MAP:URI=\"new.mp4\"\n" + end, .discontinuous)
     }
@@ -117,8 +118,9 @@ final class HLSPlaylistTests: XCTestCase {
 
     func testMaximumSegmentCount() throws {
         let maximum = String(repeating: segment, count: 3000)
-        guard case .media(_, let segments) = try parse(maximum + end) else { return XCTFail("Expected media") }
+        guard case .media(_, let segments, let duration) = try parse(maximum + end) else { return XCTFail("Expected media") }
         XCTAssertEqual(segments.count, 3000)
+        XCTAssertEqual(duration, 19_500)
         reject(maximum + segment + end, .tooMany)
     }
 }

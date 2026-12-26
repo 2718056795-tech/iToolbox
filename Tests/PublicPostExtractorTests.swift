@@ -48,6 +48,14 @@ final class PublicPostExtractorTests: XCTestCase {
         XCTAssertNil(try PublicPostExtractor.parse(Data(), responseURL: url("https://api.invalid.example/videos/testclip")))
     }
 
+    func testStreamableRejectsAResponseForAnotherShortcode() throws {
+        let request = try XCTUnwrap(PublicPostExtractor.request(for: url("https://streamable.com/testclip")))
+        let json = #"{"shortcode":"different42","status":2,"files":{"mp4":{"url":"//cdn.streamable.com/video/clip.mp4"}}}"#
+        try expectNoMedia("Streamable", json: json, request: request)
+        let matching = json.replacingOccurrences(of: "different42", with: "testclip")
+        XCTAssertEqual(try PublicPostExtractor.parse(Data(matching.utf8), responseURL: request)?.first?.kind, .video)
+    }
+
     func testStreamableUsesHLSOnlyWhenThePostHasNoDirectFile() throws {
         let request = try XCTUnwrap(PublicPostExtractor.request(for: url("https://streamable.com/testclip")))
         let json = #"{"status":2,"files":{"hls":{"url":"//cdn.streamable.com/video/index.m3u8"}}}"#
@@ -67,22 +75,28 @@ final class PublicPostExtractorTests: XCTestCase {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: temp) }
         var visits: [String] = []
-        var packet = Data([0x47, 0x41, 0, 0x10])
-        packet.append(Data(repeating: 0, count: 184))
-        let chunk = packet + packet + packet
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Docs/MediaCheck/ts/part-0.ts")
+        let chunk = try Data(contentsOf: source)
         let output = try await MediaResolver.download(item, to: temp, index: 1, progress: Progress(totalUnitCount: -1)) { url, _, file in
             visits.append(url.lastPathComponent)
             switch url.lastPathComponent {
             case "movie.mp4": XCTAssertNotNil(file); throw LinkError.http(403)
             case "main.m3u8":
                 XCTAssertNil(file)
-                return .page(Data("#EXTM3U\n#EXTINF:2,\npart.ts\n#EXT-X-ENDLIST".utf8))
+                return .page(Data("#EXTM3U\n#EXTINF:1,\npart.ts\n#EXT-X-ENDLIST".utf8))
             case "part.ts": return .page(chunk)
             default: throw LinkError.invalidFile
             }
         }
         XCTAssertEqual(visits, ["movie.mp4", "main.m3u8", "part.ts"])
-        XCTAssertEqual(try Data(contentsOf: output), chunk)
+        if output.pathExtension == "ts" {
+            XCTAssertEqual(try Data(contentsOf: output), chunk)
+        } else {
+            XCTAssertEqual(output.pathExtension, "mp4")
+            let format = try XCTUnwrap(MediaFormat.detect(try Data(contentsOf: output)))
+            XCTAssertTrue(try format.validatesVideoContainer(at: output))
+        }
         visits = []
         do {
             _ = try await MediaResolver.download(item, to: temp, index: 2) { url, _, _ in

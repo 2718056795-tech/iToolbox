@@ -4,6 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -f "$stage/check-media"; rmdir "$stage"' EXIT
-swiftc -swift-version 5 -parse-as-library Core/{ChineseMediaParser,MediaLink,MediaResolver,MediaTransfer,OriginalMedia,ParseVideoExtractor,PinterestExtractor,PublicPostExtractor,WebMediaParser,HLSPlaylist,HLSDownloader,TransportStream}.swift \
+swiftc -swift-version 5 -parse-as-library Core/{ChineseMediaParser,MediaLink,MediaResolver,MediaTransfer,OriginalMedia,ParseVideoExtractor,PinterestExtractor,PublicPostExtractor,WebMediaParser,HLSPlaylist,HLSFragment,HLSDownloader,TransportStream}.swift \
     scripts/check-media.swift -o "$stage/check-media"
 "$stage/check-media" "$@"

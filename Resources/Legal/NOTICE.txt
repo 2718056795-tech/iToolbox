@@ -39,6 +39,8 @@ https://github.com/wujunwei928/parse-video/tree/00e8e118c7c52e287b6b06858639ee86
 
 yt-dlp • Unlicense
 https://github.com/yt-dlp/yt-dlp/tree/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/extractor
+https://github.com/yt-dlp/yt-dlp/tree/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/downloader
+参考 fragment.py 与 http.py 的请求重试方式，网页、清单与分片遇到部分临时错误时最多重试两次。保留已写入的分片，不跳过缺失的分片。
 移植 bluesky.py、streamable.py、pinterest.py 的公开媒体请求与相应字段解析。仅处理帖子自身媒体，按来源校验公开地址。应用未打包 Python 或 yt-dlp 可执行文件。见 YTDLP-LICENSE。
 
 file-type • Copyright Sindre Sorhus • MIT

@@ -50,6 +50,7 @@ final class LinkSession: ObservableObject {
     @Published var export: LinkExport?
     @Published var destination: DownloadDestination?
     private var work: Task<Void, Never>?
+    private var shareVideoCheck: Task<Void, Never>?
 
     var busy: Bool { !status.isEmpty }
     var selectedCount: Int { items.filter(\.selected).count }
@@ -81,6 +82,7 @@ final class LinkSession: ObservableObject {
 
     func clear() {
         guard !busy else { return }
+        shareVideoCheck?.cancel()
         items = []
         source = ""
         message = nil
@@ -109,6 +111,7 @@ final class LinkSession: ObservableObject {
             let links = try await MediaResolver.resolve(text)
             try Task.checkCancellation()
             guard !links.isEmpty else { throw MediaFailure("未找到可下载的公开图片或视频。") }
+            shareVideoCheck?.cancel()
             source = text
             batch = UUID()
             items = links.enumerated().map { index, link in
@@ -134,17 +137,38 @@ final class LinkSession: ObservableObject {
     }
 
     private func verifyNativeVideo(_ file: MediaFile, at index: Int) async throws {
-        guard items[index].link.kind != .image, !items[index].requiresFileTransfer,
+        guard items.indices.contains(index), items[index].file?.url == file.url,
+              items[index].link.kind != .image, !items[index].requiresFileTransfer,
               items[index].nativeVideoAvailable == nil else { return }
+        let available: Bool
         do {
             _ = try await MediaVideo.previewDownloadedMovie(file.url, maxEdge: 64)
-            try Task.checkCancellation()
-            items[index].nativeVideoAvailable = true
+            available = true
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            try Task.checkCancellation()
-            items[index].nativeVideoAvailable = false
+            available = false
+        }
+        try Task.checkCancellation()
+        guard items.indices.contains(index), items[index].file?.url == file.url,
+              items[index].nativeVideoAvailable == nil else { return }
+        items[index].nativeVideoAvailable = available
+    }
+
+    private func checkSharedVideos() {
+        let candidates = items.enumerated().compactMap { index, item -> (Int, DownloadedFile)? in
+            guard item.link.kind != .image, !item.requiresFileTransfer, item.nativeVideoAvailable == nil,
+                  let file = item.file, let folder = item.folder else { return nil }
+            return (index, DownloadedFile(file: file, folder: folder))
+        }
+        guard !candidates.isEmpty else { return }
+        shareVideoCheck?.cancel()
+        // The system share sheet only needs the original files. Check decoding separately.
+        shareVideoCheck = Task(priority: .utility) { [weak self] in
+            for (index, download) in candidates {
+                guard !Task.isCancelled else { return }
+                try? await self?.verifyNativeVideo(download.file, at: index)
+            }
         }
     }
 
@@ -161,6 +185,7 @@ final class LinkSession: ObservableObject {
         begin(saveToPhotos ? "正在检查相册权限…" : "正在准备分享…") { [self] in
             if saveToPhotos { try await PhotoExport.requestAccess() }
             var ready = [DownloadedFile]()
+            var saved = 0
             var failures = 0
             for (offset, index) in chosen.enumerated() {
                 try Task.checkCancellation()
@@ -182,6 +207,7 @@ final class LinkSession: ObservableObject {
                         defer { committingPhoto = false }
                         try await PhotoExport.save([file], as: items[index].link.kind == .image ? .photo : .video)
                         items[index].saved = true
+                        saved += 1
                     } else {
                         guard let folder = items[index].folder else { throw LinkError.storage }
                         ready.append(DownloadedFile(file: file, folder: folder))
@@ -193,9 +219,17 @@ final class LinkSession: ObservableObject {
                 }
             }
             try Task.checkCancellation()
-            if !ready.isEmpty { export = LinkExport(files: ready) }
-            if failures > 0 {
-                message = "有 \(failures) 项未完成。已保留成功的文件。"
+            if !ready.isEmpty {
+                export = LinkExport(files: ready)
+                checkSharedVideos()
+            }
+            guard failures > 0 else { return }
+            if saveToPhotos {
+                message = saved == 0 ? "没有项目存入相册。请查看各项原因。"
+                    : "已保存 \(saved) 项到相册，\(failures) 项未保存。"
+            } else {
+                message = ready.isEmpty ? "没有文件可分享。请查看各项原因后重试。"
+                    : "有 \(failures) 项未能下载。本次分享仅包含已下载的 \(ready.count) 项。"
             }
         }
     }
@@ -323,7 +357,11 @@ final class LinkSession: ObservableObject {
                 try Task.checkCancellation()
                 try await operation()
             } catch {
-                message = Task.isCancelled ? "已取消，已完成的文件仍然保留。" : error.localizedDescription
+                if Task.isCancelled {
+                    message = hasTemporaryFiles ? "已取消。已完成的临时文件仍保留在本页。" : "已取消。"
+                } else {
+                    message = error.localizedDescription
+                }
             }
         }
     }
@@ -333,4 +371,6 @@ final class LinkSession: ObservableObject {
         isCancelling = true
         work.cancel()
     }
+
+    deinit { shareVideoCheck?.cancel() }
 }

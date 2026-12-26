@@ -34,11 +34,12 @@ struct MediaLink: Identifiable, Hashable, Sendable {
 }
 
 enum LinkError: Error, LocalizedError {
-    case watermarked
+    case watermarked, retryLater, serviceUnavailable(Int)
     case invalid, redirect, oversized, invalidFile, tooLarge, storage, noMedia(String), http(Int)
 
     var errorDescription: String? {
         switch self {
+        case .retryLater, .serviceUnavailable: return "网站暂时无法提供内容，请稍后重试。"
         case .watermarked: return "未找到可用的无水印原文件，已跳过带平台水印的版本。请尝试重新分享原帖。"
         case .invalid: return "请粘贴包含完整网址的公开分享链接，仅支持 HTTPS 公网域名。"
         case .redirect: return "链接跳转异常，请尝试原帖的完整地址。"
@@ -56,6 +57,16 @@ enum LinkError: Error, LocalizedError {
         case .http(429): return "网站暂时限制了访问频率，请稍后再试。"
         case .http(let status): return "网站未能返回内容（HTTP \(status)），请稍后再试。"
         }
+    }
+
+    // Honor short Retry-After hints (RFC 9110 §10.2.3). For long waits,
+    // HTTP dates and unrecognized hints leave a retry to the user.
+    static func responseFailure(status: Int, retryAfter: String?) -> Self {
+        guard (500...599).contains(status), let retryAfter else { return .http(status) }
+        let hint = retryAfter.trimmingCharacters(in: .whitespaces)
+        guard [500, 502, 503, 504].contains(status), hint.utf8.allSatisfy({ (48...57).contains($0) }),
+              let seconds = Int(hint), (0...8).contains(seconds) else { return .retryLater }
+        return .serviceUnavailable(seconds)
     }
 }
 

@@ -94,7 +94,7 @@ struct MediaFormat: Hashable, Sendable {
         return value
     }
 
-    private static func atomSize(_ bytes: [UInt8], remaining: Int, allowsToEnd: Bool) -> (length: Int, header: Int)? {
+    static func atomSize(_ bytes: [UInt8], remaining: Int, allowsToEnd: Bool) -> (length: Int, header: Int)? {
         guard bytes.count >= 8 else { return nil }
         let short = bytes[..<4].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
         let length: UInt64
@@ -439,8 +439,10 @@ final class MediaTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let transfer = active[dataTask.taskIdentifier], transfer.result == nil else { return completionHandler(.cancel) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            transfer.result = .failure(LinkError.http(status))
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            let hint = http?.value(forHTTPHeaderField: "Retry-After")
+            transfer.result = .failure(LinkError.responseFailure(status: status, retryAfter: hint))
             return completionHandler(.cancel)
         }
         if http.value(forHTTPHeaderField: "Content-Encoding") == nil { transfer.expected = response.expectedContentLength }
@@ -536,6 +538,9 @@ private final class Transfer {
                 continuation.resume(with: result)
             } else if let error {
                 throw error
+            } else if purpose == .segment && expected > 0 && received < expected {
+                // No bytes have been appended to the movie yet. Request just this part again.
+                throw URLError(.networkConnectionLost)
             } else if received == 0 || (expected >= 0 && received != expected) {
                 throw LinkError.invalidFile
             } else if purpose != .normal {

@@ -3,6 +3,33 @@ import XCTest
 
 final class DownloadActionsTests: XCTestCase {
     @MainActor
+    func testShareFailsWhenNoSelectedOriginalDownloads() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-download-failure-fixture"]
+        app.launch()
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 20))
+        files.tap()
+        let controls = app.descendants(matching: .any)
+        for identifier in ["tool-链接下载", "link-resolve", "link-share"] {
+            let item = controls[identifier].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 15), identifier)
+            if !item.isHittable { app.swipeUp() }
+            XCTAssertTrue(item.isHittable && item.isEnabled, identifier)
+            item.tap()
+        }
+        let message = controls["link-message"].firstMatch
+        guard message.waitForExistence(timeout: 15), message.label == "没有文件可分享。请查看各项原因后重试。" else {
+            return failInteraction(in: app, name: "iToolbox-DownloadFailed", reason: "整批下载失败时应明确显示没有文件可分享")
+        }
+        XCTAssertEqual(controls["link-item-1"].firstMatch.value as? String, "已选")
+        XCTAssertTrue(controls["link-share"].firstMatch.isEnabled)
+        XCTAssertFalse(controls["link-saved-count"].firstMatch.exists)
+        XCTAssertFalse(controls["ActivityListView"].firstMatch.exists)
+    }
+
+    @MainActor
     func testDownloadSilentVideoReadItsCaptionsAndReturnToSelection() {
         continueAfterFailure = false
         let app = XCUIApplication()

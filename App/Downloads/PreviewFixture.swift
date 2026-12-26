@@ -10,11 +10,15 @@ enum PreviewFixture {
         && ProcessInfo.processInfo.arguments.contains("-itb-actions-fixture")
     static let pin = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-pin-fixture")
-    static let enabled = photos || captions || pin || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
+    static let missingOriginal = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
+        && ProcessInfo.processInfo.arguments.contains("-itb-download-failure-fixture")
+    static let enabled = photos || captions || pin || missingOriginal
+        || ProcessInfo.processInfo.arguments.contains("-itb-gallery-fixture")
     static var pageURL: String {
         if photos { return "https://x.com/i/status/42" }
         if pin { return "https://www.pinterest.com/pin/1001/" }
         if captions { return "https://example.invalid/captions.mp4" }
+        if missingOriginal { return "https://example.invalid/unavailable-gallery" }
         return "https://example.invalid/gallery"
     }
 
@@ -85,6 +89,9 @@ enum PreviewFixture {
                 }
                 content = data
                 mime = "video/mp4"
+            case "/unavailable-gallery" where PreviewFixture.missingOriginal:
+                content = Data(#"<meta property="og:image" content="https://example.invalid/unavailable-original.png">"#.utf8)
+                mime = "text/html; charset=utf-8"
             case "/gallery":
                 let tags = (1...3).map {
                     #"<meta property="og:image" content="\#(PreviewFixture.pageURL)/\#($0).png">"#

@@ -195,7 +195,8 @@ final class ParseVideoExtractorTests: XCTestCase {
 
     func testBlockedPostsDoNotChangeIntoImagesAcrossRedirects() async throws {
         for page in ["https://pin.it/Example", "https://main.bsky.dev/profile/test.example/post/3123456789023",
-                     "https://streamable.com/example", "https://v.kuaishou.com/abc", "https://xhslink.com/post"] {
+                     "https://streamable.com/example", "https://v.kuaishou.com/abc", "https://v.gifshow.com/abc",
+                     "https://xhslink.com/post"] {
             for direct in [true, false] {
                 do {
                     _ = try await MediaResolver.resolve(page) { url, _, _ in
@@ -213,6 +214,53 @@ final class ParseVideoExtractorTests: XCTestCase {
             .media(.init(kind: .image, ext: "jpg"))
         }
         XCTAssertEqual(direct.first?.kind, .image)
+    }
+
+    func testKnownPostCannotChangeIntoAnotherProvidersPost() async throws {
+        var requests = [String]()
+        do {
+            _ = try await MediaResolver.resolve("https://pin.it/Example") { url, _, _ in
+                requests.append(try XCTUnwrap(url.host))
+                if url.host == "pin.it" {
+                    return .redirect(URL(string: "https://streamable.com/unrelated42")!)
+                }
+                return self.page(#"{"status":2,"shortcode":"unrelated42","files":{"mp4":{"url":"https://cdn.streamable.com/unrelated.mp4"}}}"#)
+            }
+            XCTFail("A Pinterest link returned a Streamable post")
+        } catch LinkError.noMedia {
+            XCTAssertEqual(requests, ["pin.it"])
+        }
+    }
+
+    func testOfficialVideoCDNRedirectsRemainUsable() async throws {
+        for (source, destination) in [
+            ("https://v.kuaishou.com/test", "https://cdn.kwimgs.com/clip.mp4"),
+            ("https://v.gifshow.com/test", "https://cdn.kwimgs.com/clip.mp4"),
+            ("https://x.com/example/status/12345", "https://video.twimg.com/clip.mp4")
+        ] {
+            let finalURL = try XCTUnwrap(URL(string: destination))
+            let links = try await MediaResolver.resolve(source) { request, _, _ in
+                request == finalURL ? .media(.init(kind: .video, ext: "mp4")) : .redirect(finalURL)
+            }
+            XCTAssertEqual(links.map(\.url), [finalURL])
+        }
+    }
+
+    func testXPhotoRedirectUsesOriginalAndRejectsAnAvatar() async throws {
+        let post = "https://x.com/example/status/12345"
+        let photo = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/test?format=jpg&name=small"))
+        let links = try await MediaResolver.resolve(post) { request, _, _ in
+            request == photo ? .media(.init(kind: .image, ext: "jpg")) : .redirect(photo)
+        }
+        XCTAssertEqual(links.first?.url.absoluteString, "https://pbs.twimg.com/media/test?format=jpg&name=orig")
+
+        let avatar = try XCTUnwrap(URL(string: "https://pbs.twimg.com/profile_images/test.jpg"))
+        do {
+            _ = try await MediaResolver.resolve(post) { request, _, _ in
+                request == avatar ? .media(.init(kind: .image, ext: "jpg")) : .redirect(avatar)
+            }
+            XCTFail("An X avatar was offered as post media")
+        } catch LinkError.noMedia {}
     }
 
     func testDirectUnsupportedM3U8StopsAtResolution() async {

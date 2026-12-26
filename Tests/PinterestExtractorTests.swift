@@ -31,6 +31,21 @@ final class PinterestExtractorTests: XCTestCase {
         }
     }
 
+    func testShortLinkToCountrySiteKeepsTheCanonicalPinRequest() async throws {
+        var hosts = [String]()
+        let links = try await MediaResolver.resolve("https://pin.it/Example") { request, _, _ in
+            hosts.append(try XCTUnwrap(request.host))
+            if request.host == "pin.it" {
+                return .redirect(URL(string: "https://www.pinterest.co.uk/pin/example--1001/sent/?from=ab")!)
+            }
+            XCTAssertTrue(request.path.hasPrefix("/resource/PinResource/get"))
+            let body = #"{"resource_response":{"status":"success","data":{"id":"1001","images":{"orig":{"url":"https://i.pinimg.com/originals/sample.jpg"}}}}}"#
+            return .page(Data(body.utf8))
+        }
+        XCTAssertEqual(hosts, ["pin.it", "www.pinterest.com"])
+        XCTAssertEqual(links.first?.url.path, "/originals/sample.jpg")
+    }
+
     func testOriginalImageAndResizedPreviewAreSeparate() throws {
         let links = try parse("""
             "images": {

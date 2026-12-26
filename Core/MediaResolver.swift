@@ -18,14 +18,24 @@ enum MediaResolver {
             }
             return [item]
         }
-        let (response, url) = try await follow(initial, fetch: fetch)
+        var originalSite = postSite(for: initial)
+        let (response, url) = try await follow(pinterestCanonicalURL(initial) ?? initial) { request, referer, destination in
+            if originalSite == nil { originalSite = postSite(for: request) }
+            let response = try await fetch(request, referer, destination)
+            guard case .redirect(let target) = response else { return response }
+            if let originalSite, let newSite = postSite(for: target), originalSite != newSite {
+                throw LinkError.noMedia("此分享页")
+            }
+            return .redirect(pinterestCanonicalURL(target) ?? target)
+        }
         try Task.checkCancellation()
         switch response {
         case .media(let format):
-            if format.kind == .image, isPost(initial) {
+            if let originalSite, !directMedia(url, kind: format.kind, belongsTo: originalSite) {
                 throw LinkError.noMedia("此分享页")
             }
-            let candidates = ChineseMediaParser.originalLinks(for: url, kind: format.kind)
+            let sourceURL = originalSite == .x && format.kind == .image ? TweetMedia.photo(url, size: "orig") ?? url : url
+            let candidates = ChineseMediaParser.originalLinks(for: sourceURL, kind: format.kind)
             guard let original = source(candidates, kind: format.kind, referer: nil, format: format) else {
                 throw LinkError.watermarked
             }
@@ -33,6 +43,9 @@ enum MediaResolver {
         case .redirect: throw LinkError.redirect
         case .page(let data):
             if HLSDownloader.isPlaylist(data) {
+                if let originalSite, !directMedia(url, kind: .hls, belongsTo: originalSite) {
+                    throw LinkError.noMedia("此分享页")
+                }
                 // Reject unsupported direct playlists before presenting a Save button.
                 _ = try HLSPlaylist.parse(data, pageURL: url)
                 return [MediaLink(url: url, kind: .hls, referer: nil)]
@@ -65,7 +78,7 @@ enum MediaResolver {
                 } else {
                     // Unmatched landing pages and access gates can advertise an app icon or avatar
                     // instead of the posted media. Don't pass them through to generic image lookup.
-                    if isPost(initial) || isPost(url) {
+                    if originalSite != nil || postSite(for: url) != nil {
                         throw LinkError.noMedia("此分享页")
                     }
                     name = "此网页"
@@ -92,16 +105,68 @@ enum MediaResolver {
         }
     }
 
-    /// Keep the original site's identity across redirects to a login or verification page.
-    /// Direct CDN URLs (including cdn.bsky.app) must remain available as media.
-    private static func isPost(_ url: URL) -> Bool {
+    private enum PostSite: Equatable {
+        case bluesky, streamable, haokan, cctv, pinterest, kuaishou, x, red, douyin
+    }
+
+    private static func postSite(for url: URL) -> PostSite? {
         let host = url.host?.lowercased() ?? ""
-        if ["bsky.app", "www.bsky.app", "public.api.bsky.app", "main.bsky.dev", "www.main.bsky.dev",
-            "streamable.com", "www.streamable.com", "ajax.streamable.com",
-            "haokan.baidu.com", "tv.cctv.com"].contains(host) { return true }
-        return ShareURL.isRed(url) || ShareURL.isDouyin(url) ||
-            ShareURL.matches(url, "pinterest.com", "pin.it", "kuaishou.com", "x.com", "twitter.com",
-                             "fxtwitter.com", "vxtwitter.com", "fixupx.com")
+        switch host {
+        case "bsky.app", "www.bsky.app", "public.api.bsky.app", "main.bsky.dev", "www.main.bsky.dev": return .bluesky
+        case "streamable.com", "www.streamable.com", "ajax.streamable.com": return .streamable
+        case "haokan.baidu.com": return .haokan
+        case "tv.cctv.com", "vdn.apps.cntv.cn": return .cctv
+        default: break
+        }
+        if ShareURL.matches(url, "pinterest.com", "pin.it") || isPinterestCountryHost(host) { return .pinterest }
+        if ShareURL.matches(url, "kuaishou.com", "gifshow.com") { return .kuaishou }
+        if ShareURL.matches(url, "x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com") { return .x }
+        if ShareURL.isRed(url) { return .red }
+        if ShareURL.isDouyin(url) { return .douyin }
+        return nil
+    }
+
+    private static func isPinterestCountryHost(_ host: String) -> Bool {
+        ["pinterest.co.uk", "pinterest.com.au", "pinterest.ca", "pinterest.de", "pinterest.fr", "pinterest.es",
+         "pinterest.it", "pinterest.jp", "pinterest.com.mx", "pinterest.com.br"].contains(
+            host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+         )
+    }
+
+    private static func pinterestCanonicalURL(_ url: URL) -> URL? {
+        guard let safe = try? ShareURL.secure(url), isPinterestCountryHost(safe.host?.lowercased() ?? ""),
+              var canonical = URLComponents(url: safe, resolvingAgainstBaseURL: false) else { return nil }
+        canonical.host = "www.pinterest.com"
+        guard let page = canonical.url, PinterestExtractor.request(for: page) != nil else { return nil }
+        return page
+    }
+
+    private static func directMedia(_ url: URL, kind: MediaKind, belongsTo site: PostSite) -> Bool {
+        switch site {
+        case .bluesky:
+            let host = url.host?.lowercased() ?? ""
+            if kind == .image { return host == "cdn.bsky.app" && url.path.hasPrefix("/img/feed_fullsize/") }
+            return kind == .hls && ["video.bsky.app", "video.cdn.bsky.app"].contains(host) && url.path.hasPrefix("/watch/")
+        case .streamable:
+            return ShareURL.matches(url, "streamable.com")
+                && (kind == .video || (kind == .hls && url.pathExtension.lowercased() == "m3u8"))
+        case .haokan:
+            return kind == .video && ShareURL.matches(url, "bdstatic.com")
+        case .cctv:
+            return kind == .hls && ShareURL.matches(url, "hls.cntv.cdn20.com", "cntv.cn", "cctv.com")
+        case .pinterest:
+            return kind == .video && ShareURL.matches(url, "pinimg.com") && url.path.hasPrefix("/videos/")
+        case .kuaishou:
+            return kind == .video && ShareURL.matches(url, "kwimgs.com", "yximgs.com", "ks-cdn.com", "kwaicdn.com", "gifshow.com")
+        case .x:
+            if kind == .image { return TweetMedia.photo(url, size: "orig") != nil }
+            return kind == .video && ShareURL.matches(url, "twimg.com")
+        case .red:
+            return kind != .image && ShareURL.matches(url, "xiaohongshu.com", "rednote.com", "rednotecdn.com", "xhscdn.com")
+        case .douyin:
+            return kind != .image && ShareURL.matches(url, "douyin.com", "iesdouyin.com", "amemv.com", "snssdk.com",
+                                                      "douyinpic.com", "douyinvod.com", "byteimg.com", "pstatp.com")
+        }
     }
 
     private static func source(_ candidates: [URL], kind: MediaKind, referer: URL?,
@@ -231,6 +296,7 @@ enum MediaResolver {
                        preview: Bool = false, fetch: Fetch) async throws -> (MediaResponse, URL) {
         var next = url
         var visited = Set<URL>()
+        var retries = 0
         for _ in 0..<9 {
             try Task.checkCancellation()
             var target = try ShareURL.secure(next)
@@ -246,7 +312,33 @@ enum MediaResolver {
             }
             let request = destination == nil && !preview ? try pageRequest(for: target) : target
             guard visited.insert(request).inserted else { throw LinkError.redirect }
-            let result = try await fetch(request, referer, destination)
+            // yt-dlp downloader/{fragment,http}.py: retry the failed request before
+            // appending any bytes. Share a small budget across redirects. Never
+            // restart a large file write, skip a segment or retry a denied request.
+            let result: MediaResponse
+            while true {
+                try Task.checkCancellation()
+                do {
+                    result = try await fetch(request, referer, destination)
+                    break
+                } catch {
+                    try Task.checkCancellation()
+                    guard !preview, destination == nil, retries < 2 else { throw error }
+                    var delay: UInt64 = retries == 0 ? 500_000_000 : 1_500_000_000
+                    switch error {
+                    case LinkError.serviceUnavailable(let seconds) where (0...8).contains(seconds):
+                        delay = max(delay, UInt64(seconds) * 1_000_000_000)
+                    case LinkError.http(500), LinkError.http(502), LinkError.http(503), LinkError.http(504):
+                        break
+                    case let failure as URLError where failure.code == .networkConnectionLost:
+                        break
+                    default: throw error
+                    }
+                    retries += 1
+                    try await Task.sleep(nanoseconds: delay)
+                }
+            }
+            try Task.checkCancellation()
             guard case .redirect(let redirect) = result else { return (result, request) }
             next = redirect
         }

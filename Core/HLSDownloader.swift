@@ -4,13 +4,14 @@ import AVFoundation
 #endif
 
 enum HLSDownloadError: LocalizedError {
-    case playlist, invalidSegment(Int), largeSegment, unsupported
+    case playlist, invalidSegment(Int), largeSegment, noVideo, shortMovie
     var errorDescription: String? {
         switch self {
         case .playlist: return "未取得有效的 M3U8 播放列表，请重新复制完整链接。"
         case .invalidSegment(let n): return "第 \(n) 个视频分片格式异常或不完整，未保存残缺视频。"
         case .largeSegment: return "单个视频分片超过 32 MB，请换用较低画质的播放列表。"
-        case .unsupported: return "仅支持未加密的 TS 点播和带独立初始化片段的 fMP4 点播。"
+        case .noVideo: return "未找到完整的视频轨道。请检查是否选中了音频清单或缺失的视频分片。"
+        case .shortMovie: return "视频时长不足，未保存残缺内容。请重新获取播放链接。"
         }
     }
 }
@@ -33,18 +34,18 @@ enum HLSDownloader {
             switch try HLSPlaylist.parse(data, pageURL: page) {
             case .master(let variant):
                 next = variant
-            case .media(let initialization, let segments):
+            case .media(let initialization, let segments, let duration):
                 let load: MediaResolver.Fetch = fetch ?? { url, referer, _ in
                     try await MediaTransfer.get(url, referer: referer, destination: nil, progress: nil, purpose: .segment)
                 }
-                return try await assemble(initialization: initialization, segments: segments, page: page,
+                return try await assemble(initialization: initialization, segments: segments, duration: duration, page: page,
                                           directory: directory, index: index, progress: progress, fetch: load)
             }
         }
         throw LinkError.redirect
     }
 
-    private static func assemble(initialization: URL?, segments: [URL], page: URL, directory: URL,
+    private static func assemble(initialization: URL?, segments: [URL], duration: Double, page: URL, directory: URL,
                                  index: Int, progress: Progress?, fetch: MediaResolver.Fetch) async throws -> URL {
         let fragmented = initialization != nil
         let files = FileManager.default
@@ -57,6 +58,8 @@ enum HLSDownloader {
         let paths = (initialization.map { [$0] } ?? []) + segments
         progress?.totalUnitCount = Int64(paths.count)
         var total = 0
+        var fragment: HLSFragment?
+        var videoSeconds = 0.0
         let output = try FileHandle(forWritingTo: temporary)
         do {
             // Keep memory bounded to one segment. Check the entire playlist before requesting any media.
@@ -70,10 +73,19 @@ enum HLSDownloader {
                 total += bytes.count
                 guard total <= 512_000_000 else { throw LinkError.tooLarge }
                 if fragmented {
-                    guard validFragment(bytes, initialization: position == 0) else {
-                        throw HLSDownloadError.invalidSegment(position + 1)
+                    if position == 0 {
+                        fragment = HLSFragment(bytes)
+                        try Task.checkCancellation()
+                        guard fragment != nil else { throw HLSDownloadError.noVideo }
+                    } else {
+                        let seconds = fragment?.videoDuration(in: bytes)
+                        try Task.checkCancellation()
+                        guard let seconds else { throw HLSDownloadError.invalidSegment(position) }
+                        videoSeconds += seconds
                     }
-                } else if bytes.count % 188 != 0 || !TransportStream.valid(bytes) {
+                } else if bytes.count % 188 != 0 || bytes.first != 0x47 {
+                    // Program tables and video packets can span short segments.
+                    // Every packet is inspected once on the completed stream.
                     throw HLSDownloadError.invalidSegment(position + 1)
                 }
                 try output.write(contentsOf: bytes)
@@ -86,14 +98,30 @@ enum HLSDownloader {
         }
         try Task.checkCancellation()
         if fragmented {
+            guard coversPlaylist(videoSeconds, expected: duration) else { throw HLSDownloadError.shortMovie }
             #if canImport(AVFoundation)
+            let asset = AVURLAsset(url: temporary, options: [
+                AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue)
+            ])
+            let tracks = try? await asset.loadTracks(withMediaType: .video)
+            try Task.checkCancellation()
+            guard tracks?.isEmpty == false else { throw HLSDownloadError.noVideo }
+            #endif
+        } else {
+            guard try TransportStream.hasVideo(at: temporary, minimumDuration: minimumDuration(duration)) else {
+                throw HLSDownloadError.noVideo
+            }
+            #if canImport(AVFoundation)
+            // Some systems only support TS as a file. When a video track is
+            // readable, reject a cut-off tail even on a complete TS packet.
             let asset = AVURLAsset(url: temporary)
-            guard let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
-                throw HLSDownloadError.unsupported
+            if let track = try? await asset.loadTracks(withMediaType: .video).first,
+               let timeline = try? await track.load(.timeRange), timeline.duration.seconds.isFinite,
+               timeline.duration.seconds > 0, !coversPlaylist(timeline.duration.seconds, expected: duration) {
+                throw HLSDownloadError.shortMovie
             }
             #endif
-        } else if try await TransportStream.export(temporary, to: mp4) {
-            return mp4
+            if try await TransportStream.export(temporary, to: mp4) { return mp4 }
         }
         try Task.checkCancellation()
         let file = target.appendingPathExtension(ext)
@@ -101,34 +129,13 @@ enum HLSDownloader {
         return file
     }
 
-    /// Require complete ISO BMFF boxes, including initialization metadata or a media fragment.
-    static func validFragment(_ data: Data, initialization: Bool) -> Bool {
-        if initialization {
-            // Do not assemble protected sample entries or protection headers nested in moov.
-            for marker in ["pssh", "sinf", "tenc", "encv", "enca"] where data.range(of: Data(marker.utf8)) != nil {
-                return false
-            }
-        }
-        var offset = data.startIndex
-        var found = Set<String>()
-        var count = 0
-        while offset < data.endIndex {
-            let remaining = data.endIndex - offset
-            count += 1
-            guard remaining >= 8, count <= 8192 else { return false }
-            let tag = String(decoding: data[offset + 4 ..< offset + 8], as: UTF8.self)
-            guard tag != "pssh" else { return false }
-            found.insert(tag)
-            var size = data[offset ..< offset + 4].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-            if size == 1 {
-                guard remaining >= 16 else { return false }
-                size = data[offset + 8 ..< offset + 16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-                guard size >= 16 else { return false }
-            }
-            if size == 0 { size = UInt64(remaining) }
-            guard size >= 8, size <= remaining else { return false }
-            offset += Int(size)
-        }
-        return initialization ? found.isSuperset(of: ["ftyp", "moov"]) : found.isSuperset(of: ["moof", "mdat"])
+    /// Allow timescale rounding and short audio tails. Every part is required separately.
+    static func coversPlaylist(_ video: Double, expected: Double) -> Bool {
+        video.isFinite && video > 0 && video >= minimumDuration(expected)
+    }
+
+    private static func minimumDuration(_ expected: Double) -> Double {
+        let tolerance = min(1.5, max(0.15, expected * 0.005), expected * 0.15)
+        return expected - tolerance
     }
 }

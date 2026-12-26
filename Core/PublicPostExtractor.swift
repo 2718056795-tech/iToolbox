@@ -34,7 +34,7 @@ enum PublicPostExtractor {
             let responseURL = try ShareURL.secure(responseURL)
             guard let path = pathComponents(responseURL), path.count == 2,
                   path[0] == "videos", isStreamableCode(path[1]) else { throw LinkError.noMedia("Streamable") }
-            return try streamable(object(data, platform: "Streamable"))
+            return try streamable(object(data, platform: "Streamable"), requestedCode: path[1])
         case blueskyAPI:
             let responseURL = try ShareURL.secure(responseURL)
             guard responseURL.path == blueskyMethod,
@@ -49,9 +49,15 @@ enum PublicPostExtractor {
 
     // Public endpoint, status and rendition fields adapted from yt-dlp (Unlicense).
     // https://github.com/yt-dlp/yt-dlp/blob/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/extractor/streamable.py
-    private static func streamable(_ object: Object) throws -> [MediaLink] {
+    private static func streamable(_ object: Object, requestedCode: String) throws -> [MediaLink] {
         guard integer(object["status"]) == 2, let files = object["files"] as? Object else {
             throw LinkError.noMedia("Streamable")
+        }
+        if let code = object["shortcode"] {
+            guard let code = code as? String, isStreamableCode(code),
+                  code.caseInsensitiveCompare(requestedCode) == .orderedSame else {
+                throw LinkError.noMedia("Streamable")
+            }
         }
         let variants = files.compactMap { key, raw -> StreamableVariant? in
             guard let entry = raw as? Object, let url = mediaURL(entry["url"]),
