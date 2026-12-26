@@ -74,7 +74,13 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
     providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
     [[ "$providerID" == *.fixtures ]]
     xcrun simctl install "$phone" "$provider"
-    xcrun simctl launch "$phone" "$providerID"
+    if [[ "${ITB_SAMPLE_CREATION:-}" == individual ]]; then
+        echo 'Independent provider writes each file at its final URL'
+        xcrun simctl launch "$phone" "$providerID" -publish-at-destination
+    else
+        echo 'Independent provider moves a complete folder'
+        xcrun simctl launch "$phone" "$providerID"
+    fi
     container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
     [[ -n "$container" && -d "$container/Documents" ]]
     python3 - "$container" <<'PYTHON'

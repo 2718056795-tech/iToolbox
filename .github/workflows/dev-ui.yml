@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
+      ITB_SAMPLE_CREATION: ${{ contains(github.event.head_commit.message, '[individual-files]') && 'individual' || 'folder' }}
     steps:
       - uses: actions/checkout@v4
         with:
