@@ -25,8 +25,8 @@ struct LensSectionDrawing {
         for element in section.elements where element.back != hiddenImage && element.front != hiddenImage {
             let outline = path(element.outline, close: true)
             let active = selected == element.front || selected == element.back
-            context.fill(outline, with: .color(.toolboxTint.opacity(active ? 0.29 : 0.12)))
-            context.stroke(outline, with: .color(.toolboxTint.opacity(0.74)),
+            context.fill(outline, with: .color(.lensMaterial.opacity(active ? 0.29 : 0.12)))
+            context.stroke(outline, with: .color(.lensMaterial.opacity(0.74)),
                            style: StrokeStyle(lineWidth: 1, lineJoin: .round))
         }
         for profile in profiles where !profile.isStandaloneStop && profile.number != selected {
@@ -75,11 +75,11 @@ struct LensSectionDrawing {
     }
 
     private func drawFace(_ profile: LensSection.Profile, in context: GraphicsContext, highlighted: Bool) {
-        let color = highlighted ? Color.toolboxTint : Color.primary.opacity(highContrast ? 0.95 : 0.75)
+        let color = highlighted ? Color.lensMaterial : Color.primary.opacity(highContrast ? 0.95 : 0.75)
         // Mechanical shoulders and useful aperture have separate paths. Do not
         // stroke the unused continuation of a sphere or shorten its other face.
         if profile.rimPoints.count > profile.points.count {
-            context.stroke(path(profile.rimPoints), with: .color(.toolboxTint.opacity(highlighted ? 1 : 0.74)),
+            context.stroke(path(profile.rimPoints), with: .color(.lensMaterial.opacity(highlighted ? 1 : 0.74)),
                            style: StrokeStyle(lineWidth: highlighted ? 1.65 : 1, lineJoin: .round))
         }
         context.stroke(path(profile.points), with: .color(color),
@@ -88,7 +88,7 @@ struct LensSectionDrawing {
             for edge in [opening.lower, opening.upper] {
                 let p = view.point(edge)
                 let dot = Path(ellipseIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))
-                context.fill(dot, with: .color(.toolboxTint))
+                context.fill(dot, with: .color(.lensMaterial))
                 context.stroke(dot, with: .color(.toolboxCanvas), lineWidth: 0.9)
             }
         }
@@ -104,7 +104,7 @@ struct LensSectionDrawing {
             marks.move(to: CGPoint(x: p.x - 3.5, y: p.y))
             marks.addLine(to: CGPoint(x: p.x + 3.5, y: p.y))
         }
-        context.stroke(marks, with: .color(.toolboxTint),
+        context.stroke(marks, with: .color(.lensMaterial),
                        style: StrokeStyle(lineWidth: highlighted ? 3.5 : 2.0, lineCap: .round))
     }
 
@@ -131,7 +131,7 @@ struct LensSectionDrawing {
     private func drawDistantPlane(
         _ label: String, onLeft: Bool, above: Bool, highlighted: Bool, in context: GraphicsContext, size: CGSize
     ) {
-        let color: Color = highlighted ? .toolboxTint : .secondary
+        let color: Color = highlighted ? .lensMaterial : .secondary
         let text = onLeft ? "‹ \(label)" : "\(label) ›"
         context.draw(Text(verbatim: text).font(.caption2.weight(.semibold)).foregroundColor(color),
                      at: CGPoint(x: onLeft ? 8 : size.width - 8, y: above ? 10 : size.height - 10),
@@ -141,7 +141,7 @@ struct LensSectionDrawing {
     private func drawMarker(
         _ label: String, at point: CGPoint, in context: GraphicsContext, highlighted: Bool, above: Bool
     ) {
-        let color: Color = highlighted ? .toolboxTint : .secondary
+        let color: Color = highlighted ? .lensMaterial : .secondary
         let line = Path { path in
             path.move(to: CGPoint(x: point.x, y: point.y - 6))
             path.addLine(to: CGPoint(x: point.x, y: point.y + 6))
@@ -149,5 +149,21 @@ struct LensSectionDrawing {
         context.stroke(line, with: .color(color), lineWidth: highlighted ? 2.75 : 1.15)
         context.draw(Text(label).font(.caption2.weight(.semibold)).foregroundColor(color),
                      at: CGPoint(x: point.x, y: point.y + (above ? -15 : 15)))
+    }
+}
+
+// Keep the optical drawing independent of interface accent colors.
+extension Color {
+    fileprivate static let lensMaterial = adaptive(0x066E49, 0x64DCAB)
+
+    static func adaptive(_ light: Int, _ dark: Int) -> Color {
+        Color(uiColor: UIColor { traits in
+            let night = traits.userInterfaceStyle == .dark
+            let hex = night ? dark : light
+            return UIColor(red: CGFloat((hex >> 16) & 255) / 255,
+                           green: CGFloat((hex >> 8) & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255,
+                           alpha: 1)
+        })
     }
 }

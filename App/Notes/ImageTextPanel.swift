@@ -57,11 +57,11 @@ struct ImageTextPanel: View {
     private func primary(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Label(title, systemImage: icon)
-                .foregroundStyle(Color.black.opacity(0.85)).font(.body.weight(.semibold))
+                .foregroundStyle(Color.white).font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 24)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-        .tint(Color.toolboxGlow).controlSize(.large)
+        .tint(Color.toolboxAction).controlSize(.large)
     }
 
     private func receive(_ files: [ImportItem]) {

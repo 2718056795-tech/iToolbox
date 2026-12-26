@@ -73,27 +73,27 @@ enum Tool: String {
     case nfc
     #endif
 
-    var info: (name: String, detail: String, symbol: String, tint: Color) {
+    var info: (name: String, detail: String, symbol: String) {
         switch self {
-        case .scan: return ("扫描文稿", "连续扫描、去灰底与增强", "doc.viewfinder", .toolboxTint)
-        case .cards: return ("证件排版", "正反面排到 A4，添加用途水印", "person.text.rectangle", .indigo)
-        case .flows: return ("工作流", "组合步骤，重复处理文件", "square.stack.3d.up.fill", .purple)
-        case .copies: return ("本地副本", "处理记录、批量重命名与 ZIP", "folder.fill", .blue)
-        case .download: return ("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
-        case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
-        case .pdf: return ("PDF 工具", "整理、压缩、裁剪、水印与签名", "doc.on.doc.fill", .red)
-        case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕导出", "note.text", .indigo)
-        case .imageText: return ("批量识字", "按图片顺序合并为一份笔记", "text.viewfinder", .toolboxTint)
-        case .table: return ("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells", .blue)
-        case .toPDF: return (MediaJob.toPDF.rawValue, "调整顺序、纸张与目标大小", "photo.stack.fill", .orange)
-        case .fromPDF: return (MediaJob.fromPDF.rawValue, "按页转 PNG、JPG 或拼成一张长图", "doc.richtext.fill", .teal)
-        case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
-        case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack.fill", .orange)
-        case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
-        case .cad: return ("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube", .toolboxTint)
-        case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture", .indigo)
+        case .scan: return ("扫描文稿", "连续扫描、去灰底与增强", "doc.viewfinder")
+        case .cards: return ("证件排版", "正反面排到 A4，添加用途水印", "person.text.rectangle")
+        case .flows: return ("工作流", "组合步骤，重复处理文件", "square.stack.3d.up")
+        case .copies: return ("本地副本", "处理记录、批量重命名与 ZIP", "folder")
+        case .download: return ("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle")
+        case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below")
+        case .pdf: return ("PDF 工具", "整理、压缩、裁剪、水印与签名", "doc.on.doc")
+        case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕导出", "note.text")
+        case .imageText: return ("批量识字", "按图片顺序合并为一份笔记", "text.viewfinder")
+        case .table: return ("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells")
+        case .toPDF: return (MediaJob.toPDF.rawValue, "调整顺序、纸张与目标大小", "photo.stack")
+        case .fromPDF: return (MediaJob.fromPDF.rawValue, "按页转 PNG、JPG 或拼成一张长图", "doc.richtext")
+        case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left")
+        case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack")
+        case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right")
+        case .cad: return ("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube")
+        case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture")
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
-        case .nfc: return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
+        case .nfc: return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle")
         #endif
         }
     }
@@ -226,7 +226,7 @@ private struct ToolGroup: View {
                 link(first, tile: usesTiles)
                     .overlay(alignment: .bottom) {
                         if !usesTiles && second != nil {
-                            Divider().padding(.leading, 52)
+                            Divider().padding(.leading, 48)
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
@@ -253,9 +253,9 @@ private struct ToolGroup: View {
         let info = tool.info
         let icon = Image(systemName: info.symbol)
             .font(.system(size: tile ? 24 : 20, weight: .medium))
-            .foregroundStyle(info.tint)
-            .frame(width: tile ? 48 : 40, height: tile ? 48 : 40)
-            .background(info.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: tile ? 15 : 12, style: .continuous))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(Color.toolboxTint)
+            .frame(width: tile ? 32 : 36, height: tile ? 36 : 40, alignment: tile ? .leading : .center)
             .accessibilityHidden(true)
         let arrow = Image(systemName: "chevron.right").font(.footnote.bold())
             .foregroundStyle(.tertiary).accessibilityHidden(true)

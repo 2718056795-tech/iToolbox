@@ -375,14 +375,14 @@ struct LinkDownloadView: View {
             session.processSelection(saveToPhotos: true)
         } label: {
             Text(title).font(.body.weight(.semibold))
-                .foregroundStyle(enabled ? Color.black.opacity(0.85) : Color.secondary)
+                .foregroundStyle(enabled ? Color.white : Color.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 24)
         }
         .buttonBorderShape(.capsule)
         .controlSize(.large)
-        .tint(enabled ? Color.toolboxGlow : Color.toolboxWell)
+        .tint(enabled ? Color.toolboxAction : Color.toolboxWell)
         .disabled(!enabled)
         .accessibilityIdentifier("link-photos")
         if #available(iOS 26.0, *) {

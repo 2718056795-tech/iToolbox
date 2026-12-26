@@ -101,5 +101,44 @@ final class AdaptiveLayoutTests: XCTestCase {
             app.navigationBars[tool].buttons.firstMatch.tap()
         }
     }
+
+    @MainActor
+    func testDarkModePagesAtStandardTextSize() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-appearance", "2", "-UIPreferredContentSizeCategoryName",
+                               UIContentSizeCategory.large.rawValue, "-itb-contract-fixture"]
+        app.launch()
+
+        func selectTab(_ title: String) {
+            let tab = app.tabBars.buttons[title].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 15) && tab.isHittable, "无法切换到\(title)")
+            tab.tap()
+        }
+
+        func capture(_ name: String, title: String, control: XCUIElement) {
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 10), "缺少页面 \(title)")
+            XCTAssertTrue(control.waitForExistence(timeout: 8) && control.isHittable, "未显示\(title)页面控件")
+            let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            image.name = "iToolbox-Dark-" + name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+
+        let elements = app.descendants(matching: .any)
+        selectTab("文件")
+        capture("Files", title: "文件", control: elements["tool-链接下载"].firstMatch)
+
+        let pdf = elements["tool-PDF 工具"].firstMatch
+        XCTAssertTrue(pdf.waitForExistence(timeout: 8))
+        if !pdf.isHittable { app.swipeUp() }
+        XCTAssertTrue(pdf.isHittable)
+        pdf.tap()
+        capture("PDFTools", title: "PDF 工具", control: app.buttons["pdf-import"].firstMatch)
+
+        selectTab("工具")
+        capture("Tools", title: "工具", control: elements["tool-按大小压缩"].firstMatch)
+    }
 }
 #endif

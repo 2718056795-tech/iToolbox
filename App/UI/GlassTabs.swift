@@ -18,7 +18,6 @@ struct GlassTabs<Value: Hashable>: View {
     @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 15
     @Environment(\.accessibilityReduceTransparency) private var solid
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
 
     init(_ label: String, selection: Binding<Value>, options: [Value],
          title: (Value) -> String, identifier: ((Value) -> String)? = nil) {
@@ -63,32 +62,22 @@ struct GlassTabs<Value: Hashable>: View {
 
     private var tabs: some View {
         let width = idealWidth
-        let dark = scheme == .dark
         let strong = contrast == .increased
         return GlassTabButtons(names: names, identifiers: identifiers, selected: selected,
                                rtl: direction == .rightToLeft, fontSize: fontSize, minimumWidth: width,
-                               motion: motion && !reduceMotion, dark: dark,
-                               solid: solid || strong, highContrast: strong) { index in
+                               motion: motion && !reduceMotion, solid: solid, highContrast: strong) { index in
             guard enabled, options.indices.contains(index), selection != options[index] else { return }
             selection = options[index]
         }
         .frame(minWidth: width, maxWidth: .infinity)
         .frame(height: max(44, ceil(fontSize * 1.5) + 16))
         .background {
-            // A stationary well behind an untinted lens. The subtle change in
-            // luminance is visible through the lens as it crosses the track.
             Capsule()
-                .fill(solid || strong ? Color.toolboxWell : Color.primary.opacity(dark ? 0.048 : 0.066))
+                .fill(Color(uiColor: .systemGray5))
                 .overlay {
-                    if !solid && !strong {
-                        Capsule().fill(LinearGradient(
-                            colors: [.white.opacity(dark ? 0.04 : 0.24), .clear,
-                                     Color.toolboxGlow.opacity(dark ? 0.05 : 0.09)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                    if strong {
+                        Capsule().strokeBorder(.primary.opacity(0.65), lineWidth: 1)
                     }
-                }
-                .overlay {
-                    Capsule().strokeBorder(.primary.opacity(strong ? 0.4 : 0.06), lineWidth: strong ? 1 : 0.5)
                 }
                 .padding(.vertical, 3)
                 .allowsHitTesting(false)
@@ -109,7 +98,6 @@ private struct GlassTabButtons: UIViewRepresentable {
     let fontSize: CGFloat
     let minimumWidth: CGFloat
     let motion: Bool
-    let dark: Bool
     let solid: Bool
     let highContrast: Bool
     let choose: (Int) -> Void
@@ -131,13 +119,9 @@ private struct GlassTabButtons: UIViewRepresentable {
     }
 }
 
-/// The glass always stays at full view opacity. Light is concentrated on the
-/// rim, leaving the centre open rather than stacking a tinted fill over blur.
+/// The selected segment uses either a single system material or an opaque fill.
 private final class TabLens: UIView {
     private let glass = UIVisualEffectView(effect: nil)
-    private let sheen = CAGradientLayer()
-    private let rim = CAGradientLayer()
-    private let outline = CAShapeLayer()
     private var lifted = false
     private var animated = true
 
@@ -146,80 +130,37 @@ private final class TabLens: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         if #available(iOS 26.0, *) {
-            glass.effect = UIGlassEffect(style: .clear)
             glass.cornerConfiguration = .capsule()
         }
         addSubview(glass)
-        sheen.startPoint = CGPoint(x: 0.12, y: 0)
-        sheen.endPoint = CGPoint(x: 0.88, y: 1)
-        sheen.locations = [0, 0.38, 0.72, 1]
-        layer.addSublayer(sheen)
-        rim.startPoint = CGPoint(x: 0.25, y: 0)
-        rim.endPoint = CGPoint(x: 0.75, y: 1)
-        outline.fillColor = nil
-        outline.strokeColor = UIColor.white.cgColor
-        rim.mask = outline
-        layer.addSublayer(rim)
-        layer.shadowOffset = CGSize(width: 0, height: 1.5)
-        layer.shadowRadius = 3
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(_ style: GlassTabButtons, enabled: Bool) {
+    func configure(_ style: GlassTabButtons, enabled: Bool, strong: Bool, traits: UITraitCollection) {
         animated = style.motion
-        let dark = style.dark
-        let solid = style.solid
-        let native: Bool
-        if #available(iOS 26.0, *) { native = !solid } else { native = false }
-        glass.isHidden = !native
-        let bright = UIColor.white
-        let edge = UIColor(Color.toolboxTint).resolvedColor(with: traitCollection)
-        let strong = style.highContrast
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if solid {
-            backgroundColor = dark ? UIColor(white: 0.12, alpha: 1) : .white
+        let gray: UIColor = strong || !enabled ? .systemGray3 : .systemGray2
+        let fill: UIColor = traits.userInterfaceStyle == .dark ? gray.resolvedColor(with: traits) : .white
+        if #available(iOS 26.0, *), enabled, !style.solid, !strong {
+            let effect = UIGlassEffect(style: .regular)
+            effect.tintColor = fill.withAlphaComponent(0.8)
+            glass.effect = effect
+            backgroundColor = .clear
         } else {
-            backgroundColor = native ? .clear : bright.withAlphaComponent(dark ? 0.065 : 0.34)
+            glass.effect = nil
+            backgroundColor = fill
         }
-        sheen.isHidden = solid
-        sheen.colors = [bright.withAlphaComponent(dark ? 0.08 : 0.22).cgColor,
-                        bright.withAlphaComponent(0).cgColor, bright.withAlphaComponent(0).cgColor,
-                        bright.withAlphaComponent(dark ? 0.035 : 0.1).cgColor]
-        outline.lineWidth = strong ? 1.7 : 0.75
-        if solid {
-            let color = edge.withAlphaComponent(strong ? 1 : 0.65).cgColor
-            rim.colors = [color, color]
-        } else {
-            rim.colors = [bright.withAlphaComponent(dark ? 0.44 : 0.94).cgColor,
-                          bright.withAlphaComponent(dark ? 0.085 : 0.5).cgColor,
-                          edge.withAlphaComponent(dark ? 0.045 : 0.08).cgColor,
-                          bright.withAlphaComponent(dark ? 0.23 : 0.8).cgColor]
-        }
-        layer.shadowOpacity = solid || !enabled ? 0 : (dark ? 0.16 : 0.10)
-        CATransaction.commit()
+        layer.borderWidth = strong ? 1.5 : 0.5
+        layer.borderColor = UIColor.label.resolvedColor(with: traits)
+            .withAlphaComponent(strong ? 0.85 : 0.3).cgColor
         if !animated || !enabled { lift(false, immediately: true) }
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let radius = bounds.height / 2
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         glass.frame = bounds
-        layer.cornerRadius = radius
-        sheen.frame = bounds
-        sheen.cornerRadius = radius
-        sheen.masksToBounds = true
-        rim.frame = bounds
-        outline.frame = bounds
-        let inset = outline.lineWidth / 2
-        outline.path = UIBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset),
-                                    cornerRadius: max(0, radius - inset)).cgPath
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
-        CATransaction.commit()
+        layer.cornerRadius = bounds.height / 2
     }
 
     func lift(_ pressed: Bool, immediately: Bool = false) {
@@ -267,6 +208,10 @@ private final class TabButtonRow: UIStackView {
         horizontalPan.maximumNumberOfTouches = 1
         horizontalPan.cancelsTouchesInView = true
         addGestureRecognizer(horizontalPan)
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) {
+            (row: TabButtonRow, _: UITraitCollection) in
+            row.updateColors()
+        }
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -275,9 +220,9 @@ private final class TabButtonRow: UIStackView {
         let old = configuration
         configuration = value
         let rebuild = old?.names != value.names || old?.rtl != value.rtl || old?.identifiers != value.identifiers
-        let restyle = old?.dark != value.dark || old?.solid != value.solid ||
-                      old?.highContrast != value.highContrast || old?.motion != value.motion ||
-                      old?.fontSize != value.fontSize || isUserInteractionEnabled != enabled
+        let restyle = old?.solid != value.solid || old?.highContrast != value.highContrast ||
+                      old?.motion != value.motion || old?.fontSize != value.fontSize ||
+                      isUserInteractionEnabled != enabled
         let changed = old?.selected != value.selected
         // A binding may reject a requested mode. Reconcile on the next
         // update, but never pull a lens out of an active drag.
@@ -315,32 +260,32 @@ private final class TabButtonRow: UIStackView {
             }
         }
         if restyle || rebuild {
-            lens.configure(value, enabled: enabled)
-            colors = Self.palette(value, enabled: enabled)
             position = Double(value.selected)
             goal = position
             setNeedsLayout()
-            drawLens()
+            updateColors()
         } else if goal != Double(value.selected) {
             settle(at: Double(value.selected))
         }
     }
 
-    // Cache the ramp once per appearance. During a pan no label is recreated
-    // and neither a title's font nor its intrinsic size changes at the midpoint.
-    private static func palette(_ style: GlassTabButtons, enabled: Bool) -> [UIColor] {
-        let traits = UITraitCollection(userInterfaceStyle: style.dark ? .dark : .light)
-        let idle = UIColor(style.highContrast ? Color.primary : .toolboxDetail).resolvedColor(with: traits)
-        let accent = UIColor(Color.toolboxTint).resolvedColor(with: traits)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        var x: CGFloat = 0, y: CGFloat = 0, z: CGFloat = 0
-        idle.getRed(&r, green: &g, blue: &b, alpha: &a)
-        accent.getRed(&x, green: &y, blue: &z, alpha: &a)
-        return (0...64).map { step in
-            let t = CGFloat(step) / 64
-            return UIColor(red: r + (x - r) * t, green: g + (y - g) * t, blue: b + (z - b) * t,
-                           alpha: enabled ? 1 : 0.5)
+    // Rebuild the cached ramp and resolved border without interrupting a drag.
+    private func updateColors() {
+        guard let style = configuration else { return }
+        let enabled = isUserInteractionEnabled
+        let strong = style.highContrast || traitCollection.accessibilityContrast == .high
+        lens.configure(style, enabled: enabled, strong: strong, traits: traitCollection)
+        let label = UIColor.label.resolvedColor(with: traitCollection)
+        let (idle, selected): (CGFloat, CGFloat)
+        if enabled {
+            (idle, selected) = (strong ? 1 : 0.72, 1)
+        } else {
+            (idle, selected) = strong ? (0.8, 0.9) : (0.56, 0.72)
         }
+        colors = (0...64).map { step in
+            label.withAlphaComponent(idle + (selected - idle) * CGFloat(step) / 64)
+        }
+        drawLens()
     }
 
     override func layoutSubviews() {
@@ -369,8 +314,9 @@ private final class TabButtonRow: UIStackView {
             guard let button = view as? UIButton else { continue }
             let weight = TabSlide.weight(for: index, at: position)
             let color = colors[Int((weight * 64).rounded())]
-            if button.titleColor(for: .normal) !== color {
-                button.setTitleColor(color, for: .normal)
+            let state: UIControl.State = button.isEnabled ? .normal : button.state
+            if button.titleColor(for: state) !== color {
+                button.setTitleColor(color, for: state)
             }
         }
     }

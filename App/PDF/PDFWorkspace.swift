@@ -133,22 +133,22 @@ struct PDFWorkspace: View {
                     .accessibilityHidden(true)
                 Text("整理 PDF").font(.title2.bold())
                 Text("合并、拆分、旋转或压缩 PDF，也可以提取文字，给扫描件添加可搜索的文字层。")
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.subheadline).foregroundStyle(Color.toolboxDetail).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 5)
                 Button { importing = .files } label: {
                     Label("选择 PDF", systemImage: "folder")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.black.opacity(0.85))
+                        .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .tint(Color.toolboxGlow).controlSize(.large)
+                .tint(Color.toolboxAction).controlSize(.large)
                 .accessibilityIdentifier("pdf-import")
                 ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
                 Divider()
                 Text("最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Color.toolboxDetail)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 4)
@@ -302,10 +302,10 @@ struct PDFWorkspace: View {
                         Text(selected ? "导出所选" : "导出全部")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 30)
-                            .foregroundStyle(Color.black.opacity(0.85))
+                            .foregroundStyle(Color.white)
                     }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                    .tint(Color.toolboxGlow)
+                    .tint(Color.toolboxAction)
                     .accessibilityIdentifier("pdf-export")
                     Menu {
                         Section("按当前顺序导出 \(count) 页") {
@@ -384,7 +384,7 @@ private struct PDFOutputView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(Color.toolboxTint)
+                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
                     Text("已生成 \(export.files.count) 个文件").font(.title3.bold())
                     Text(export.files.count == 1 ? export.files[0].url.lastPathComponent
                          : (export.mode == .images ? "每页一张 PNG 图片" : "每页一个 PDF"))

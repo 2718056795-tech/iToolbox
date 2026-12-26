@@ -84,7 +84,6 @@ struct Trend: View {
     var cursor: Date? = nil
     var measurement = "输入功率（W）"
     @Environment(\.dashboardMotionEnabled) private var motion
-    @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
         let start = end.addingTimeInterval(-seconds)
@@ -124,17 +123,10 @@ struct Trend: View {
         .accessibilityHidden(true)
     }
 
-    private func marker(glow: Color) -> some View {
+    private var marker: some View {
         Circle().fill(color)
             .frame(width: scale ? 9 : 7, height: scale ? 9 : 7)
-            .background { Circle().fill(Color(uiColor: .systemBackground)).padding(scale ? -2 : -1.5) }
-            .background {
-                if scale && !solid {
-                    RadialGradient(colors: [glow.opacity(0.48), .clear],
-                                   center: .center, startRadius: 5, endRadius: 16)
-                        .frame(width: 32, height: 32)
-                }
-            }
+            .background { Circle().fill(Color.toolboxSurface).padding(scale ? -2 : -1.5) }
     }
 
     private func plot(_ points: [TracePoint], from start: Date) -> some View {
@@ -142,15 +134,12 @@ struct Trend: View {
         let latest = points.last.flatMap { showCurrent && end.timeIntervalSince($0.time) < 1 ? $0 : nil }
         // Do not move the last marker across a disconnect or a missing sample.
         let continuous = points.count >= 2 && latest?.segment == points[points.count - 2].segment
-        let glow = scale ? Color.toolboxGlow : color
-        let wash = LinearGradient(colors: [glow.opacity(scale ? 0.28 : 0.18), glow.opacity(0.015)],
-                                  startPoint: .top, endPoint: .bottom)
         return Chart {
             ForEach(points) { point in
                 AreaMark(x: .value("时间", point.time), y: .value(measurement, point.value),
                          series: .value("区间", point.segment), stacking: .unstacked)
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(wash)
+                    .foregroundStyle(color.opacity(0.08))
                 LineMark(x: .value("时间", point.time), y: .value(measurement, point.value),
                          series: .value("区间", point.segment))
                     .interpolationMethod(.monotone)
@@ -169,7 +158,7 @@ struct Trend: View {
             }
             if let latest {
                 PointMark(x: .value("时间", latest.time), y: .value(measurement, latest.value))
-                    .symbol { marker(glow: glow) }
+                    .symbol { marker }
             }
         }
         .chartXScale(domain: start...end)
@@ -281,7 +270,7 @@ struct PowerPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 ResponsiveRow {
-                    CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, pulse: plugPulse)
+                    CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxPower, pulse: plugPulse)
                         .foregroundStyle(.primary)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
@@ -292,7 +281,7 @@ struct PowerPanel: View {
                         volts: on ? power.volts : nil, amps: on ? power.amps : nil)
             }
             VStack(spacing: 4) {
-                Trend(trace: window.power, end: window.end, color: .toolboxTint,
+                Trend(trace: window.power, end: window.end, color: .toolboxPower,
                       seconds: HardwareWindow.duration, height: 84, scale: true,
                       emptyMessage: emptyMessage, resumes: window.resumes, showCurrent: current)
                     .accessibilityElement(children: .contain)

@@ -520,7 +520,7 @@ private struct TableGrid: View {
                 }
             }
             .padding(.horizontal, 8)
-            .background(flagged ? Color.orange.opacity(0.13) : Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
+            .background(flagged ? Color.orange.opacity(0.06) : Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .topTrailing) {
                 if flagged {
                     Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.orange)
@@ -575,8 +575,8 @@ private struct TableCellEditor: View {
 
 private extension View {
     func tableAction() -> some View {
-        font(.body.weight(.semibold)).foregroundStyle(Color.black.opacity(0.85))
+        font(.body.weight(.semibold)).foregroundStyle(Color.white)
             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .controlSize(.large).tint(Color.toolboxGlow)
+            .controlSize(.large).tint(Color.toolboxAction)
     }
 }

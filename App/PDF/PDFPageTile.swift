@@ -43,12 +43,12 @@ struct PDFPageTile: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     Circle()
-                        .fill(selected ? Color.toolboxGlow : Color.black.opacity(0.24))
+                        .fill(selected ? Color.toolboxAction : Color.black.opacity(0.24))
                         .overlay {
                             if selected {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(Color.black.opacity(0.83))
+                                    .foregroundStyle(Color.white)
                             }
                         }
                         .overlay { Circle().strokeBorder(.white, lineWidth: 1.8) }

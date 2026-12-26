@@ -51,7 +51,7 @@ struct HardwareView: View {
     private var battery: some View {
         let celsius = monitor.reading.batteryCelsius
         return VStack(alignment: .leading, spacing: 4) {
-            CardTitle(title: "电池温度", icon: "thermometer.medium", color: .toolboxTint)
+            CardTitle(title: "电池温度", icon: "thermometer.medium", color: .toolboxDetail)
                 .foregroundStyle(Color.toolboxDetail)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(decimal(celsius)).font(.title.weight(.medium))
@@ -141,7 +141,7 @@ private struct HardwareTimeline: View {
                      : "上下两图时间同步，纵轴各自缩放。")
                     .font(.footnote).foregroundStyle(.secondary)
                 track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
-                track("输入功率", "W", window.power, .toolboxTint,
+                track("输入功率", "W", window.power, .toolboxPower,
                       value: atEnd && monitor.connected == false ? nil : cursor?.watts,
                       showCurrent: monitor.connected == true)
                 if let cursor { playbackControls(cursor) }

@@ -146,7 +146,7 @@ struct GridReview: View {
                 .autocorrectionDisabled().accessibilityLabel(label)
         }
         .frame(width: 126, height: 44).padding(.horizontal, 6)
-        .background(flagged ? Color.orange.opacity(0.10) : .clear)
+        .background(flagged ? Color.orange.opacity(0.06) : .clear)
         .border(.quaternary)
     }
 }

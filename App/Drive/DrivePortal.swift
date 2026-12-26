@@ -7,8 +7,8 @@ let drivePortal = #"""
 <title>无线 U 盘 · iToolbox</title>
 <style>
 :root { color-scheme: light dark; font: 100% -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
- --base:#f2f4f5; --text:#151b1e; --surface:#fff; --line:#d5dbde; --secondary:#506061;
- --action:#09694f; --accent:#9deaca; --ink:#073d30; --tinted:#eaf8f3; background:var(--base); color:var(--text) }
+ --base:#f2f2f7; --text:#1c1c1e; --surface:#fff; --line:#d1d1d6; --secondary:#5a5a60;
+ --action:#005cb8; --accent:#0665c8; --ink:#fff; --tinted:#eef4fc; background:var(--base); color:var(--text) }
 body { max-width:34rem; margin:clamp(1rem,5vh,3.5rem) auto; padding:0 1rem max(1rem,env(safe-area-inset-bottom)) }
 section,form { border-radius:1.4rem; padding:1.25rem; margin:1rem 0; border:1px solid var(--line); background:var(--surface) }
 h1,h2,p { margin:.4rem 0 .8rem }
@@ -31,8 +31,8 @@ button:active:enabled { filter:brightness(.93) }
  background:var(--surface); color:var(--text); box-shadow:0 3px 10px #0001 }
 #selection { display:block; font-variant-numeric:tabular-nums }
 @media(prefers-color-scheme:dark) {
- :root { --base:#0f1013; --text:#f5f5f7; --surface:#202126; --line:#383a41; --secondary:#b2b6bf;
- --action:#91e4c4; --accent:#86e1bb; --ink:#092f24; --tinted:#19382e }
+ :root { --base:#000; --text:#f5f5f7; --surface:#1c1c1e; --line:#383a41; --secondary:#b2b6bf;
+ --action:#75baff; --accent:#0665c8; --ink:#fff; --tinted:#172838 }
 }
 </style>
 <main>

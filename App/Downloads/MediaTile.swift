@@ -41,7 +41,7 @@ struct MediaTile: View {
             .overlay(alignment: .bottomLeading) { caption.padding(7) }
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(selected ? Color.toolboxGlow : Color.primary.opacity(0.09),
+                shape.strokeBorder(selected ? Color.toolboxTint : Color.primary.opacity(0.09),
                                    lineWidth: selected ? 2.5 : 0.5)
             }
             .contentShape(shape)
@@ -58,12 +58,12 @@ struct MediaTile: View {
 
     private var checkmark: some View {
         Circle()
-            .fill(selected ? Color.toolboxGlow : Color.black.opacity(0.22))
+            .fill(selected ? Color.toolboxAction : Color.black.opacity(0.22))
             .overlay {
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color.black.opacity(0.83))
+                        .foregroundStyle(Color.white)
                 }
             }
             .overlay { Circle().strokeBorder(.white, lineWidth: 1.8) }
@@ -78,14 +78,14 @@ struct MediaTile: View {
             }
             Text(verbatim: String(index)).monospacedDigit()
             if saved {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.toolboxGlow)
+                Image(systemName: "checkmark.circle.fill")
                 if single { Text("已存") }
             }
         }
         .font(.caption2.weight(.semibold)).lineLimit(1)
         .foregroundStyle(.white)
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(.black.opacity(0.54), in: Capsule())
+        .background(.black.opacity(0.64), in: Capsule())
     }
 }
 

@@ -124,9 +124,9 @@ struct FilteredFileList: View {
                     if let position {
                         Text(verbatim: String(position + 1))
                             .font(.footnote.bold().monospacedDigit())
-                            .foregroundStyle(Color.black.opacity(0.85))
+                            .foregroundStyle(Color.white)
                             .padding(.horizontal, 5).frame(minWidth: badgeSize, minHeight: badgeSize)
-                            .background(Color.toolboxGlow, in: Capsule())
+                            .background(Color.toolboxAction, in: Capsule())
                             .fixedSize().accessibilityHidden(true)
                     } else {
                         Circle().strokeBorder(Color.secondary.opacity(0.55), lineWidth: 1.5)
@@ -171,11 +171,11 @@ struct FilteredFileList: View {
             Button { finish(selection) } label: {
                 Text(selection.isEmpty ? "导入" : "导入已选的 \(selection.count) 项")
                     .font(.body.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(Color.black.opacity(0.85))
+                    .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, minHeight: 24)
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .controlSize(.large).tint(Color.toolboxGlow)
+            .controlSize(.large).tint(Color.toolboxAction)
             .disabled(selection.isEmpty)
         }
     }

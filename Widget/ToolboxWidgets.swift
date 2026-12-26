@@ -80,8 +80,7 @@ private struct PowerWidget: Widget {
             .frame(maxWidth: .infinity, alignment: .leading)
             .minimumScaleFactor(0.75)
             .containerBackground(for: .widget) {
-                LinearGradient(colors: [Color.green.opacity(0.13), Color.primary.opacity(0.03)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Color(uiColor: .secondarySystemGroupedBackground)
             }
         }
         .configurationDisplayName("充电快照")

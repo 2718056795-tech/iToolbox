@@ -252,9 +252,9 @@ private struct MindMapGraph: View {
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(root ? Color.black.opacity(0.85) : Color.primary)
+        .foregroundStyle(root ? Color.white : Color.primary)
         .frame(width: cardWidth, height: cardHeight)
-        .background(root ? Color.toolboxGlow : tint.opacity(0.10), in: shape)
+        .background(root ? Color.toolboxAction : tint.opacity(0.10), in: shape)
         .overlay { shape.strokeBorder(tint.opacity(0.38), lineWidth: 1).allowsHitTesting(false) }
     }
 }

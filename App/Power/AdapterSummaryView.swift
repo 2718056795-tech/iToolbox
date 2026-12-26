@@ -10,7 +10,7 @@ struct AdapterSummaryView: View {
             if !typeSize.isAccessibilitySize {
                 Image(systemName: summary.wireless ? "dot.radiowaves.left.and.right" : "powerplug")
                     .font(.title2.weight(.medium))
-                    .foregroundStyle(summary.connected ? Color.toolboxTint : Color.secondary)
+                    .foregroundStyle(summary.connected ? Color.toolboxPower : Color.secondary)
                     .frame(width: 30)
             }
 
