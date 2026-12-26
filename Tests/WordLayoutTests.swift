@@ -137,6 +137,61 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), [])
     }
 
+    func testBilingualLabelsKeepReadableSizeAmountsAndFooter() throws {
+        let url = try destination()
+        func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
+            WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
+                     fontSize: size, bold: false, color: 0x10203A)
+        }
+        let page = WordPage(points: portrait, lines: [
+            fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8),
+            fragment("1,250.00", x: 500, y: 104, width: 62, height: 12, size: 10),
+            fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8),
+            fragment("00125", x: 500, y: 140, width: 40, height: 12, size: 10),
+            fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
+            fragment("請求書", x: 40, y: 760, width: 48, height: 12, size: 10)
+        ], graphics: [])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("金额"))
+        XCTAssertTrue(doc.contains("Amount"))
+        XCTAssertTrue(doc.contains("1,250.00"))
+        XCTAssertTrue(doc.contains("00125"))
+        XCTAssertTrue(doc.contains("(17.25)"))
+        XCTAssertTrue(doc.contains("請求書"))
+        XCTAssertEqual(doc.components(separatedBy: "金额").count - 1, 1)
+        XCTAssertEqual(doc.components(separatedBy: "Amount").count - 1, 1)
+        // 8 pt labels must not collapse to half size (8 half-points).
+        XCTAssertFalse(doc.contains(#"<w:sz w:val="8"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:sz w:val="16"/>"#) || doc.contains(#"<w:sz w:val="12"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        var rest = doc[...]
+        for token in ["金额", "1,250.00", "Amount", "00125", "(17.25)", "請求書"] {
+            let range = try XCTUnwrap(rest.range(of: token), token)
+            rest = rest[range.upperBound...]
+        }
+        XCTAssertTrue(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
+            .sharesBand(with: fragment("1,250.00", x: 500, y: 101, width: 62, height: 12, size: 10)))
+        XCTAssertFalse(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
+            .sharesBand(with: fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8)))
+    }
+
+    func testSameRowJitterStillGroupsTableHeaders() throws {
+        let header = WordLine(text: "Item", rect: CGRect(x: 50, y: 80, width: 60, height: 14),
+                              fontSize: 12, bold: false, color: 0x10203A)
+        let qty = WordLine(text: "Qty", rect: CGRect(x: 340, y: 81.2, width: 40, height: 14),
+                           fontSize: 12, bold: false, color: 0x10203A)
+        XCTAssertTrue(header.sharesBand(with: qty))
+        let url = try destination()
+        try WordDocument.write(to: url) {
+            try $0.append(mixed: WordPage(points: portrait, lines: [header, qty, line("A001", 50, 110)], graphics: []))
+        }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("<w:tbl>"))
+        XCTAssertTrue(doc.contains("Item"))
+        XCTAssertTrue(doc.contains("Qty"))
+    }
+
     func testCancellationBetweenPagesCleansUpArchive() async throws {
         let url = try destination()
         let page = WordPage(points: portrait, lines: [], graphics: [

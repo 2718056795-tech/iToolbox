@@ -7,18 +7,27 @@ on:
       - App/PDF/**
       - Core/PDF*.swift
       - Core/ExcelWorkbook.swift
-      - Core/WordDocument.swift
+      - Core/Word*.swift
       - Core/OfficeArchive.swift
       - Core/Import*.swift
       - Core/OpenedImport.swift
+      - Core/FilteredFolder.swift
       - Tests/DocumentIntakeRegressionTests.swift
+      - Tests/WordLayoutTests.swift
+      - Tests/WordDocumentTests.swift
+      - Tests/ImportItemTests.swift
       - Core/ExtractedTable.swift
+      - App/UI/ToolsView.swift
+      - App/Media/ImportPicker.swift
       - DocumentTests/**
       - UITests/DocumentWorkshopTests.swift
       - UITests/TableExtractorTests.swift
       - UITests/FilteredImportTests.swift
+      - UITests/FileImportTests.swift
       - document-tests.yml
       - scripts/test-workshop.sh
+      - scripts/check-word.sh
+      - scripts/verify-workshop-output.py
       - .github/workflows/documents.yml
   workflow_dispatch:
 permissions:

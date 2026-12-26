@@ -8,6 +8,28 @@ struct WordLine {
     let fontSize: CGFloat
     let bold: Bool
     let color: UInt32 // 0xRRGGBB
+
+    /// Same visual row when baselines are close. Fragments that occupy the
+    /// same column stay separate unless they share a baseline, so a bilingual
+    /// label is not merged with the value sitting between its two lines.
+    func sharesBand(with other: WordLine) -> Bool {
+        let unit = min(rect.height, other.rect.height, fontSize, other.fontSize)
+        guard unit > 0 else { return false }
+        let dy = abs(rect.midY - other.rect.midY)
+        guard dy <= unit * 0.55 else { return false }
+        let overlap = min(rect.maxX, other.rect.maxX) - max(rect.minX, other.rect.minX)
+        let stacked = overlap > min(rect.width, other.rect.width) * 0.35
+        return stacked ? dy <= unit * 0.28 : true
+    }
+
+    var looksLikeAmount: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains(where: \.isNumber) else { return false }
+        let allowed = CharacterSet(charactersIn: "0123456789.,+-()%¥$€£₩ ")
+        return trimmed.unicodeScalars.allSatisfy {
+            allowed.contains($0) || CharacterSet.decimalDigits.contains($0)
+        }
+    }
 }
 
 struct WordGraphic {

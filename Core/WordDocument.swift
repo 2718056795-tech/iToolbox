@@ -283,7 +283,12 @@ enum WordDocument {
         private mutating func paragraph(
             _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat
         ) throws {
-            let amount = left > 0 && cell.runs.last?.text.last?.isNumber == true
+            let numeric = cell.runs.last.map {
+                $0.looksLikeAmount || $0.text.last?.isNumber == true
+            } ?? false
+            // A lone amount in the right half of the page still needs right
+            // alignment after bilingual rows split the label from the value.
+            let amount = numeric && (left > 0 || cell.left * 2 > right)
             let indent = amount ? max(0, right - cell.right) : max(0, cell.left - left)
             let alignment = amount ? "right" : "left"
             text += paragraphStart(height, alignment: """

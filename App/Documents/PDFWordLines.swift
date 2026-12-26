@@ -138,9 +138,7 @@ enum PDFWordLines {
             let anchor = result[first]
             var end = first + 1
             while end < result.count {
-                let next = result[end]
-                let tolerance = min(anchor.rect.height, next.rect.height, anchor.fontSize, next.fontSize) * 0.55
-                guard next.rect.midY - anchor.rect.midY <= tolerance else { break }
+                guard anchor.sharesBand(with: result[end]) else { break }
                 end += 1
             }
             result[first..<end].sort { $0.rect.minX < $1.rect.minX }

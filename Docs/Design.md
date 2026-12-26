@@ -93,6 +93,10 @@
 2. 覆盖常规字号与辅助功能大字号、深浅色、窄屏和底栏返回。检查长文件名与错误换行、可点击范围、键盘和系统分享面板。
 3. 查看模拟器实际截图，确认布局。用受控样本检查导出文件，用真机检查硬件、语音模型和系统权限。明确区分这三种证据。
 
+## 第 51 版信息架构
+
+本轮不重做视觉样式。文件页仍按用途分组，PDF 相关动作留在 PDF 工具内。搜索补上「图文混排」「DOCX」等旧称。已打开 PDF 后，「更多」可按当前选页转 JPG 或长图，避免再次选择文件。系统分组背景、蓝色操作色、44 pt 点击区和 iOS 26 Liquid Glass 保持原样。设计对照使用 [apple-style-ui-design](https://github.com/2718056795-tech/apple-style-ui-design) 的通用指南与语义角色，不导入其中的旧主题色板。
+
 ## 参考资料如何使用
 
 - 在第 49 版代码提交后，按 [Fanch-hui/Apple-design 的 iOS 设计技能](https://github.com/Fanch-hui/Apple-design/blob/03daa34380dd327c21e09db83fbade9920182dee/ios-design/SKILL.md) 复核配色。[第 7 章](https://github.com/Fanch-hui/Apple-design/blob/03daa34380dd327c21e09db83fbade9920182dee/ios-design/references/materials-motion.md)区分语义颜色、背景层次与玻璃材质。[第 6 章](https://github.com/Fanch-hui/Apple-design/blob/03daa34380dd327c21e09db83fbade9920182dee/ios-design/references/icons-writing.md)用于复核工具入口的轮廓和标签。参考 [Motion 示例](https://github.com/Fanch-hui/Apple-design/tree/03daa34380dd327c21e09db83fbade9920182dee/examples/Motion)的分组背景与主操作层级。项目保留蓝色可点入口，未套用示例的橙色或逐类彩色底块。该仓库是第三方设计参考，未复制代码、图片或安装依赖。

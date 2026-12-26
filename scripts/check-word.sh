@@ -33,6 +33,26 @@ try WordDocument.write(to: folder.appendingPathComponent("layout.docx")) { write
         try writer.append(jpeg: jpeg, points: size)
     }
 }
+
+func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
+    WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
+             fontSize: size, bold: false, color: 0x10203A)
+}
+let mixedPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGMU8VzBQAgwEVQxqmgAFAEA2KkBHQF5VL0AAAAASUVORK5CYII=")!
+try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer in
+    try writer.append(mixed: WordPage(
+        points: CGSize(width: 612, height: 792),
+        lines: [
+            fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8),
+            fragment("1,250.00", x: 500, y: 104, width: 62, height: 12, size: 10),
+            fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8),
+            fragment("00125", x: 500, y: 140, width: 40, height: 12, size: 10),
+            fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
+            fragment("請求書", x: 40, y: 760, width: 48, height: 12, size: 10)
+        ],
+        graphics: [WordGraphic(png: mixedPNG, rect: CGRect(x: 24, y: 24, width: 36, height: 36))]
+    ))
+}
 SWIFT
 
 sources=(Core/{WordDocument,WordPage,WordLayout,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
@@ -149,6 +169,24 @@ images.save("layout-edited.docx")
 resized = image_sizes(layout("layout-edited.docx"))
 assert resized == image_sizes(images) and resized[1] != original[1], resized
 print("PASS layout: mixed sections, JPEG relationships, image resize/reopen")
+
+mixed = Document("mixed.docx")
+assert mixed.sections[0].page_width.pt == 612
+body = "\n".join(p.text for p in mixed.paragraphs)
+cells = [cell.text for table in mixed.tables for row in table.rows for cell in row.cells]
+blob = body + "\n" + "\n".join(cells)
+for token in ("金额", "Amount", "1,250.00", "00125", "(17.25)", "請求書"):
+    assert token in blob, token
+assert blob.index("金额") < blob.index("Amount") < blob.index("請求書")
+sizes = []
+blocks = list(mixed.paragraphs) + [p for table in mixed.tables for row in table.rows for cell in row.cells for p in cell.paragraphs]
+for paragraph in blocks:
+    if paragraph.text in {"金额", "Amount"}:
+        sizes.extend(run.font.size.pt for run in paragraph.runs if run.font.size)
+assert sizes and min(sizes) >= 6, sizes
+with ZipFile("mixed.docx") as archive:
+    assert any(name.startswith("word/media/") and name.endswith(".png") for name in archive.namelist())
+print("PASS mixed: bilingual labels, amounts, leading zeros, Japanese footer, artwork")
 
 soffice = shutil.which("soffice") or shutil.which("/Applications/LibreOffice.app/Contents/MacOS/soffice")
 if not soffice:

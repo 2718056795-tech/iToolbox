@@ -47,9 +47,11 @@ final class OfflineDocuments: XCTestCase {
         XCTAssertEqual(Tool.favorites("compose,png,jpg,long,ocr,merge,split,crop,zip,unzip"),
                        [.pdf, .imageText, .copies])
         XCTAssertEqual(Tool.favorites("fromPDF,pdf,toPDF,png,word,notes"), [.pdf, .notes])
-        for key in ["PDF 转图片", "多图转 PDF", "PDF 转长图", "PDF 转 Word", "PDF 转 TXT", "压缩 PDF", "页面排序"] {
+        for key in ["PDF 转图片", "多图转 PDF", "PDF 转长图", "PDF 转 Word", "PDF 转 TXT", "压缩 PDF", "页面排序",
+                    "图文混排", "DOCX"] {
             XCTAssertEqual(files.filter { $0.matches(key) }, [.pdf], key)
         }
+        XCTAssertEqual(files.filter { $0.matches("文档识字") }, [.notes])
         XCTAssertEqual(files.filter { $0.matches("PDF 转 Excel") }, [.table])
         let steps = DocumentTool.stepGroups.flatMap { $0.tools }
         XCTAssertEqual(Set(steps).count, steps.count)

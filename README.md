@@ -1,6 +1,6 @@
 # iToolbox · iPhone 开发版
 
-**[第 51 版开发交接清单](HANDOFF.md)** · dev 已包含 PDF 工具归类和 Word 图文混排草稿。iOS 编译、模拟器与真机验收待完成。下方下载区仍是旧版。
+**[第 51 版开发交接清单](HANDOFF.md)** · [审核改动日志](Docs/AI_REVIEW_LOG.md) · dev 已包含 PDF 工具归类和 Word 图文混排修正。iOS 编译、模拟器与真机验收待完成。下方下载区仍是旧版。
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 

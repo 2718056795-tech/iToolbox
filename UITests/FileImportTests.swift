@@ -8,6 +8,11 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testPDFThroughFilesAfterCancellingOpen() {
+        checkImport("01-Pages", cancelBeforeSelection: true)
+    }
+
+    @MainActor
     func testPDFThroughHostedFiles() {
         checkImport("01-Pages", hosted: true)
     }

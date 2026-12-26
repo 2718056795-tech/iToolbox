@@ -365,6 +365,14 @@ struct PDFWorkspace: View {
                                 Label(PDFOutput.images.rawValue, systemImage: "photo.stack")
                             }
                             .accessibilityIdentifier("pdf-export-images")
+                            Button { session.prepare(.jpg) } label: {
+                                Label(DocumentTool.jpg.name, systemImage: DocumentTool.jpg.symbol)
+                            }
+                            .accessibilityIdentifier("pdf-export-jpg")
+                            Button { session.prepare(.long) } label: {
+                                Label(DocumentTool.long.name, systemImage: DocumentTool.long.symbol)
+                            }
+                            .accessibilityIdentifier("pdf-export-long")
                             Button { session.export(.searchable) } label: {
                                 Label(PDFOutput.searchable.rawValue, systemImage: "doc.text.magnifyingglass")
                             }

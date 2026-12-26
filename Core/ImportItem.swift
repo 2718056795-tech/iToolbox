@@ -81,7 +81,7 @@ struct ImportItem {
         // Forced copies of folders can also be transient. Retain the parent
         // grant, and only capture the explicitly selected children.
         let grant = folder?.access ?? FileAccess(url: url)
-        if transientRoots.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) {
+        if isTransientProviderCopy(url, parent: parent) {
             return .picked(url, format: format, captureNow: captureCopyNow, access: grant)
         }
         return coordinated(url, access: grant, format: format)
@@ -89,6 +89,13 @@ struct ImportItem {
 
     static func selected(_ url: URL, in folder: FilteredFolder, format: ImportFormat) -> Self {
         document(url, format: format, in: folder)
+    }
+
+    /// LiveContainer and some hosts rewrite Inbox into a guest-specific path.
+    /// Treat any Inbox segment as a short-lived copy, not only the sandbox root.
+    private static func isTransientProviderCopy(_ url: URL, parent: String) -> Bool {
+        if transientRoots.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) { return true }
+        return url.standardizedFileURL.path.split(separator: "/").contains("Inbox")
     }
 
     private static func coordinated(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {
@@ -111,8 +118,13 @@ struct ImportItem {
                     }
                 }
                 try Task.checkCancellation()
-                guard failure == nil, let result else { throw ImportFailure.unavailable }
-                return try result.get()
+                if failure == nil, let result {
+                    return try result.get()
+                }
+                // Some hosts return a readable scoped URL that the coordinator
+                // cannot lock. Keep the grant and copy the chosen file directly.
+                let input = try OpenedImport(url, format: format, suggestedName: url.lastPathComponent, access: access)
+                return (try input.copy(into: directory), input.name)
             } onCancel: {
                 cancellation.cancel()
             }

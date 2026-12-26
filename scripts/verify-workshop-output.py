@@ -247,6 +247,9 @@ def word_output():
         assert len(doc.sections) == 2 and doc.sections[1].page_width > doc.sections[1].page_height
         cells = [cell for t in doc.tables for row in t.rows for cell in row.cells]
         assert any(c.text == "17.25" for c in cells)
+        amount = next(c for c in cells if c.text == "17.25")
+        sizes = [run.font.size.pt for p in amount.paragraphs for run in p.runs if run.font.size]
+        assert sizes and min(sizes) >= 10, sizes
         cell = next(c for c in cells if c.text == "A001")
         cell.text = "B002"
         saved = BytesIO()

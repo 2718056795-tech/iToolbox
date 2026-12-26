@@ -93,6 +93,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
         private var active: UIDocumentPickerViewController?
         private var handingOffFolder = false
         private var transfer = PickerTransfer()
+        private var presentAttempts = 0
 
         override func loadView() {
             let anchor = UIView()
@@ -113,19 +114,37 @@ private struct ImportPicker: UIViewControllerRepresentable {
             guard configuration?.route?.id != request.route?.id, !handingOffFolder else { return }
             if active != nil { invalidate() }
             configuration = request
+            presentAttempts = 0
             DispatchQueue.main.async { [weak self] in self?.presentIfReady() }
         }
 
-        private func presentIfReady() {
-            guard let configuration, active == nil, let route = configuration.route,
-                  var presenter = viewIfLoaded?.window?.rootViewController else { return }
-            while let modal = presenter.presentedViewController {
-                guard !modal.isBeingDismissed, !(modal is UIDocumentPickerViewController) else {
+        private func retryPresent() {
+            guard configuration != nil, active == nil, presentAttempts < 20 else {
+                if configuration != nil, active == nil {
                     finish(.invalid("请等当前窗口关闭后再选择文件。"))
+                }
+                return
+            }
+            presentAttempts += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.presentIfReady()
+            }
+        }
+
+        private func presentIfReady() {
+            guard let configuration, active == nil, let route = configuration.route else { return }
+            guard var presenter = viewIfLoaded?.window?.rootViewController else {
+                retryPresent()
+                return
+            }
+            while let modal = presenter.presentedViewController {
+                if modal.isBeingDismissed || modal is UIDocumentPickerViewController {
+                    retryPresent()
                     return
                 }
                 presenter = modal
             }
+            presentAttempts = 0
             let folder = route.isFolder
             #if DEBUG && targetEnvironment(simulator)
             if folder, ProcessInfo.processInfo.arguments.contains("-itb-folder-fixture"),
@@ -207,6 +226,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
             callback = nil
             active = nil
             configuration = nil
+            presentAttempts = 0
         }
 
         private func finish(_ choice: PickerChoice) {
