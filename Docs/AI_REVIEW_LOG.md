@@ -22,6 +22,7 @@
 | 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 离线 PDF 差异对比，表格标题跨列合并 |
 | 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 7 轮记录与提交索引 |
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复图文混排丢字，并加入 PDF 隐私体检 |
+| 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -419,6 +420,8 @@ PDF 工具增加「PDF 差异对比」。可选原版和新版，忽略多余空
 ### 15.2 导入界面
 
 `ee0b53cc` 的 documents 任务里，`testConvertPDFToImagesFromFileTabAndSaveBoth` 和 `testHostedFolderFilterOpensListAndReusesOnlyFolderRequests` 失败。前两次同一分支的 documents 运行里这两条是通过的。失败时文件夹列表里的文件行没有出现。第 1 轮的选择器重试仍是窗口未就绪时再试，没有改成失败即放弃。这一轮没有改导入代码。下一轮 documents CI 再看这两条是否复现。
+
+`1f0e114` 的 UI documents 任务复现了同一类失败，共 4 条：`testConvertPDFToImagesFromFileTabAndSaveBoth`、`testHostedFolderFilterOpensListAndReusesOnlyFolderRequests`、`testMarkdownFolderShowsDocumentsAndReadsWord` 在列表加载前调用 `row()`，等待绑到不存在的 `Other` 元素。同一任务里，列表已经出现时，`ITBPickerPages.pdf` 是按钮。`testDriveShareListOnlyContainsSelectedFiles` 找到了文件并完成导入，随后仍用导入前的按钮或静态文本查询，文件名在共享列表里换了元素类型。修复只改测试：列表出现后再解析元素，共享列表按当前类型重新查找。导入实现没有改。
 
 ### 15.3 PDF 隐私体检
 

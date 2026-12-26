@@ -84,6 +84,7 @@
 - 图文混排遇到空的、过宽的、离线的或词内跳列的字形框时，保留字符并按前一个可靠字形补框。`17.25` 和 `A001` 不再让整页退回图片。
 - UIKit 用路径画出的横平竖直色带按矩形导出。
 - PDF 工具可做隐私体检，并清除元数据和可选批注后导出副本。
+- 文件夹导入测试在文件行出现后再绑定元素。`1f0e114` 的 UI documents 任务里，4 条失败是等待绑到了尚未出现的 Other 元素，或导入后仍用旧的元素类型。
 
 ## 本轮实测
 
@@ -93,7 +94,8 @@
 - `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
 - iOS 27.2 模拟器：修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，表格存在，PNG 6 张。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
-- 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA、`dev-latest` 发布。
+- 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、本机 UI 测试、第 51 版 IPA、`dev-latest` 发布。
+- GitHub：`1f0e114` 的 UI documents 任务失败，4 条 `FilteredImportTests`。`iToolbox document tests / documents` 因 macOS runner 未分配而取消，没有跑到图文混排用例。
 
 Linux 上 `ImportItemTests` 只跑了不含 `UniformTypeIdentifiers` 的 15 项。Inbox 用例要在 macOS 再跑。
 
