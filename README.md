@@ -36,7 +36,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 **测试范围**　已通过模拟器的文档专项和独立文件检查。iOS 27 真机与 LiveContainer 仍待验证。TXT 直选若停在「文件」请退出选择器，改用「按文件夹筛选」。[详情和失败截图](Docs/WorkshopTests.md)
 
-上方地址随 dev 版本更新。此前构建有 [第 44 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)、[第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+上方地址随 dev 版本更新。也可以复制 [0.3.27（47）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b3d0f0370f34ec8037ac262bd69119449f45e177/Downloads/iToolbox-compatible.ipa)。此前构建有 [第 44 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)、[第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
@@ -210,7 +210,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 **选中文件点「打开」后仍没有返回**
 
-先把云端文件下载到本机。在「笔记与转写」或「PDF 工具」退出系统选择器，点「按文件夹筛选」，授权目标文件所在的目录，在应用里选择文件。也可以在系统「文件」长按文件并拷贝，回来点「粘贴」。在 LiveContainer 中，若出现目录浏览器，可从那里选择目录和目标文件。第 47 版的模拟器曾有两次 TXT 直选停在系统面板，没有收到 URL。同一份 TXT 通过目录授权读到了正文。[测试截图与说明](Docs/WorkshopTests.md)
+先把云端文件下载到本机。在「笔记与转写」或「PDF 工具」退出系统选择器，点「按文件夹筛选」，授权目标文件所在的目录，在应用里选择文件。也可以在系统「文件」长按文件并拷贝，回来点「粘贴」。在 LiveContainer 中，若出现目录浏览器，可从那里选择目录和目标文件。第 47 版的模拟器曾有两次 TXT 直选停在系统面板，没有收到 URL。同一份 TXT 通过目录授权读到了正文。换成逐文件写入的来源后，12 项文件导入均通过，真实宿主和云盘仍需单测。[测试截图与说明](Docs/WorkshopTests.md)
 
 **直接导入 TXT 或 Word**
 
