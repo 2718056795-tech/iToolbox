@@ -16,6 +16,8 @@
 | 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
 | 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字样式、细线线宽和涂黑脱敏 |
 | 6 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d9e0eea7008ff745539de9fc8bb13c1bba186d0e](https://github.com/2718056795-tech/iToolbox/commit/d9e0eea7008ff745539de9fc8bb13c1bba186d0e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 白字采样顺序、DOCX 搜索和独立页脚 |
+| 6 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c](https://github.com/2718056795-tech/iToolbox/commit/6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理动作默认展开 |
+| 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | PDF 差异对比与表格跨列标题 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -70,11 +72,16 @@
 - 页底文字写入独立 footer。
 - 下载后的处理动作默认展开，避免「提取音频」按钮不出现。
 
+## Round 7 已改
+
+- PDF 工具可对比两份 PDF 的文字差异，并导出 Markdown 报告。
+- 居中或较宽的表头用 `gridSpan` 跨列。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。没有 Xcode、模拟器、soffice。
 
-- `swift test`：**489 项通过，0 失败**。
+- `swift test`：**494 项通过，0 失败**。
 - `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA、`dev-latest` 发布。

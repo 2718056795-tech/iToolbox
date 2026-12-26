@@ -18,6 +18,8 @@
 | 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
 | 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字加粗、斜体和颜色，细线按源线宽，新增涂黑脱敏 |
 | 6 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d9e0eea7008ff745539de9fc8bb13c1bba186d0e](https://github.com/2718056795-tech/iToolbox/commit/d9e0eea7008ff745539de9fc8bb13c1bba186d0e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复深底白字被提前清除、DOCX 搜索误入表格，页脚改为独立 footer |
+| 6 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c](https://github.com/2718056795-tech/iToolbox/commit/6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载后的处理动作默认展开，提取音频按钮保持可见 |
+| 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 离线 PDF 差异对比，表格标题跨列合并 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -362,6 +364,35 @@
 
 1. 确认 documents 任务里这两条测试通过。
 2. 用合成 PDF 在模拟器上再转一次带白字蓝条的页面。
+3. 双语标签的纵向合并单元格。
+
+## 14. Round 7 记录
+
+对照样例仍只统计结构：1 页，3 行是单段且宽度超过页宽三分之一。没有写入原文。
+
+### 14.1 PDF 差异对比
+
+`Core/PDFDiff.swift` 按页对齐，用 Myers 算法比较规范化后的行。相邻的删除和新增合成修改，并再做词级差异。报告包含新增、删除、修改计数，变动页，以及 Markdown。
+
+PDF 工具增加「PDF 差异对比」。可选原版和新版，忽略多余空白，只看变动或全部页面，复制或导出报告。搜索可找到「对比」「差异」「比对」「合同对比」「diff」。没有新增 `DOCX` 别名，避免再次让 `DOCX` 命中多个工具。
+
+没有引入第三方 diff 库。
+
+### 14.2 表格标题
+
+紧挨表格、并且居中或宽于半页的单行，会并入表格并用 `w:gridSpan` 跨列。左对齐的普通标题仍留在正文，避免把发票标题卷进表格。居中的跨列标题使用居中对齐。金额仍右对齐并保留原来的右缩进。
+
+### 14.3 实测
+
+- `swift test`：**494 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。
+- Python 校验脚本语法检查通过。
+- PDF 差异界面和 PDFKit 取字要在模拟器或真机上看。
+
+### 14.4 下一轮
+
+1. 看 document tests 与 dev UI 是否通过 Round 6 的修复。
+2. 用两份合成 PDF 在模拟器上走一遍差异对比。
 3. 双语标签的纵向合并单元格。
 
 ## 10. 下一轮优先级
