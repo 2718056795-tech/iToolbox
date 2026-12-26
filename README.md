@@ -4,7 +4,7 @@
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
-**第 49 版配色**　文件和工具页改用单色线条图标，链接与选中操作使用蓝色。充电功率保留绿色。深色模式下，白字主按钮采用比操作链接更深的底色。右上角「设置」可切换浅色、深色或跟随系统。[配色与验证](Docs/Colors48.md)
+**第 49 版配色**　文件和工具页改用单色线条图标，链接与选中操作使用蓝色。充电功率保留绿色。深色模式下，白字主按钮采用比操作链接更深的底色。右上角「设置」可切换浅色、深色或跟随系统。[配色与验证](Docs/Colors49.md)
 
 **文档工具**　「文件 → PDF 工具 → PDF 转 Word」可选择可编辑正文、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
 
@@ -38,7 +38,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 **测试范围**　已核对安装包结构与版本。iOS 27 真机与 LiveContainer 仍待验证。「笔记与转写」里选择 TXT 或 PDF 后若停在系统「文件」，请退出选择器，改用「按文件夹筛选」。[详情和失败截图](Docs/Colors48.md#后续截图发现的问题)
 
-上方地址随 dev 版本更新。也可以复制 [0.3.27（47）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b3d0f0370f34ec8037ac262bd69119449f45e177/Downloads/iToolbox-compatible.ipa)。此前构建有 [第 44 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)、[第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+上方地址随 dev 版本更新。也可以复制 [0.3.29（49）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/725804ced97a5d8316728f7aca162dc4ebefbada/Downloads/iToolbox-compatible.ipa)。如需回退，可用 [0.3.27（47）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b3d0f0370f34ec8037ac262bd69119449f45e177/Downloads/iToolbox-compatible.ipa)。此前构建有 [第 44 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)、[第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 

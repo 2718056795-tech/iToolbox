@@ -93,6 +93,8 @@
 
 ## 参考资料如何使用
 
+- 在第 49 版代码提交后，按 [Fanch-hui/Apple-design 的 iOS 设计技能](https://github.com/Fanch-hui/Apple-design/blob/03daa34380dd327c21e09db83fbade9920182dee/ios-design/SKILL.md) 复核配色。[第 7 章](https://github.com/Fanch-hui/Apple-design/blob/03daa34380dd327c21e09db83fbade9920182dee/ios-design/references/materials-motion.md)区分语义颜色、背景层次与玻璃材质。[第 6 章](https://github.com/Fanch-hui/Apple-design/blob/03daa34380dd327c21e09db83fbade9920182dee/ios-design/references/icons-writing.md)用于复核工具入口的轮廓和标签。参考 [Motion 示例](https://github.com/Fanch-hui/Apple-design/tree/03daa34380dd327c21e09db83fbade9920182dee/examples/Motion)的分组背景与主操作层级。项目保留蓝色可点入口，未套用示例的橙色或逐类彩色底块。该仓库是第三方设计参考，未复制代码、图片或安装依赖。
+
 - 参照 [Apple Design Skill](https://github.com/dickwu/apple-design-skill) 中的 Apple 指南摘录，按[视觉层级](https://developer.apple.com/design/human-interface-guidelines/layout)、[动态字体](https://developer.apple.com/design/human-interface-guidelines/typography)、[数据图表](https://developer.apple.com/design/human-interface-guidelines/charting-data)与[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)复核。布局章节的 “Group related items to clearly express related information or functions.” 用于判断哪些数据应同组。此仓库只用作审查参考。
 - [Stringers Native](https://stringers.io/styles/?s=native) 用于对照系统字级和读数分组。页面颜色按 Apple 的[颜色](https://developer.apple.com/design/human-interface-guidelines/color/)、[材质](https://developer.apple.com/design/human-interface-guidelines/materials)和[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)指南审查。
 - [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/layout) 决定安全区、交互控件和平台行为。[Material 3](https://m3.material.io/foundations/layout/canonical-examples/overview) 用于判断空间不足时何时改为单列。
