@@ -8,8 +8,6 @@ struct ImportRoute: Identifiable {
     let id = UUID()
     let isFolder: Bool
     var singleTap = false
-    var direct = false
-    static var directFiles: Self { Self(isFolder: false, direct: true) }
     static var singleFile: Self { Self(isFolder: false, singleTap: true) }
     static var files: Self { Self(isFolder: false) }
     static var folder: Self { Self(isFolder: true) }
@@ -26,7 +24,7 @@ private extension ImportFormat {
         return FileManager.default.fileExists(atPath: marker.path)
     }()
 
-    var prefersBrowser: Bool {
+    var reusesFolder: Bool {
         self != .drive && self != .whisperModel && !usesOnlySingleFilePicker && Self.hasWidePicker
     }
 
@@ -250,21 +248,23 @@ struct DocumentImport: ViewModifier {
     let receive: ([ImportItem]) -> Void
     @State private var listing: FilteredFolder?
     @State private var pendingModel: ImportItem?
-    @State private var browsing = false
     @State private var currentFolder: FilteredFolder?
 
-    private var openBrowser: Bool {
-        guard let route else { return false }
-        return format.prefersBrowser && !route.direct && !route.isFolder
+    // Only an explicit folder request may reuse a guest's directory grant.
+    // Every file action presents the system picker, even after browsing a folder.
+    private var reuseFolder: Bool {
+        route?.isFolder == true && format.reusesFolder && currentFolder != nil
     }
 
     func body(content: Content) -> some View {
         content
             .background {
-                ImportPicker(route: openBrowser ? nil : route, format: format, multiple: multiple) { choice in
+                ImportPicker(route: reuseFolder ? nil : route, format: format, multiple: multiple) { choice in
                     route = nil
                     switch choice {
-                    case .folder(let folder): listing = folder
+                    case .folder(let folder):
+                        if format.reusesFolder { currentFolder = folder }
+                        listing = folder
                     case .files(let files):
                         ImportTrace.mark("receive")
                         receive(files)
@@ -275,108 +275,67 @@ struct DocumentImport: ViewModifier {
                 .frame(width: 0, height: 0)
             }
             .onChange(of: route?.id) {
-                guard openBrowser else { return }
+                guard reuseFolder, let currentFolder else { return }
                 route = nil
                 issue = nil
-                browsing = true
-            }
-            .sheet(isPresented: $browsing) {
-                HostedImportBrowser(folder: $currentFolder, format: format, multiple: multiple, receive: receive)
+                listing = currentFolder
             }
             .sheet(item: $listing, onDismiss: {
                 guard let item = pendingModel else { return }
                 pendingModel = nil
                 receive([item])
             }) { folder in
-                FilteredFileList(folder: folder, format: format, multiple: multiple) { urls in
-                    let items = ImportItem.documents(urls, format: format, in: folder)
-                    // Model selection is nested in the resources sheet. Retain
-                    // the directory grant now, but wait until the inner list
-                    // has closed before changing the controls presenting it.
-                    if format == .whisperModel, items.count == 1 {
-                        pendingModel = items[0]
-                    } else {
-                        receive(items)
+                if format.reusesFolder {
+                    FolderBrowser(initial: folder, format: format, multiple: multiple,
+                                  changed: { currentFolder = $0 }, receive: receive)
+                } else {
+                    FilteredFileList(folder: folder, format: format, multiple: multiple) { urls in
+                        let items = ImportItem.documents(urls, format: format, in: folder)
+                        // Keep the model's grant until the inner sheet has closed.
+                        if format == .whisperModel, items.count == 1 {
+                            pendingModel = items[0]
+                        } else {
+                            receive(items)
+                        }
                     }
                 }
             }
     }
 }
 
-/// A folder is granted explicitly and held only while this tool is open.
-/// Switching formats rebuilds the listing against that same grant.
-private struct HostedImportBrowser: View {
-    @Binding var folder: FilteredFolder?
+/// Shown only after a directory was granted. The original list remains
+/// available if the user cancels a request to switch directories.
+private struct FolderBrowser: View {
+    let initial: FilteredFolder
     let format: ImportFormat
     let multiple: Bool
+    let changed: (FilteredFolder) -> Void
     let receive: ([ImportItem]) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @State private var replacement: FilteredFolder?
     @State private var route: ImportRoute?
     @State private var issue: String?
 
     var body: some View {
-        Group {
-            if let folder {
-                FilteredFileList(folder: folder, format: format, multiple: multiple,
-                                 changeFolder: { route = .folder }) { urls in
-                    receive(ImportItem.documents(urls, format: format, in: folder))
-                }
-                .id(folder.id)
-            } else {
-                NavigationStack {
-                    ScrollView {
-                        Panel {
-                            Label("按文件夹筛选", systemImage: "folder.badge.plus")
-                                .font(.headline)
-                            Text("在「文件」中进入目标文件夹，点「打开」或「选取」。返回后只显示" + format.label + "文件。")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button { route = .folder } label: {
-                                Label("选择文件夹", systemImage: "folder")
-                                    .font(.body.weight(.semibold))
-                                    .frame(maxWidth: .infinity, minHeight: 24)
-                            }
-                            .toolboxProminent().buttonBorderShape(.capsule)
-                            .controlSize(.large)
-                            .accessibilityIdentifier("import-select-directory")
-                            Button { route = .directFiles } label: {
-                                Label("直接选择文件", systemImage: "doc")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .accessibilityIdentifier("import-select-direct")
-                            Text("直接选择时，容器可能显示全部格式，导入前仍会检查文件类型。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(16)
-                    }
-                    .background(ToolboxBackdrop())
-                    .navigationTitle(format.label)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("取消") { dismiss() }
-                        }
-                    }
-                }
-            }
+        let folder = replacement ?? initial
+        FilteredFileList(folder: folder, format: format, multiple: multiple,
+                         changeFolder: { route = .folder }) { urls in
+            receive(ImportItem.documents(urls, format: format, in: folder))
         }
-        .tint(Color.toolboxTint)
+        .id(folder.id)
         .safeAreaInset(edge: .top) {
             if issue != nil { ImportNotice(message: $issue).padding(.horizontal, 16) }
         }
         .background {
-            ImportPicker(route: route, format: format, multiple: multiple) { choice in
+            ImportPicker(route: route, format: format, multiple: false) { choice in
                 route = nil
                 switch choice {
                 case .cancelled: break
                 case .invalid(let reason): issue = reason
-                case .files(let files):
-                    receive(files)
-                    dismiss()
+                case .files: issue = "请选择文件夹。"
                 case .folder(let selected):
                     issue = nil
-                    folder = selected
+                    replacement = selected
+                    changed(selected)
                 }
             }
             .frame(width: 0, height: 0)
@@ -390,42 +349,23 @@ struct ImportAlternatives: View {
     let receive: ([ImportItem]) -> Void
     @State private var help = false
 
-    private var instructions: String {
-        if format == .drive { return "也可在「文件」中长按原件并拷贝，回到这里点「粘贴」。" }
-        if format == .documents {
-            return format.prefersBrowser
-                ? "直接选择一份文档后点「打开」。容器也可能显示其他格式，可用上方入口按文件夹筛选。"
-                : "选一份文件，再点「打开」。如无响应，取消后重选，或用文件夹筛选。"
-        }
-        if format.prefersBrowser {
-            return "按文件夹筛选时只显示" + format.label + "文件。直接选择时系统可能显示其他格式。"
-        }
-        return "选择文件夹后只列出" + format.label + "文件。也可在「文件」中拷贝原件再粘贴。"
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ResponsiveRow {
-                Button { route = format.prefersBrowser ? .directFiles : .folder } label: {
-                    Label(format.prefersBrowser ? "直接选择文件" : format == .drive ? "从文件夹选择" : "按文件夹筛选",
-                          systemImage: format.prefersBrowser ? "doc" : format == .drive ? "folder" : "line.3.horizontal.decrease.circle")
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier(format.prefersBrowser ? "import-direct" : "import-folder")
-                Spacer(minLength: 0)
+        ResponsiveRow {
+            Button { route = .folder } label: {
+                Label(format == .drive ? "从文件夹选择" : "按文件夹筛选",
+                      systemImage: format == .drive ? "folder" : "line.3.horizontal.decrease.circle")
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("import-folder")
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
                 PasteButton(supportedContentTypes: format.contentTypes) { providers in
                     accept(providers)
                 }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .accessibilityIdentifier("import-paste")
-            }
-            HStack(spacing: 6) {
-                Text(instructions)
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
                 Button { help = true } label: {
                     Label("导入帮助", systemImage: "questionmark.circle").labelStyle(.iconOnly)
                         .frame(width: 44, height: 44).contentShape(Rectangle())

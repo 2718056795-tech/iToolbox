@@ -8,6 +8,11 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testPDFThroughHostedFiles() {
+        checkImport("01-Pages", hosted: true)
+    }
+
+    @MainActor
     func testPDFThroughSystemFolderGrant() {
         checkImport("01-Pages", selectDirectory: true)
     }
@@ -25,7 +30,7 @@ final class FileImportTests: XCTestCase {
 
     @MainActor
     func testNotesFromTextThroughHostedDirectButton() {
-        // Exercise the actual secondary entry point in the hosted layout.
+        // Hosted and standalone layouts now share the same primary action.
         // This still opens Files. Do not grant the test app a folder.
         checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
                     hosted: true)
@@ -103,9 +108,9 @@ final class FileImportTests: XCTestCase {
         continueAfterFailure = false
         let name: String, tool: String, importID: String
         switch destination {
-        case .pdf: (name, tool, importID) = ("PDF", "PDF 工具", "pdf-import")
+        case .pdf: (name, tool, importID) = (hosted ? "HostedPDF" : "PDF", "PDF 工具", "pdf-import")
         case .notes: (name, tool, importID) = (hosted ? "HostedNotes" : "Notes", "笔记与转写",
-                                              hosted ? "import-direct" : "notes-import")
+                                              "notes-import")
         case .drive: (name, tool, importID) = ("Drive", "无线 U 盘", "drive-import")
         case .zemax: (name, tool, importID) = ("Zemax", "光学文件", "optics-import")
         case .codeV: (name, tool, importID) = ("CODE V", "光学文件", "optics-import")
@@ -284,8 +289,15 @@ final class FileImportTests: XCTestCase {
             }
         }
 
+        if hosted && !optics {
+            XCTAssertTrue(element("import-folder").waitForExistence(timeout: 8))
+            XCTAssertTrue(element("import-paste").exists)
+            XCTAssertFalse(element("import-direct").exists)
+            XCTAssertFalse(app.buttons["直接选择文件"].exists)
+            capture("Entry")
+        }
         tap(importer)
-        if optics {
+        if optics || hosted {
             XCTAssertFalse(element("import-select-directory").exists)
             XCTAssertFalse(element("import-select-direct").exists)
         }

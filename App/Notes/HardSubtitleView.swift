@@ -51,6 +51,11 @@ struct HardSubtitleView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .accessibilityIdentifier("screen-files")
+                Button { picking = .folder } label: {
+                    Label("按文件夹筛选视频", systemImage: "line.3.horizontal.decrease.circle")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityIdentifier("screen-video-folder")
             }
             Text("最长 30 分钟，每 0.5 秒取一帧。请保持前台。短句可能漏识别，画面里的其他文字也可能被读入，请核对字幕和时间。")
                 .font(.footnote).foregroundStyle(.secondary)

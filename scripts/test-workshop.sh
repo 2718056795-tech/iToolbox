@@ -30,6 +30,7 @@ xcodebuild "${args[@]}" test-without-building \
   -only-testing:WorkshopUI/AdaptiveLayoutTests/testDarkPDFShareButton \
   -only-testing:WorkshopUI/TableExtractorTests/testReadTableEditAndShareWord \
   -only-testing:WorkshopUI/DocumentWorkshopTests \
+  -only-testing:WorkshopUI/FilteredImportTests/testHostedFolderFilterOpensListAndReusesOnlyFolderRequests \
   -only-testing:WorkshopUI/FilteredImportTests/testConvertPDFToImagesFromFileTabAndSaveBoth \
   -resultBundlePath dist/Documents.xcresult || result=$?
 xcrun xcresulttool export attachments --path dist/Documents.xcresult --output-path dist/screens

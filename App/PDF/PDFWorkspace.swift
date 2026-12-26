@@ -125,19 +125,8 @@ struct PDFWorkspace: View {
     private var welcome: some View {
         Panel {
             VStack(spacing: 12) {
-                Image(systemName: "doc.on.doc.fill")
-                    .font(.system(size: 34, weight: .medium))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.toolboxTint)
-                    .padding(.vertical, 8)
-                    .accessibilityHidden(true)
-                Text("整理 PDF").font(.title2.bold())
-                Text("合并、拆分、旋转或压缩 PDF，也可以提取文字，给扫描件添加可搜索的文字层。")
-                    .font(.subheadline).foregroundStyle(Color.toolboxDetail).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 5)
                 Button { importing = .files } label: {
-                    Label("选择 PDF", systemImage: "folder")
+                    Label("选择 PDF", systemImage: "doc.badge.plus")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
@@ -146,7 +135,7 @@ struct PDFWorkspace: View {
                 .accessibilityIdentifier("pdf-import")
                 ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
                 Divider()
-                Text("最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件")
+                Text("可合并、拆分、旋转或提取文字。最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件。")
                     .font(.footnote).foregroundStyle(Color.toolboxDetail)
                     .multilineTextAlignment(.center)
             }

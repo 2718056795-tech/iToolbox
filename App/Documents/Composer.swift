@@ -305,7 +305,7 @@ struct Composer: View {
                     }
                 }
             }
-            Button { route = .directFiles } label: {
+            Button { route = .files } label: {
                 Label(tr("浏览文件", "Browse files"), systemImage: "folder")
             }.accessibilityIdentifier("document-files")
             Button { route = .folder } label: {

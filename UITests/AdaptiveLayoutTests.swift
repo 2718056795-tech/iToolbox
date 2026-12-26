@@ -175,7 +175,7 @@ final class AdaptiveLayoutTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-appearance", "2", "-UIPreferredContentSizeCategoryName",
-                               UIContentSizeCategory.large.rawValue, "-itb-contract-fixture"]
+                               UIContentSizeCategory.large.rawValue, "-itb-contract-fixture", "-itb-hosted-filter"]
         app.launch()
 
         func selectTab(_ title: String) {
@@ -204,6 +204,8 @@ final class AdaptiveLayoutTests: XCTestCase {
         pdf.tap()
         capture("PDFTools", title: "PDF 工具", control: app.buttons["pdf-import"].firstMatch)
 
+        XCTAssertTrue(elements["import-folder"].firstMatch.exists)
+        XCTAssertFalse(elements["import-direct"].firstMatch.exists)
         assertReadableButton(app.buttons["pdf-import"].firstMatch)
         selectTab("工具")
         capture("Tools", title: "工具", control: elements["tool-按大小压缩"].firstMatch)

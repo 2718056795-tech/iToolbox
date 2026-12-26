@@ -12,7 +12,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
         case .long: return ("PDF 转长图", "PDF to long image", "rectangle.portrait")
         case .pages: return ("整理与提取页面", "Organize pages", "rectangle.grid.2x2")
         case .crop: return ("裁剪页边", "Crop margins", "crop")
-        case .watermark: return ("添加水印", "Watermark", "textformat")
+        case .watermark: return ("添加水印", "Watermark", "drop")
         case .sign: return ("手写签名", "Sign PDF", "signature")
         case .cards: return ("证件排版与水印", "ID on A4", "person.text.rectangle")
         case .ink: return ("提取透明签名", "Extract signature", "pencil.tip.crop.circle")

@@ -30,6 +30,25 @@ final class FilteredImportTests: XCTestCase {
     }
 
     @MainActor
+    func testHostedFolderFilterOpensListAndReusesOnlyFolderRequests() {
+        let app = openFolder(in: "PDF 工具", hosted: true)
+        let controls = app.descendants(matching: .any)
+        let change = controls["import-change-folder"].firstMatch
+        let pdf = row("ITBPickerPages.pdf", in: app)
+        XCTAssertTrue(pdf.waitForExistence(timeout: 20))
+        XCTAssertTrue(change.isHittable)
+        XCTAssertFalse(controls["import-select-direct"].firstMatch.exists)
+        XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
+        capture("HostedFolder")
+        app.navigationBars.buttons["取消"].firstMatch.tap()
+        let filter = controls["import-folder"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        filter.tap()
+        XCTAssertTrue(pdf.waitForExistence(timeout: 15))
+        XCTAssertTrue(change.isHittable)
+    }
+
+    @MainActor
     func testImportValidPDFAlongsideBrokenFile() {
         let app = openFolder(in: "PDF 工具")
         let broken = row("ITBPickerBroken.pdf", in: app)
@@ -294,11 +313,12 @@ final class FilteredImportTests: XCTestCase {
 
     @MainActor
     private func openFolder(in tool: String, mode: String? = nil,
-                            scan: Bool = false, interrupted: Bool = false) -> XCUIApplication {
+                            scan: Bool = false, interrupted: Bool = false, hosted: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-itb-picker-fixture", "-itb-folder-fixture"]
+        if hosted { app.launchArguments.append("-itb-hosted-filter") }
         if scan { app.launchArguments.append("-itb-scan-fixture") }
         if interrupted { app.launchArguments += ["-itb-speech-fixture", "-itb-interrupted-fixture"] }
         app.launch()
