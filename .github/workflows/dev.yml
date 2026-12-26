@@ -4,6 +4,9 @@ on:
     branches: [dev]
     # Test-only workshop changes have their own simulator job. App changes still run all suites.
     paths-ignore:
+      - .github/workflows/dev-ui.yml
+      - UITests/WhisperTests.swift
+      - UITests/FileImportTests.swift
       - DocumentTests/**
       - document-tests.yml
       - scripts/test-workshop.sh
