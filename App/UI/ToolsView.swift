@@ -7,6 +7,7 @@ struct FileToolsView: View {
         ToolGroup("文档处理", .pdf, .notes)
         ToolGroup("文档转换", .toPDF, .fromPDF)
         ToolGroup("文字与表格", .imageText, .table)
+        ToolGroup("本机处理", .documents, .copies)
     }
 }
 
@@ -31,6 +32,7 @@ struct ToolsView: View {
 }
 
 private enum Tool {
+    case documents, copies
     case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, cad, optics
     #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
     case nfc
@@ -38,6 +40,8 @@ private enum Tool {
 
     var info: (name: String, detail: String, symbol: String, tint: Color) {
         switch self {
+        case .documents: return ("文档工坊", "扫描、签名、证件排版和工作流", "doc.viewfinder", .toolboxTint)
+        case .copies: return ("本地副本", "处理记录、重命名与再次导出", "folder.fill", .blue)
         case .download: return ("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle.fill", .toolboxTint)
         case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below.fill", .blue)
         case .pdf: return ("PDF 工具", "整理、压缩、提取文字与识别扫描件", "doc.on.doc.fill", .red)
@@ -59,6 +63,8 @@ private enum Tool {
 
     @MainActor @ViewBuilder var destination: some View {
         switch self {
+        case .documents: DocumentHub()
+        case .copies: DocumentHub(history:true)
         case .download: LinkDownloadView()
         case .drive: DriveView()
         case .cad: CADView()

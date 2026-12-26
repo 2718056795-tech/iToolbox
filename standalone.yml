@@ -3,6 +3,8 @@ include:
 targets:
   iToolbox:
     dependencies:
+      - target: Receive
+        embed: true
       - target: ToolboxWidget
         embed: true
     settings:
@@ -24,3 +26,15 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         INFOPLIST_FILE: Config/Widget.plist
         CODE_SIGN_ENTITLEMENTS: Config/Widget.entitlements
+  Receive:
+    type: app-extension
+    platform: iOS
+    sources: [Share]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).receive"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: Config/Receive.entitlements
+        INFOPLIST_FILE: Config/Receive.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES

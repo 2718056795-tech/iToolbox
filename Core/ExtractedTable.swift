@@ -14,10 +14,11 @@ struct ExtractedTable: Sendable {
         let text: String
     }
 
-    let page: Int
+    var page: Int
     let number: Int
     let estimated: Bool
     var rows: [[String]]
+    var merged: [Cell] = []
 
     var width: Int { rows.first?.count ?? 0 }
     var title: String { "第 \(page) 页 · 表 \(number)" }
@@ -32,7 +33,12 @@ struct ExtractedTable: Sendable {
         for cell in cells {
             rows[cell.rows.lowerBound][cell.columns.lowerBound] = cell.text
         }
-        return Self(page: page, number: number, estimated: false, rows: rows)
+        var seen = Set<String>()
+        let merged = cells.filter { cell in
+            (cell.rows.count > 1 || cell.columns.count > 1) &&
+            seen.insert("\(cell.rows.lowerBound)-\(cell.columns.lowerBound)").inserted
+        }
+        return Self(page: page, number: number, estimated: false, rows: rows, merged: merged)
     }
 
     /// Vision's normalized coordinates start at the bottom left. Group by

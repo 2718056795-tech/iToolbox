@@ -33,6 +33,8 @@ with zipfile.ZipFile(archive) as package:
     assert any(row.startswith("CDGM\tH-K9L\t") for row in glass)
     assert not any(f.lower().endswith((".stp", ".step", ".seq", ".zmx")) for f in files)
     app = plistlib.loads(package.read(root + "Info.plist"))
+    assert app["NSCameraUsageDescription"].strip()
+    assert package.getinfo(root + "ZIPFoundation-LICENSE.txt").file_size > 0
     assert not app["CFBundleIdentifier"].endswith(".picker")
     # The two lens formats must remain distinct in both app targets.
     imports = app.get("UTImportedTypeDeclarations", [])
@@ -68,6 +70,11 @@ with zipfile.ZipFile(archive) as package:
             assert marker.encode() not in executable, f"NFC placeholder in compatible IPA: {marker}"
     assert any(f.startswith(root + "PlugIns/") for f in files) == standalone
     if standalone:
+        share = root + "PlugIns/Receive.appex/"
+        receive = plistlib.loads(package.read(share + "Info.plist"))
+        assert package.getinfo(share + receive["CFBundleExecutable"]).file_size > 0
+        assert receive["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.share-services"
+        assert receive["SharedGroup"] == app["SharedGroup"]
         widget = root + "PlugIns/ToolboxWidget.appex/"
         info = plistlib.loads(package.read(widget + "Info.plist"))
         assert package.getinfo(widget + info["CFBundleExecutable"]).file_size > 0

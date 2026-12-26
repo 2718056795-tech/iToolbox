@@ -137,11 +137,19 @@ enum ExcelWorkbook {
         for (c, size) in widths.enumerated() {
             cols += "<col min=\"\(c + 1)\" max=\"\(c + 1)\" width=\"\(size)\" customWidth=\"1\"/>"
         }
+        var spans = [String]()
+        for cell in table.merged {
+            let r = cell.rows, c = cell.columns
+            guard r.lowerBound >= 0, c.lowerBound >= 0, r.upperBound < table.rows.count, c.upperBound < width,
+                  r.allSatisfy({ i in c.allSatisfy { j in (i == r.lowerBound && j == c.lowerBound) || table.rows[i][j].isEmpty } }) else { continue }
+            spans.append("<mergeCell ref=\"\(columns[c.lowerBound])\(r.lowerBound+1):\(columns[c.upperBound])\(r.upperBound+1)\"/>")
+        }
+        let merges = spans.isEmpty ? "" : "<mergeCells count=\"\(spans.count)\">\(spans.joined())</mergeCells>"
         return """
         <worksheet xmlns="\(spreadsheet)">
         <sheetPr><tabColor rgb="FF29966F"/></sheetPr>
         <dimension ref="A1:\(columns[width-1])\(table.rows.count)"/>
-        <cols>\(cols)</cols><sheetData>\(data)</sheetData></worksheet>
+        <cols>\(cols)</cols><sheetData>\(data)</sheetData>\(merges)</worksheet>
         """
     }
 

@@ -20,6 +20,26 @@ final class ExcelWorkbookTests: XCTestCase {
         return String(decoding: xml, as: UTF8.self)
     }
 
+    func testKeepMergedCellsUnlessUserEditsCoveredValue() throws {
+        let cells = [
+            ExtractedTable.Cell(rows:0...0,columns:0...1,text:"发票"),
+            ExtractedTable.Cell(rows:1...1,columns:0...0,text:"00001234"),
+            ExtractedTable.Cell(rows:1...1,columns:1...1,text:"-123.45")
+        ]
+        var grid = try XCTUnwrap(ExtractedTable.structured(cells+[cells[0]], page:1,number:1))
+        func sheet(_ grid:ExtractedTable) throws -> String {
+            let file = try ExcelWorkbook.write([grid],into:directory())
+            return try part(Data(contentsOf:file),"xl/worksheets/sheet1.xml")
+        }
+        let first = try sheet(grid)
+        XCTAssertTrue(first.contains(#"<mergeCells count="1"><mergeCell ref="A1:B1"/>"#))
+        XCTAssertTrue(first.contains("00001234"))
+        XCTAssertTrue(first.contains("-123.45"))
+        grid.rows[0][1] = "已校正"
+        XCTAssertFalse(try sheet(grid).contains("<mergeCells"))
+        XCTAssertTrue(try sheet(grid).contains("已校正"))
+    }
+
     func testSheetOrderReferencesAndEdits() throws {
         var row = Array(repeating: "", count: 64)
         row[0] = "咖啡 ☕️"

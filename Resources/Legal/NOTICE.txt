@@ -46,3 +46,6 @@ https://github.com/yt-dlp/yt-dlp/tree/525b8ebc637f3b8c85172755d6a606bd741b4080/y
 file-type • Copyright Sindre Sorhus • MIT
 https://github.com/sindresorhus/file-type/tree/5c400da13d4c03aefa9604f6fccefbd1da6dc689/source
 根据 index.js、detectors/ebml.js 移植媒体文件签名及 EBML 类型识别，加入原件保存前的容器检查。见 FileType-LICENSE。
+
+Document archive support uses ZIPFoundation 0.9.21 (e7048f0569f0ba37df26f8357f560b9d25e9a284)
+https://github.com/weichsel/ZIPFoundation — MIT, see ZIPFoundation-LICENSE.txt.

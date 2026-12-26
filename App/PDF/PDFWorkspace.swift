@@ -357,6 +357,7 @@ struct PDFWorkspace: View {
 private struct PDFOutputView: View {
     let export: PDFExport
     @Environment(\.dismiss) private var dismiss
+    @State private var request: DocumentLaunch?
     @State private var share = false
 
     private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal) }
@@ -383,6 +384,15 @@ private struct PDFOutputView: View {
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
+                    if !export.files.isEmpty && export.files.allSatisfy({ $0.url.isPDF }) {
+                        Menu {
+                            ForEach([DocumentTool.compress,.crop,.watermark,.sign,.long,.jpg,.store]) { tool in
+                                Button(tool.name, systemImage:tool.symbol) {
+                                    request = DocumentLaunch(tool:tool,files:export.files.map(\.url))
+                                }
+                            }
+                        } label: { Label("继续处理或保存在本机", systemImage:"wand.and.stars") }
+                    }
                     if export.mode == .images {
                         SaveImagesButton(files: export.files, folder: export.folder)
                     }
@@ -403,6 +413,7 @@ private struct PDFOutputView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.accessibilityIdentifier("pdf-output-close") } }
         }
         .presentationDetents([.medium, .large])
+        .sheet(item:$request) { launch in Composer(launch:launch).environment(DocumentLibrary()) }
         .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url)) }
     }
 }

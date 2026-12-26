@@ -81,7 +81,7 @@ struct SettingsView: View {
     private static let licenses: [License] = [
         "NOTICE", "MiniWatts-LICENSE", "MiniWatts-NOTICE", "WhisperCpp-LICENSE", "Whisper-LICENSE",
         "ggml-LICENSE", "Three-LICENSE", "OCCT-LICENSE", "OCCT-EXCEPTION",
-        "ParseVideo-LICENSE", "YTDLP-LICENSE", "FileType-LICENSE"
+        "ParseVideo-LICENSE", "YTDLP-LICENSE", "FileType-LICENSE", "ZIPFoundation-LICENSE"
     ].compactMap { name in
         guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty else { return nil }

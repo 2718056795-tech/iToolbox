@@ -348,6 +348,7 @@ private final class MediaSession: ObservableObject {
 struct MediaWorkbench: View {
     let mode: MediaJob
     var downloads: [DownloadedFile] = []
+    @State private var layoutRequest: DocumentLaunch?
     @State private var loadedDownloads = false
     private let ownsBackdrop: Bool
     @StateObject private var session: MediaSession
@@ -413,6 +414,15 @@ struct MediaWorkbench: View {
                 CutoutIssues(title: "未能导入", items: session.importIssues)
             }
             options.disabled(session.busy)
+            if mode == .toPDF {
+                Button {
+                    layoutRequest = DocumentLaunch(tool:.compose,files:session.inputs.map(\.url))
+                } label: {
+                    Label("调整顺序、纸张与大小",systemImage:"rectangle.stack")
+                }
+                .disabled(session.busy)
+                .accessibilityIdentifier("media-arrange")
+            }
             Section {
                 if session.busy {
                     ProgressView(session.status)
@@ -475,6 +485,9 @@ struct MediaWorkbench: View {
         }
         .modifier(DocumentImport(route: $documents, format: mode.fileFormat, multiple: mode.multi,
                                  issue: $session.failure, receive: receive))
+        .sheet(item: $layoutRequest) { request in
+            Composer(launch:request).environment(DocumentLibrary())
+        }
         .sheet(item: $share) { batch in MediaShare(files: batch.files.map(\.url)) }
         .onExitTool { session.cancel() }
     }

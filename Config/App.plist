@@ -28,6 +28,8 @@
 	<string>通过同一局域网的浏览器发送和接收你选择的文件。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>将你选择的音视频在本机转成带时间戳的笔记。仅使用设备端识别，不录音。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>仅在你选择扫描时，用相机在本机拍摄并校正文稿或证件。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>仅在你选择存入相册时添加下载或转换的照片与视频。</string>
 	<key>UIApplicationSceneManifest</key>
