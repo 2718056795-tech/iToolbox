@@ -10,6 +10,10 @@
 |[XcodeGen](https://github.com/yonaskolb/XcodeGen/releases/tag/2.49.1)|2.49.1，MIT|仅构建机使用。[安装脚本](../scripts/install-xcodegen.sh)固定下载并核对 SHA-256。Actions checkout 和 upload-artifact 同样不打入应用|
 |Python 与检查器|仅测试机|openpyxl、pypdf、Pillow、ReportLab、Poppler、DejaVu Sans 用于检查和合成样本。应用不携带这些库或字体文件|
 
+## 第 45 版转换核对
+
+[23 个候选项目和使用边界](ConversionResearch.md)。WordDocument 复用原 ExcelWorkbook 的 ZIP 写入逻辑，只生成内部固定部件名和本地关系。Swift 读取器回查正文与校验值。Python 的 python-docx、PyMuPDF、Pillow、NumPy、openpyxl、Tesseract 和桌面 LibreOffice 仅在测试机用于检查文件，不作为 iOS 产品组件分发。测试环境工具的许可证不涵盖将它们嵌入应用。
+
 ## 与原功能的关系
 
 已有硬件工具、媒体、CAD 与光学功能保持原有边界。充电工具参考 MiniWatts（Apache-2.0）。录音转写使用 whisper.cpp 及 ggml（MIT），模型按既有方式单独下载或导入。3D 处理使用 Three.js（MIT）、occt-import-js（LGPL-2.1）及 Open CASCADE（LGPL-2.1 与例外），保留[源码和重建说明](CAD.md)。光学数据采用 CC0，已有下载器相关代码的 parse-video、yt-dlp、file-type 来源和许可见 NOTICE。原工具的硬件接口、分发条款和外部内容授权需独立评估。当前目标是 iToolbox 个人开发构建，未审核 App Store 合规性。

@@ -4,7 +4,9 @@
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
-**第 44 版文件页**　PDF 编辑功能在「PDF 工具」，图片转换在「文档转换」，原图核对和跨页合并在「提取表格」。向下滚动可打开「扫描文稿」「证件排版」「本地副本」和「工作流」。长按工具可以收藏。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
+**第 45 版源代码**　「文件 → PDF 工具 → PDF 转 Word」可选择可编辑正文、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。请核对文字识别，整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md)
+
+**文件页**　PDF 编辑功能在「PDF 工具」，图片转换在「文档转换」，原图核对和跨页合并在「提取表格」。向下滚动可打开「扫描文稿」「证件排版」「本地副本」和「工作流」。长按工具可以收藏。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
 
 [竞品与交互依据](Docs/CompetitorAnalysis.md) · [文档需求](Docs/ProductRequirements.md) · [后续工作](Docs/FeatureRoadmap.md) · [依赖许可](Docs/Dependencies.md)
 
@@ -206,9 +208,9 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 **直接导入 TXT 或 Word**
 
-打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。首次选择时轻点一份 TXT 或 DOCX 的缩略图，正文会进入编辑器。应用只编辑副本。旧版 DOC 请先用 Word 另存为 DOCX。
+打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。第 45 版选一份 TXT 或 DOCX 后再点「打开」。请等待正文进入编辑器。应用只编辑副本。旧版 DOC 请先用 Word 另存为 DOCX。
 
-如果点选后仍停留在系统「文件」，先确认云盘原件已经下载，再关闭选择器并重新打开。重选时应用改为申请只读访问。看到勾选标记后，只选一份并点右上角的「打开」。部分宿主会改变系统选择器的样式。如果系统仍未返回，可以拷贝原件后粘贴，或按文件夹筛选，授权原文件所在目录后选取文件。无需将文件发送给任何服务器。
+如果点选后仍停留在系统「文件」，先确认云盘原件已经下载，再关闭选择器并重新打开。第 45 版笔记初次选取使用只读访问，取消后重新选取改为申请临时副本。看到勾选标记后，只选一份并点右上角的「打开」。部分宿主会改变系统选择器的样式。如果系统仍未返回，可以拷贝原件后粘贴，或按文件夹筛选，授权原文件所在目录后选取文件。无需将文件发送给任何服务器。
 
 **直接选择 3D 文件**
 
@@ -230,9 +232,9 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 |:---:|:---:|:---:|
 | [![系统「文件」中选择 ZMX](Docs/Screens/ZemaxFiles.png)](Docs/Screens/ZemaxFiles.png) | [![Zemax 导入结果](Docs/Screens/ZemaxResult.png)](Docs/Screens/ZemaxResult.png) | [![CODE V 导入结果](Docs/Screens/CodeVResult.png)](Docs/Screens/CodeVResult.png) |
 
-### 笔记直选实测
+### 笔记直选历史记录
 
-在「文件」里分别点选 GBK 中文 TXT、DOCX 和两页 PDF，验证编辑器中的正文。另测了取消后重选一份 TXT 并确认「打开」的流程。本轮 12 项文件导入测试均通过。此前系统「文件」曾在点选后没有交回文件，第三方云盘或 LiveContainer 中仍需实机检查。
+在「文件」里分别点选 GBK 中文 TXT、DOCX 和两页 PDF，验证编辑器中的正文。另测了取消后重选一份 TXT 并确认「打开」的流程。该旧版记录的 12 项文件导入测试通过。第 44 版回归出现 TXT 直选超时，最新状态见[测试记录](Docs/WorkshopTests.md)。此前系统「文件」曾在点选后没有交回文件，第三方云盘或 LiveContainer 中仍需实机检查。
 
 | TXT 选取前 | TXT 正文 | DOCX 选取前 | DOCX 正文 |
 |:---:|:---:|:---:|:---:|
@@ -258,7 +260,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 两张照片来自 scikit-image 0.25.2，均按 CC0 提供。相机由 [Lav Varshney](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L339-L358) 拍摄，咖啡杯由 [Rachel Michetti](https://github.com/scikit-image/scikit-image/blob/v0.25.2/skimage/data/_fetchers.py#L912-L926) 拍摄，鸣谢 Pikolo Espresso Bar。
 
-PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件选择与读取逻辑。笔记的「文档」模式、PDF 工具、字幕、3D 模型、光学文件和无线 U 盘请求系统先准备副本。大型媒体和文件夹使用临时访问权限。收到选择后按当前工具核对格式，在后台创建临时工作副本。多选 PDF 遇到损坏、受限或超出页数的文件时，会保留其余可用的文件，在页面上提示未导入的原因。在 PDF 和笔记页点导入按钮下方的问号可查看排查方法。无线 U 盘用「从文件夹选择」添加要共享的普通文件，不会共享整个文件夹。
+PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件选择与读取逻辑。PDF 工具、字幕、3D 模型、光学文件和无线 U 盘默认请求系统先准备副本。大型媒体和文件夹使用临时访问权限。收到选择后按当前工具核对格式，在后台创建临时工作副本。多选 PDF 遇到损坏、受限或超出页数的文件时，会保留其余可用的文件，在页面上提示未导入的原因。在 PDF 和笔记页点导入按钮下方的问号可查看排查方法。无线 U 盘用「从文件夹选择」添加要共享的普通文件，不会共享整个文件夹。
 
 若已选中的文件只剩临时后缀，例如 `笔记.docx.tmp`，会尝试恢复原来的扩展名。对于缺少扩展名或仅有 `.tmp`、`.temp` 的文件，只有 PDF 工具和文档模式会检查 PDF 文件头，再由 PDFKit 确认页数及权限。不会为了识别文件类型而打开目录中的其他文件。
 

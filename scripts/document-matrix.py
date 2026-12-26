@@ -11,6 +11,8 @@ def track(nums, state, method, risk, test, todo, lib="—"):
     for n in nums.split():
         status[n]=(state,method,lib,risk,test,todo)
 
+track("01","部分","PDFKit / Vision + WordDocument","可编辑正文不保版式，整页图片不可编辑，字体映射可能缺字","Swift 读回、文字与横竖版面检查","原生表格、段落及多栏阅读顺序")
+track("43","部分","多图合成 + 本机逐页 OCR + WordDocument","工作流导出正文，不复刻原版式","模拟器用例见专项记录","弱光拍摄及段落还原")
 track("02 44","扩展","Vision + TableReader + ExcelWorkbook","原图校正、低置信提示、跨度与同表头拼接、30 页上限","XLSX / CSV 已用独立读取器核对","真实票据与混合语言验证")
 track("04","扩展","PDFRaster 及 JPG 转码","旋转、裁框和透明底","模拟器重开 JPG、PNG","补 JPG 画质与跨应用验证")
 track("05 24","已有","PDFPageText + Vision","无文字页、混排和分栏","PDFProcessorTests","阅读顺序与低清扫描件")
@@ -35,12 +37,12 @@ track("82","已有","WhisperEngine、SpeechPCM、WhisperStore","本机导入模�
 track("86","扩展","保存副本时按前缀和编号命名","原件和原扩展名保持不变","模拟器批量命名和原件校验","自定义起始编号")
 track("89","新增 ZIP","ZIPFoundation 顺序压缩和展开","仅 ZIP，平铺，拒绝链接与空文件，512 MiB、1000 条","模拟器往返，Linux 取消与重名","大归档检查与错误提示","ZIPFoundation")
 track("91","已有","原无线 U 盘服务","仅用户启动后在局域网传输","原回环测试","真机局域网权限")
-track("94","新增部分","DocumentRecord + 受保护批次目录","仅记录主动保存的工坊副本","模拟器保存、列出、删除","跨工具最近打开与撤销删除")
+track("94","新增部分","DocumentRecord + 受保护批次目录","仅记录主动保存的本地副本","模拟器保存、列出、删除","跨工具最近打开与撤销删除")
 track("95","新增基础","Recipe + DocumentStep","末步交互核对与手动分享，签名需单独确认","模拟器运行模板与无效顺序测试","更多参数、分支、重试")
 track("96","扩展","ShareLink + 独立版 Receive 扩展","扩展需 App Group，兼容版只向外分享","包结构检查，签名待测","独立签名真机接收")
 assert first <= set(status)
 
-out=["# iToolbox 100 项功能矩阵","","按 [原文件](offline100.md) 编号。★ 为本次指定的 30 项。离线与系统列是技术目标，真机验收另计。库列列出当前实现或评估候选，未发布项均需复审。状态依据第 43 版代码，验证范围见[测试报告](WorkshopTests.md)。SDK 表示 Apple 系统条款。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
+out=["# iToolbox 100 项功能矩阵","","按 [原文件](offline100.md) 编号。★ 为本次指定的 30 项。离线与系统列是技术目标，真机验收另计。库列列出当前实现或评估候选，未发布项均需复审。状态依据第 45 版代码，验证范围见[测试报告](WorkshopTests.md)。SDK 表示 Apple 系统条款。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
 for n,title,kind,body in rows:
     parts=body.split("。")
     method=parts[0]
