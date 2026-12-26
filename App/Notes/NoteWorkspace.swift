@@ -392,6 +392,10 @@ struct NoteWorkspace: View {
             if resources.language != "zh-HK" { whisperSettings }
         }
         .task(id: resources.language) { await resources.refresh() }
+        .task(id: assets.mode) {
+            guard assets.mode == .whisper, assets.ready else { return }
+            _ = try? await assets.route(for: resources.language).context()
+        }
     }
 
     private var whisperSettings: some View {

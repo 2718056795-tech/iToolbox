@@ -28,8 +28,8 @@ final class SearchablePDFTests: XCTestCase {
         }
 
         tap(app.tabBars.buttons["文件"].firstMatch, named: "文件标签页")
-        tap(elements["tool-PDF 工具"].firstMatch, named: "PDF 工具")
-        tap(elements["import-folder"].firstMatch, named: "按文件夹筛选")
+        tap(app.buttons["tool-PDF 工具"].firstMatch, named: "PDF 工具")
+        tap(app.buttons["import-folder"].firstMatch, named: "按文件夹筛选")
         let name = "ITBPickerScan.pdf"
         let scan = elements.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         tap(scan, named: name)

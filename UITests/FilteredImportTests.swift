@@ -360,7 +360,14 @@ final class FilteredImportTests: XCTestCase {
 
     @MainActor
     private func row(_ filename: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
+        // Prefer buttons and static text. A descendants(.any) query walks the
+        // whole SwiftUI tree and has timed out while the result list is on screen.
+        let named = NSPredicate(format: "label CONTAINS %@", filename)
+        let button = app.buttons.matching(named).firstMatch
+        if button.exists { return button }
+        let text = app.staticTexts.matching(named).firstMatch
+        if text.exists { return text }
+        return app.otherElements.matching(named).firstMatch
     }
 
     @MainActor

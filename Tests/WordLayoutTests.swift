@@ -259,8 +259,48 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains("Hello wrapped"))
         XCTAssertTrue(doc.contains("sentence here"))
         XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        XCTAssertTrue(doc.contains("PingFang SC"))
+        XCTAssertTrue(doc.contains("Helvetica Neue"))
         XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
         XCTAssertFalse(doc.contains("word/media/image"))
+    }
+
+    func testTableShadingColumnWidthAndQualityReport() throws {
+        let url = try destination()
+        let header = WordShape(rect: CGRect(x: 36, y: 90, width: 520, height: 28),
+                               fill: 0x366092, stroke: nil, lineWidth: 0)
+        let rule = WordShape(rect: CGRect(x: 36, y: 150, width: 520, height: 1.5),
+                             fill: 0x8AA0B8, stroke: nil, lineWidth: 0)
+        let page = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
+            WordLine(text: "项目", rect: CGRect(x: 48, y: 96, width: 40, height: 14),
+                     fontSize: 11, bold: true, color: 0xFFFFFF),
+            WordLine(text: "金额", rect: CGRect(x: 470, y: 96, width: 40, height: 14),
+                     fontSize: 11, bold: true, color: 0xFFFFFF),
+            WordLine(text: "服务费", rect: CGRect(x: 48, y: 128, width: 48, height: 14),
+                     fontSize: 11, bold: false, color: 0x10203A),
+            WordLine(text: "1,250.00", rect: CGRect(x: 470, y: 128, width: 62, height: 14),
+                     fontSize: 11, bold: false, color: 0x10203A)
+        ], graphics: [], shapes: [header, rule])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("<w:tbl>"))
+        XCTAssertTrue(doc.contains("w:fill=\"366092\""))
+        XCTAssertTrue(doc.contains("w:val=\"single\""))
+        XCTAssertTrue(doc.contains("<w:gridCol "))
+        var report = WordQualityReport()
+        try report.add(page)
+        XCTAssertEqual(report.pages, 1)
+        XCTAssertEqual(report.vectorShapes, 2)
+        XCTAssertEqual(report.tables, 1)
+        XCTAssertEqual(report.scannedPages, 0)
+        XCTAssertTrue(report.overflowWarnings.isEmpty)
+        XCTAssertGreaterThanOrEqual(report.editableParagraphs, 4)
+        var scan = WordQualityReport()
+        try scan.add(WordPage(points: page.points, lines: [], graphics: [
+            WordGraphic(png: blue, rect: CGRect(x: 0, y: 0, width: 200, height: 200))
+        ]))
+        XCTAssertEqual(scan.scannedPages, 1)
+        XCTAssertTrue(scan.summary.contains("整页识字"))
     }
 
     func testCancellationBetweenPagesCleansUpArchive() async throws {

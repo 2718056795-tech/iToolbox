@@ -74,7 +74,9 @@ extension DocumentStep: ProcessingNode {
         guard !files.isEmpty else { throw DocumentIssue.invalid }
         switch tool {
         case .word:
-            return try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress)
+            var product = try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress)
+            product.baseline = files.count == 1 ? files[0] : nil
+            return product
         case .cards:
             return DocumentProduct(files: try PhotoEngine.cards(files, step: self, folder: folder))
         case .filter, .ink:

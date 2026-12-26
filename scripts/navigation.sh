@@ -5,7 +5,7 @@ mkdir -p dist
 exec > >(tee dist/navigation.log) 2>&1
 suite=${1:-all}
 case "$suite" in
-    imports|layout|navigation|media|all) ;;
+    imports|layout|navigation|documents|media|all) ;;
     *) echo "Unknown simulator suite" >&2; exit 2 ;;
 esac
 # Only the sample publisher exposes its synthetic Documents folder.
@@ -116,6 +116,10 @@ fi
 imports=(FileImportTests DeviceSummaryTests)
 media=(DownloadActionsTests MediaOperationTests PhotoWriteTests VideoGIFTests WhisperTests)
 layout=(AdaptiveLayoutTests CADAndOpticsTests NavigationTests ReportTests)
+# PDF conversion, folder import and table review used to share the navigation
+# simulator with notes and gallery tests. That job hit the 70 minute cap after
+# accessibility queries stalled. Keep those document flows on their own phone.
+documents=(DocumentWorkshopTests FilteredImportTests SearchablePDFTests PDFTests TableExtractorTests)
 if [[ "$suite" == media || "$suite" == all ]]; then
     whisper_sample=0
     bash scripts/seed-whisper-test.sh "$phone" "$bid" || whisper_sample=$?
@@ -143,6 +147,7 @@ select_suite() {
 select_suite imports "${imports[@]}"
 select_suite media "${media[@]}"
 select_suite layout "${layout[@]}"
+select_suite documents "${documents[@]}"
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
 run_suite() {

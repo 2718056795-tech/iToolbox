@@ -74,8 +74,18 @@ struct ResultPreview: View {
     var files: [URL] { (published ?? saved)?.files ?? product.files }
     var body: some View {
         VStack(spacing: 10) {
-            if let notice = product.notice {
+            if let quality = product.quality {
+                WordQualityCard(report: quality)
+            } else if let notice = product.notice {
                 Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
+            if let baseline = product.baseline, baseline.isPDF, product.files.first?.pathExtension.lowercased() == "docx" {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tr("原 PDF 对照", "Original PDF")).font(.subheadline.weight(.semibold))
+                    ResultPDFView(url: baseline).frame(minHeight: 220)
+                }
+                .padding(.horizontal)
+                .accessibilityIdentifier("word-original-preview")
             }
             if product.missed && product.before == 0 { Text("前序压缩未达到目标").foregroundStyle(.orange) }
             if product.before > 0 {
@@ -161,6 +171,51 @@ struct ResultPreview: View {
         .problem($error)
     }
 }
+/// Conversion counts stay on the result sheet so the user can compare them
+/// with the original PDF before saving the Word copy.
+private struct WordQualityCard: View {
+    let report: WordQualityReport
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("转换质量体检", "Conversion check")).font(.subheadline.weight(.semibold))
+            qualityRow(tr("页数", "Pages"), "\(report.pages)")
+            qualityRow(tr("保留原图", "Original images"), "\(report.nativeImages)")
+            qualityRow(tr("矢量图形", "Vector shapes"), "\(report.vectorShapes)")
+            qualityRow(tr("可编辑段落", "Editable paragraphs"), "\(report.editableParagraphs)")
+            qualityRow(tr("表格", "Tables"), "\(report.tables)")
+            if report.scannedPages > 0 {
+                Label(tr("有 \(report.scannedPages) 页没有可提取文字，需要整页识字。",
+                         "\(report.scannedPages) pages have no extractable text. Use OCR to edit them."),
+                      systemImage: "text.viewfinder")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+            ForEach(report.overflowWarnings, id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("word-quality")
+    }
+
+    private func qualityRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).monospacedDigit()
+        }
+        .font(.subheadline)
+        .frame(minHeight: 28)
+    }
+}
+
 extension View {
     func problem(_ message: Binding<String?>) -> some View {
         alert(

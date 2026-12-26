@@ -10,6 +10,7 @@ struct LinkDownloadView: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.scenePhase) private var phase
     @State private var photoAccess = PhotoExport.access
+    @State private var showingActions = false
 
     private enum Replacement { case clear, resolve }
     private static var initialText: String {
@@ -317,24 +318,43 @@ struct LinkDownloadView: View {
     @ViewBuilder private var moreActions: some View {
         let choices = session.actions
         if !choices.isEmpty {
-            Menu {
-                ForEach(choices, id: \.self) { action in
-                    Button { session.open(action) } label: {
-                        Label(action.rawValue, systemImage: action.icon)
+            // A system menu reports a frame whose activation point is often
+            // invalid near the bottom bar. Keep the same entry identifier and
+            // reveal full-width buttons with a real 44 pt hit target.
+            VStack(spacing: 8) {
+                Button {
+                    showingActions = true
+                } label: {
+                    HStack {
+                        Label("继续处理所选", systemImage: "square.stack.3d.up")
+                        Spacer()
+                        Image(systemName: showingActions ? "chevron.up" : "chevron.down")
+                            .font(.caption.bold()).accessibilityHidden(true)
                     }
-                    .accessibilityIdentifier("link-open-" + action.rawValue)
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack {
-                    Label("继续处理所选", systemImage: "square.stack.3d.up")
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("link-continue")
+                .accessibilityValue(showingActions ? "已展开" : "已收起")
+                .disabled(session.busy)
+                if showingActions {
+                    ForEach(choices, id: \.self) { action in
+                        Button {
+                            showingActions = false
+                            session.open(action)
+                        } label: {
+                            Label(action.rawValue, systemImage: action.icon)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("link-open-" + action.rawValue)
+                    }
                 }
-                .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .accessibilityIdentifier("link-continue")
-            .disabled(session.busy)
+            .onChange(of: session.selectedCount) { _, _ in showingActions = false }
         }
     }
 

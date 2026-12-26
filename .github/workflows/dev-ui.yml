@@ -29,7 +29,7 @@ jobs:
             contains(github.event.head_commit.message, '[ui-appearance]') && '["layout","navigation","media"]' ||
             contains(github.event.head_commit.message, '[ui-media]') && '["media"]' ||
             contains(github.event.head_commit.message, '[ui-imports]') && '["imports"]' ||
-            '["layout","navigation","imports","media"]') }}
+            '["layout","navigation","documents","imports","media"]') }}
     concurrency:
       group: itoolbox-${{ matrix.suite == 'navigation' && 'workspaces' || matrix.suite }}-macos-15-${{ github.ref }}
       cancel-in-progress: false

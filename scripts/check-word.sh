@@ -61,7 +61,7 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
 }
 SWIFT
 
-sources=(Core/{WordDocument,WordPage,WordLayout,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
+sources=(Core/{WordDocument,WordPage,WordLayout,WordQuality,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
 if [[ $OSTYPE == darwin* ]]; then
     # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
     sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch}.swift)
@@ -199,6 +199,7 @@ with ZipFile("mixed.docx") as archive:
     assert logo.mode in ("RGBA", "LA") and logo.getextrema()[-1][0] == 0
     xml = archive.read("word/document.xml")
     assert b"wps:wsp" in xml and b"srgbClr val=\"366092\"" in xml
+    assert b"PingFang SC" in xml and b"Helvetica Neue" in xml
     assert xml.count(b"<w:sectPr>") == 1
 print("PASS mixed: A4 page, transparent logo, DrawingML rules, bilingual labels, amounts, footer")
 

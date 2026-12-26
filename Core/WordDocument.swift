@@ -26,6 +26,7 @@ enum WordDocument {
         fileprivate var mixedSection: String?
         fileprivate var graphicCount = 0
         fileprivate var drawingCount = 0
+        fileprivate(set) var quality = WordQualityReport()
 
         mutating func append(text input: String) throws {
             try Task.checkCancellation()
@@ -160,6 +161,7 @@ enum WordDocument {
             guard count == 0 || mixedSection != nil else { throw invalid }
             guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
             let layout = try WordLayout(page)
+            try quality.add(page)
             if let section = mixedSection {
                 text += spacer(20, section: section)
             }
@@ -238,7 +240,7 @@ enum WordDocument {
                     index += 1
                 } else {
                     let table = layout.table(at: index)
-                    try appendRows(layout, range: index..<table.end, edges: table.edges)
+                    try appendRows(layout, range: index..<table.end, edges: table.edges, shapes: page.shapes)
                     index = table.end
                 }
                 let last = layout.rows[index - 1]
@@ -265,12 +267,22 @@ enum WordDocument {
             paragraphStart(height, section: section) + "</w:p>"
         }
 
-        private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int]) throws {
+        private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int], shapes: [WordShape]) throws {
             text += """
                 <w:tbl><w:tblPr><w:tblW w:w="\(layout.width)" w:type="dxa"/><w:tblBorders>
                 """
+            // Column edges already follow the PDF gaps. Draw a hairline only
+            // when a source rule sits on the table, so a statement without a
+            // grid does not gain borders it never had.
+            let ruled = shapes.contains { shape in
+                shape.rect.height <= 3 && shape.rect.width > 40
+            }
             for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
-                text += "<w:\(edge) w:val=\"nil\"/>"
+                if ruled {
+                    text += "<w:\(edge) w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"B7C3D0\"/>"
+                } else {
+                    text += "<w:\(edge) w:val=\"nil\"/>"
+                }
             }
             text += "</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar>"
             for edge in ["top", "left", "bottom", "right"] {
@@ -297,7 +309,7 @@ enum WordDocument {
                     let first = column
                     while column + 2 < edges.count, edges[column + 1] < cell.right { column += 1 }
                     let left = edges[first], right = edges[column + 1]
-                    text += cellStart(right - left, span: column - first + 1)
+                    text += cellStart(right - left, span: column - first + 1, fill: shading(cell, row: row, layout: layout, shapes: shapes))
                     try paragraph(cell, height: row.height, left: left, right: right, scale: layout.scale)
                     text += "</w:tc>"
                     column += 1
@@ -312,9 +324,30 @@ enum WordDocument {
             text += "</w:tbl>"
         }
 
-        private func cellStart(_ width: Int, span: Int) -> String {
+        private func cellStart(_ width: Int, span: Int, fill: String? = nil) -> String {
             let merge = span > 1 ? "<w:gridSpan w:val=\"\(span)\"/>" : ""
-            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)</w:tcPr>"
+            let shade = fill.map { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\($0)\"/>" } ?? ""
+            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)\(shade)</w:tcPr>"
+        }
+
+        /// Shade a cell when a PDF fill covers most of that cell. The fill
+        /// rectangle stays in the drawing layer as well, so print keeps the band
+        /// even if a reader ignores cell shading.
+        private func shading(_ cell: WordLayout.Cell, row: WordLayout.Row, layout: WordLayout, shapes: [WordShape]) -> String? {
+            let unit = layout.scale * 20
+            guard unit > 0 else { return nil }
+            let top = CGFloat(row.top) / unit
+            let bottom = CGFloat(row.top + row.height) / unit
+            let left = CGFloat(cell.left) / unit
+            let right = CGFloat(cell.right) / unit
+            let cellRect = CGRect(x: left, y: top, width: max(1, right - left), height: max(1, bottom - top))
+            for shape in shapes {
+                guard let fill = shape.fill, shape.rect.height > 6 else { continue }
+                let overlap = shape.rect.intersection(cellRect)
+                guard !overlap.isNull, overlap.width * overlap.height >= cellRect.width * cellRect.height * 0.45 else { continue }
+                return String(format: "%06X", fill & 0xffffff)
+            }
+            return nil
         }
 
         private mutating func paragraph(
@@ -339,7 +372,7 @@ enum WordDocument {
                 let color = String(format: "%06X", line.color & 0xffffff)
                 let bold = line.bold ? "<w:b/>" : ""
                 text += """
-                    <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>\(bold)<w:color w:val="\(color)"/>
+                    <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC" w:cs="Helvetica Neue"/>\(bold)<w:color w:val="\(color)"/>
                     \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
                     """
                 if let previous, line.rect.minY - previous.rect.maxY > line.fontSize * 0.15 {

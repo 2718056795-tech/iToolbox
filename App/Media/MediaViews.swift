@@ -481,7 +481,7 @@ struct MediaWorkbench: View {
         .onChange(of: session.size) { session.settingsChanged() }
         .onChange(of: session.multiplier) { session.settingsChanged() }
         .onChange(of: prefix) { session.settingsChanged() }
-        .onChange(of: pageImage) { session.resetResults() }
+        .onChange(of: pageImage) { _, _ in session.resetResults() }
         .sheet(isPresented: $photos) {
             MediaPicker(mode: mode, onSelection: receivePhotos).ignoresSafeArea()
         }
@@ -514,7 +514,10 @@ struct MediaWorkbench: View {
             }
             Button { share = batch } label: {
                 Label(session.results.count > 1 ? "保存或分享本组" : "保存或分享全部", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("media-share")
             ForEach(batch.files) { output in
                 ShareLink(item: output.url) {
                     ResponsiveRow {
@@ -580,7 +583,17 @@ struct MediaWorkbench: View {
     @ViewBuilder private var options: some View {
         if mode == .fromPDF {
             Section("输出格式") {
-                Picker("图片格式", selection: $pageImage) {
+                Picker("图片格式", selection: Binding(
+                    get: { pageImage },
+                    set: { next in
+                        guard next != pageImage else { return }
+                        pageImage = next
+                        // Clear the previous pages in the same turn as the
+                        // format change. Waiting for onChange left the share
+                        // button on screen after the user picked 长图.
+                        session.resetResults()
+                    }
+                )) {
                     Text("PNG").tag(DocumentTool.png)
                     Text("JPG").tag(DocumentTool.jpg)
                     Text("长图").tag(DocumentTool.long)
