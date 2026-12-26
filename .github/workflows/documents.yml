@@ -7,25 +7,36 @@ on:
       - App/PDF/**
       - Core/PDF*.swift
       - Core/ExcelWorkbook.swift
-      - Core/WordDocument.swift
+      - Core/Word*.swift
       - Core/OfficeArchive.swift
       - Core/Import*.swift
       - Core/OpenedImport.swift
+      - Core/FilteredFolder.swift
       - Tests/DocumentIntakeRegressionTests.swift
+      - Tests/WordLayoutTests.swift
+      - Tests/WordDocumentTests.swift
+      - Tests/ImportItemTests.swift
       - Core/ExtractedTable.swift
+      - App/UI/ToolsView.swift
+      - App/Media/ImportPicker.swift
       - DocumentTests/**
       - UITests/DocumentWorkshopTests.swift
       - UITests/TableExtractorTests.swift
       - UITests/FilteredImportTests.swift
+      - UITests/FileImportTests.swift
       - document-tests.yml
       - scripts/test-workshop.sh
+      - scripts/check-word.sh
+      - scripts/verify-workshop-output.py
       - .github/workflows/documents.yml
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   documents:
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
     # An explicit test-only push can use the standard Intel pool if Arm is at capacity.
     # A rerun of that push returns to Apple Silicon. Never change the IPA target.
     runs-on: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') && 'macos-15-intel' || github.run_attempt == 2 && 'macos-15' || 'macos-26' }}
@@ -44,14 +55,14 @@ jobs:
           fi
           bash scripts/install-xcodegen.sh
       - run: bash scripts/test-workshop.sh
-      - if: always()
+      - if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: workshop-results
           path: |
             dist/workshop.log
             dist/screens
-      - if: always()
+      - if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: workshop-xcresult

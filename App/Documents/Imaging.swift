@@ -28,6 +28,7 @@ struct DocumentProduct {
     var tables: [ReviewTable] = []
     var book: PDFBook?
     var notice: String?
+    var quality: WordQualityReport?
     var missed: Bool { misses > 0 || (files.count == 1 && target > 0 && after > target) }
 }
 

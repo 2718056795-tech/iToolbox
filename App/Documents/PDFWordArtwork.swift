@@ -3,7 +3,8 @@ import UIKit
 /// Separate the editable PDF text from the artwork underneath it. All pixel
 /// ranges are half-open and measured from the top left, like WordLine.rect.
 enum PDFWordArtwork {
-    static func compose(_ image: CGImage, points: CGSize, lines: [WordLine]) throws -> WordPage {
+    static func compose(_ image: CGImage, points: CGSize, lines: [WordLine], natives: [WordGraphic] = [],
+                        shapes: [WordShape] = []) throws -> WordPage {
         try Task.checkCancellation()
         let width = image.width, height = image.height
         guard points.width.isFinite, points.height.isFinite, points.width > 0, points.height > 0,
@@ -12,10 +13,12 @@ enum PDFWordArtwork {
 
         func original() throws -> WordPage {
             let graphic = WordGraphic(png: try png(image), rect: CGRect(origin: .zero, size: points))
-            return WordPage(points: points, lines: [], graphics: [graphic])
+            return WordPage(points: points, lines: [], graphics: natives.isEmpty ? [graphic] : natives, shapes: shapes)
         }
         guard (1...1024).contains(lines.count) else { return try original() }
         let bitmap = try Bitmap(image, points: points)
+        // Measure ink on the original page. Clearing a dark band first turns
+        // white lettering into blank paper, and the page then falls back to a picture.
         var edits = [(Box, Palette)]()
         var editable = [WordLine]()
         var budget = width * height * 3
@@ -27,16 +30,26 @@ enum PDFWordArtwork {
             guard let paint = bitmap.palette(in: box) else { continue }
             edits.append((box, paint))
             editable.append(WordLine(text: line.text, rect: line.rect, fontSize: line.fontSize,
-                                     bold: line.bold, color: paint.ink.packedRGB))
+                                     bold: line.bold, italic: line.italic, color: paint.ink.packedRGB))
         }
         // A hidden, stale or misaligned text layer must never be superimposed
         // on the original page. Analyze all runs before changing any pixels.
-        guard editable.count * 3 >= lines.count else { return try original() }
+        guard WordPageAssembly.keepsEditableText(sampled: editable.count, total: lines.count) else {
+            return try original()
+        }
+        for native in natives {
+            try Task.checkCancellation()
+            if let box = bitmap.box(native.rect) { bitmap.clear(box) }
+        }
+        for shape in shapes {
+            try Task.checkCancellation()
+            if let box = bitmap.box(shape.rect.insetBy(dx: -0.6, dy: -0.6)) { bitmap.clear(box) }
+        }
         for (box, paint) in edits {
             try Task.checkCancellation()
             try bitmap.erase(box, paint: paint)
         }
-        return WordPage(points: points, lines: editable, graphics: try bitmap.graphics())
+        return WordPage(points: points, lines: editable, graphics: natives + (try bitmap.graphics()), shapes: shapes)
     }
 
     private static func png(_ image: CGImage) throws -> Data {
@@ -172,6 +185,15 @@ enum PDFWordArtwork {
                 }
             }
             return result
+        }
+
+        /// Cover a native image with paper so later crops keep rules and
+        /// banners, not a second resampled copy of the same logo.
+        func clear(_ box: Box) {
+            let paper = Pixel(255, 255, 255, 255)
+            for y in box.y {
+                for x in box.x { pixels[y * width + x] = paper }
+            }
         }
 
         /// Grow only through ink touching an edge. Stop at a clear scanline

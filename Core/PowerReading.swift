@@ -143,15 +143,15 @@ struct PowerReading: Sendable {
         let observed: Bool? = wiredLive == coilLive ? nil : coilLive
         let conflict = flag != nil && observed != nil && flag != observed
         switch conflict ? nil : (flag ?? observed) {
-        case true:
+        case .some(true):
             connection = "无线"
             volts = wirelessVolts
             amps = wirelessAmps
-        case false:
+        case .some(false):
             connection = "有线"
             volts = usbVolts
             amps = usbAmps
-        case nil:
+        case .none:
             // Conflicting or ambiguous rails remain visible for diagnostics only.
             connection = nil
             volts = nil

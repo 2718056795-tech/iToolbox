@@ -7,13 +7,13 @@ extension DocumentTool {
         ("页面与压缩", [.merge, .split, .pages, .crop, .compress]),
         ("文字与表格", [.ocr, .table]),
         ("扫描与证件", [.filter, .cards]),
-        ("水印与签名", [.watermark, .ink]),
+        ("水印与签名", [.watermark, .redact, .ink]),
         ("文件管理", [.rename, .zip, .unzip])
     ]
 
     var output: UTType? {
         switch self {
-        case .compose, .compress, .merge, .split, .searchable, .pages, .crop, .watermark, .sign: return .pdf
+        case .compose, .compress, .merge, .split, .searchable, .pages, .crop, .watermark, .sign, .redact: return .pdf
         case .png, .long, .ink, .filter: return .png
         case .jpg: return .jpeg
         case .ocr, .extractText: return .plainText

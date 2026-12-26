@@ -256,6 +256,20 @@ final class ImportItemTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: copy.url), Data("正确正文".utf8))
     }
 
+    func testGuestInboxCopyIsCapturedBeforeTheProviderUnlinksIt() async throws {
+        let root = try temporaryFolder()
+        let inbox = root.appendingPathComponent("LiveContainer-Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        let url = inbox.appendingPathComponent("云盘副本.pdf")
+        let bytes = Data("%PDF-1.7\n1 0 obj<<>>endobj\n".utf8)
+        try bytes.write(to: url)
+        let item = ImportItem.document(url, format: .pdf)
+        try FileManager.default.removeItem(at: url)
+        let copy = try await item.copy(into: root)
+        XCTAssertEqual(copy.name, "云盘副本.pdf")
+        XCTAssertEqual(try Data(contentsOf: copy.url), bytes)
+    }
+
     func testSystemPickerFormatsAndFolderTransfer() async throws {
         XCTAssertEqual(ImportFormat.pdf.contentTypes, [.pdf])
         XCTAssertFalse(ImportFormat.documents.contentTypes.contains(.data))

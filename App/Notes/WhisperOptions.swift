@@ -47,13 +47,35 @@ struct SpeechRoute: Sendable {
         guard mode != .apple, let model else { return nil }
         do {
             // Never hand externally supplied or unverified model bytes to C++.
-            try await WhisperModelFile.check(model)
-            return WhisperEngine(modelURL: model)
+            try await WhisperModelVerification.confirm(model)
+            let engine = WhisperEngine(modelURL: model)
+            if mode == .whisper { try await engine.prepare() }
+            return engine
         } catch {
             try Task.checkCancellation()
             if mode == .automatic { return nil }
             throw MediaFailure("Whisper 模型校验失败，请在「摘要与语音包」中重新导入。")
         }
+    }
+}
+
+/// Re-hash only when the installed file's size or modification time changes.
+/// The first check in a process still reads every byte before C++ sees the model.
+private enum WhisperModelVerification {
+    private static let lock = NSLock()
+    private static var confirmed: (path: String, size: Int, modified: Date)?
+
+    static func confirm(_ file: URL) async throws {
+        let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let stamp = (file.path, values.fileSize ?? -1, values.contentModificationDate ?? .distantPast)
+        lock.lock()
+        let cached = confirmed
+        lock.unlock()
+        if let cached, cached.path == stamp.0, cached.size == stamp.1, cached.modified == stamp.2 { return }
+        try await WhisperModelFile.check(file)
+        lock.lock()
+        confirmed = stamp
+        lock.unlock()
     }
 }
 

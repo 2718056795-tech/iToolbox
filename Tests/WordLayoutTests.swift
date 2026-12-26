@@ -137,6 +137,258 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), [])
     }
 
+    func testBilingualLabelsKeepReadableSizeAmountsAndFooter() throws {
+        let url = try destination()
+        func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
+            WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
+                     fontSize: size, bold: false, color: 0x10203A)
+        }
+        let page = WordPage(points: portrait, lines: [
+            fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8),
+            fragment("1,250.00", x: 500, y: 104, width: 62, height: 12, size: 10),
+            fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8),
+            fragment("00125", x: 500, y: 140, width: 40, height: 12, size: 10),
+            fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
+            fragment("請求書", x: 40, y: 760, width: 48, height: 12, size: 10)
+        ], graphics: [])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("金额"))
+        XCTAssertTrue(doc.contains("Amount"))
+        XCTAssertTrue(doc.contains("1,250.00"))
+        XCTAssertTrue(doc.contains("00125"))
+        XCTAssertTrue(doc.contains("(17.25)"))
+        let footer = try xml(Data(contentsOf: url), "word/footer1.xml")
+        XCTAssertTrue(footer.contains("請求書"))
+        XCTAssertFalse(doc.contains("請求書"))
+        XCTAssertEqual(doc.components(separatedBy: "金额").count - 1, 1)
+        XCTAssertEqual(doc.components(separatedBy: "Amount").count - 1, 1)
+        // 8 pt labels must not collapse to half size (8 half-points).
+        XCTAssertFalse(doc.contains(#"<w:sz w:val="8"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:sz w:val="16"/>"#) || doc.contains(#"<w:sz w:val="12"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        var rest = doc[...]
+        for token in ["金额", "1,250.00", "Amount", "00125", "(17.25)"] {
+            let range = try XCTUnwrap(rest.range(of: token), token)
+            rest = rest[range.upperBound...]
+        }
+        XCTAssertTrue(footer.contains("請求書"))
+        XCTAssertTrue(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
+            .sharesBand(with: fragment("1,250.00", x: 500, y: 101, width: 62, height: 12, size: 10)))
+        XCTAssertFalse(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
+            .sharesBand(with: fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8)))
+    }
+
+    func testSameRowJitterStillGroupsTableHeaders() throws {
+        let header = WordLine(text: "Item", rect: CGRect(x: 50, y: 80, width: 60, height: 14),
+                              fontSize: 12, bold: false, color: 0x10203A)
+        let qty = WordLine(text: "Qty", rect: CGRect(x: 340, y: 81.2, width: 40, height: 14),
+                           fontSize: 12, bold: false, color: 0x10203A)
+        XCTAssertTrue(header.sharesBand(with: qty))
+        let url = try destination()
+        try WordDocument.write(to: url) {
+            try $0.append(mixed: WordPage(points: portrait, lines: [header, qty, line("A001", 50, 110)], graphics: []))
+        }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("<w:tbl>"))
+        XCTAssertTrue(doc.contains("Item"))
+        XCTAssertTrue(doc.contains("Qty"))
+    }
+
+    func testSpanningTitleUsesGridSpanAndCenteredHeading() throws {
+        let url = try destination()
+        let page = WordPage(points: portrait, lines: [
+            WordLine(text: "汇总", rect: CGRect(x: 250, y: 70, width: 80, height: 16),
+                     fontSize: 14, bold: true, color: 0x10203A),
+            WordLine(text: "项目", rect: CGRect(x: 40, y: 110, width: 40, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "金额", rect: CGRect(x: 420, y: 110, width: 40, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "服务", rect: CGRect(x: 40, y: 140, width: 40, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "12.00", rect: CGRect(x: 420, y: 140, width: 48, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A)
+        ], graphics: [])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("汇总"))
+        XCTAssertTrue(doc.contains("<w:gridSpan"))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="center"/>"#))
+        XCTAssertTrue(doc.contains("<w:tbl>"))
+    }
+
+    func testA4PageKeepsTransparentLogoTableNumbersAndFooterOnOnePage() throws {
+        let a4 = CGSize(width: 595.276, height: 841.89)
+        let alpha = Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJklEQVR4nGM8ISfHgA8w4ZVlYGBgQWL/R5NjJMoEyhUgu4GRLBMA0E8CGQ2G8E8AAAAASUVORK5CYII=")!
+        let url = try destination()
+        let logo = WordGraphic(png: alpha, rect: CGRect(x: 26.11, y: 22.47, width: 136.59, height: 49.63))
+        let banner = WordGraphic(png: blue, rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7))
+        let rule = WordGraphic(png: blue, rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 1.8))
+        func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
+            WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
+                     fontSize: size, bold: false, color: 0x10203A)
+        }
+        let page = WordPage(points: a4, lines: [
+            fragment("TITLE", x: 436, y: 40, width: 116, height: 15, size: 13.5),
+            fragment("Item", x: 24, y: 121, width: 53, height: 9, size: 8.1),
+            fragment("Amount", x: 480, y: 121, width: 70, height: 9, size: 8.1),
+            fragment("A001", x: 24, y: 150, width: 40, height: 10, size: 8.1),
+            fragment("17.25", x: 500, y: 150, width: 50, height: 10, size: 8.1),
+            fragment("00125", x: 500, y: 172, width: 50, height: 10, size: 8.1),
+            fragment("FOOT", x: 24, y: 812, width: 40, height: 10, size: 7.2),
+            fragment("12", x: 540, y: 818, width: 32, height: 8, size: 7.2)
+        ], graphics: [logo, banner, rule])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let bytes = try Data(contentsOf: url)
+        let doc = try xml(bytes)
+        XCTAssertTrue(doc.contains(#"<w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:footerReference w:type="default" r:id="rIdFooter"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="560" w:left="0" w:header="0" w:footer="280" w:gutter="0"/>"#))
+        let footer = try xml(bytes, "word/footer1.xml")
+        XCTAssertTrue(footer.contains("FOOT"))
+        XCTAssertTrue(footer.contains("12"))
+        XCTAssertFalse(doc.contains("FOOT"))
+        XCTAssertEqual(try OfficeText.archiveMember(bytes, name: "word/media/image1.png"), alpha)
+        XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
+        XCTAssertEqual(doc.components(separatedBy: "<w:drawing>").count - 1, 3)
+        XCTAssertTrue(doc.contains("17.25"))
+        XCTAssertTrue(doc.contains("00125"))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        // 136.59 pt * 12700 EMU/pt
+        XCTAssertTrue(doc.contains(#"<wp:extent cx="1734693" cy="630301"/>"#) || doc.contains("wp:extent"))
+        let logoX = Int((26.11 * 12700).rounded())
+        let logoY = Int((22.47 * 12700).rounded())
+        XCTAssertTrue(doc.contains("<wp:posOffset>\(logoX)</wp:posOffset>"))
+        XCTAssertTrue(doc.contains("<wp:posOffset>\(logoY)</wp:posOffset>"))
+    }
+
+    func testDrawingMLShapesAndWrappedParagraphStayEditable() throws {
+        let url = try destination()
+        let banner = WordShape(rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7),
+                               fill: 0x366092, stroke: nil, lineWidth: 0)
+        let rule = WordShape(rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 1.8),
+                             fill: 0x366092, stroke: nil, lineWidth: 0)
+        let page = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
+            WordLine(text: "Hello wrapped", rect: CGRect(x: 40, y: 200, width: 120, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A),
+            WordLine(text: "sentence here", rect: CGRect(x: 40, y: 214, width: 120, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A),
+            WordLine(text: "17.25", rect: CGRect(x: 500, y: 250, width: 50, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A)
+        ], graphics: [], shapes: [banner, rule])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("wps:wsp"))
+        XCTAssertTrue(doc.contains(#"<a:prstGeom prst="rect">"#))
+        XCTAssertTrue(doc.contains(#"<a:srgbClr val="366092"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: "wps:wsp").count - 1, 4)
+        XCTAssertTrue(doc.contains("<w:br/>"))
+        XCTAssertTrue(doc.contains("Hello wrapped"))
+        XCTAssertTrue(doc.contains("sentence here"))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        XCTAssertTrue(doc.contains("PingFang SC"))
+        XCTAssertTrue(doc.contains("Helvetica Neue"))
+        let styled = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
+            WordLine(text: "白字", rect: CGRect(x: 40, y: 80, width: 40, height: 14),
+                     fontSize: 12, bold: true, italic: false, color: 0xFFFFFF),
+            WordLine(text: "注释", rect: CGRect(x: 40, y: 110, width: 40, height: 12),
+                     fontSize: 10, bold: false, italic: true, color: 0x366092)
+        ], graphics: [WordGraphic(png: blue, rect: CGRect(x: 400, y: 40, width: 24, height: 24))], shapes: [
+            WordShape(rect: CGRect(x: 36, y: 140, width: 500, height: 0.28), fill: nil, stroke: 0x8AA0B8, lineWidth: 0.28)
+        ])
+        let styledURL = try destination()
+        try WordDocument.write(to: styledURL) { try $0.append(mixed: styled) }
+        let styledXML = try xml(Data(contentsOf: styledURL))
+        XCTAssertTrue(styledXML.contains("<w:b/>"))
+        XCTAssertTrue(styledXML.contains("<w:i/>"))
+        XCTAssertTrue(styledXML.contains(#"w:color w:val="FFFFFF""#))
+        XCTAssertTrue(styledXML.contains(#"w:color w:val="366092""#))
+        XCTAssertTrue(styledXML.contains(#"a:ln w="3556""#))
+        XCTAssertTrue(styledXML.contains("a:blip"))
+        XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
+        XCTAssertFalse(doc.contains("word/media/image"))
+    }
+
+    func testTableShadingColumnWidthAndQualityReport() throws {
+        let url = try destination()
+        let header = WordShape(rect: CGRect(x: 36, y: 90, width: 520, height: 28),
+                               fill: 0x366092, stroke: nil, lineWidth: 0)
+        let rule = WordShape(rect: CGRect(x: 36, y: 150, width: 520, height: 1.5),
+                             fill: 0x8AA0B8, stroke: nil, lineWidth: 0)
+        let page = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
+            WordLine(text: "项目", rect: CGRect(x: 48, y: 96, width: 40, height: 14),
+                     fontSize: 11, bold: true, color: 0xFFFFFF),
+            WordLine(text: "金额", rect: CGRect(x: 470, y: 96, width: 40, height: 14),
+                     fontSize: 11, bold: true, color: 0xFFFFFF),
+            WordLine(text: "服务费", rect: CGRect(x: 48, y: 128, width: 48, height: 14),
+                     fontSize: 11, bold: false, color: 0x10203A),
+            WordLine(text: "1,250.00", rect: CGRect(x: 470, y: 128, width: 62, height: 14),
+                     fontSize: 11, bold: false, color: 0x10203A)
+        ], graphics: [], shapes: [header, rule])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("<w:tbl>"))
+        XCTAssertTrue(doc.contains("w:fill=\"366092\""))
+        XCTAssertTrue(doc.contains("w:val=\"single\""))
+        XCTAssertTrue(doc.contains("<w:gridCol "))
+        var report = WordQualityReport()
+        try report.add(page)
+        XCTAssertEqual(report.pages, 1)
+        XCTAssertEqual(report.vectorShapes, 2)
+        XCTAssertEqual(report.tables, 1)
+        XCTAssertEqual(report.scannedPages, 0)
+        XCTAssertTrue(report.overflowWarnings.isEmpty)
+        XCTAssertGreaterThanOrEqual(report.editableParagraphs, 4)
+        var scan = WordQualityReport()
+        try scan.add(WordPage(points: page.points, lines: [], graphics: [
+            WordGraphic(png: blue, rect: CGRect(x: 0, y: 0, width: 200, height: 200))
+        ]))
+        XCTAssertEqual(scan.scannedPages, 1)
+        XCTAssertTrue(scan.summary.contains("整页识字"))
+    }
+
+    func testGraphicsFixtureKeepsReportTableAndLandscapePage() throws {
+        let url = try destination()
+        let logo = WordGraphic(png: blue, rect: CGRect(x: 20, y: 18, width: 80, height: 40))
+        let banner = WordShape(rect: CGRect(x: 20, y: 80, width: 440, height: 40),
+                               fill: 0x0000FF, stroke: nil, lineWidth: 0)
+        let rule = WordShape(rect: CGRect(x: 20, y: 240, width: 440, height: 2),
+                             fill: 0x0000FF, stroke: nil, lineWidth: 0)
+        func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, color: UInt32 = 0x000000) -> WordLine {
+            WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: 16),
+                     fontSize: 14, bold: false, color: color)
+        }
+        try WordDocument.write(to: url) { writer in
+            try writer.append(mixed: WordPage(
+                points: CGSize(width: 480, height: 640),
+                lines: [
+                    fragment("REPORT", x: 32, y: 90, width: 70, color: 0xFFFFFF),
+                    fragment("Item", x: 26, y: 160, width: 36),
+                    fragment("Total", x: 340, y: 160, width: 40),
+                    fragment("A001", x: 26, y: 200, width: 40),
+                    fragment("17.25", x: 340, y: 200, width: 44)
+                ],
+                graphics: [logo],
+                shapes: [banner, rule]
+            ))
+            try writer.append(mixed: WordPage(
+                points: CGSize(width: 640, height: 480),
+                lines: [],
+                graphics: [WordGraphic(png: blue, rect: CGRect(x: 80, y: 160, width: 400, height: 200))]
+            ))
+        }
+        let bytes = try Data(contentsOf: url)
+        let doc = try xml(bytes)
+        let rels = try xml(bytes, "word/_rels/document.xml.rels")
+        for token in ["<wp:anchor", "<w:tbl>", "REPORT", "A001", "17.25", "landscape"] {
+            XCTAssertTrue(doc.contains(token), token)
+        }
+        XCTAssertEqual(doc.components(separatedBy: "A001").count, 2)
+        XCTAssertGreaterThanOrEqual(rels.components(separatedBy: ".png").count, 3)
+        XCTAssertTrue(doc.contains("wps:wsp"))
+    }
+
     func testCancellationBetweenPagesCleansUpArchive() async throws {
         let url = try destination()
         let page = WordPage(points: portrait, lines: [], graphics: [

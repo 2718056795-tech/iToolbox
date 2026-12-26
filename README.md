@@ -1,6 +1,6 @@
 # iToolbox · iPhone 开发版
 
-**[第 51 版开发交接清单](HANDOFF.md)** · dev 已包含 PDF 工具归类和 Word 图文混排草稿。iOS 编译、模拟器与真机验收待完成。下方下载区仍是旧版。
+**[第 51 版开发交接清单](HANDOFF.md)** · [审核改动日志](Docs/AI_REVIEW_LOG.md) · dev 已包含 PDF 工具归类和 Word 图文混排修正。iOS 编译、模拟器与真机验收待完成。下方下载区仍是旧版。
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
@@ -33,6 +33,17 @@
 ## 通过链接导入 LiveContainer
 
 在 LiveContainer 的应用列表点「＋」，选择从链接导入，粘贴下面的完整地址。无需登录 GitHub 或解压。
+
+`dev` 每次推送并完成打包校验后，会更新滚动预发布。下面两个地址不用登录，可直接复制到 LiveContainer、SideStore 或 AltStore：
+
+```text
+https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-compatible.ipa
+https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-standalone.ipa
+```
+
+同一次构建还会留下 `dev-b<构建号>-<短提交>` 预发布，便于回看某一版。校验文件是同一发布里的 `SHA256SUMS.txt`。指向 `dev` 的拉取请求只跑测试，不发布安装包。
+
+仓库里仍保留旧的固定文件地址，便于对照历史版本：
 
 ```text
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
@@ -430,7 +441,7 @@ swift test
 
 开发构建和模拟器测试分别运行。打包任务先运行核心测试，兼容版通过校验后即可下载。若 GitHub 因 Mac 容量不足取消打包，重试可选用另一种标准 Mac 构建机，不必等待模拟器。模拟器结果请在同一提交的 iToolbox dev UI 中核对。
 
-模拟器测试分为四组并行运行。单独验证充电首页、动态字体、三维视窗和镜头面表，可运行 ./scripts/navigation.sh layout。其余三组分别是系统文件选择与摘要（imports）、下载与音视频（media）、PDF、笔记及其他操作（navigation）。不带参数时执行全部用例。
+模拟器测试分为五组并行运行。单独验证充电首页、动态字体、三维视窗和镜头面表，可运行 ./scripts/navigation.sh layout。其余各组分别是系统文件选择与摘要（imports）、下载与音视频（media）、PDF 与文档转换（documents）、笔记及其他操作（navigation）。不带参数时执行全部用例。
 
 IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX、GBK 文本、ZMX 和 SEQ。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 

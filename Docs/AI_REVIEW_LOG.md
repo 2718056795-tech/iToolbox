@@ -1,0 +1,452 @@
+# 第 51 版 AI 审核改动日志
+
+面向下一轮代码与架构审核。开发只在 `dev` 进行，不改 `main`。本轮优先改排版引擎、导入链路和信息架构，界面保持现有 Apple 原生 SwiftUI / Liquid Glass 语言。
+
+审核入口：[HANDOFF.md](../HANDOFF.md) · [界面规范](Design.md) · 设计参考 [apple-style-ui-design](https://github.com/2718056795-tech/apple-style-ui-design)
+
+## 版本与历史链接索引
+
+工作分支 `cursor/v51-layout-import-audit-4a78`，PR [https://github.com/2718056795-tech/iToolbox/pull/1](https://github.com/2718056795-tech/iToolbox/pull/1)，base 为 `dev`。不改写已推送提交。
+
+| 轮次 | 版本 | 分支 | 提交 | PR | 摘要 |
+|---|---|---|---|---|---|
+| 1 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [b8a2ec7e080dba08b166d3d379f9b641b2a76efb](https://github.com/2718056795-tech/iToolbox/commit/b8a2ec7e080dba08b166d3d379f9b641b2a76efb) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 审核上一版分行与字号，修正导入取样、搜索归类和审核记录 |
+| 2 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [920c8f15dc829ebcc6e256179bdc2883d09207a9](https://github.com/2718056795-tech/iToolbox/commit/920c8f15dc829ebcc6e256179bdc2883d09207a9) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 保留 PDF 嵌入图和软掩模，按原坐标锚定，限制图文混排不跨页 |
+| 3 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [47747378bf034e5350641e8a84837568798dbde0](https://github.com/2718056795-tech/iToolbox/commit/47747378bf034e5350641e8a84837568798dbde0) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 色带改为 DrawingML，折行合并，指向 dev 的 PR 跑测试但不发布产物 |
+| 4 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [78e24daf20309e398de9e2c38013e3d28a9a3471](https://github.com/2718056795-tech/iToolbox/commit/78e24daf20309e398de9e2c38013e3d28a9a3471) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修模拟器测试卡点，Word 表格字体与质量体检，dev 推送后发布 IPA 预发布直链 |
+| 4 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0155d29f51ebab6fb745a089c4cf86d7d2d72e0d](https://github.com/2718056795-tech/iToolbox/commit/0155d29f51ebab6fb745a089c4cf86d7d2d72e0d) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 4 轮根因、实测和历史链接索引 |
+| 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
+| 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字加粗、斜体和颜色，细线按源线宽，新增涂黑脱敏 |
+| 6 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d9e0eea7008ff745539de9fc8bb13c1bba186d0e](https://github.com/2718056795-tech/iToolbox/commit/d9e0eea7008ff745539de9fc8bb13c1bba186d0e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复深底白字被提前清除、DOCX 搜索误入表格，页脚改为独立 footer |
+| 6 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c](https://github.com/2718056795-tech/iToolbox/commit/6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载后的处理动作默认展开，提取音频按钮保持可见 |
+| 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 离线 PDF 差异对比，表格标题跨列合并 |
+| 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 7 轮记录与提交索引 |
+| 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复图文混排丢字，并加入 PDF 隐私体检 |
+| 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
+
+## 1. 上一版 Grok 改动审计
+
+基线提交：`4a7939d`（`dev`）。上一版实际代码改动只有 `59997fc` 对 `Core/WordLayout.swift` 的两处调整，外加 HANDOFF / CHANGELOG 记录。
+
+| 项目 | 结论 | 处理 |
+|---|---|---|
+| 行分组容差 `0.55` → `0.35` | 方向对，但过粗。只收紧中心距，同列双语标签和跨列金额仍可能并成一行；同一行不同字号也可能被拆开。没有回归样本。 | **修正**。改为 `WordLine.sharesBand`：跨列仍用 `0.55` 容纳基线抖动；同列叠行只有几乎共线才合并。 |
+| `halfPoints` 改为优先原字号、极窄行温和缩小 | 比原来的 `height/11` 更可读，但公式随意，且未按 Word 半磅与 twip 的换算来判断“能否放进当前行”。没有测试。 | **修正**。能放进当前行就保留原字号；放不下时不低于原字号的 75%。 |
+| HANDOFF 写“已改进”“合成样本待补” | 记录超前。当时没有新增测试，也没有跑 Linux 核心测试。 | **修正记录**。本轮补了合成样本，并写明实测结果。 |
+| HANDOFF 错别字“跐行” | 应为“执行”。 | **已改**。 |
+| 文件打不开、分类、CI 路径 | 上一版未改。HANDOFF 仍把这些列为待办，判断正确。 | 本轮继续做。 |
+
+保留：图文混排默认入口、仅文字 / 整页识字 / 整页图片、PDF 工具归类、第 50 版直达系统文件。没有回退这些能力。
+
+## 2. 本轮方案选择
+
+原则：先改决定结果的引擎和链路，界面只补缺失入口和搜索词，不重做配色或卡片。
+
+### 2.1 PDF 转 Word 排版
+
+**选了什么**
+
+- 把“是否同一行”收成 `WordLine.sharesBand`，`WordLayout` 与 `PDFWordLines.ordered` 共用。避免两处阈值各改各的。
+- 同列文字（双语标签上下两行）不再因为中间金额的中心距接近而被并进同一行。
+- 字号按 `height / 10` 半磅判断能否放进 exact 行高，而不是继续用经验除数。
+- 单独落在页面右半边的金额也右对齐。双语行拆开后，金额不再跟左侧标签同一行，旧条件 `left > 0` 会让它掉回左对齐。
+
+**为什么不选别的**
+
+- 继续只用 `0.35`：实现快，但会拆开带上下标或不同字号的同一行，表格阅读顺序会坏。
+- 立刻做跨行合并（`vMerge`）：更接近原 PDF 的双语单元格，但要改表格网格、空单元格和编辑回读，风险大于本轮可验证范围。
+- 改成 `atLeast` 行距：字号更好保，但整页定位会漂，页脚更容易被挤出。
+
+**下一轮更优解**
+
+1. 双语标签做成跨两行的单元格，金额垂直居中，字号不再为挤进行高而缩小。
+2. 用 PDF 基线而不是 `midY` 分行。当前 `WordLine` 只有矩形。
+3. 页脚日文要在真实 PDFKit 渲染后核对，Linux 合成矩形不能代替字形裁切。
+
+### 2.2 文件导入
+
+**选了什么**
+
+- 选择器在窗口未就绪、或上一个面板还在关闭时重试呈现，而不是立刻报“请等当前窗口关闭”。这是取消后马上重选时的真实失败路径。
+- 路径中带 `Inbox` 的宿主副本立即取样。LiveContainer 会改写 Inbox 位置，只认沙盒根目录会漏掉。
+- `NSFileCoordinator` 失败后，用已持有的安全范围 URL 再读一次。部分宿主给出可读 URL，但协调锁失败。
+
+**为什么不选别的**
+
+- 所有文件都改成立即打开：iCloud 未下载文件需要协调读取才能取回，不能一刀切。
+- 失败后自动改 `asCopy` 再弹一次选择器：用户会看到第二次系统面板，且可能读到另一份文件。第 50 版已经用“下一次手动重选才改传输模式”。
+
+**下一轮更优解**
+
+1. 真机 / LiveContainer 区分“选择器没交回 URL”和“交回后复制失败”。
+2. 对第三方网盘记录失败阶段，但不要把用户文件名写进仓库日志。
+3. iOS 27 文件提供者若不再使用 Inbox，再收紧瞬时路径判断。
+
+### 2.3 功能归类与信息架构
+
+**选了什么**
+
+- 不新增一级入口，不删现有工具。
+- 搜索补上「图文混排」「DOCX」「文档识字」「文件重命名」，避免用户用旧称找不到归属。
+- 已打开 PDF 后，「更多」可直接转 JPG 或长图，沿用当前选页，不必退回再选文件。原来的「PDF 转图片」仍走原来的 PNG 导出，避免打断已有测试和操作。
+- 「提取表格」同时留在文件页和 PDF 工具内：前者收图片和 PDF，后者处理已选页。这是不同输入，不是重复入口。
+- 「批量识字」与「笔记与转写」、「批量重命名图片」与「本地副本」重命名、「按大小压缩」与「PDF 压缩」能力不同，全部保留。
+- 工作流继续不加「手写签名」和「导入文件」：签名要本人确认，导入不是处理步骤。
+
+**界面**
+
+对照了 `apple-style-ui-design` 的 DESIGN.md、SKILL.md、semantic-roles.json。`tokens.json` 是旧主题，README 写明新设计从通用指南开始。iToolbox 继续用系统分组背景、蓝色操作色、44 pt 点击区和 iOS 26 Liquid Glass，不把旧示例里的雾灰底、钴蓝卡片或电量百分比搬进来。
+
+**下一轮更优解**
+
+1. 把「更多 → PDF 转图片」收成与空态相同的 PNG / JPG / 长图选择页，并同步改 `PDFTests`。
+2. 搜索「Word」会同时命中 PDF 转 Word 和表格转 Word。若以后要只显示一个结果，应按输入类型再分流，而不是删掉其中一个能力。
+
+### 2.4 Linux 测试环境
+
+- `PowerReading` 的 `Bool?` 分支改成 `.some(true/false)` / `.none`，行为不变，只为当前 Swift 6.0.3 能编译。
+- Linux 上 `String(data:encoding: GB18030)` 会失败。解码改在 Apple 路径失败后走 `iconv`，仍做无损往返校验。iOS 仍走原来的 Foundation 路径。
+
+## 3. 改动文件
+
+| 路径 | 原因 | 核心逻辑 | 风险 | 回滚 |
+|---|---|---|---|---|
+| `Core/WordPage.swift` | 统一分行与金额识别 | `sharesBand`、`looksLikeAmount` | 同列阈值过严会拆行 | 恢复仅按 midY 分组 |
+| `Core/WordLayout.swift` | 上一版阈值和字号公式不完整 | 共用分行；字号按行高适配 | 极窄行仍可能小于原字号 | 回到 `59997fc` 或交接稿 |
+| `Core/WordDocument.swift` | 拆行后金额失去右对齐 | 右半页数字右对齐 | 右侧编号可能被当成金额 | 恢复 `left > 0 && last.isNumber` |
+| `App/Documents/PDFWordLines.swift` | 与排版引擎阈值不一致 | 改用 `sharesBand` | 需 iOS PDFKit 验证 | 恢复 `0.55` |
+| `Core/ImportItem.swift` | 宿主 Inbox 与协调失败 | Inbox 立即取样；协调失败后直读 | 直读可能碰到尚未下载完的云文件 | 删回退与 Inbox 判断 |
+| `App/Media/ImportPicker.swift` | 关闭动画期间再次点选会失败 | 最多约 2 秒重试呈现 | 极端情况下提示变慢 | 恢复立即报错 |
+| `App/UI/ToolsView.swift` | 旧称搜索不到归属 | 只加别名 | 一个词命中多个工具 | 删新增别名 |
+| `App/PDF/PDFWorkspace.swift` | 导入后转 JPG / 长图要重新选文件 | 「更多」增加两项，走现有 `prepare` | 需模拟器点一次菜单 | 删两项菜单 |
+| `Core/DocumentMarkdown.swift` | Linux 无法解码 GBK 样本 | Apple 失败后 iconv 往返 | 仅 Linux 测试路径 | 删 iconv 分支 |
+| `Core/PowerReading.swift` | Swift 6 无法编译 `Bool?` switch | 显式 optional case | 无行为变化 | 可留可回 |
+| `Tests/WordLayoutTests.swift` | 上一版无回归样本 | 双语、金额、前导零、页脚、同行抖动 | 合成矩形 ≠ PDFKit | 删新测试 |
+| `Tests/ImportItemTests.swift` | 宿主 Inbox 副本 | 删除源文件后仍能读到捕获内容 | Linux 无 UTI，此用例可能不跑 | 删测试 |
+| `scripts/check-word.sh` | 独立复读 mixed.docx | 生成并检查双语、金额、页脚、图片 | 无 soffice 时不做 PDF 渲染 | 恢复旧脚本 |
+| `scripts/verify-workshop-output.py` | 防止金额被缩到一半 | `17.25` 字号至少 10 pt | 需 workshop 产物 | 删字号断言 |
+| `.github/workflows/documents.yml` | 改 Word / 导航 / 导入时未触发文档 CI | 补路径 | 文档任务会更常跑 | 恢复旧 paths |
+| `UITests/FileImportTests.swift` | PDF 取消后重选 | 复用已有取消流程 | 需模拟器 | 删新用例 |
+| `DocumentTests/OfflineDocuments.swift` | 搜索回归 | 断言图文混排、DOCX、文档识字 | 需 macOS | 删新断言 |
+| `HANDOFF.md` `CHANGELOG.md` `FEATURES.md` `Docs/Design.md` | 交接与审核 | 只更新事实与链接 | 无运行风险 | 按 git 恢复 |
+
+未改：`Composer.swift`、`Review.swift`、`Workflows.swift`、`WordExport.swift` 的默认「图文混排」和旧工作流缺省文字模式。这些入口本轮审核后保持原样。
+
+## 4. 实际验证
+
+环境：Linux x86_64，Swift 6.0.3，Python 3。无 Xcode、无 iOS Simulator、无 soffice。
+
+| 命令 | 结果 |
+|---|---|
+| `swift test` | **通过**。`Executed 482 tests, with 0 failures`。含新增 `testBilingualLabelsKeepReadableSizeAmountsAndFooter`、`testSameRowJitterStillGroupsTableHeaders`。 |
+| `bash scripts/check-word.sh` | **通过** tables / editable / layout / mixed。末尾：`SKIP PDF rendering (soffice not found)`。 |
+| `python3 -m py_compile scripts/verify-workshop-output.py scripts/verify-ipa.py` | **通过**。 |
+| `bash -n scripts/check-word.sh` `bash -n scripts/test-workshop.sh` | **通过**。 |
+| `python3 scripts/verify-ipa.py Downloads/iToolbox-compatible.ipa compatible` | **通过结构校验**。该 IPA 是仓库里的旧包 **0.3.29 (49)**，不是第 51 版。 |
+| `python3 scripts/verify-workshop-output.py dist/screens/proof` | **未跑**。没有 workshop 产物。 |
+| `bash scripts/test-workshop.sh` | **未跑**。没有 `xcodebuild`。 |
+| `UITests/*`、Xcode 编译、两种 IPA | **未跑**。 |
+
+第一次 `swift test` 曾失败：482 项里 6 处失败。其中 1 处是本轮金额右对齐断言，已修；3 处是 Linux GBK 解码，已修；PowerReading 在更早的编译阶段失败，已修。最终以第二次全绿为准。
+
+`ImportItemTests.testGuestInboxCopyIsCapturedBeforeTheProviderUnlinksIt` 包在 `UniformTypeIdentifiers` 里，本机 Linux 测试日志未出现该用例名，**不能算已在 Linux 跑过**。macOS `swift test` 需要补跑。
+
+## 5. 待 macOS CI / 真机验证
+
+每项都要留下命令、提交号和失败原文。不要用 Linux 合成 DOCX 代替 PDFKit 端到端结果。
+
+1. **Xcode 编译**  
+   `swift test`（macOS）以及 `./scripts/build.sh compatible`、`./scripts/build.sh standalone`。  
+   验收：编译通过；`scripts/verify-ipa.py` 报告版本 `0.3.31` / `51`。
+
+2. **文档工坊**  
+   `bash scripts/test-workshop.sh`  
+   `python3 scripts/verify-workshop-output.py dist/screens/proof`  
+   验收：`mixed.docx` 有独立标志、蓝条、`17.25` 且字号 ≥ 10 pt、`A001` 可改成 `B002` 再打开。
+
+3. **PDF 转 Word 真渲染**  
+   用合成 PDF 覆盖：独立图片、深底白字、双语两行标签夹金额、前导零、右对齐、页脚日文、横竖混排、空白页、扫描件、旋转裁边。  
+   验收：可编辑文字不与原字图层重叠；金额和前导零仍在；页脚日文不被裁掉。
+
+4. **文件导入**  
+   跑 `UITests/FileImportTests`，并在真机 / LiveContainer 复测：系统文件、文件夹、粘贴、取消后重选、同名、iCloud 或第三方网盘。  
+   验收：打开后能看到正文或页数；失败时有明确原因；取消不会读入文件。
+
+5. **导航与搜索**  
+   文件页搜索「图文混排」「DOCX」「PDF 转图片」「多图转 PDF」。打开 PDF 后在「更多」看到 JPG 和长图。  
+   验收：无重复一级入口；返回层级正确；旧收藏仍进 PDF 工具。
+
+6. **外观**  
+   浅色 / 深色、大字号、降低透明度。  
+   验收：主按钮对比度、44 pt 点击区、底栏位置与第 50 版一致。本轮没有改视觉样式。
+
+## 6. 对照样例的差距诊断（已脱敏）
+
+本地只读取了用户提供的 1 页 A4 对照 PDF / DOCX，没有把原件、图片、姓名、账号或原文写入仓库、测试或本日志。合成回归只复现结构：A4、带透明通道的标志、色带与细线、多列表格与数字右对齐、页脚、中英混排、单页不溢出。
+
+当前引擎与打印 1:1 的主要差距：
+
+1. **图片被整页重采样**。`PDFRaster.png` 用不透明白底绘制页面，`PDFWordArtwork` 再裁切剩余墨迹。带软掩模的嵌入图会先被压到白底上，透明背景丢失，分辨率也变成页面栅格，而不是原图像素。
+2. **标志位置依赖墨迹分割**。标志底边与下方色带只隔大约 4.7 pt，分割阈值是 4.5 pt，栅格取整后可能粘连或切边。
+3. **矢量线变成薄 PNG**。PDF 里的色带和分隔线是填充路径。当前做法能保住可见外观，但不是原始矢量，打印时依赖栅格分辨率。
+4. **页脚在正文流里**。对照 DOCX 使用独立页脚和较大下边距。本引擎按 PDF 坐标把页脚写成正文行，更接近原页位置；若最后一行越过页面底边，Word 会打出第二页。
+5. **页面尺寸本身可以对上**。A4 的 `595.276 × 841.89` pt 写成 `11906 × 16838` twip，与对照 DOCX 的 `w:pgSz` 一致。当前混合模式页边距为 0，靠绝对定位还原 PDF 坐标。对照 DOCX 则使用约 23 pt 左右边距和独立页脚，那是另一种可编辑结构，不是原 PDF 的坐标模型。
+
+## 7. 本轮采用的更优方案
+
+- 新增 `App/Documents/PDFWordImages.swift`：从页面 XObject 取出嵌入图，把 SMask 写成 PNG alpha，再按内容流里的 `cm` + `Do` 还原显示矩形。
+- `PDFWordArtwork.compose` 先放入这些原图，再用纸色盖住对应栅格区域，避免同一标志出现两份。色带、细线和未能提取的图仍走原来的墨迹裁切。
+- `WordDocument` 原样写入 PNG 字节，透明通道不会在打包时被丢掉。图片继续用相对页面的锚点，保证位置和尺寸按 PDF 点计算。
+- `WordLayout` 把最后一行限制在页内；写出时不再补一段会顶出页边的空白。页脚仍留在原坐标，不改成会重排的 Word 页脚。
+- 合成测试 `testA4PageKeepsTransparentLogoTableNumbersAndFooterOnOnePage` 检查 A4 twip、零边距、透明 PNG 原字节、图锚点、金额右对齐和页脚文字。`scripts/check-word.sh` 的 mixed 样本改为同样的 A4 结构。
+
+没有采用的方案：
+
+- 继续只靠整页栅格裁切：实现简单，但透明图和分辨率达不到 1:1。
+- 把对照 DOCX 的独立页脚和表格边距整页搬过来：更像 Word 文档，但会偏离原 PDF 的绝对位置。
+- 把每条矢量线重绘成 DrawingML：打印更锐，但要完整解析路径，超出本轮可验证范围。
+
+下一轮：在 macOS 上用脱敏合成 PDF 跑 PDFKit 端到端，确认软掩模图、色带和页脚都在一页内；再考虑矢量线重绘和双语跨行单元格。
+
+## 8. 本轮追加验证
+
+- `swift test`：**483 项通过，0 失败**。
+- `bash scripts/check-word.sh`：mixed 样本改为 A4 后再次通过；仍跳过 soffice PDF 渲染。
+- 未跑：PDFKit 提取原图、iOS 编译、打印对照。Linux 不能执行 `PDFWordImages`。
+
+## 9. 第 3 轮迭代记录
+
+对照样例仍只在本地阅读。本轮确认：页面内容流里有填充矩形和大量字形描边；只有填充矩形和细长色带适合改写成 DrawingML。字形描边继续留在文字层，避免把每个字画成小方框。
+
+### 改动文件
+
+- `Core/WordPage.swift`：新增 `WordShape`。
+- `Core/WordDocument.swift`：用 `wps:wsp` + `prstGeom rect` 写出填充色和线宽；图片关系 ID 仍只对应 PNG。
+- `Core/WordLayout.swift`：同列、非金额的自然折行合并成一段，中间插入换行。
+- `App/Documents/PDFWordVectors.swift`：解析 `re` / `f` / `f*` 等矩形，忽略过小的字形块。
+- `App/Documents/PDFWordImages.swift`：递归读取 Form XObject，软掩模缺省按灰度处理，并允许掩模尺寸与原图不同。
+- `App/Documents/PDFWordArtwork.swift`、`WordExport.swift`：矢量矩形写入页面，并从残余栅格中遮掉。
+- `.github/workflows/documents.yml`、`dev.yml`、`dev-ui.yml`：指向 `dev` 的 PR 触发测试和构建校验，不上传 IPA、截图或日志。
+- `Tests/WordLayoutTests.swift`、`scripts/check-word.sh`：脱敏样本检查 DrawingML、透明 PNG、折行合并和单页。
+
+### 方案取舍
+
+- 选 DrawingML 矩形，不选继续裁薄 PNG：打印更清晰，对照页的色带正好是轴对齐填充。
+- 不把全部路径转成自定义几何：曲线和字形描边数量大，容易把文字再画一遍。
+- 折行合并只作用于单列非金额行：表格行和右对齐数字保持原结构。
+- PR CI 只做校验，不上传产物，避免把未发布构建当成可下载版本。
+
+### 实测
+
+- `swift test`：**484 项通过，0 失败**。
+- `bash scripts/check-word.sh`：mixed 样本通过，含 DrawingML 与透明 PNG；仍跳过 soffice。
+- `python3 -m py_compile` 校验脚本通过。`verify-ipa.py` 仍只验证到旧包 0.3.29 (49)。
+- `verify-workshop-output.py` 未跑，没有 workshop 产物。
+- PDFKit 矢量/图片提取要等本 PR 的 macOS CI。
+
+### 下一轮
+
+1. 根据 PR CI 修 macOS 编译或 PDFKit 提取失败。
+2. 表格列边界改用各列左右边缘的中位数，减少金额列漂移。
+3. 有 workshop 产物后复读 mixed.docx 的图、色带和页脚。
+
+## 11. 第 4 轮迭代记录
+
+私人对照 PDF / DOCX 仍只在本地看结构，没有把原件、姓名、账号或原文写入仓库。
+
+### 11.1 四个模拟器测试卡点
+
+| 失败 | 根因 | 修复 |
+|---|---|---|
+| `FilteredImportTests` 在转图并保存后等待「保存或分享全部」消失超时。巡检记录里的 5 秒等待对应当时测试里切换长图后的旧结果。 | 分段控件改到「长图」后，结果列表要等 `onChange` 才清空。保存完成后界面仍留着旧按钮，查询又走整棵无障碍树。 | 格式绑定在同一轮里调用 `resetResults()`。结果行查询先看按钮和静态文字。 |
+| `testDownloadSilentVideoReadItsCaptionsAndReturnToSelection` 点「提取音频」时 hit point 无效。日志里按钮框是 `{{90, 674.7}, {250, 42}}`。 | 「继续处理所选」用系统 `Menu`。菜单项高度 42 pt，靠近底栏时激活点经常算不出来。第一次点按后菜单收起，重试仍然没有有效落点。 | 保留 `link-continue` 和 `link-open-提取音频`。点开后改成整行按钮，高度至少 44 pt。再次点「继续处理所选」只展开，不收起，避免测试第二次打开时把列表关掉。 |
+| `WhisperTests.testImportModelAndTranscribeEnglishRecording` 在模型已安装、已切到 Whisper 后，英文录音 105 秒内没有出现编辑器。 | `WhisperModelFile.check` 在调用方执行器上同步哈希约 190 MB，中间不让出。笔记会话在主线程启动转写，校验期间界面和无障碍查询都会停住。每次转写还要重新装模型。 | 哈希每读 1 MB 让出一次。同一文件大小和修改时间在本进程内不重复哈希。选中 Whisper 后预载模型。导出的 PCM 放到后台任务。没有靠加长超时。 |
+| navigation 组里 `testConvertImagesFromFileTabToPDF`、`SearchablePDFTests.testExportAndShareImageOnlyPDF` 报 `Timed out while evaluating UI query`，随后整组撞上 70 分钟上限。document tests 约 39 分钟。 | 文档转换、文件夹导入和表格测试与笔记、图库挤在同一台模拟器上。失败查询使用 `descendants(.any)`，页面结果出来后整树快照超时。单条用例本身就要 1 到 4 分钟。 | 新增 `documents` 组，单独跑 `DocumentWorkshopTests`、`FilteredImportTests`、`SearchablePDFTests`、`PDFTests`、`TableExtractorTests`。navigation 不再重复这些类。查询改走更窄的元素类型。 |
+
+这些 UI 结论来自 `dev` 上已完成的 macOS 日志。本 Linux 环境不能重跑模拟器，修完后的通过情况要等本 PR 的 macOS CI。
+
+### 11.2 PDF 转 Word
+
+- 表格继续用 PDF 列间隙算出的 `gridCol` 宽度。页面上有细横线时，表格才画细边框；没有格线的对账单不会凭空加上网格。
+- 色带盖住单元格大半面积时写入 `w:shd`。DrawingML 色带仍保留，打印不依赖阅读器是否显示底纹。
+- 西文用 Helvetica Neue，东亚文字用 PingFang SC。字宽仍按原有估算，避免长句挤进下一行。
+- 新增 `WordQualityReport`：页数、原图数、矢量数、可编辑段落、表格数、无文字页、溢出警告。结果页显示体检卡片，并在只有一份源 PDF 时给出原 PDF 对照。对照的是原件，不是把 DOCX 再渲染成打印稿。
+
+### 11.3 新功能取舍
+
+盘点 `ToolsView` 后，PDF 工具已经能拖动排序、旋转、删页、拆分和压缩。再做一套页面整理会重复现有入口。本轮把「转换质量体检与原样对照」放进 PDF 转 Word 的结果页：用户转完就能看到保留了什么、哪一页需要识字，并翻回原 PDF。界面沿用分组底、44 pt 行高和现有结果页，不新开一级工具。没有引入第三方转换库。
+
+### 11.4 安装包直链
+
+`.github/workflows/dev.yml` 的发布任务只在 `push` 且 `refs/heads/dev` 时运行，权限是该任务自己的 `contents: write`。拉取请求仍是只读，不发布。打包脚本和发布脚本都会跑 `verify-ipa.py`。
+
+- 滚动地址：`https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-compatible.ipa`
+- 独立版：`https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-standalone.ipa`
+- 归档标签：`dev-b<构建号>-<短提交>`
+
+`dev-latest` 只覆盖上传产物，不强制移动已有标签，避免改写发布历史。这两个直链要等改动进入 `dev` 并且该次 push 的打包任务成功后才会出现。本 PR 不会创建它们。
+
+### 11.5 实测
+
+- `swift test`：**485 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。mixed 现检查 PingFang SC 与 Helvetica Neue。仍跳过 soffice。
+- Python 校验脚本 `py_compile` 通过。
+- 未跑：模拟器 UI、workshop、第 51 版 IPA、`dev-latest` 发布。
+
+### 11.6 下一轮
+
+1. 看本 PR 的 documents / media / navigation 模拟器结果，确认四个卡点不再复现。
+2. 用合成 PDF 在 macOS 上核对表格底纹、字体回退和体检数字是否与 PDFKit 提取一致。
+3. 合并进 `dev` 后，匿名下载 `dev-latest` 两个 IPA，核对 SHA-256 与构建产物一致。
+4. 真机看结果页体检卡片、原 PDF 对照，以及下载页展开后的处理按钮。
+
+## 12. 第 5 轮迭代记录
+
+本地只统计了对照 PDF 的样式，没有把文字、颜色对应的原文或图片写入仓库。统计结果：1 页 A4，文字有加粗，颜色有黑、白和一种蓝，细线宽度大约 0.21 到 0.31 pt，颜色操作是 `cs`/`sc`，页面上有 1 张图。
+
+### 12.1 打印细节
+
+- `PDFWordLines` 以前只看字体的 bold trait。子集字体常常不带这个 trait，加粗会丢。现在同时看字体名里的 Bold、Italic、Oblique。灰色用 `getWhite` 读取，避免 `getRed` 失败后退回黑色。
+- `WordDocument` 写出 `<w:b/>`、`<w:i/>` 和原来的 `w:color`。
+- 对照页的填充和描边不走 `rg`/`RG`。`PDFWordVectors` 现在识别 `cs`/`sc`、`CS`/`SC` 和 CMYK。水平和垂直的 `m`/`l`/`S` 细线按源线宽写成矩形，不再抬到 0.25 pt，也不再沿用默认 1 pt。
+- 斜线不转成外接矩形，避免盖住旁边的字。
+
+没有采用的方案：把全部路径转成自定义几何。曲线数量大，容易把字形再画一遍。
+
+### 12.2 新功能：涂黑脱敏
+
+盘点后，水印已经能调角度、密度和透明度，压缩和页面整理也在 PDF 工作台里。缺的是真正去掉文字。裁剪说明里写明裁边不能用于涂销。黑色批注仍能复制原文，所以没有采用批注方案。
+
+现在「PDF 工具 → 涂黑脱敏」可以按行输入要去掉的文字，也可以加一块手动区域。匹配页会栅格化并涂黑，导出后再检索一次，原文还能搜到就停止。未涂黑的页保持原来的 PDF 页。搜索可找到「涂黑」「脱敏」。没有引入第三方库。
+
+被涂黑的页会变成图片，文件可能变大，这些页上的其他文字也不能再直接编辑。这是去掉原文的代价。
+
+### 12.3 实测
+
+- `swift test`：**487 项通过，0 失败**。
+- `bash scripts/check-word.sh`：mixed 现检查 `<w:b/>`、`<w:i/>`、白色和蓝色文字、0.28 pt 线宽对应的 `a:ln w="3556"`，以及透明 PNG。仍跳过 soffice。
+- Python 校验脚本语法检查通过。
+- 未跑：PDFKit 实机提取、涂黑导出、模拟器和第 51 版 IPA。
+
+### 12.4 下一轮
+
+1. 在 macOS 上用合成 PDF 核对加粗、白字和 0.2 pt 细线是否从 PDFKit 进入 DOCX。
+2. 涂黑一份带可检索文字的合成 PDF，确认导出后搜不到原文，未涂黑页仍可复制。
+3. 继续看 PR 的模拟器结果。
+
+## 13. Round 6 记录
+
+对照样例仍只做本地统计，没有写入原文。本轮统计：1 页 A4，25 处加粗，0 处斜体，3 种文字颜色，1 张图，底部区域内 1 处文字。
+
+### 13.1 macOS DocumentTests 的两个失败
+
+`testWordGraphicsAndEditableCells` 在 `4774737` 和 `f356fd7` 上都失败，断言没有改。合成 PDF 的蓝条上有白字 `REPORT`。第 2 轮起，`PDFWordArtwork.compose` 会先把识别出的色带和原图涂成白色，再判断文字墨色。白字和白底没有对比，墨色采样失败。失败的行超过三分之一后，整页退回图片，所以 `<w:tbl>`、`REPORT`、`A001`、`17.25` 一起消失，PNG 关系也变少。
+
+修复：先在原页面上测量文字，再清除色带和原图，最后擦掉已经写成可编辑文字的墨迹。`WordPageAssembly` 用 Linux 测试锁住这个顺序：深底白字在清除前可见，清除后不可见。
+
+`testFilesRoutesAndLegacyPins` 要求搜索 `DOCX` 只进入 PDF 工具。表格别名里有「表格转 DOCX」，子串匹配把表格工具也算进去。已去掉这条别名。搜「表格转 Word」仍进入提取表格。
+
+### 13.2 页脚
+
+靠近页底 36 pt 内的文字写入 `word/footer1.xml`，节属性引用该页脚，并留出底边距。正文不再把页脚排在最后一行。`check-word.sh` 会同时读正文和页脚。
+
+没有做 `vMerge`。双语标签仍是上下两行，合并单元格要改表格网格，这轮没有动。
+
+### 13.3 实测
+
+- `swift test`：**489 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。mixed 的页脚在 footer 中。仍跳过 soffice。
+- Python 校验脚本语法检查通过。
+- 修复后的 macOS DocumentTests 要等本提交的 CI。Linux 不能跑 PDFKit。
+
+### 13.4 media 任务
+
+`2debf50` 的 media 任务失败：`testDownloadSilentVideoReadItsCaptionsAndReturnToSelection` 点了「继续处理所选」之后，找不到「提取音频」。第 4 轮把系统菜单改成展开按钮，但默认是收起的。点按没有把动作露出来，按钮就不在界面上。现在处理动作默认展开，再点「继续处理所选」也保持展开，按钮仍是整行、至少 44 pt。
+
+### 13.5 下一轮
+
+1. 确认 documents 任务里这两条测试通过。
+2. 用合成 PDF 在模拟器上再转一次带白字蓝条的页面。
+3. 双语标签的纵向合并单元格。
+
+## 14. Round 7 记录
+
+对照样例仍只统计结构：1 页，3 行是单段且宽度超过页宽三分之一。没有写入原文。
+
+### 14.1 PDF 差异对比
+
+`Core/PDFDiff.swift` 按页对齐，用 Myers 算法比较规范化后的行。相邻的删除和新增合成修改，并再做词级差异。报告包含新增、删除、修改计数，变动页，以及 Markdown。
+
+PDF 工具增加「PDF 差异对比」。可选原版和新版，忽略多余空白，只看变动或全部页面，复制或导出报告。搜索可找到「对比」「差异」「比对」「合同对比」「diff」。没有新增 `DOCX` 别名，避免再次让 `DOCX` 命中多个工具。
+
+没有引入第三方 diff 库。
+
+### 14.2 表格标题
+
+紧挨表格、并且居中或宽于半页的单行，会并入表格并用 `w:gridSpan` 跨列。左对齐的普通标题仍留在正文，避免把发票标题卷进表格。居中的跨列标题使用居中对齐。金额仍右对齐并保留原来的右缩进。
+
+### 14.3 实测
+
+- `swift test`：**494 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。
+- Python 校验脚本语法检查通过。
+- PDF 差异界面和 PDFKit 取字要在模拟器或真机上看。
+
+### 14.4 下一轮
+
+1. 看 document tests 与 dev UI 是否通过 Round 6 的修复。
+2. 用两份合成 PDF 在模拟器上走一遍差异对比。
+3. 双语标签的纵向合并单元格。
+
+## 15. Round 8 记录
+
+对照样例仍只统计结构：PDF 含字体和图像标记，DOCX 有 29 个表格、1 个媒体文件和页脚。没有写入原文。Linux 不能重跑 PDFKit 转换。
+
+### 15.1 Word 图文混排丢字
+
+`ee0b53cc` 的 documents 任务里，`testFilesRoutesAndLegacyPins` 已通过。`testWordGraphicsAndEditableCells` 仍失败：`mixed.docx` 没有 `<w:tbl>`、`REPORT`、`A001`、`17.25`，PNG 关系数是 3。
+
+在 iOS 27.2 模拟器上复现了同一组断言。第 1 页 PDFKit 字符串是 `REPORT` / `Item Total` / `A001 17.25`，共 28 个字符。`PDFWordLines.read` 返回 nil，因为 `17.25` 的最后两个字形框是 `(0,0,0,0)`。`Layout.bounds` 在并集为空时失败，整页被丢掉。`WordExport` 把 nil 当成没有文字，合成只留下两张原生 logo。所以表格和可编辑文字一起消失。`<wp:anchor` 和 `landscape` 仍然成立。
+
+同一次测量里还有两个坏框：`Item` 的 `m` 宽 287 pt；`Total` 的 `l` 落在 `A001` 那一行。矢量提取为 0，是因为 UIKit 用 `m`/`l`/`h`/`f` 画蓝条，内容流里没有 `re`。
+
+修复：
+- 空框、过宽框、离开基线的框，以及词内突然跳到另一列的框，都改用前一个可靠字形后面的估计框，并保留字符。
+- 空格之后仍用实测框，列间距继续拆行。
+- 四段横平竖直的填充路径按矩形导出。
+
+同一模拟器上，修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，`<w:tbl>` 存在，PNG 为 6 张。Linux 用同一组 `REPORT` / `A001` / `17.25` 结构做了回归。
+
+### 15.2 导入界面
+
+`ee0b53cc` 的 documents 任务里，`testConvertPDFToImagesFromFileTabAndSaveBoth` 和 `testHostedFolderFilterOpensListAndReusesOnlyFolderRequests` 失败。前两次同一分支的 documents 运行里这两条是通过的。失败时文件夹列表里的文件行没有出现。第 1 轮的选择器重试仍是窗口未就绪时再试，没有改成失败即放弃。这一轮没有改导入代码。下一轮 documents CI 再看这两条是否复现。
+
+`1f0e114` 的 UI documents 任务复现了同一类失败，共 4 条：`testConvertPDFToImagesFromFileTabAndSaveBoth`、`testHostedFolderFilterOpensListAndReusesOnlyFolderRequests`、`testMarkdownFolderShowsDocumentsAndReadsWord` 在列表加载前调用 `row()`，等待绑到不存在的 `Other` 元素。同一任务里，列表已经出现时，`ITBPickerPages.pdf` 是按钮。`testDriveShareListOnlyContainsSelectedFiles` 找到了文件并完成导入，随后仍用导入前的按钮或静态文本查询，文件名在共享列表里换了元素类型。修复只改测试：列表出现后再解析元素，共享列表按当前类型重新查找。导入实现没有改。
+
+### 15.3 PDF 隐私体检
+
+`Core/PDFPrivacyAudit.swift` 根据作者、标题、主题、关键词、创建软件、修改软件、创建时间、修改时间、批注、外链和表单字段计算风险和中文清单，并比较清除前后少了几项。
+
+PDF 工具增加「PDF 隐私体检」。可查看清单，清除元数据，并可选同时移除批注、链接和表单，然后导出副本并复检。搜索可找到「隐私」「元数据」「清除元数据」「metadata」「体检」。没有新增 `DOCX` 别名。
+
+### 15.4 实测
+
+- `swift test`：**503 项通过，0 失败**。导入测试修正后复跑仍是 503 项通过。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。导入测试修正后复跑同样通过。
+- iOS 27.2 模拟器：`testWordGraphicsAndEditableCells` 在修正后通过。这不是 GitHub macOS CI。
+- 隐私体检界面和 PDFKit 清除要在本提交的 CI 或真机上看。
+
+### 15.5 下一轮
+
+1. 看本提交的 documents CI 是否通过图文混排和导入界面。
+2. 用合成 PDF 走一遍隐私体检和清除。
+3. 双语标签的纵向合并单元格。
+
+## 10. 下一轮优先级
+
+1. P0：macOS 跑通 workshop 与导入 UI 测试，并用脱敏合成 PDF 验证原图提取和单页打印。
+2. P0：双语标签跨行单元格，减少为保行高而缩小字号。
+3. P1：矢量色带和分隔线改为 DrawingML，减少栅格发虚。
+4. P1：「更多 → PDF 转图片」与空态格式选择页合并。
+5. P1：真机记录导入失败阶段，区分选择器无 URL 与复制失败。
+6. P2：旋转页、隐藏文字与批注的泄露检查。

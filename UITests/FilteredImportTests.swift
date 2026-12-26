@@ -34,8 +34,8 @@ final class FilteredImportTests: XCTestCase {
         let app = openFolder(in: "PDF 工具", hosted: true)
         let controls = app.descendants(matching: .any)
         let change = controls["import-change-folder"].firstMatch
-        let pdf = row("ITBPickerPages.pdf", in: app)
-        XCTAssertTrue(pdf.waitForExistence(timeout: 20))
+        let pdf = waitForRow("ITBPickerPages.pdf", in: app, timeout: 20)
+        XCTAssertTrue(pdf.exists)
         XCTAssertTrue(change.isHittable)
         XCTAssertFalse(controls["import-select-direct"].firstMatch.exists)
         XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
@@ -44,17 +44,17 @@ final class FilteredImportTests: XCTestCase {
         let filter = controls["import-folder"].firstMatch
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         filter.tap()
-        XCTAssertTrue(pdf.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForRow("ITBPickerPages.pdf", in: app, timeout: 15).exists)
         XCTAssertTrue(change.isHittable)
     }
 
     @MainActor
     func testImportValidPDFAlongsideBrokenFile() {
         let app = openFolder(in: "PDF 工具")
-        let broken = row("ITBPickerBroken.pdf", in: app)
-        let pages = row("ITBPickerPages.pdf", in: app)
-        XCTAssertTrue(broken.waitForExistence(timeout: 10))
-        XCTAssertTrue(pages.waitForExistence(timeout: 5))
+        let broken = waitForRow("ITBPickerBroken.pdf", in: app, timeout: 10)
+        let pages = waitForRow("ITBPickerPages.pdf", in: app, timeout: 5)
+        XCTAssertTrue(broken.exists)
+        XCTAssertTrue(pages.exists)
         for filename in ["ITBPickerText.txt", "ITBPickerWord.docx", "ITBPickerWrong.png"] {
             XCTAssertFalse(row(filename, in: app).exists, "PDF 筛选不应包含 \(filename)")
         }
@@ -97,9 +97,10 @@ final class FilteredImportTests: XCTestCase {
         capture("ImagesToPDF-Selected")
         confirm.tap()
         generateCopy(in: app)
-        let file = row("图片合集.pdf", in: app)
-        if !file.waitForExistence(timeout: 8) { app.swipeUp() }
-        XCTAssertTrue(file.waitForExistence(timeout: 20), "没有生成图片合集.pdf")
+        var file = waitForRow("图片合集.pdf", in: app, timeout: 8)
+        if !file.exists { app.swipeUp() }
+        file = waitForRow("图片合集.pdf", in: app, timeout: 20)
+        XCTAssertTrue(file.exists, "没有生成图片合集.pdf")
         XCTAssertTrue(row("已生成 1 个文件", in: app).exists)
         XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
         capture("ImagesToPDF")
@@ -108,8 +109,8 @@ final class FilteredImportTests: XCTestCase {
     @MainActor
     func testConvertPDFToImagesFromFileTabAndSaveBoth() {
         let app = openFolder(in: "PDF 转图片")
-        let pdf = row("ITBPickerPages.pdf", in: app)
-        XCTAssertTrue(pdf.waitForExistence(timeout: 12))
+        let pdf = waitForRow("ITBPickerPages.pdf", in: app, timeout: 12)
+        XCTAssertTrue(pdf.exists)
         XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
         XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
         pdf.tap()
@@ -123,9 +124,9 @@ final class FilteredImportTests: XCTestCase {
         if !save.isHittable { app.swipeUp() }
         XCTAssertTrue(save.isHittable)
         save.tap()
-        XCTAssertTrue(row("已保存 2 张图片到相册", in: app).waitForExistence(timeout: 35))
+        XCTAssertTrue(waitForRow("已保存 2 张图片到相册", in: app, timeout: 35).exists)
         if !row("第002页.png", in: app).exists { app.swipeUp() }
-        XCTAssertTrue(row("第001页.png", in: app).waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForRow("第001页.png", in: app, timeout: 8).exists)
         XCTAssertTrue(row("第002页.png", in: app).exists)
         XCTAssertFalse(save.exists)
         capture("PDFToImages")
@@ -158,29 +159,31 @@ final class FilteredImportTests: XCTestCase {
     @MainActor
     func testDriveShareListOnlyContainsSelectedFiles() {
         let app = openFolder(in: "无线 U 盘")
-        let plain = row("ITBPickerText.txt", in: app)
+        let plain = waitForRow("ITBPickerText.txt", in: app, timeout: 12)
         let docx = row("ITBPickerWord.docx", in: app)
-        XCTAssertTrue(plain.waitForExistence(timeout: 12))
+        XCTAssertTrue(plain.exists)
+        XCTAssertTrue(docx.exists)
         plain.tap()
         docx.tap()
         app.buttons["导入已选的 2 项"].firstMatch.tap()
         let remove = app.buttons["取消共享"].firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 15), "应完成临时副本写入")
-        XCTAssertTrue(plain.exists && docx.exists)
+        // The folder sheet and the drive list expose the same name as different element types.
+        XCTAssertTrue(rowExists("ITBPickerText.txt", in: app) && rowExists("ITBPickerWord.docx", in: app))
         XCTAssertFalse(row("ITBPickerPages.pdf", in: app).exists)
         capture("Drive-Selected")
         remove.tap()
-        XCTAssertTrue(docx.exists && !plain.exists)
+        XCTAssertTrue(rowExists("ITBPickerWord.docx", in: app) && !rowExists("ITBPickerText.txt", in: app))
         remove.tap()
-        XCTAssertFalse(docx.exists)
+        XCTAssertFalse(rowExists("ITBPickerWord.docx", in: app))
         // The separate macOS loopback test covers the network transaction.
     }
 
     @MainActor
     func testImageOnlyPDFThroughOfflineRecognition() {
         let app = openFolder(in: "笔记与转写", scan: true)
-        let scan = row("ITBPickerScan.pdf", in: app)
-        XCTAssertTrue(scan.waitForExistence(timeout: 12))
+        let scan = waitForRow("ITBPickerScan.pdf", in: app, timeout: 12)
+        XCTAssertTrue(scan.exists)
         scan.tap()
         let editor = app.descendants(matching: .any)["notes-editor"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 65), "无法识别纯图片 PDF")
@@ -194,8 +197,8 @@ final class FilteredImportTests: XCTestCase {
     @MainActor
     func testSubtitlesAreFilteredAndProduceTimestampedNotes() {
         let app = openFolder(in: "笔记与转写", mode: "字幕")
-        let title = row("ITBPickerCues.srt", in: app)
-        XCTAssertTrue(title.waitForExistence(timeout: 12))
+        let title = waitForRow("ITBPickerCues.srt", in: app, timeout: 12)
+        XCTAssertTrue(title.exists)
         for filename in ["ITBPickerPages.pdf", "ITBPickerText.txt", "ITBPickerWrong.png"] {
             XCTAssertFalse(row(filename, in: app).exists, "字幕筛选不能包含 \(filename)")
         }
@@ -270,8 +273,8 @@ final class FilteredImportTests: XCTestCase {
     @MainActor
     func testMarkdownFolderShowsDocumentsAndReadsWord() {
         let app = openFolder(in: "笔记与转写")
-        let word = row("ITBPickerWord.docx", in: app)
-        XCTAssertTrue(word.waitForExistence(timeout: 10))
+        let word = waitForRow("ITBPickerWord.docx", in: app, timeout: 10)
+        XCTAssertTrue(word.exists)
         XCTAssertTrue(row("ITBPickerPages.pdf", in: app).exists)
         XCTAssertTrue(row("ITBPickerText.txt", in: app).exists)
         XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
@@ -292,8 +295,8 @@ final class FilteredImportTests: XCTestCase {
             XCTAssertTrue(item.waitForExistence(timeout: 35), "缺少 \(identifier)")
             return item
         }
-        let file = row("ITBSpeechStereo.wav", in: app)
-        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        let file = waitForRow("ITBSpeechStereo.wav", in: app, timeout: 10)
+        XCTAssertTrue(file.exists)
         file.tap()
         XCTAssertTrue(find("notes-missing-times").label.contains("00:45–01:30"))
         let recovered = find("notes-recovered-text")
@@ -360,7 +363,35 @@ final class FilteredImportTests: XCTestCase {
 
     @MainActor
     private func row(_ filename: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
+        // Prefer buttons and static text. A descendants(.any) query walks the
+        // whole SwiftUI tree and has timed out while the result list is on screen.
+        let named = NSPredicate(format: "label CONTAINS %@", filename)
+        let button = app.buttons.matching(named).firstMatch
+        if button.exists { return button }
+        let text = app.staticTexts.matching(named).firstMatch
+        if text.exists { return text }
+        return app.otherElements.matching(named).firstMatch
+    }
+
+    @MainActor
+    private func rowExists(_ filename: String, in app: XCUIApplication) -> Bool {
+        let named = NSPredicate(format: "label CONTAINS %@", filename)
+        return app.buttons.matching(named).firstMatch.exists
+            || app.staticTexts.matching(named).firstMatch.exists
+            || app.otherElements.matching(named).firstMatch.exists
+    }
+
+    @MainActor
+    private func waitForRow(_ filename: String, in app: XCUIApplication, timeout: TimeInterval) -> XCUIElement {
+        // Resolve the element type only after the row appears. Calling row()
+        // while the folder list is still loading binds the wait to a missing
+        // Other element, and the later button or static text never satisfies it.
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if rowExists(filename, in: app) { return row(filename, in: app) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return row(filename, in: app)
     }
 
     @MainActor

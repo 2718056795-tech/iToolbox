@@ -34,7 +34,7 @@ enum PDFWordLines {
             if !run.isEmpty {
                 lines.append(WordLine(text: run, rect: bounds,
                                       fontSize: style.size ?? bounds.height * 0.85,
-                                      bold: style.bold, color: style.color))
+                                      bold: style.bold, italic: style.italic, color: style.color))
             }
             run = ""
             spaces = ""
@@ -58,8 +58,37 @@ enum PDFWordLines {
                 }
                 continue
             }
-            guard length <= 64, character.unicodeScalars.allSatisfy(readable),
-                  let box = layout.bounds(page, range: offset..<(offset + length)) else { return nil }
+            guard length <= 64, character.unicodeScalars.allSatisfy(readable) else { return nil }
+            if let styled, offset >= NSMaxRange(effective) {
+                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
+                if next != style {
+                    run += spaces
+                    finish()
+                    style = next
+                }
+            }
+            let fontSize = style.size ?? 12
+            let measured = layout.bounds(page, range: offset..<(offset + length))
+            let box: CGRect
+            let onBaseline = previous.isNull || measured.map {
+                abs($0.midY - previous.midY) <= max(previous.height, fontSize) * 0.6
+            } ?? false
+            // A space already marks a column break. Inside a word, a box that
+            // jumps across the page is a bad glyph, as A001's last digit was.
+            let beside = previous.isNull || !spaces.isEmpty || measured.map {
+                let gap = max($0.minX - previous.maxX, previous.minX - $0.maxX)
+                return gap <= fontSize * 2
+            } ?? false
+            if let measured, WordGlyphBox.usable(measured, fontSize: fontSize), onBaseline, beside {
+                box = measured
+            } else if !previous.isNull {
+                // PDFKit can return an empty box for a trailing digit, or a
+                // box as wide as the rest of the line. Keep the character and
+                // place it after the previous reliable glyph.
+                box = WordGlyphBox.following(previous, fontSize: fontSize)
+            } else {
+                return nil
+            }
 
             if !previous.isNull {
                 // Measure between ink boxes, never the PDF's synthetic spaces.
@@ -78,14 +107,6 @@ enum PDFWordLines {
                     finish()
                 }
             }
-            if let styled, offset >= NSMaxRange(effective) {
-                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
-                if next != style {
-                    run += spaces
-                    finish()
-                    style = next
-                }
-            }
             guard lines.count < 1_024 else { return nil }
             run += spaces
             spaces = ""
@@ -101,13 +122,21 @@ enum PDFWordLines {
     private struct Style: Equatable {
         let size: CGFloat?
         let bold: Bool
+        let italic: Bool
         let color: UInt32
 
         init(_ attributes: [NSAttributedString.Key: Any] = [:]) {
             let font = attributes[.font] as? UIFont
             let points = font?.pointSize ?? 0
             size = points > 0 && points < 30_000 ? points : nil
-            bold = font?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            let name = font?.fontName ?? ""
+            // Subset fonts often drop the symbolic trait and keep the style
+            // only in the PostScript name, including the blue header labels.
+            bold = traits.contains(.traitBold) || name.localizedCaseInsensitiveContains("Bold")
+            italic = traits.contains(.traitItalic)
+                || name.localizedCaseInsensitiveContains("Italic")
+                || name.localizedCaseInsensitiveContains("Oblique")
             color = rgb(attributes[.foregroundColor] as? UIColor)
         }
     }
@@ -121,7 +150,12 @@ enum PDFWordLines {
 
     private static func rgb(_ color: UIColor?) -> UInt32 {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+        guard let color else { return 0 }
+        if !color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            var white: CGFloat = 0
+            guard color.getWhite(&white, alpha: &a) else { return 0 }
+            r = white; g = white; b = white
+        }
         func byte(_ value: CGFloat) -> UInt32 {
             guard value.isFinite else { return 0 }
             return UInt32((min(1, max(0, value)) * 255).rounded())
@@ -138,9 +172,7 @@ enum PDFWordLines {
             let anchor = result[first]
             var end = first + 1
             while end < result.count {
-                let next = result[end]
-                let tolerance = min(anchor.rect.height, next.rect.height, anchor.fontSize, next.fontSize) * 0.55
-                guard next.rect.midY - anchor.rect.midY <= tolerance else { break }
+                guard anchor.sharesBand(with: result[end]) else { break }
                 end += 1
             }
             result[first..<end].sort { $0.rect.minX < $1.rect.minX }

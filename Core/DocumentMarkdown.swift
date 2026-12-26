@@ -1,5 +1,8 @@
 import CoreFoundation
 import Foundation
+#if os(Linux)
+import Glibc
+#endif
 #if canImport(PDFKit)
 import PDFKit
 #endif
@@ -101,12 +104,9 @@ enum DocumentMarkdown {
 
     private static func windowsChinese(_ data: Data) -> String? {
         // GB18030 includes GBK. Reject binary-looking input and any lossy or ambiguous mapping.
-        let code = CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
-        guard CFStringIsEncodingAvailable(code) else { return nil }
-        let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(code))
-        guard let text = String(data: data, encoding: encoding),
-              text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
-        for scalar in text.unicodeScalars {
+        guard let decoded = decodeWindowsChinese(data),
+              decoded.text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
+        for scalar in decoded.text.unicodeScalars {
             if scalar == "\n" || scalar == "\r" || scalar == "\t" { continue }
             if scalar == "\u{FFFD}" { return nil }
             switch scalar.properties.generalCategory {
@@ -114,9 +114,51 @@ enum DocumentMarkdown {
             default: break
             }
         }
-        guard text.data(using: encoding, allowLossyConversion: false) == data else { return nil }
-        return text
+        guard decoded.roundtrip == data else { return nil }
+        return decoded.text
     }
+
+    private static func decodeWindowsChinese(_ data: Data) -> (text: String, roundtrip: Data)? {
+        let code = CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+        if CFStringIsEncodingAvailable(code) {
+            let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(code))
+            if let text = String(data: data, encoding: encoding),
+               let roundtrip = text.data(using: encoding, allowLossyConversion: false) {
+                return (text, roundtrip)
+            }
+        }
+        #if os(Linux)
+        // Swift Foundation on Linux reports GB18030 as available, then fails
+        // String decoding. iconv keeps the same lossless round-trip check.
+        guard let utf8 = iconvConvert(data, from: "GB18030", to: "UTF-8"),
+              let text = String(data: utf8, encoding: .utf8),
+              let roundtrip = iconvConvert(Data(text.utf8), from: "UTF-8", to: "GB18030")
+        else { return nil }
+        return (text, roundtrip)
+        #else
+        return nil
+        #endif
+    }
+
+    #if os(Linux)
+    private static func iconvConvert(_ data: Data, from: String, to: String) -> Data? {
+        guard let converter = iconv_open(to, from) else { return nil }
+        defer { iconv_close(converter) }
+        var input = Array(data)
+        var output = [UInt8](repeating: 0, count: max(16, data.count * 4 + 8))
+        var inLeft = input.count
+        var outLeft = output.count
+        let status: Int = input.withUnsafeMutableBytes { inBuf in
+            output.withUnsafeMutableBytes { outBuf in
+                var inPtr = inBuf.baseAddress?.assumingMemoryBound(to: CChar.self)
+                var outPtr = outBuf.baseAddress?.assumingMemoryBound(to: CChar.self)
+                return iconv(converter, &inPtr, &inLeft, &outPtr, &outLeft)
+            }
+        }
+        guard status != -1, inLeft == 0 else { return nil }
+        return Data(output.prefix(output.count - outLeft))
+    }
+    #endif
 
     private static func pdf(_ url: URL, into writer: inout Writer, progress: Progress?) throws {
         #if canImport(PDFKit)

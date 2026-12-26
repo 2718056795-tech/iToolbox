@@ -268,6 +268,13 @@ struct CropControls: View {
 
 struct ExtraOptions: View {
     @Binding var step: DocumentStep
+    private func redactSlider(_ name: String, _ value: Binding<Double>) -> some View {
+        HStack {
+            Text(name)
+            Slider(value: value, in: 0...1).accessibilityLabel(name)
+        }
+        .frame(minHeight: 44)
+    }
     var body: some View {
         let tool = step.tool
         if tool == .compose || tool == .filter {
@@ -323,6 +330,26 @@ struct ExtraOptions: View {
                     Text(tr("比例", "Scale"))
                     Slider(value: $step.mark.scale, in: 0.4...1.6, step: 0.05)
                 }
+            }
+        }
+        if tool == .redact {
+            Section {
+                TextField(tr("每行一段要去掉的文字", "One phrase per line"), text: $step.text, axis: .vertical)
+                    .lineLimit(3...6)
+                    .accessibilityIdentifier("pdf-redact-text")
+                Toggle(tr("同时涂黑一块区域", "Also cover a manual area"), isOn: $step.redactManual)
+                if step.redactManual {
+                    Stepper(tr("页码", "Page") + " \(step.page)", value: $step.page, in: 1...200)
+                    redactSlider(tr("水平", "X"), $step.redactX)
+                    redactSlider(tr("垂直", "Y"), $step.redactY)
+                    redactSlider(tr("宽度", "Width"), $step.redactW)
+                    redactSlider(tr("高度", "Height"), $step.redactH)
+                }
+            } header: {
+                Text(tr("涂黑脱敏", "Redaction"))
+            } footer: {
+                Text(tr("匹配到的文字会从页面上去掉。被涂黑的页会变成图片，原文不能再复制或检索。",
+                        "Matched text is removed. Redacted pages become images, so the original text cannot be copied or searched."))
             }
         }
         if tool == .watermark || tool == .cards {

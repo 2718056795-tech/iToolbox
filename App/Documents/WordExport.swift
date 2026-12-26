@@ -22,6 +22,7 @@ enum WordExport {
         var imagePages = 0
         var partialPages = 0
         var editablePages = 0
+        var quality = WordQualityReport()
         for source in inputs {
             try PDFProcessor.check(progress)
             let url = try DocumentDisk.available(folder, source.stem, "docx")
@@ -36,7 +37,11 @@ enum WordExport {
                             let points = try PageEngine.dimensions(page)
                             let lines = try PDFWordLines.read(page, points: points) ?? []
                             try PDFProcessor.check(progress)
-                            let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines)
+                            let natives = (try? PDFWordImages.extract(page, points: points)) ?? []
+                            let shapes = (try? PDFWordVectors.extract(page, points: points)) ?? []
+                            let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines,
+                                                                  natives: natives, shapes: shapes)
+                            try quality.add(mixed)
                             if mixed.lines.isEmpty {
                                 imagePages += 1
                             } else {
@@ -90,7 +95,8 @@ enum WordExport {
             note += imagePages > 0
                 ? tr("需要编辑扫描件文字时请选择「整页识字」。", "Use OCR all pages to edit scanned text.")
                 : tr("请核对图文位置、列对齐和数字。", "Check placement, columns and numbers.")
-            result.notice = note
+            result.notice = quality.pages > 0 ? quality.summary : note
+            result.quality = quality
         } else if mode == .layout {
             result.notice = tr("每页为一张图片，无法逐字编辑。", "Pages are images without editable text.")
         } else {

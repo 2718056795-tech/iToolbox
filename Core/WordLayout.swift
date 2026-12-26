@@ -9,11 +9,14 @@ struct WordLayout {
         var right: Int
 
         func halfPoints(_ run: WordLine, height: Int, scale: CGFloat) -> Int {
-            let natural = Int((run.fontSize * scale * 2).rounded())
-            // Prefer original size for readability (bilingual labels, numbers).
-            // Only shrink modestly when the row is very tight to avoid overflow.
-            let limited = min(natural, max(natural * 3 / 4, height / 9))
-            return max(2, min(1638, limited))
+            let natural = max(2, Int((run.fontSize * scale * 2).rounded()))
+            // Word stores size in half-points. One point is 20 twips, so the
+            // largest size that fits an exact row is height / 10 half-points.
+            let fit = max(2, height / 10)
+            if natural <= fit { return min(1638, natural) }
+            // Tight bilingual rows cannot keep the original size without
+            // clipping. Prefer at least 75% of the source size for readability.
+            return min(1638, max(natural * 3 / 4, min(natural, fit)))
         }
 
         /// Arial can be wider than the original PDF font. Estimate advances
@@ -77,6 +80,13 @@ struct WordLayout {
             try validate(image.rect)
             guard image.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw WordDocument.invalid }
         }
+        for shape in page.shapes {
+            try validate(shape.rect)
+            guard shape.lineWidth.isFinite, shape.lineWidth >= 0, shape.lineWidth < 100 else {
+                throw WordDocument.invalid
+            }
+            guard shape.fill != nil || shape.stroke != nil else { throw WordDocument.invalid }
+        }
         var remaining = WordDocument.xmlLimit
         var lines = [WordLine]()
         for line in page.lines {
@@ -89,9 +99,8 @@ struct WordLayout {
         }
 
         // Compare with the first fragment, so small baseline jitter cannot
-        // chain several consecutive lines into one row. Tighter tolerance
-        // helps keep bilingual labels and centered values as independent rows
-        // so font size is not collapsed.
+        // chain several consecutive lines into one row. Same-column stacks
+        // stay on separate rows even when a centered value sits between them.
         lines.sort { $0.rect.midY < $1.rect.midY }
         var bands = [(center: Int, leading: Int, cells: [Cell])]()
         var start = 0
@@ -100,9 +109,7 @@ struct WordLayout {
             let first = lines[start]
             var end = start + 1
             while end < lines.count {
-                let next = lines[end]
-                let tolerance = min(first.rect.height, next.rect.height, first.fontSize, next.fontSize) * 0.35
-                if next.rect.midY - first.rect.midY > tolerance { break }
+                if !first.sharesBand(with: lines[end]) { break }
                 end += 1
             }
             let fragments = lines[start..<end].sorted { $0.rect.minX < $1.rect.minX }
@@ -142,7 +149,47 @@ struct WordLayout {
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
         }
-        rows = result
+        // Keep the last footer line inside the page. Exact Word rows that
+        // cross the media box create a second printed page.
+        if var last = result.last, last.top + last.height > height - 20 {
+            let heightLeft = max(20, height - 20 - last.top)
+            last = Row(top: last.top, height: heightLeft, cells: last.cells)
+            result[result.count - 1] = last
+        }
+        rows = Self.mergeWrappedParagraphs(result)
+    }
+
+    /// Join naturally wrapped single-column lines into one editable paragraph.
+    /// Table rows and numeric columns stay split so amounts keep their alignment.
+    private static func mergeWrappedParagraphs(_ rows: [Row]) -> [Row] {
+        var merged = [Row]()
+        var index = 0
+        while index < rows.count {
+            var current = rows[index]
+            var next = index + 1
+            while next < rows.count, canMerge(current, rows[next]) {
+                var runs = current.cells[0].runs
+                runs.append(contentsOf: rows[next].cells[0].runs)
+                let cell = Cell(runs: runs, left: min(current.cells[0].left, rows[next].cells[0].left),
+                                right: max(current.cells[0].right, rows[next].cells[0].right))
+                let bottom = rows[next].top + rows[next].height
+                current = Row(top: current.top, height: max(current.height, bottom - current.top), cells: [cell])
+                next += 1
+            }
+            merged.append(current)
+            index = next
+        }
+        return merged
+    }
+
+    private static func canMerge(_ first: Row, _ second: Row) -> Bool {
+        guard first.cells.count == 1, second.cells.count == 1 else { return false }
+        let left = first.cells[0], right = second.cells[0]
+        guard abs(left.left - right.left) <= 80 else { return false }
+        guard second.top - first.top <= max(first.height, second.height) * 2 else { return false }
+        let leftAmount = left.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
+        let rightAmount = right.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
+        return !leftAmount && !rightAmount
     }
 
     /// Intersect the whitespace between columns across neighbouring rows.

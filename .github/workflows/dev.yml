@@ -13,12 +13,14 @@ on:
       - document-tests.yml
       - scripts/test-workshop.sh
       - .github/workflows/documents.yml
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test-build:
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
     concurrency:
       group: itoolbox-build-${{ github.ref }}
       cancel-in-progress: true
@@ -47,7 +49,10 @@ jobs:
         run: ./scripts/install-xcodegen.sh
       - name: Build compatibility IPA
         run: ./scripts/build.sh compatible
+      - name: Verify compatibility IPA
+        run: python3 scripts/verify-ipa.py dist/iToolbox-compatible.ipa compatible
       - name: Upload LiveContainer build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-compatible
@@ -56,7 +61,10 @@ jobs:
           if-no-files-found: error
       - name: Build standalone IPA
         run: ./scripts/build.sh standalone
+      - name: Verify standalone IPA
+        run: python3 scripts/verify-ipa.py dist/iToolbox-standalone.ipa standalone
       - name: Upload standalone build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-standalone
@@ -69,8 +77,37 @@ jobs:
           set -eo pipefail
           bash scripts/test-drive.sh 2>&1 | tee dist/drive.log
       - name: Upload logs
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
           path: dist/*.log
+
+  publish:
+    # Pre-releases are created only after a push lands on dev. A pull request
+    # keeps contents: read and never uploads an IPA.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: test-build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: iToolbox-compatible
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: iToolbox-standalone
+          path: dist
+      - name: Publish dev pre-releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: bash scripts/publish-dev-release.sh dist/iToolbox-compatible.ipa dist/iToolbox-standalone.ipa

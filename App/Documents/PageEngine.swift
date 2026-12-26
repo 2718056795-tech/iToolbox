@@ -200,4 +200,79 @@ enum PageEngine {
         }
         return best
     }
+
+    /// Cover matches, then flatten those pages. A black annotation would leave
+    /// the original text selectable, so marked pages become images.
+    static func redact(_ doc: PDFDocument, step: DocumentStep, to url: URL, progress: Progress) throws {
+        let phrases = PDFRedaction.phrases(in: step.text)
+        guard !phrases.isEmpty || step.redactManual else {
+            throw DocumentIssue("请输入要涂黑的文字，或打开手动区域。", "Enter text to redact, or turn on the manual area.")
+        }
+        guard (0..<doc.pageCount).allSatisfy({ doc.page(at: $0)?.annotations.isEmpty == true }) else {
+            throw DocumentIssue("文档含批注或表单，为避免丢失内容，请先提供扁平化副本。", "Flatten annotations and forms before redacting.")
+        }
+        var marks = Array(repeating: [CGRect](), count: doc.pageCount)
+        var found = 0
+        for phrase in phrases {
+            for selection in doc.findString(phrase, withOptions: [.caseInsensitive]) {
+                for page in selection.pages {
+                    let index = doc.index(for: page)
+                    guard marks.indices.contains(index) else { continue }
+                    let bounds = page.bounds(for: .cropBox)
+                    let box = selection.bounds(for: page)
+                    // PDF selection bounds are bottom-left. Store top-left boxes.
+                    let top = CGRect(x: box.minX - bounds.minX, y: bounds.maxY - box.maxY,
+                                     width: box.width, height: box.height)
+                    if let padded = PDFRedaction.padded(top, in: CGRect(origin: .zero, size: bounds.size)) {
+                        marks[index].append(padded)
+                        found += 1
+                    }
+                }
+                guard found <= PDFRedaction.matchLimit else {
+                    throw DocumentIssue("匹配超过 \(PDFRedaction.matchLimit) 处，请缩小文字范围。", "More than \(PDFRedaction.matchLimit) matches. Narrow the text.")
+                }
+            }
+        }
+        if step.redactManual {
+            let pageIndex = min(max(step.page, 1), doc.pageCount) - 1
+            let size = try dimensions(doc.page(at: pageIndex)!)
+            if let box = PDFRedaction.manualBox(x: step.redactX, y: step.redactY, width: step.redactW,
+                                                height: step.redactH, page: size) {
+                marks[pageIndex].append(box)
+                found += 1
+            }
+        }
+        guard found > 0 else {
+            throw DocumentIssue("没有找到要涂黑的文字。", "No matching text was found.")
+        }
+        let output = PDFDocument()
+        progress.totalUnitCount = Int64(doc.pageCount)
+        for index in 0..<doc.pageCount {
+            try PDFProcessor.check(progress)
+            guard let page = doc.page(at: index) else { throw DocumentIssue.invalid }
+            let boxes = PDFRedaction.merged(marks[index])
+            if boxes.isEmpty {
+                output.insert(page, at: output.pageCount)
+            } else {
+                guard let ref = page.pageRef, let rendered = PDFRaster.png.render(ref) else { throw DocumentIssue.invalid }
+                let size = try dimensions(page)
+                let image = Imaging.canvas(size) { context in
+                    UIImage(cgImage: rendered).draw(in: CGRect(origin: .zero, size: size))
+                    context.setFillColor(UIColor.black.cgColor)
+                    for box in boxes { context.fill(box) }
+                }
+                guard let cg = image.cgImage, let flat = PDFPage(image: UIImage(cgImage: cg)) else {
+                    throw DocumentIssue.write
+                }
+                output.insert(flat, at: output.pageCount)
+            }
+            progress.completedUnitCount = Int64(index + 1)
+        }
+        guard output.write(to: url) else { throw DocumentIssue.write }
+        if let written = PDFDocument(url: url) {
+            for phrase in phrases where !written.findString(phrase, withOptions: [.caseInsensitive]).isEmpty {
+                throw DocumentIssue("涂黑后仍能检索到原文，已停止导出。", "Redacted text is still searchable. Export stopped.")
+            }
+        }
+    }
 }
