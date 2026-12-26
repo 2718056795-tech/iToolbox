@@ -17,14 +17,8 @@ enum PDFWordArtwork {
         }
         guard (1...1024).contains(lines.count) else { return try original() }
         let bitmap = try Bitmap(image, points: points)
-        for native in natives {
-            try Task.checkCancellation()
-            if let box = bitmap.box(native.rect) { bitmap.clear(box) }
-        }
-        for shape in shapes {
-            try Task.checkCancellation()
-            if let box = bitmap.box(shape.rect.insetBy(dx: -0.6, dy: -0.6)) { bitmap.clear(box) }
-        }
+        // Measure ink on the original page. Clearing a dark band first turns
+        // white lettering into blank paper, and the page then falls back to a picture.
         var edits = [(Box, Palette)]()
         var editable = [WordLine]()
         var budget = width * height * 3
@@ -40,7 +34,17 @@ enum PDFWordArtwork {
         }
         // A hidden, stale or misaligned text layer must never be superimposed
         // on the original page. Analyze all runs before changing any pixels.
-        guard editable.count * 3 >= lines.count else { return try original() }
+        guard WordPageAssembly.keepsEditableText(sampled: editable.count, total: lines.count) else {
+            return try original()
+        }
+        for native in natives {
+            try Task.checkCancellation()
+            if let box = bitmap.box(native.rect) { bitmap.clear(box) }
+        }
+        for shape in shapes {
+            try Task.checkCancellation()
+            if let box = bitmap.box(shape.rect.insetBy(dx: -0.6, dy: -0.6)) { bitmap.clear(box) }
+        }
         for (box, paint) in edits {
             try Task.checkCancellation()
             try bitmap.erase(box, paint: paint)

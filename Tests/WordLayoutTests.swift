@@ -158,7 +158,9 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains("1,250.00"))
         XCTAssertTrue(doc.contains("00125"))
         XCTAssertTrue(doc.contains("(17.25)"))
-        XCTAssertTrue(doc.contains("請求書"))
+        let footer = try xml(Data(contentsOf: url), "word/footer1.xml")
+        XCTAssertTrue(footer.contains("請求書"))
+        XCTAssertFalse(doc.contains("請求書"))
         XCTAssertEqual(doc.components(separatedBy: "金额").count - 1, 1)
         XCTAssertEqual(doc.components(separatedBy: "Amount").count - 1, 1)
         // 8 pt labels must not collapse to half size (8 half-points).
@@ -166,10 +168,11 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains(#"<w:sz w:val="16"/>"#) || doc.contains(#"<w:sz w:val="12"/>"#))
         XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
         var rest = doc[...]
-        for token in ["金额", "1,250.00", "Amount", "00125", "(17.25)", "請求書"] {
+        for token in ["金额", "1,250.00", "Amount", "00125", "(17.25)"] {
             let range = try XCTUnwrap(rest.range(of: token), token)
             rest = rest[range.upperBound...]
         }
+        XCTAssertTrue(footer.contains("請求書"))
         XCTAssertTrue(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
             .sharesBand(with: fragment("1,250.00", x: 500, y: 101, width: 62, height: 12, size: 10)))
         XCTAssertFalse(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
@@ -218,14 +221,17 @@ final class WordLayoutTests: XCTestCase {
         let bytes = try Data(contentsOf: url)
         let doc = try xml(bytes)
         XCTAssertTrue(doc.contains(#"<w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>"#))
-        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:footerReference w:type="default" r:id="rIdFooter"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="560" w:left="0" w:header="0" w:footer="280" w:gutter="0"/>"#))
+        let footer = try xml(bytes, "word/footer1.xml")
+        XCTAssertTrue(footer.contains("FOOT"))
+        XCTAssertTrue(footer.contains("12"))
+        XCTAssertFalse(doc.contains("FOOT"))
         XCTAssertEqual(try OfficeText.archiveMember(bytes, name: "word/media/image1.png"), alpha)
         XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
         XCTAssertEqual(doc.components(separatedBy: "<w:drawing>").count - 1, 3)
         XCTAssertTrue(doc.contains("17.25"))
         XCTAssertTrue(doc.contains("00125"))
-        XCTAssertTrue(doc.contains("FOOT"))
-        XCTAssertTrue(doc.contains(">12</w:t>"))
         XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
         // 136.59 pt * 12700 EMU/pt
         XCTAssertTrue(doc.contains(#"<wp:extent cx="1734693" cy="630301"/>"#) || doc.contains("wp:extent"))

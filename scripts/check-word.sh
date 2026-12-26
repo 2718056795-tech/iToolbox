@@ -62,7 +62,7 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
 }
 SWIFT
 
-sources=(Core/{WordDocument,WordPage,WordLayout,WordQuality,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
+sources=(Core/{WordDocument,WordPage,WordPageAssembly,WordLayout,WordQuality,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
 if [[ $OSTYPE == darwin* ]]; then
     # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
     sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch}.swift)
@@ -180,10 +180,12 @@ print("PASS layout: mixed sections, JPEG relationships, image resize/reopen")
 mixed = Document("mixed.docx")
 assert abs(mixed.sections[0].page_width.pt - 595.3) < 0.2
 assert abs(mixed.sections[0].page_height.pt - 841.89) < 0.2
-assert mixed.sections[0].left_margin.pt == 0 and mixed.sections[0].bottom_margin.pt == 0
+assert mixed.sections[0].left_margin.pt == 0
+assert mixed.sections[0].bottom_margin.pt in (0, 28)
 body = "\n".join(p.text for p in mixed.paragraphs)
 cells = [cell.text for table in mixed.tables for row in table.rows for cell in row.cells]
-blob = body + "\n" + "\n".join(cells)
+footer = "\n".join(p.text for section in mixed.sections for p in section.footer.paragraphs)
+blob = body + "\n" + "\n".join(cells) + "\n" + footer
 for token in ("金额", "Amount", "1,250.00", "00125", "(17.25)", "請求書"):
     assert token in blob, token
 assert blob.index("金额") < blob.index("Amount") < blob.index("請求書")
@@ -206,6 +208,8 @@ with ZipFile("mixed.docx") as archive:
     assert b'srgbClr val="8AA0B8"' in xml
     # 0.28 pt * 12700 EMU/pt
     assert b'a:ln w="3556"' in xml
+    assert b"footerReference" in xml and b"footer1.xml" in archive.read("word/_rels/document.xml.rels")
+    assert "請求書".encode() in archive.read("word/footer1.xml")
     assert xml.count(b"<w:sectPr>") == 1
 print("PASS mixed: A4 page, transparent logo, DrawingML rules, bilingual labels, amounts, footer")
 

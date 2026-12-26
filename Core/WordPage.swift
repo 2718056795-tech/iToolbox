@@ -2,7 +2,7 @@ import Foundation
 
 /// One horizontal text fragment. Rectangles use displayed page points, measured
 /// from the upper left after applying the PDF crop and page rotation.
-struct WordLine {
+struct WordLine: Equatable {
     let text: String
     let rect: CGRect
     let fontSize: CGFloat

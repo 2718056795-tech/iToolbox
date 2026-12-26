@@ -27,6 +27,8 @@ enum WordDocument {
         fileprivate var graphicCount = 0
         fileprivate var drawingCount = 0
         fileprivate(set) var quality = WordQualityReport()
+        fileprivate var footerLines = [String]()
+        fileprivate var hasFooter: Bool { !footerLines.isEmpty }
 
         mutating func append(text input: String) throws {
             try Task.checkCancellation()
@@ -160,20 +162,30 @@ enum WordDocument {
             try Task.checkCancellation()
             guard count == 0 || mixedSection != nil else { throw invalid }
             guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
-            let layout = try WordLayout(page)
+            let footer = page.lines.filter {
+                WordPageAssembly.isFooter(lineTop: $0.rect.minY, lineHeight: $0.rect.height, pageHeight: page.points.height)
+            }
+            let bodyLines = page.lines.filter { line in !footer.contains { $0.text == line.text && $0.rect == line.rect } }
+            for line in footer where !footerLines.contains(line.text) { footerLines.append(line.text) }
+            let bodyPage = WordPage(points: page.points, lines: bodyLines, graphics: page.graphics, shapes: page.shapes)
+            let layout = try WordLayout(bodyPage)
             try quality.add(page)
             if let section = mixedSection {
                 text += spacer(20, section: section)
             }
             let orientation = layout.width > layout.height ? "landscape" : "portrait"
+            let footerRef = hasFooter
+                ? #"<w:footerReference w:type="default" r:id="rIdFooter"/>"#
+                : ""
+            let bottom = hasFooter ? 560 : 0
             mixedSection = """
-                <w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
-                <w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>
+                <w:sectPr><w:type w:val="nextPage"/>\(footerRef)<w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
+                <w:pgMar w:top="0" w:right="0" w:bottom="\(bottom)" w:left="0" w:header="0" w:footer="280" w:gutter="0"/></w:sectPr>
                 """
             count += 1
             // One page-relative anchor per crop, independent of the text flow.
             text += paragraphStart(20)
-            for image in page.graphics {
+            for image in bodyPage.graphics {
                 try Task.checkCancellation()
                 graphicCount += 1
                 drawingCount += 1
@@ -199,7 +211,7 @@ enum WordDocument {
                     """
                 guard text.utf8.count <= xmlLimit else { throw large }
             }
-            for shape in page.shapes {
+            for shape in bodyPage.shapes {
                 try Task.checkCancellation()
                 drawingCount += 1
                 let id = drawingCount
@@ -460,6 +472,7 @@ enum WordDocument {
                 <Default Extension="png" ContentType="image/png"/>
                 <Default Extension="jpg" ContentType="image/jpeg"/>
                 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+                \(hasFooter ? #"<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"# : "")
                 </Types>
                 """)
             try archive.add(
@@ -467,13 +480,33 @@ enum WordDocument {
                 """
                 <Relationships xmlns="\(rels)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="word/document.xml"/></Relationships>
                 """)
-            if !sizes.isEmpty || graphicCount > 0 {
+            if !sizes.isEmpty || graphicCount > 0 || hasFooter {
                 var links = "<Relationships xmlns=\"\(rels)\">"
-                for number in 1...(graphicCount > 0 ? graphicCount : count) {
-                    let file = graphicCount > 0 ? "image\(number).png" : "page\(number).jpg"
+                if !sizes.isEmpty || graphicCount > 0 {
+                    for number in 1...(graphicCount > 0 ? graphicCount : count) {
+                        let file = graphicCount > 0 ? "image\(number).png" : "page\(number).jpg"
+                        links += """
+                            <Relationship Id="rId\(number)" Type="\(office)/image" Target="media/\(file)"/>
+                            """
+                    }
+                }
+                if hasFooter {
                     links += """
-                        <Relationship Id="rId\(number)" Type="\(office)/image" Target="media/\(file)"/>
+                        <Relationship Id="rIdFooter" Type="\(office)/footer" Target="footer1.xml"/>
                         """
+                    var footerBody = ""
+                    for line in footerLines {
+                        footerBody += "<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Helvetica Neue\" w:hAnsi=\"Helvetica Neue\" w:eastAsia=\"PingFang SC\"/><w:sz w:val=\"16\"/></w:rPr><w:t xml:space=\"preserve\">"
+                        footerBody += line.replacingOccurrences(of: "&", with: "&amp;")
+                            .replacingOccurrences(of: "<", with: "&lt;")
+                            .replacingOccurrences(of: ">", with: "&gt;")
+                        footerBody += "</w:t></w:r></w:p>"
+                    }
+                    let footerXML = """
+                        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                        <w:ftr xmlns:w="\(word)">\(footerBody)</w:ftr>
+                        """
+                    try archive.add("word/footer1.xml", Data(footerXML.utf8))
                 }
                 try archive.add("word/_rels/document.xml.rels", links + "</Relationships>")
             }
