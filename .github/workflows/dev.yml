@@ -7,6 +7,8 @@ on:
       - .github/workflows/dev-ui.yml
       - UITests/WhisperTests.swift
       - UITests/FileImportTests.swift
+      - UITestSupport/FilesSource.swift
+      - scripts/navigation.sh
       - DocumentTests/**
       - document-tests.yml
       - scripts/test-workshop.sh
