@@ -94,6 +94,10 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
         XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
         pdf.tap()
+        let confirm = app.buttons["导入已选的 1 项"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10) && confirm.isEnabled)
+        capture("PDFToImages-Selected")
+        confirm.tap()
         generateCopy(in: app)
         let save = app.descendants(matching: .any)["images-save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 25))
