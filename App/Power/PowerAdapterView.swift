@@ -146,7 +146,9 @@ struct AdapterView: View {
 
     @ViewBuilder private var handshake: some View {
         heading("握手信息")
-        if reading.identity == nil { hint("未识别品牌与型号") }
+        if reading.deviceName == nil && reading.manufacturer == nil && reading.model == nil {
+            hint("未识别品牌与型号")
+        }
         AdapterHandshake(reading: reading)
         hint("无法确认的字段显示为“—”。序列号仅在前台临时显示，不保存到历史或报告。")
     }
@@ -240,7 +242,7 @@ struct AdapterView: View {
                 hint("IOHID 有线读取 VQ0u 与 IQ0u，无线读取 VQ1u 与 IQ1u。连接方式依据 IsWireless 或独立电源轨判断，必要时参考有效 USB PD 档位与手机接口。沙盒可能限制这些私有接口。")
             }.padding(.top, 10)
         } label: {
-            heading("来源与诊断")
+            heading("读取诊断")
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }

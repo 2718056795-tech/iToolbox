@@ -33,9 +33,11 @@ final class ImportItemTests: XCTestCase {
         }
     }
 
-    func testConfirmSingleNoteInFilesWithoutChangingFolderAndDriveSelection() {
-        XCTAssertTrue(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false))
-        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: true, multiple: false, singleTap: false))
+    func testSingleNoteInFilesWithoutChangingFolderAndDriveSelection() {
+        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false))
+        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: true))
+        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: true, multiple: true, singleTap: false))
+        XCTAssertTrue(ImportFormat.pdf.showsOpenButton(folder: false, multiple: true, singleTap: false))
         XCTAssertFalse(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: true))
         XCTAssertTrue(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: false))
         XCTAssertFalse(ImportFormat.zemax.showsOpenButton(folder: false, multiple: false, singleTap: false))

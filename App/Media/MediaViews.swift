@@ -4,9 +4,16 @@ import UniformTypeIdentifiers
 
 struct CompressionView: View {
     @State private var mode = MediaJob.imageSize
+    @StateObject private var imageSession = MediaSession()
+    @StateObject private var videoSession = MediaSession()
+
     var body: some View {
-        MediaWorkbench(mode: mode) {
-            Picker("原件类型", selection: $mode) {
+        let selection = Binding(get: { mode }, set: { next in
+            guard !imageSession.busy, !videoSession.busy else { return }
+            mode = next
+        })
+        MediaWorkbench(mode: mode, retaining: mode == .imageSize ? imageSession : videoSession) {
+            Picker("原件类型", selection: selection) {
                 Text("图片").tag(MediaJob.imageSize)
                 Text("视频").tag(MediaJob.movieSize)
             }
@@ -157,6 +164,8 @@ private struct MediaResult: Identifiable {
 private final class MediaSession: ObservableObject {
     @Published var inputs = [MediaFile]()
     @Published private(set) var results = [MediaResult]()
+    @Published var size = ""
+    @Published var multiplier = 1_000_000
     @Published var busy = false
     @Published var failure: String?
     @Published var status = "正在处理…"
@@ -337,23 +346,33 @@ struct MediaWorkbench<Header: View>: View {
     var downloads: [DownloadedFile] = []
     @State private var loadedDownloads = false
     @ViewBuilder var header: () -> Header
-    @StateObject private var session = MediaSession()
+    @StateObject private var session: MediaSession
     @State private var photos = false
     @State private var documents: ImportRoute?
     @State private var share: MediaResult?
     @State private var confirmingClear = false
-    @State private var size = ""
-    @State private var multiplier = 1_000_000
     @State private var prefix = "图片"
     @State private var background = SubjectBackground.clear
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var editing: Bool
 
+    init(mode: MediaJob, downloads: [DownloadedFile] = [], @ViewBuilder header: @escaping () -> Header) {
+        self.init(mode: mode, downloads: downloads, retaining: nil, header: header)
+    }
+
+    fileprivate init(mode: MediaJob, downloads: [DownloadedFile] = [], retaining session: MediaSession?,
+                     @ViewBuilder header: @escaping () -> Header) {
+        self.mode = mode
+        self.downloads = downloads
+        self.header = header
+        _session = StateObject(wrappedValue: session ?? MediaSession())
+    }
+
     private var bytes: Int64? {
-        guard let amount = Double(size.replacingOccurrences(of: ",", with: ".")),
-              amount.isFinite, amount * Double(multiplier) >= 1,
-              amount * Double(multiplier) <= 20_000_000_000 else { return nil }
-        return Int64(amount * Double(multiplier))
+        guard let amount = Double(session.size.replacingOccurrences(of: ",", with: ".")) else { return nil }
+        let bytes = amount * Double(session.multiplier)
+        guard bytes.isFinite, bytes >= 1, bytes <= 20_000_000_000 else { return nil }
+        return Int64(bytes)
     }
 
     private var safeName: String {
@@ -445,8 +464,8 @@ struct MediaWorkbench<Header: View>: View {
             loadedDownloads = true
             session.inputs = downloads.map(\.file)
         }
-        .onChange(of: size) { session.settingsChanged() }
-        .onChange(of: multiplier) { session.settingsChanged() }
+        .onChange(of: session.size) { session.settingsChanged() }
+        .onChange(of: session.multiplier) { session.settingsChanged() }
         .onChange(of: prefix) { session.settingsChanged() }
         .sheet(isPresented: $photos) {
             MediaPicker(mode: mode, onSelection: receivePhotos).ignoresSafeArea()
@@ -551,7 +570,7 @@ struct MediaWorkbench<Header: View>: View {
             } header: {
                 Text("目标大小")
             } footer: {
-                if !size.isEmpty, bytes == nil {
+                if !session.size.isEmpty, bytes == nil {
                     Text("请输入有效的大小，上限为 20000 MB。")
                         .foregroundStyle(.red)
                 } else {
@@ -570,14 +589,14 @@ struct MediaWorkbench<Header: View>: View {
     }
 
     private var sizeField: some View {
-        TextField("目标大小", text: $size)
+        TextField("目标大小", text: $session.size)
             .keyboardType(.decimalPad)
             .monospacedDigit()
             .focused($editing)
     }
 
     private var unitPicker: some View {
-        Picker("单位", selection: $multiplier) {
+        Picker("单位", selection: $session.multiplier) {
             Text("KB").tag(1_000)
             Text("MB").tag(1_000_000)
         }

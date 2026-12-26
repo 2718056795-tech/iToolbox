@@ -25,6 +25,7 @@ struct NoteWorkspace: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .body) private var editorHeight: CGFloat = 300
+    @ScaledMetric(relativeTo: .body) private var compactEditorHeight: CGFloat = 108
     @State private var picking: ImportRoute?
     @State private var photos = false
     @State private var clearing = false
@@ -292,7 +293,7 @@ struct NoteWorkspace: View {
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                primary("选择文档", "folder") { picking = .files }
+                primary("选择文档", "folder") { picking = .singleFile }
                     .accessibilityIdentifier("notes-import")
                 Button {
                     session.title = "文字笔记"
@@ -488,16 +489,7 @@ struct NoteWorkspace: View {
                 Spacer(minLength: 0)
                 Text("\(session.draft.count) 字符").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
-            TextEditor(text: $session.draft)
-                .focused($editing)
-                .font(.body)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
-                .scrollContentBackground(.hidden)
-                .frame(height: min(max(editorHeight, 280), 460)).padding(10)
-                .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 15))
-                .privacySensitive()
-                .accessibilityLabel("笔记正文")
-                .accessibilityIdentifier("notes-editor")
+            draftEditor
             if let saved = session.beforeSummary {
                 Button("恢复生成前的原文") { editing = false; undoSummary = true }.frame(minHeight: 44)
                 switch saved.kind {
@@ -551,6 +543,39 @@ struct NoteWorkspace: View {
             }
         }
         NoteMindMapPanel(session: session) { editing = false }
+    }
+
+    private var draftEditor: some View {
+        let measurementLimit = 600
+        let sample = session.draft.prefix(measurementLimit + 1)
+        let shortDraft = sample.count <= measurementLimit
+        let maximum = min(max(editorHeight, 280), 460)
+        let minimum = shortDraft ? min(compactEditorHeight, maximum) : maximum
+        // Measure short drafts at the actual column width. Long drafts keep a
+        // bounded, scrollable editor without a second layout pass for the text.
+        return ZStack {
+            if shortDraft {
+                Text(verbatim: String(sample) + "\n ")
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 5).padding(.vertical, 8)
+                    .hidden().accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: minimum, maxHeight: maximum, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay {
+            TextEditor(text: $session.draft)
+                .focused($editing)
+                .font(.body)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel("笔记正文")
+                .accessibilityIdentifier("notes-editor")
+        }
+        .padding(10)
+        .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 15))
+        .privacySensitive()
     }
 
     private var exportControls: some View {

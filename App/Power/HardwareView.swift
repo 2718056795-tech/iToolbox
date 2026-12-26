@@ -3,48 +3,60 @@ import Darwin
 
 struct HardwareView: View {
     @ObservedObject var monitor: Monitor
+    @State private var expanded = false
+    @Environment(\.dashboardMotionEnabled) private var motion
 
     var body: some View {
         Panel {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 18) {
-                    battery.fixedSize()
-                    Spacer(minLength: 0)
-                    thermal.fixedSize()
+                HStack(alignment: .top, spacing: 16) {
+                    battery.fixedSize().frame(maxWidth: .infinity, alignment: .leading)
+                    thermal.fixedSize().frame(maxWidth: .infinity, alignment: .leading)
                 }
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
                     battery
                     thermal
                 }
             }
-            DisclosureGroup {
-                HardwareTimeline(monitor: monitor)
-                    .padding(.top, 8)
-            } label: {
-                Label("温度与功率对比", systemImage: "chart.xyaxis.line")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 44)
-            }
-            .accessibilityIdentifier("hardware-comparison")
             Divider()
-            ResponsiveRow {
-                Label(PhoneChip.name ?? "芯片型号 —", systemImage: "cpu")
-                    .font(.headline)
-                Spacer()
-                Text("\(ProcessInfo.processInfo.processorCount) 核")
-                    .font(.subheadline.bold()).monospacedDigit()
+            Button {
+                withAnimation(motion ? .easeInOut(duration: 0.22) : nil) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    ResponsiveRow {
+                        Label("温度与功率对比", systemImage: "chart.xyaxis.line")
+                            .font(.subheadline.weight(.medium))
+                        Spacer(minLength: 0)
+                        if let chip = PhoneChip.name {
+                            Text("\(chip) · \(PhoneChip.cores) 核")
+                                .font(.footnote).monospacedDigit().foregroundStyle(Color.toolboxDetail)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(PanelButtonStyle())
+            .foregroundStyle(Color.toolboxTint)
+            .accessibilityIdentifier("hardware-comparison")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            if expanded { HardwareTimeline(monitor: monitor) }
         }
     }
 
     private var battery: some View {
         let celsius = monitor.reading.batteryCelsius
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 4) {
             CardTitle(title: "电池温度", icon: "thermometer.medium", color: .toolboxTint)
+                .foregroundStyle(Color.toolboxDetail)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(decimal(celsius)).font(.largeTitle.weight(.medium))
+                Text(decimal(celsius)).font(.title.weight(.medium))
                     .monospacedDigit().rollingDigits(celsius)
-                Text("°C").font(.title3).foregroundStyle(.secondary)
+                Text("°C").font(.headline).foregroundStyle(Color.toolboxDetail)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -54,9 +66,10 @@ struct HardwareView: View {
     }
 
     private var thermal: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             CardTitle(title: "系统热状态", icon: "waveform.path.ecg", color: .secondary)
-            Text(monitor.thermal).font(.largeTitle.weight(.medium))
+                .foregroundStyle(Color.toolboxDetail)
+            Text(monitor.thermal).font(.title.weight(.medium))
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -64,10 +77,19 @@ struct HardwareView: View {
 }
 
 @MainActor private enum PhoneChip {
+    static var cores: Int {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return 6 }
+        #endif
+        return ProcessInfo.processInfo.processorCount
+    }
+
     // Only known identifiers. An identifier prefix alone cannot distinguish
     // generations or Pro models. Never show the host chip on the simulator.
     static let name: String? = {
-        #if targetEnvironment(simulator)
+        #if DEBUG && targetEnvironment(simulator)
+        return DashboardSample.requested ? "A17 Pro" : nil
+        #elseif targetEnvironment(simulator)
         return nil
         #else
         let id = Monitor.deviceIdentifier
@@ -114,7 +136,9 @@ private struct HardwareTimeline: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 176)
             } else {
-                Text("上下两条曲线共用监测时间，纵轴各自缩放。系统热状态由 iOS 综合评估。")
+                Text(window.samples.count > 1
+                     ? "拖动滑块同时查看温度和功率。两图纵轴各自缩放。"
+                     : "上下两图时间同步，纵轴各自缩放。")
                     .font(.footnote).foregroundStyle(.secondary)
                 track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
                 track("输入功率", "W", window.power, .toolboxTint,
@@ -137,12 +161,12 @@ private struct HardwareTimeline: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if window.samples.count > 1 {
-            Slider(value: Binding(get: { cursor.position.timeIntervalSince(window.start) }, set: { offset in
-                let position = window.start.addingTimeInterval(offset)
-                selection = position >= window.end ? nil : max(position, window.samples.first?.position ?? window.end)
-            }), in: 0...HardwareWindow.duration)
+            let last = window.samples.count - 1
+            Slider(value: Binding(get: { Double(window.selectedIndex(at: selection) ?? last) },
+                                  set: { selection = window.scrubPosition(Int($0.rounded())) }),
+                   in: 0...Double(last), step: 1)
             .accessibilityLabel("查看监测读数")
-            .accessibilityValue(clock(cursor.date))
+            .accessibilityValue(spokenSample(cursor))
         }
         ResponsiveRow {
             Text((atEnd ? (window.paused ? "上次采样 " : "当前采样 ") : "选中时间 ") + clock(cursor.date))
@@ -164,17 +188,24 @@ private struct HardwareTimeline: View {
         date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .standard)
     }
 
+    private func spokenSample(_ sample: HardwareWindow.Sample) -> String {
+        let temperature = sample.temperature.map { decimal($0) + " 摄氏度" } ?? "暂无温度"
+        let watts = atEnd && monitor.connected == false ? nil : sample.watts
+        let power = watts.map { decimal($0) + " 瓦" } ?? "暂无功率"
+        return [clock(sample.date), temperature, power].joined(separator: "，")
+    }
+
     private func track(_ label: String, _ unit: String, _ trace: Trace, _ color: Color, value: Double?,
                        showCurrent: Bool = true) -> some View {
         VStack(spacing: 5) {
-            HStack {
+            ResponsiveRow {
                 Text(label).fontWeight(.medium)
                 Spacer()
                 Text(decimal(value) + " " + unit).monospacedDigit()
             }.font(.subheadline)
             Trend(trace: trace, end: window.end, color: color, seconds: HardwareWindow.duration, height: 56,
                   resumes: window.resumes, showCurrent: showCurrent && !window.paused,
-                  cursor: atEnd ? nil : cursor?.position)
+                  cursor: atEnd ? nil : cursor?.position, measurement: label + "（" + unit + "）")
         }
     }
 }

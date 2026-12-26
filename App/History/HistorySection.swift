@@ -43,14 +43,13 @@ struct HistorySection: View {
     var body: some View {
         if let entry = history.current {
             Panel {
-                Label("本次监测", systemImage: "bolt.circle.fill").font(.headline)
-                ChargeSummary(entry: entry)
+                SessionOverview(entry: entry)
                 Divider()
                 NavigationLink {
                     SessionDetail(history: history, id: entry.id)
                 } label: {
                     HStack {
-                        Label("备注、事件与报告", systemImage: "doc.text")
+                        Label("备注、事件与报告", systemImage: "doc.text").font(.subheadline.weight(.medium))
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption)
                             .accessibilityHidden(true)
@@ -85,6 +84,61 @@ struct HistorySection: View {
         #if DEBUG && targetEnvironment(simulator)
         .sheet(isPresented: $previewSample) { ReportPreview(entry: ReportSample.original) }
         #endif
+    }
+}
+
+private struct SessionOverview: View {
+    let entry: ChargeEntry
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        ResponsiveRow {
+            Label("本次监测", systemImage: "bolt.circle.fill")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Text(HistoryText.clock(entry.duration))
+                .font(.body.weight(.medium)).monospacedDigit()
+                .accessibilityLabel("监测时长 " + HistoryText.clock(entry.duration))
+        }
+        if entry.input.peak != nil || HistoryText.hasPowerMetrics(entry) {
+            let mean = HistoryText.watts(entry.input.mean)
+            let peak = HistoryText.watts(entry.input.peak)
+            let energy = HistoryText.energy(entry.input.wattHours)
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        metric("平均输入", mean, .leading)
+                        Spacer(minLength: 8)
+                        metric("峰值输入", peak, .center)
+                        Spacer(minLength: 8)
+                        metric("输入能量", energy, .trailing)
+                    }
+                }
+                VStack(spacing: 8) {
+                    LabeledContent("平均输入", value: mean)
+                    LabeledContent("峰值输入", value: peak)
+                    LabeledContent("输入能量", value: energy)
+                }
+                .monospacedDigit()
+            }
+            if HistoryText.clock(entry.input.seconds) != HistoryText.clock(entry.duration) {
+                Text("有效功率时长 \(HistoryText.clock(entry.input.seconds))")
+                    .font(.footnote).monospacedDigit().foregroundStyle(Color.toolboxDetail)
+            }
+        } else {
+            Text("暂无有效输入功率读数")
+                .font(.subheadline).foregroundStyle(Color.toolboxDetail)
+        }
+    }
+
+    private func metric(_ label: String, _ value: String, _ alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 4) {
+            Text(label).font(.footnote).foregroundStyle(Color.toolboxDetail)
+            Text(verbatim: value).font(.body.weight(.semibold)).monospacedDigit()
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 }
 

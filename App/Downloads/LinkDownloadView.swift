@@ -297,10 +297,13 @@ struct LinkDownloadView: View {
         if session.busy {
             progress
         } else {
-            HStack(spacing: 10) {
+            let compactShare = showsPhotoAction && !typeSize.isAccessibilitySize
+            let layout = showsPhotoAction && typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
                 if showsPhotoAction { photoAction }
                 Button { session.processSelection(saveToPhotos: false) } label: {
-                    if showsPhotoAction {
+                    if compactShare {
                         Label("存储到文件或分享所选", systemImage: "square.and.arrow.up")
                             .labelStyle(.iconOnly)
                             .font(.body.weight(.medium))
@@ -369,21 +372,30 @@ struct LinkDownloadView: View {
     private func gifControls(_ item: DownloadChoice) -> some View {
         if let gif = item.gif {
             ShareLink(item: gif.url) {
-                Label("分享 GIF · \(gif.size)", systemImage: "square.and.arrow.up")
+                gifActionLabel("分享 GIF · \(gif.size)", symbol: "square.and.arrow.up")
             }
             .accessibilityIdentifier("link-gif-share-\(item.id)")
             if item.gifSaved {
                 Text("GIF 已保存").font(.subheadline).foregroundStyle(.secondary)
             } else if photoAccess == .available {
-                Button("保存 GIF 到相册") { session.saveGIF(item.id) }
-                    .accessibilityIdentifier("link-gif-photos-\(item.id)")
+                Button { session.saveGIF(item.id) } label: {
+                    gifActionLabel("保存 GIF 到相册", symbol: "square.and.arrow.down")
+                }
+                .accessibilityIdentifier("link-gif-photos-\(item.id)")
             }
         } else {
             Button { session.makeGIF(item.id) } label: {
-                Label("将动图 \(item.id) 另存为 GIF", systemImage: "rectangle.stack.badge.plus")
+                gifActionLabel("将动图 \(item.id) 另存为 GIF", symbol: "rectangle.stack.badge.plus")
             }
             .accessibilityIdentifier("link-gif-\(item.id)")
         }
+    }
+
+    private func gifActionLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
     }
 
     private var privacy: some View {

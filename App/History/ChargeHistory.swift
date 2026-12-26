@@ -11,6 +11,9 @@ final class ChargeHistory: ObservableObject {
     private var pendingNote: Task<Void, Never>?
 
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return }
+        #endif
         do {
             let directory = try FileManager.default.url(
                 for: .applicationSupportDirectory, in: .userDomainMask,

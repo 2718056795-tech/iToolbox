@@ -49,7 +49,7 @@ private enum Tool {
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", .toolboxTint)
         case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack.fill", .orange)
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right", .blue)
-        case .cad: return ("3D 文件", "STEP、IGES、STL 和 OBJ 模型", "cube", .toolboxTint)
+        case .cad: return ("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube", .toolboxTint)
         case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture", .indigo)
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
         case .nfc: return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle.fill", .purple)
@@ -106,7 +106,7 @@ private struct ToolGroup: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxDetail)
                 .padding(.leading, 16).accessibilityAddTraits(.isHeader)
             layout {
                 link(first, tile: usesTiles)
@@ -146,7 +146,7 @@ private struct ToolGroup: View {
             .foregroundStyle(.tertiary).accessibilityHidden(true)
         let labels = VStack(alignment: .leading, spacing: 5) {
             Text(info.name).font(tile ? .headline : .body.weight(.semibold)).foregroundStyle(.primary)
-            Text(info.detail).font(.subheadline).foregroundStyle(.secondary)
+            Text(info.detail).font(.subheadline).foregroundStyle(Color.toolboxDetail)
         }
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)

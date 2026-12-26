@@ -230,7 +230,11 @@ struct DownloadPreview: View {
                         Button { session.toggle(selection) } label: {
                             Label(current.selected ? "已选择" : "选择此项",
                                   systemImage: current.selected ? "checkmark.circle.fill" : "circle")
-                                .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                                .font(.headline)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.capsule)

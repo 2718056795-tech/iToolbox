@@ -5,13 +5,17 @@ struct LensDataView: View {
     let document: OpticsDocument
     let filename: String
     @Binding var selected: Int?
+    @Binding var group: LensDataGroup
     var chartSelection: Int? = nil
+    var inlineWidth: CGFloat? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
-    @State private var group = LensDataGroup.prescription
     @State private var showDetails = false
+    private let contentInset: CGFloat = 12
+
+    static func anchor(for number: Int) -> String { "lens-data-row-\(number)" }
 
     private var columns: [LensDataColumn] { group.columns(isZemax: document.isZemax) }
     private var selectedFace: OpticsDocument.Surface? {
@@ -23,39 +27,48 @@ struct LensDataView: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             grouping
-            GeometryReader { geometry in
-                let width = geometry.size.width
-                let stacked = typeSize.isAccessibilitySize || width < 262 * scale
-                let faceWidth = min(60 * scale, width * 0.18)
-                let weights = group.weights(isZemax: document.isZemax)
-                let widths = weights.map { (width - faceWidth) * $0 }
-                VStack(spacing: 0) {
-                    if !stacked {
-                        tableHeader(faceWidth: faceWidth, widths: widths)
-                    }
-                    ScrollViewReader { scroll in
-                        ScrollView(.vertical) {
-                            LazyVStack(spacing: 0) {
-                                ForEach(document.surfaces, id: \.number) { face in
-                                    row(face, index: face.number, stacked: stacked, faceWidth: faceWidth, widths: widths)
-                                        .id(face.number)
-                                }
-                            }
-                        }
-                        .defaultScrollAnchor(.topLeading)
-                        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-                        .onChange(of: chartSelection) { _, number in
-                            if let number { scroll.scrollTo(number) }
-                        }
-                        .accessibilityIdentifier("optics-table")
-                    }
+            if let inlineWidth {
+                table(width: max(0, inlineWidth - 2 * contentInset), inline: true)
+            } else {
+                GeometryReader { geometry in
+                    table(width: geometry.size.width, inline: false)
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, contentInset).padding(.vertical, 10)
         .panelSurface(radius: 20)
         .sheet(isPresented: $showDetails) {
             LensDataDetails(document: document, filename: filename, surface: selectedFace)
+        }
+    }
+
+    private func table(width: CGFloat, inline: Bool) -> some View {
+        let stacked = typeSize.isAccessibilitySize || width < 262 * scale
+        let faceWidth = min(60 * scale, width * 0.18)
+        let widths = group.weights(isZemax: document.isZemax).map { (width - faceWidth) * $0 }
+        let rows = LazyVStack(spacing: 0) {
+            ForEach(document.surfaces, id: \.number) { face in
+                row(face, index: face.number, stacked: stacked, faceWidth: faceWidth, widths: widths)
+                    .id(Self.anchor(for: face.number))
+            }
+        }
+        return VStack(spacing: 0) {
+            if !stacked {
+                tableHeader(faceWidth: faceWidth, widths: widths)
+            }
+            if inline {
+                rows.accessibilityElement(children: .contain).accessibilityIdentifier("optics-table")
+            } else {
+                ScrollViewReader { scroll in
+                    ScrollView(.vertical) { rows }
+                        .defaultScrollAnchor(.topLeading)
+                        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                        .onChange(of: chartSelection) { _, number in
+                            if let number { scroll.scrollTo(Self.anchor(for: number)) }
+                        }
+                        .accessibilityIdentifier("optics-table")
+                }
+            }
         }
     }
 
@@ -63,13 +76,15 @@ struct LensDataView: View {
         let format = document.isZemax ? "Zemax" : "CODE V"
         let unit = document.unit.isEmpty ? "单位未指定" : document.unit
         let summary = "\(format) · \(document.surfaces.count) 个面 · \(unit)"
+        let metadataLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 5))
         return HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Lens Data").font(.headline).accessibilityAddTraits(.isHeader)
-                HStack(spacing: 5) {
+                metadataLayout {
                     Text(verbatim: filename).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         .truncationMode(.middle)
-                    Text("·").accessibilityHidden(true)
+                    if !typeSize.isAccessibilitySize { Text("·").accessibilityHidden(true) }
                     Text("\(document.surfaces.count) 个面 · \(unit)")
                         .monospacedDigit().layoutPriority(1)
                 }
@@ -154,8 +169,16 @@ struct LensDataView: View {
                             if active { Image(systemName: "checkmark").foregroundStyle(Color.toolboxTint) }
                         }
                         ForEach(fields, id: \.self) { column in
-                            LabeledContent(column.title, value: column.precise(face))
-                                .monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                            let value = column.precise(face)
+                            ViewThatFits(in: .horizontal) {
+                                LabeledContent(column.title, value: value).fixedSize(horizontal: true, vertical: false)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(column.title)
+                                    Text(verbatim: value).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .monospacedDigit().fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .padding(12)

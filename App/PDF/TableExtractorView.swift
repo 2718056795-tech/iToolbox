@@ -271,17 +271,13 @@ struct TableExtractorView: View {
             }
             Label("\(table.rows.count) 行 × \(table.width) 列", systemImage: "tablecells")
                 .font(.headline).monospacedDigit().accessibilityIdentifier("table-size")
-            Text(table.estimated ? "已按文字位置推测行列，请核对数字和空格。横滑查看更多列，点单元格修改。" :
-                 "合并单元格的内容放在左上角。横滑查看更多列，点单元格修改。")
+            let explanation = table.estimated ? "已按文字位置推测行列，请核对数字和空格。" : "合并单元格的内容放在左上角。"
+            Text(explanation + (typeSize.isAccessibilitySize ? "点按一项即可修改。" : "横滑查看更多列，点单元格修改。"))
                 .font(.subheadline).foregroundStyle(.secondary)
             TableGrid(table: table) { row, column, text in
                 session.tables[session.selection].rows[row][column] = text
             }
             .id(session.selection)
-            Text(output == .excel
-                 ? "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
-                 : "CSV 只保留数据。疑似公式的内容会加上单引号。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -313,6 +309,12 @@ struct TableExtractorView: View {
                 }
             }
             .accessibilityIdentifier("table-format")
+            Text(output == .excel
+                 ? "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
+                 : "CSV 只保留数据。疑似公式的内容会加上单引号。")
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             ResponsiveRow {
                 Button { session.share(output, all: false) } label: {
                     Label(session.tables.count > 1 ? "导出当前表" : "导出 \(output.rawValue)",
@@ -353,6 +355,21 @@ private struct TableGrid: View {
     private var cellTitle: String { "第 \(row + 1) 行 · 第 \(column + 1) 列" }
 
     var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize { rows }
+            else { grid }
+        }
+        .alert(cellTitle, isPresented: $editing) {
+            TextField("单元格内容", text: $text)
+            Button("确定") { save(row, column, text) }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $editingLong) {
+            TableCellEditor(title: cellTitle, initialText: text) { save(row, column, $0) }
+        }
+    }
+
+    private var grid: some View {
         ScrollView([.horizontal, .vertical]) {
             LazyVStack(spacing: 4) {
                 ForEach(table.rows.indices, id: \.self) { r in
@@ -365,14 +382,22 @@ private struct TableGrid: View {
             }
         }
         .frame(height: min(360, CGFloat(table.rows.count) * max(52, width * 0.5) + 8))
-        .alert(cellTitle, isPresented: $editing) {
-            TextField("单元格内容", text: $text)
-            Button("确定") { save(row, column, text) }
-            Button("取消", role: .cancel) {}
+    }
+
+    private var rows: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(table.rows.indices, id: \.self) { r in
+                    if r > 0 { Divider() }
+                    Text("第 \(r + 1) 行").font(.headline).monospacedDigit()
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(table.rows[r].indices, id: \.self) { c in
+                        cell(r, c)
+                    }
+                }
+            }
         }
-        .sheet(isPresented: $editingLong) {
-            TableCellEditor(title: cellTitle, initialText: text) { save(row, column, $0) }
-        }
+        .frame(height: 360)
     }
 
     private func cell(_ r: Int, _ c: Int) -> some View {
@@ -387,12 +412,25 @@ private struct TableGrid: View {
                 editing = true
             }
         } label: {
-            Text(verbatim: value).lineLimit(2)
-                .font(.subheadline).monospacedDigit().multilineTextAlignment(.leading)
-                .frame(width: width - 16, height: max(48, width * 0.5 - 4), alignment: .leading)
-                .padding(.horizontal, 8)
-                .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("第 \(c + 1) 列").font(.subheadline).foregroundStyle(.secondary)
+                        Text(verbatim: value.isEmpty ? "空白" : value).font(.body).monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.vertical, 6)
+                } else {
+                    Text(verbatim: value).lineLimit(2)
+                        .font(.subheadline).monospacedDigit().multilineTextAlignment(.leading)
+                        .frame(width: width - 16, height: max(48, width * 0.5 - 4), alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 8)
+            .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("第 \(r + 1) 行，第 \(c + 1) 列")

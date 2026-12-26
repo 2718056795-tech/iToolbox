@@ -177,7 +177,8 @@ struct CADView: View {
             if let model = scene.details {
                 if model.index >= 0 {
                     control("返回装配", "square.stack.3d.up") { scene.send(.part, -1) }
-                        .accessibilityIdentifier("cad-assembly")
+                        .accessibilityLabel("返回装配")
+                        .accessibilityIdentifier("cad-all")
                 } else if model.layerCount > 1 || (model.transparentParts > 0 && !wireframe) {
                     control("图层", visibility.hidden.isEmpty ? "square.3.layers.3d" : "eye.slash") {
                         layers = true
@@ -232,10 +233,6 @@ struct CADView: View {
                         .frame(minHeight: 44)
                     }.accessibilityIdentifier("cad-parts")
                         .accessibilityHint("打开零件列表")
-                    if model.index >= 0 {
-                        Button("返回装配") { scene.send(.part, -1) }.frame(minHeight: 44)
-                            .accessibilityIdentifier("cad-all")
-                    }
                 }
                 if model.index < 0 && model.raySegments > 0 {
                     if model.layerCount > 1 {
@@ -285,17 +282,32 @@ struct CADView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Divider()
-                Text(model.names.count > 1 ? "单指任意方向旋转，双指缩放、平移或扭转。轻点零件单独查看。" :
-                     "单指任意方向旋转，双指缩放、平移或扭转。")
+                Text("单指旋转，双指缩放、平移或扭转。")
                     .font(.subheadline)
-                if model.index < 0 && model.raySegments > 0 {
-                    Text("光线来自文件，叠加在模型上显示。单独查看零件时隐藏光线和辅助曲线。")
+                if model.names.count > 1 || model.raySegments > 0 || model.hasSurfaces || model.layerCount > 1 {
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if model.names.count > 1 {
+                                Text("轻点零件可单独查看，使用视窗工具栏中的「返回装配」恢复完整模型。")
+                            }
+                            if model.raySegments > 0 {
+                                Text("光线来自文件，叠加在模型上显示。单独查看零件时隐藏光线和辅助曲线。")
+                            }
+                            if model.layerCount > 1 {
+                                Text("在装配视图的「图层」中可分别显示或隐藏零件和独立曲线。")
+                            }
+                            if model.hasSurfaces {
+                                Text(isCAD ? "外形尺寸仅计实体和曲面的网格包围盒，单位为毫米，仅供参考。" :
+                                     "STL 和 OBJ 无统一单位，显示网格包围盒的原始数值。请向设计方确认比例。")
+                            }
+                        }
                         .font(.footnote).foregroundStyle(.secondary)
-                }
-                if model.hasSurfaces {
-                    Text(isCAD ? "外形尺寸仅计实体和曲面的网格包围盒，单位为毫米，仅供参考。" :
-                         "STL 和 OBJ 无统一单位，显示网格包围盒的原始数值。请向设计方确认比例。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
+                    } label: {
+                        Text("操作说明").font(.subheadline)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
                 }
             }
         }

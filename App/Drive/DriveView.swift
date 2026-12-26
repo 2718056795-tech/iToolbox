@@ -134,8 +134,8 @@ struct DriveView: View {
                         Label("停止传输", systemImage: "stop.circle.fill")
                     }
                 } else {
-                    Text(drive.sending.isEmpty ? "只接收文件。要让电脑下载，请先在下方选择文件。" :
-                            "会话开启后，电脑可下载已选的 \(drive.sending.count) 个文件。")
+                    Text(drive.sending.isEmpty ? "本次只接收。选中文件后，电脑也可下载。" :
+                            "开启后，电脑可下载所选的 \(drive.sending.count) 个文件。")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .listRowSeparator(.hidden)
                     Button {
@@ -156,7 +156,7 @@ struct DriveView: View {
                     }
                 }
             } footer: {
-                Text("仅在可信的 Wi-Fi 下使用。HTTP 没有加密，知道访问码的同网段设备可下载所选文件和上传文件。10 分钟后、离开此页或进入后台时停止传输。")
+                Text("仅在可信的 Wi-Fi 下使用。HTTP 未加密，同网段知道访问码的设备可传输文件。会话 10 分钟后自动结束，离开此页或进入后台也会停止。")
             }
 
             Section {
@@ -167,7 +167,9 @@ struct DriveView: View {
                 if drive.importing {
                     HStack {
                         ProgressView()
-                        Text(drive.stage).privacySensitive().font(.subheadline).lineLimit(2).truncationMode(.middle)
+                        Text(drive.stage).privacySensitive().font(.subheadline)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("取消") { drive.cancelImport() }
                             .frame(minWidth: 44, minHeight: 44).disabled(drive.cancelling)
@@ -239,7 +241,7 @@ struct DriveView: View {
             } header: {
                 Text("收到的临时文件")
             } footer: {
-                Text("收到的文件不会对外共享。切换标签或进入后台会停止共享，临时副本仍在本页。返回上一级前请保存需要的文件。")
+                Text("收到的临时文件仅保留在本页，不会对外共享。请在返回上一级前另存需要的文件。")
             }
         }
         .toolboxList()

@@ -3,6 +3,95 @@ import XCTest
 
 final class MediaOperationTests: XCTestCase {
     @MainActor
+    func testCompressionKeepsBothSelectedFilesAcrossModeChanges() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-itb-picker-fixture", "-itb-folder-fixture", "-itb-speech-fixture",
+                               "-itb-movie-speech-fixture"]
+        app.launch()
+
+        let elements = app.descendants(matching: .any)
+        let target = app.textFields["目标大小"].firstMatch
+        let generate = app.buttons["media-generate"].firstMatch
+        let files = elements["media-files"].firstMatch
+        let selected = elements.matching(NSPredicate(format: "label BEGINSWITH %@", "已选 1 个文件")).firstMatch
+        let image = "ITBPickerWrong.png"
+        let video = "ITBSpeechVideo.mp4"
+
+        func reveal(_ element: XCUIElement, towardTop: Bool = false) {
+            for _ in 0..<4 where !element.isHittable {
+                if towardTop { app.swipeDown() } else { app.swipeUp() }
+            }
+            XCTAssertTrue(element.isHittable, "未能显示 \(element.identifier)")
+        }
+
+        func tap(_ element: XCUIElement, towardTop: Bool = false) {
+            XCTAssertTrue(element.waitForExistence(timeout: 12))
+            reveal(element, towardTop: towardTop)
+            XCTAssertTrue(element.isEnabled, "无法操作 \(element.identifier)")
+            element.tap()
+        }
+
+        func expectMode(_ mode: String) {
+            let change = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND value == %@", mode), object: files)
+            wait(for: [change], timeout: 12)
+        }
+
+        func switchMode(to mode: String) {
+            tap(app.segmentedControls.buttons[mode].firstMatch, towardTop: true)
+            expectMode(mode)
+        }
+
+        func select(_ file: String, excluding otherFile: String) {
+            tap(app.buttons["import-folder"].firstMatch, towardTop: true)
+            let choices = app.buttons
+            let fileRow = choices.matching(NSPredicate(format: "label CONTAINS %@", file)).firstMatch
+            XCTAssertTrue(fileRow.waitForExistence(timeout: 30), "筛选列表没有显示 \(file)")
+            XCTAssertFalse(choices.matching(NSPredicate(format: "label CONTAINS %@", otherFile)).firstMatch.exists)
+            tap(fileRow)
+            XCTAssertTrue(selected.waitForExistence(timeout: 15), "未导入 \(file)")
+        }
+
+        func setTarget(_ value: String) {
+            tap(target)
+            target.typeText(value)
+            XCTAssertEqual(target.value as? String, value)
+        }
+
+        func generateRetainedFile(targetValue: String, resultName: String) {
+            XCTAssertTrue(selected.waitForExistence(timeout: 12), "切换后未保留原件")
+            XCTAssertTrue(target.waitForExistence(timeout: 12))
+            XCTAssertEqual(target.value as? String, targetValue, "切换后未保留目标大小")
+            let output = elements.matching(NSPredicate(format: "label CONTAINS %@", resultName)).firstMatch
+            XCTAssertFalse(output.exists)
+            tap(generate)
+            if !output.waitForExistence(timeout: 5) { app.swipeUp() }
+            XCTAssertTrue(output.waitForExistence(timeout: 30), "切回后没有生成 \(resultName)")
+            XCTAssertTrue(app.staticTexts["已生成 1 个文件"].firstMatch.exists)
+        }
+
+        tap(app.tabBars.buttons["工具"].firstMatch)
+        tap(elements["tool-按大小压缩"].firstMatch)
+        expectMode("图片")
+        select(image, excluding: video)
+        setTarget("1")
+
+        switchMode(to: "视频")
+        XCTAssertFalse(selected.exists, "视频模式不应沿用图片原件")
+        select(video, excluding: image)
+        setTarget("2")
+
+        // These small fixtures fit the configured ceilings. The workbench
+        // still validates and exports each media file, preserving its format.
+        switchMode(to: "图片")
+        generateRetainedFile(targetValue: "1", resultName: "原件副本.png")
+        switchMode(to: "视频")
+        generateRetainedFile(targetValue: "2", resultName: "原件副本.mp4")
+    }
+
+    @MainActor
     func testConvertAndDecodeLocalMedia() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -4,6 +4,27 @@ import XCTest
 final class HardwareWindowTests: XCTestCase {
     private let origin = Date(timeIntervalSinceReferenceDate: 123_456)
 
+    func testScrubberUsesEveryRecordedPositionEvenDuringTheFirstSeconds() throws {
+        var window = HardwareWindow()
+        XCTAssertNil(window.selectedIndex(at: nil))
+        for i in 0...10 {
+            window.record(at: origin.addingTimeInterval(Double(i)), temperature: 30, watts: Double(i))
+        }
+        for i in 0...10 {
+            let position = window.scrubPosition(i)
+            XCTAssertEqual(window.selectedIndex(at: position), i)
+            XCTAssertEqual(window.selected(at: position)?.watts, Double(i))
+        }
+        XCTAssertNil(window.scrubPosition(10), "the last step follows incoming measurements")
+        let cursor = try XCTUnwrap(window.scrubPosition(5))
+        window.pause()
+        window.record(at: origin.addingTimeInterval(8_000), temperature: 31, watts: nil)
+        XCTAssertEqual(window.selectedIndex(at: cursor), 5)
+        XCTAssertEqual(window.selected(at: cursor)?.date, origin.addingTimeInterval(5))
+        XCTAssertEqual(window.selectedIndex(at: nil), 11)
+        XCTAssertNil(window.selected(at: nil)?.watts)
+    }
+
     func testPauseJoinsValidSamplesAndRetainsTheirRealTimestamps() throws {
         var window = HardwareWindow()
         window.record(at: origin, temperature: 27, watts: 10)

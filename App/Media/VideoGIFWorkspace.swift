@@ -88,57 +88,51 @@ struct VideoGIFWorkspace: View {
     @State private var route: ImportRoute?
     @State private var share: GIFSession.Result?
     @State private var adjusting = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    private var inlineControls: Bool { typeSize.isAccessibilitySize || heightClass == .compact }
+    private var showsActions: Bool { session.busy || (session.input != nil && (session.result == nil || adjusting)) }
+    private var importingWithoutEditor: Bool { session.busy && session.input == nil }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                if let result = session.result, !adjusting {
-                    output(result)
-                } else if let input = Binding($session.input) {
-                    GIFEditor(url: input.wrappedValue.file.url, poster: input.wrappedValue.poster, trim: input.trim)
-                        .id(input.wrappedValue.file.url)
-                    if session.result != nil {
-                        Button("查看上一次生成的 GIF") { adjusting = false }
-                            .frame(minHeight: 44)
-                            .accessibilityIdentifier("gif-previous")
+                if inlineControls {
+                    ImportNotice(message: $session.issue)
+                    if importingWithoutEditor { actions }
+                }
+                Group {
+                    if let result = session.result, !adjusting {
+                        output(result)
+                    } else if let input = Binding($session.input) {
+                        GIFEditor(url: input.wrappedValue.file.url, poster: input.wrappedValue.poster, trim: input.trim)
+                            .id(input.wrappedValue.file.url)
+                        if session.result != nil {
+                            Button("查看上一次生成的 GIF") { adjusting = false }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("gif-previous")
+                        }
+                    } else {
+                        sourceOptions
                     }
-                } else {
-                    sourceOptions
+                }
+                .disabled(session.busy)
+                if inlineControls && showsActions && !importingWithoutEditor {
+                    actions
                 }
             }
-            .disabled(session.busy)
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if session.issue != nil {
+            if !inlineControls && session.issue != nil {
                 ImportNotice(message: $session.issue)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(.regularMaterial)
             }
         }
-        .toolboxBottomBar(visible: session.busy || (session.input != nil && (session.result == nil || adjusting))) {
-            if session.busy {
-                HStack(spacing: 12) {
-                    if let progress = session.progress {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(session.status).font(.subheadline.weight(.medium))
-                            WorkProgressView(progress: progress)
-                        }
-                    } else {
-                        ProgressView()
-                        Text(session.status)
-                        Spacer()
-                    }
-                    Button("取消") { session.cancel() }.frame(minWidth: 44, minHeight: 44)
-                }
-            } else {
-                Button(action: session.generate) {
-                    Label("生成 GIF", systemImage: "play.rectangle.on.rectangle")
-                        .frame(maxWidth: .infinity, minHeight: 24)
-                }
-                .gifAction()
-                .accessibilityIdentifier("gif-generate")
-            }
+        .toolboxBottomBar(visible: !inlineControls && showsActions) {
+            actions
         }
         .background(ToolboxBackdrop())
         .tint(.toolboxTint)
@@ -171,6 +165,39 @@ struct VideoGIFWorkspace: View {
             session.load(existing: download.folder) { _ in [download.file.url] }
         }
         .onExitTool { session.cancel() }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if session.busy {
+            let layout = inlineControls ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                if let progress = session.progress {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(session.status).font(.subheadline.weight(.medium))
+                        WorkProgressView(progress: progress)
+                    }
+                } else {
+                    HStack {
+                        ProgressView()
+                        Text(session.status).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                }
+                Button {
+                    session.cancel()
+                } label: {
+                    Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+            }
+        } else {
+            Button(action: session.generate) {
+                Label("生成 GIF", systemImage: "play.rectangle.on.rectangle")
+                    .frame(maxWidth: .infinity, minHeight: 24)
+            }
+            .gifAction()
+            .accessibilityIdentifier("gif-generate")
+        }
     }
 
     private var sourceOptions: some View {

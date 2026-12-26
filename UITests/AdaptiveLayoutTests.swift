@@ -4,12 +4,44 @@ import XCTest
 
 final class AdaptiveLayoutTests: XCTestCase {
     @MainActor
+    func testNarrowDashboardRetainsContractAndSwitchesToList() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-appearance", "1", "-itb-contract-fixture", "-itb-narrow-fixture"]
+        app.launch()
+        let elements = app.descendants(matching: .any)
+        let adapter = app.buttons["toggle-adapter"].firstMatch
+        XCTAssertTrue(adapter.waitForExistence(timeout: 18) && adapter.isHittable)
+        XCTAssertTrue(adapter.label.contains("USB-C") && adapter.label.contains("27 W"))
+        for id in ["power-reading", "power-input", "toggle-adapter", "hardware-comparison"] {
+            let frame = elements[id].firstMatch.frame
+            XCTAssertGreaterThan(frame.height, 0)
+            XCTAssertGreaterThanOrEqual(frame.minX, app.frame.midX - 160)
+            XCTAssertLessThanOrEqual(frame.maxX, app.frame.midX + 160)
+        }
+        let reading = elements["power-reading"].firstMatch.frame
+        let inputs = elements["power-input"].firstMatch.frame
+        XCTAssertFalse(reading.insetBy(dx: 2, dy: 2).intersects(inputs))
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "iToolbox-Narrow-Charge-Synthetic"
+        screen.lifetime = .keepAlways
+        add(screen)
+        app.tabBars.buttons["工具"].firstMatch.tap()
+        let other = elements["tool-媒体转换"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 12))
+        let upper = elements["tool-按大小压缩"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(other.frame.minY, upper.maxY - 1)
+        XCTAssertEqual(upper.minX, other.frame.minX, accuracy: 1)
+    }
+
+    @MainActor
     func testLargeTextUsesOneColumnAndKeepsControlsReachable() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-appearance", "2", "-UIPreferredContentSizeCategoryName",
-                               UIContentSizeCategory.accessibilityLarge.rawValue]
+                               UIContentSizeCategory.accessibilityLarge.rawValue, "-itb-contract-fixture"]
         app.launch()
 
         func find(_ id: String) -> XCUIElement {
@@ -27,6 +59,14 @@ final class AdaptiveLayoutTests: XCTestCase {
             image.lifetime = .keepAlways
             add(image)
         }
+
+        let summary = find("toggle-adapter")
+        XCTAssertTrue(summary.label.contains("连接方式 USB-C"))
+        XCTAssertTrue(summary.label.contains("协商上限 27 W"))
+        XCTAssertGreaterThan(summary.frame.height, 56)
+        if !summary.isHittable { app.swipeUp() }
+        XCTAssertTrue(summary.isHittable)
+        capture("Charge-Synthetic")
 
         for (tab, first, second) in [("工具", "按大小压缩", "媒体转换"), ("文件", "链接下载", "无线 U 盘")] {
             let bar = app.tabBars.buttons[tab].firstMatch

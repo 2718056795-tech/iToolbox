@@ -17,10 +17,9 @@ enum ImportFormat: Sendable, Equatable {
         }
     }
 
-    // In Notes, use the Files checkmark and Open button even for one document.
-    // The consumer still enforces one file. Leave folder grants single-choice.
+    // Use the Files confirmation button for actual multi-file selections only.
     func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
-        !folder && !singleTap && (multiple || self == .documents)
+        !folder && multiple && !singleTap
     }
 
     var label: String {

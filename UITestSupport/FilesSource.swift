@@ -6,31 +6,35 @@ import SwiftUI
 @main
 struct FilesSource: App {
     init() {
-        // Publish the complete unzipped sample directory in one coordinated
-        // move. Files should never index a partially written fixture.
+        // Give each sample its own coordinated write at the provider path.
         let destination = URL.documentsDirectory.appendingPathComponent("ImportCheck", isDirectory: true)
         let manager = FileManager.default
-        if manager.fileExists(atPath: destination.path) { return }
-        let documents = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do { try manager.createDirectory(at: documents, withIntermediateDirectories: true) }
-        catch { preconditionFailure("Cannot stage synthetic documents") }
+        let coordinator = NSFileCoordinator()
+        if !manager.fileExists(atPath: destination.path) {
+            var issue: NSError?
+            coordinator.coordinate(writingItemAt: destination, options: [], error: &issue) { directory in
+                do { try manager.createDirectory(at: directory, withIntermediateDirectories: true) }
+                catch { preconditionFailure("Cannot create sample directory: \(error)") }
+            }
+            precondition(issue == nil, "Could not coordinate the sample directory")
+        }
         for name in ["01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
                      "05-Zemax.zmx", "06-CodeV.seq"] {
-            let file = documents.appendingPathComponent(name)
+            let file = destination.appendingPathComponent(name)
+            guard !manager.fileExists(atPath: file.path) else { continue }
             guard let source = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ImportSamples")
                     ?? Bundle.main.url(forResource: name, withExtension: nil),
                   let sample = try? Data(contentsOf: source) else {
                 preconditionFailure("Missing synthetic import document")
             }
-            do { try sample.write(to: file, options: .withoutOverwriting) }
-            catch { preconditionFailure("Cannot write synthetic document") }
+            var issue: NSError?
+            coordinator.coordinate(writingItemAt: file, options: [], error: &issue) { url in
+                guard !manager.fileExists(atPath: url.path) else { return }
+                do { try sample.write(to: url, options: .withoutOverwriting) }
+                catch { preconditionFailure("Cannot write synthetic document \(name): \(error)") }
+            }
+            precondition(issue == nil, "Could not coordinate sample \(name)")
         }
-        var issue: NSError?
-        NSFileCoordinator().coordinate(writingItemAt: destination, options: [], error: &issue) { url in
-            do { try manager.moveItem(at: documents, to: url) }
-            catch { preconditionFailure("Cannot publish sample directory") }
-        }
-        precondition(issue == nil)
     }
 
     var body: some Scene {

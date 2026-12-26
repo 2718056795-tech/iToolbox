@@ -73,8 +73,11 @@ private struct ToolboxTabs: View {
     var body: some View {
         TabView(selection: $selection) {
             page(.charge, icon: "bolt.fill") {
-                PowerPanel(monitor: monitor)
-                AdapterPanel(monitor: monitor, history: monitor.history)
+                Panel {
+                    PowerPanel(monitor: monitor)
+                    Divider()
+                    AdapterPanel(monitor: monitor, history: monitor.history)
+                }
                 HardwareView(monitor: monitor)
                 HistorySection(history: monitor.history)
             }
@@ -98,8 +101,12 @@ private struct ToolboxTabs: View {
                                      @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14, content: content)
-                    .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 22)
+                VStack(spacing: 16, content: content)
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                    #if DEBUG && targetEnvironment(simulator)
+                    // Exercise compact content on the same deterministic test phone.
+                    .frame(maxWidth: ProcessInfo.processInfo.arguments.contains("-itb-narrow-fixture") ? 320 : .infinity)
+                    #endif
             }
             .scrollBounceBehavior(.basedOnSize, axes: .vertical)
             .background(ToolboxBackdrop())

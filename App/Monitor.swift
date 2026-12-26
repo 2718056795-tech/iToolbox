@@ -13,6 +13,9 @@ private actor Sensors {
 final class Monitor: ObservableObject {
     private(set) var path = PathResistanceMeter()
     static let deviceIdentifier: String = {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return "iPhone16,2" }
+        #endif
         var info = utsname()
         guard uname(&info) == 0 else { return "" }
         return withUnsafeBytes(of: &info.machine) {
@@ -37,6 +40,18 @@ final class Monitor: ObservableObject {
     private var hardwareCheckpoint: Date?
 
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested {
+            hardwareFile = nil
+            hardware = HardwareWindow()
+            let (window, sample) = DashboardSample.populate(history, at: now)
+            hardware = window
+            reading = sample
+            connected = sample.externalConnected
+            hasSample = true
+            return
+        }
+        #endif
         let folder = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true)
         let file = folder?.appendingPathComponent("iToolbox-Hardware-v1.plist")
@@ -57,7 +72,10 @@ final class Monitor: ObservableObject {
     }
 
     var thermal: String {
-        switch ProcessInfo.processInfo.thermalState {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return "明显发热" }
+        #endif
+        return switch ProcessInfo.processInfo.thermalState {
         case .nominal: "正常"
         case .fair: "轻度发热"
         case .serious: "明显发热"
@@ -74,6 +92,9 @@ final class Monitor: ObservableObject {
     }
 
     func run() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return }
+        #endif
         UIDevice.current.isBatteryMonitoringEnabled = true
         while !Task.isCancelled {
             let start = ContinuousClock.now
@@ -124,6 +145,9 @@ final class Monitor: ObservableObject {
     // A quick unplug/replug can occur entirely between two timer reads.
     // Invalidate any in-flight read before reacting to the next connection.
     func batteryStateChanged() {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return }
+        #endif
         generation += 1
         guard UIDevice.current.batteryState == .unplugged, connected == true else { return }
         path.reset()
@@ -138,6 +162,9 @@ final class Monitor: ObservableObject {
     }
 
     func pause() {
+        #if DEBUG && targetEnvironment(simulator)
+        if DashboardSample.requested { return }
+        #endif
         generation += 1
         path.reset()
         hasSample = false

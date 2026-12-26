@@ -3,6 +3,8 @@ import SwiftUI
 // Native iOS controls and system text, with one mint accent shared by data and actions.
 extension Color {
     static let toolboxTint = adaptive(0x087650, 0x64DCAB)
+    // Small status labels on the misted canvas and on grouped content.
+    static let toolboxDetail = adaptive(0x505960, 0xBDC2CA)
     static let toolboxGlow = Color(red: 0.545, green: 0.886, blue: 0.729)
     static let toolboxSurface = adaptive(0xFFFFFF, 0x29292E, alpha: (0.79, 0.72))
     static let toolboxWell = adaptive(0xECEDEA, 0x343439)
@@ -64,7 +66,7 @@ private struct PanelSurface: ViewModifier {
                     .overlay {
                         if contrast == .increased { shape.strokeBorder(.primary.opacity(0.38)) }
                     }
-                    .shadow(color: .black.opacity(dark ? 0.13 : 0.052), radius: 14, x: 0, y: 7)
+                    .shadow(color: .black.opacity(dark ? 0.08 : 0.032), radius: 10, x: 0, y: 4)
             }
     }
 }

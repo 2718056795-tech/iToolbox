@@ -271,6 +271,46 @@ final class NavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDashboardDistinguishesLiveInputAndAnonymousContract() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-appearance", "2", "-itb-contract-fixture"]
+        app.launch()
+        let adapter = app.buttons["toggle-adapter"].firstMatch
+        XCTAssertTrue(adapter.waitForExistence(timeout: 18))
+        XCTAssertTrue(adapter.isHittable)
+        XCTAssertEqual(adapter.value as? String, "已收起")
+        XCTAssertTrue(adapter.label.contains("充电头识别"))
+        XCTAssertTrue(adapter.label.contains("连接方式 USB-C"))
+        XCTAssertTrue(adapter.label.contains("协商档位 9 V × 3 A"))
+        XCTAssertTrue(adapter.label.contains("协商上限 27 W"))
+        XCTAssertFalse(adapter.label.contains("未识别"))
+        XCTAssertFalse(adapter.label.contains("—"))
+        XCTAssertGreaterThanOrEqual(adapter.frame.height, 44)
+        XCTAssertLessThanOrEqual(adapter.frame.height, 56)
+        let elements = app.descendants(matching: .any)
+        XCTAssertEqual(elements["power-reading"].firstMatch.label, "8.2 瓦")
+        let live = elements["power-input"].firstMatch.value as? String
+        XCTAssertEqual(live, "电压 8.85 伏，电流 0.92 安")
+        XCTAssertLessThan(elements["power-chart"].firstMatch.frame.midY, adapter.frame.minY)
+        XCTAssertLessThan(adapter.frame.maxY, elements["hardware-comparison"].firstMatch.frame.minY)
+        for text in ["本次监测", "平均输入", "峰值输入", "输入能量"] {
+            XCTAssertTrue(elements.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists)
+        }
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iToolbox-ChargeDashboard-Synthetic"
+        image.lifetime = .keepAlways
+        add(image)
+        adapter.tap()
+        let details = elements["open-adapter"].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        XCTAssertEqual(adapter.value as? String, "已展开")
+        adapter.tap()
+        assertCollapsed(adapter, details)
+    }
+
+    @MainActor
     func testAdapterExpandsInlineAndRetainsStateAcrossTabs() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -278,6 +318,15 @@ final class NavigationTests: XCTestCase {
         app.launch()
         let toggle = app.buttons["toggle-adapter"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        XCTAssertTrue(toggle.label.contains("USB-C 模拟充电器"))
+        XCTAssertTrue(toggle.label.contains("协商档位 9 V × 3 A"))
+        XCTAssertTrue(toggle.label.contains("协商上限 27 W"))
+        XCTAssertFalse(toggle.label.contains("ITB-DEMO-ONLY"))
+        XCTAssertLessThanOrEqual(toggle.frame.height, 56)
+        let summary = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        summary.name = "iToolbox-AdapterCompact-Synthetic"
+        summary.lifetime = .keepAlways
+        add(summary)
         toggle.tap()
         let link = app.descendants(matching: .any)["open-adapter"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 6))
@@ -287,7 +336,8 @@ final class NavigationTests: XCTestCase {
                               ("功率等级", "2"),
                               ("协商档位", "9.0 V × 3.00 A"), ("连接方式", "有线")] {
             let row = app.descendants(matching: .any).matching(NSPredicate(format:
-                "label CONTAINS %@ AND (label CONTAINS %@ OR value CONTAINS %@)", name, value, value)).firstMatch
+                "identifier != 'toggle-adapter' AND label CONTAINS %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
+                name, value, value)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 4), "握手信息未显示" + name)
         }
         let redundantSource = app.descendants(matching: .any)

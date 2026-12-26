@@ -34,12 +34,13 @@ private struct LensPrescription: Sendable {
 
 struct OpticsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var readableTableHeight: CGFloat = 400
+    private let resultInset: CGFloat = 16
     @State private var prescription: LensPrescription?
     @State private var route: ImportRoute?
     @State private var format = ImportFormat.zemax
     @State private var selected: Int?
     @State private var chartSelection: Int?
+    @State private var dataGroup = LensDataGroup.prescription
     @State private var changingFile = false
     @State private var issue: String?
     @State private var work: Task<Void, Never>?
@@ -52,8 +53,14 @@ struct OpticsView: View {
             if let prescription, !changingFile {
                 GeometryReader { geometry in
                     if geometry.size.height < 550 || typeSize >= .xxLarge {
-                        ScrollView {
-                            results(prescription, plotHeight: 172, tableHeight: max(400, readableTableHeight))
+                        ScrollViewReader { scroll in
+                            ScrollView {
+                                results(prescription, plotHeight: 172,
+                                        inlineTableWidth: geometry.size.width - 2 * resultInset)
+                            }
+                            .onChange(of: chartSelection) { _, number in
+                                if let number { scroll.scrollTo(LensDataView.anchor(for: number)) }
+                            }
                         }
                     } else {
                         results(prescription, plotHeight: min(200, geometry.size.height * 0.31))
@@ -112,7 +119,8 @@ struct OpticsView: View {
         #endif
     }
 
-    private func results(_ prescription: LensPrescription, plotHeight: CGFloat, tableHeight: CGFloat? = nil) -> some View {
+    private func results(_ prescription: LensPrescription, plotHeight: CGFloat,
+                         inlineTableWidth: CGFloat? = nil) -> some View {
         let document = prescription.document
         let tableSelection = Binding<Int?>(get: { selected }, set: { number in
             chartSelection = nil
@@ -128,10 +136,9 @@ struct OpticsView: View {
                 chartSelection = number
             }
             LensDataView(document: document, filename: prescription.filename, selected: tableSelection,
-                         chartSelection: chartSelection)
-                .frame(height: tableHeight)
+                         group: $dataGroup, chartSelection: chartSelection, inlineWidth: inlineTableWidth)
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, resultInset).padding(.top, 12).padding(.bottom, 8)
     }
 
     private var inputs: some View {
@@ -172,6 +179,7 @@ struct OpticsView: View {
             try Task.checkCancellation()
             selected = nil
             chartSelection = nil
+            dataGroup = .prescription
             changingFile = false
             prescription = result
         }

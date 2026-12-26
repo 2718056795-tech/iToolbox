@@ -12,6 +12,7 @@ struct NFCView: View {
     @State private var input = ""
     @State private var preview: TagDraft?
     @State private var confirmed: TagDraft?
+    @State private var readResult: TagReadResult?
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -45,9 +46,27 @@ struct NFCView: View {
                 }
                 if !reader.records.isEmpty {
                     Section("读取结果") {
-                        ForEach(Array(reader.records.enumerated()), id: \.offset) { item in
-                            Text(verbatim: item.element)
-                                .textSelection(.enabled)
+                        ForEach(Array(reader.records.enumerated()), id: \.offset) { index, content in
+                            let record = TagReadResult(id: index, content: content)
+                            Button {
+                                editing = false
+                                readResult = record
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(verbatim: record.summary)
+                                        .lineLimit(3)
+                                        .foregroundStyle(.primary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityHint("查看并复制完整内容")
+                            .disabled(reader.busy)
                         }
                     }
                 }
@@ -126,11 +145,39 @@ struct NFCView: View {
                 }
             }
         }
+        .sheet(item: $readResult) { record in
+            NavigationStack {
+                ScrollView {
+                    Text(verbatim: record.content)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+                .background(ToolboxBackdrop())
+                .navigationTitle("记录 \(record.id + 1)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { readResult = nil }
+                    }
+                }
+            }
+        }
         .onDisappear { reader.stop() }
     }
 }
 
 private enum TagContent: Hashable { case text, web }
+
+private struct TagReadResult: Identifiable {
+    let id: Int
+    let content: String
+
+    var summary: String {
+        let end = content.index(content.startIndex, offsetBy: 180, limitedBy: content.endIndex) ?? content.endIndex
+        return end == content.endIndex ? content : String(content[..<end]) + "…"
+    }
+}
 
 // The message is built before confirmation. The reader receives that exact message.
 private struct TagDraft: Identifiable {

@@ -6,6 +6,7 @@ struct PDFPreview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var image: CGImage?
     @State private var failure: String?
+    @State private var showingFileName = false
 
     var body: some View {
         NavigationStack {
@@ -24,17 +25,48 @@ struct PDFPreview: View {
                     ProgressView("正在渲染页面…").tint(Color.toolboxTint)
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Button { showingFileName = true } label: {
+                    HStack(spacing: 8) {
+                        Text(verbatim: leaf.name)
+                            .font(.subheadline).lineLimit(2).truncationMode(.middle)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "info.circle").foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(leaf.name)
+                .accessibilityHint("查看并拷贝完整文件名")
+                .privacySensitive()
+                .padding(.horizontal, 16)
+            }
+            .navigationTitle("第 \(leaf.index + 1) 页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        Text(verbatim: leaf.name)
-                            .font(.headline).lineLimit(1).truncationMode(.middle).privacySensitive()
-                        Text("第 \(leaf.index + 1) 页").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("关闭") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showingFileName) {
+                NavigationStack {
+                    ScrollView {
+                        Text(verbatim: leaf.name)
+                            .font(.body).textSelection(.enabled).privacySensitive()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                    }
+                    .navigationTitle("文件名")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showingFileName = false }
+                        }
+                    }
                 }
             }
         }

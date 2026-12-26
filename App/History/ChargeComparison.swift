@@ -69,6 +69,9 @@ private struct PairDetail: View {
     let base: ChargeEntry
     let match: ChargeMatch
     let mode: ChargeMatch.Mode
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var minimumTableWidth: CGFloat = 260
+    @ScaledMetric(relativeTo: .subheadline) private var labelWidth: CGFloat = 68
     @State private var sameUnit = false
 
     var body: some View {
@@ -85,10 +88,14 @@ private struct PairDetail: View {
                     Label(match.differences.joined(separator: "、"), systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
-                metrics(base, title: "基准")
-                metrics(match.candidate, title: "对比")
-                Text("波动为输入功率按有效时间加权的标准差，同等条件下数值越小表示采样期间越平稳。手机调节、使用负载及温度都会影响结果。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Section("记录条件") { comparisonTable(conditions) }
+                Section {
+                    comparisonTable(measurements)
+                } header: {
+                    Text("监测数据")
+                } footer: {
+                    Text("波动为输入功率按有效时间加权的标准差，同等条件下数值越小表示采样期间越平稳。手机调节、使用负载及温度都会影响结果。")
+                }
             }
         }
         .toolboxList()
@@ -96,21 +103,89 @@ private struct PairDetail: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func metrics(_ entry: ChargeEntry, title: String) -> some View {
-        let t1 = entry.initialTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
-        let t2 = entry.finalTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
-        return Section {
-            Text(entry.title).font(.headline)
-            LabeledContent("线材备注", value: entry.cable.isEmpty ? "—" : entry.cable)
-            LabeledContent("平均功率", value: HistoryText.watts(entry.input.mean))
-            LabeledContent("功率波动", value: HistoryText.watts(entry.input.deviation))
-            LabeledContent("峰值功率", value: HistoryText.watts(entry.input.peak))
-            LabeledContent("有效时长", value: HistoryText.clock(entry.input.seconds))
-            LabeledContent("电池温度", value: "\(t1) → \(t2)")
-            LabeledContent("负载标注", value: entry.load.rawValue)
-        } header: {
-            Text(title + " · " + entry.start.formatted(date: .abbreviated, time: .standard))
+    private var conditions: [Metric] {
+        [metric("充电头") { $0.title },
+         metric("记录时间") { $0.start.formatted(date: .abbreviated, time: .standard) },
+         metric("线材备注") { $0.cable.isEmpty ? "—" : $0.cable },
+         metric("负载标注") { $0.load.rawValue }]
+    }
+
+    private var measurements: [Metric] {
+        [metric("平均功率") { HistoryText.watts($0.input.mean) },
+         metric("功率波动") { HistoryText.watts($0.input.deviation) },
+         metric("峰值功率") { HistoryText.watts($0.input.peak) },
+         metric("有效时长") { HistoryText.clock($0.input.seconds) },
+         metric("电池温度") { entry in
+             let start = entry.initialTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
+             let end = entry.finalTemperature.map { String(format: "%.1f ℃", $0) } ?? "—"
+             return "\(start) → \(end)"
+         }]
+    }
+
+    private struct Metric: Identifiable {
+        let title: String
+        let baseline: String
+        let comparison: String
+        var id: String { title }
+    }
+
+    private func metric(_ title: String, value: (ChargeEntry) -> String) -> Metric {
+        Metric(title: title, baseline: value(base), comparison: value(match.candidate))
+    }
+
+    @ViewBuilder private func comparisonTable(_ rows: [Metric]) -> some View {
+        if typeSize.isAccessibilitySize {
+            stackedRows(rows)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 10) {
+                    columns("项目", "基准", "对比")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    ForEach(rows) { row in
+                        Divider()
+                        columns(row.title, row.baseline, row.comparison)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text(row.title))
+                            .accessibilityValue(Text("基准 \(row.baseline)，对比 \(row.comparison)"))
+                    }
+                }
+                .frame(minWidth: minimumTableWidth, idealWidth: minimumTableWidth, maxWidth: .infinity)
+                stackedRows(rows)
+            }
+        }
+    }
+
+    private func columns(_ title: String, _ baseline: String, _ comparison: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title).frame(width: labelWidth, alignment: .leading)
+            Text(baseline).frame(maxWidth: .infinity, alignment: .leading)
+            Text(comparison).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .monospacedDigit()
+    }
+
+    private func stackedRows(_ rows: [Metric]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(rows) { row in
+                if row.id != rows.first?.id { Divider() }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(row.title).font(.headline).accessibilityAddTraits(.isHeader)
+                    stackedValue("基准", row.baseline)
+                    stackedValue("对比", row.comparison)
+                }
+            }
         }
         .monospacedDigit()
+    }
+
+    private func stackedValue(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

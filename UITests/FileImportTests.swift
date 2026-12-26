@@ -102,6 +102,8 @@ final class FileImportTests: XCTestCase {
         case .codeV: (name, tool, importID) = ("CODE V", "光学文件", "optics-import")
         }
         let optics = destination == .zemax || destination == .codeV
+        let notesSelection: Bool
+        if case .notes = destination { notesSelection = true } else { notesSelection = false }
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-picker-fixture"]
         if hosted { app.launchArguments.append("-itb-hosted-filter") }
@@ -282,6 +284,7 @@ final class FileImportTests: XCTestCase {
             // A cold launch can leave an empty sheet before any file was tapped.
             capture("ColdStart")
             if cancelBeforeSelection { return fail("未出现可取消的首次文件选择") }
+            if notesSelection { return fail("系统选取器首次未显示 \(filename)") }
             guard reopenPicker() else { return fail("重试后系统选取器仍未显示 \(filename)") }
         }
         if cancelBeforeSelection {
@@ -345,18 +348,16 @@ final class FileImportTests: XCTestCase {
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         file.tap()
-        let singleSelection: Bool
-        switch destination {
-        case .notes, .pdf: singleSelection = false
-        case .drive, .zemax, .codeV: singleSelection = true
-        }
-        // Some hosts force multi-select for all formats. Prefer the picker
-        // confirmation over tapping an already selected cell a second time.
-        if ready(open, timeout: singleSelection ? 3 : 20) {
-            capture("Selected")
-            open.tap()
-        } else if !singleSelection {
-            return fail("选中 \(filename) 后系统「打开」按钮不可操作")
+        let singleSelection = destination != .pdf
+        // The standalone Notes picker returns a single file on the row tap.
+        // Other routes can still require an explicit confirmation in Files.
+        if !notesSelection {
+            if ready(open, timeout: singleSelection ? 3 : 20) {
+                capture("Selected")
+                open.tap()
+            } else if !singleSelection {
+                return fail("选中 \(filename) 后系统「打开」按钮不可操作")
+            }
         }
 
         // A visible document in the system sheet is never an import result.
@@ -364,6 +365,7 @@ final class FileImportTests: XCTestCase {
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if cancelBeforeSelection { return fail("取消后重新直选未读到 \(filename)") }
+            if notesSelection { return fail("点选 \(filename) 后未收到系统直选的导入结果") }
             if file.exists && file.isHittable {
                 capture("Retry")
                 if !singleSelection {

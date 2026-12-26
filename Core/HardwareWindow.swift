@@ -73,8 +73,21 @@ struct HardwareWindow: Sendable {
     }
 
     func selected(at position: Date?) -> Sample? {
+        selectedIndex(at: position).map { samples[$0] }
+    }
+
+    /// The chart spans five minutes. The scrubber spans only real samples,
+    /// including when there are just two or when one rail is missing.
+    func selectedIndex(at position: Date?) -> Int? {
         guard let position, let first = samples.first,
-              position >= first.position, position <= end else { return samples.last }
-        return samples.min { abs($0.position.timeIntervalSince(position)) < abs($1.position.timeIntervalSince(position)) }
+              position >= first.position, position <= end else { return samples.indices.last }
+        return samples.indices.min {
+            abs(samples[$0].position.timeIntervalSince(position)) < abs(samples[$1].position.timeIntervalSince(position))
+        }
+    }
+
+    func scrubPosition(_ index: Int) -> Date? {
+        guard samples.indices.contains(index), index != samples.indices.last else { return nil }
+        return samples[index].position
     }
 }

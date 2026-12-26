@@ -428,7 +428,7 @@ struct ImportAlternatives: View {
         .alert("导入帮助", isPresented: $help) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("先在「文件」中下载云端原件。点「打开」后没有返回，可关闭选择器，再选一次同一份文件。应用只处理本机副本。\n\n容器可能放宽格式限制。按文件夹筛选只列出当前目录中的\(format.label)。旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
+            Text("先在「文件」中下载云端原件。选取后未返回，可关闭选择器并重选一次。仍未成功时，用本工具的文件夹入口选择原目录，再点需要的文件。应用只处理本机副本。\n\n容器可能放宽格式限制。按文件夹筛选只列出当前目录中的\(format.label)。旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
         }
         .onDrop(of: format.contentTypes, isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }

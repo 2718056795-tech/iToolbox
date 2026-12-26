@@ -6,6 +6,7 @@ struct ReportPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var heightClass
+    @State private var presentation = Presentation.data
     @State private var rendered: UIImage?
     @State private var failed = false
     @State private var attempt = 0
@@ -13,47 +14,31 @@ struct ReportPreview: View {
     @State private var sampleCheck = ""
     #endif
 
+    private enum Presentation: Hashable { case data, image }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 16) {
                     #if DEBUG && targetEnvironment(simulator)
                     if ReportSample.requested {
                         Text("模拟器合成样本，仅供测试").font(.caption)
                     }
                     #endif
-                    if let rendered {
-                        let image = Image(uiImage: rendered)
-                        if typeSize.isAccessibilitySize {
-                            Panel {
-                                Text("充电报告").font(.headline).accessibilityAddTraits(.isHeader)
-                                ChargeSummary(entry: entry)
-                                LabeledContent("监测事件", value: "\(entry.eventCount) 次")
-                                if let notice = entry.reportPowerNotice {
-                                    Text(notice).font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }
-                            DisclosureGroup("报告图片") {
-                                preview(image).accessibilityHidden(true)
-                                    .padding(.top, 8)
-                            }
-                        } else {
-                            preview(image)
-                        }
-                        Text("图片已隐藏充电日期和起止时间、充电头信息、线材与所有手动备注。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !docksShare { share(image) }
-                    } else if failed {
-                        ContentUnavailableView {
-                            Label("无法生成图片", systemImage: "photo")
-                        } actions: {
-                            Button("重新生成") { attempt += 1 }
-                                .buttonStyle(.bordered).controlSize(.large)
-                        }
+                    if typeSize.isAccessibilitySize {
+                        presentationPicker.pickerStyle(.menu)
                     } else {
-                        ProgressView("正在生成报告")
+                        presentationPicker.pickerStyle(.segmented)
                     }
+                    if presentation == .data {
+                        reportData
+                    } else if let rendered {
+                        preview(Image(uiImage: rendered))
+                    }
+                    if rendered == nil { imageStatus }
+                    Text("分享图片已隐藏充电日期和起止时间、充电头信息、线材与所有手动备注。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if !docksShare, let rendered { share(Image(uiImage: rendered)) }
                 }
                 .padding()
             }
@@ -71,6 +56,68 @@ struct ReportPreview: View {
     }
 
     private var docksShare: Bool { !typeSize.isAccessibilitySize && heightClass != .compact }
+
+    private var presentationPicker: some View {
+        Picker("显示内容", selection: $presentation) {
+            Text("报告数据").tag(Presentation.data)
+            Text("报告图片").tag(Presentation.image)
+        }
+    }
+
+    private var reportData: some View {
+        let energy = HistoryText.energy(entry.input.wattHours)
+        return Panel {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("手机端输入能量").font(.subheadline).foregroundStyle(.secondary)
+                Text(energy).font(.largeTitle.bold()).monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("手机端输入能量")
+            .accessibilityValue(Text(energy))
+            .accessibilityIdentifier("charge-report-energy")
+            Divider()
+            measurement("监测时长", HistoryText.clock(entry.duration), id: "charge-report-duration")
+            measurement("峰值输入功率", HistoryText.watts(entry.input.peak), id: "charge-report-peak")
+            measurement("平均输入功率", HistoryText.watts(entry.input.mean), id: "charge-report-average")
+            measurement("有效功率时长", HistoryText.clock(entry.input.seconds), id: "charge-report-valid-time")
+            measurement("监测事件", "\(entry.eventCount) 次", id: "charge-report-events")
+            Divider()
+            Text(entry.reportScopeNotice)
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func measurement(_ title: String, _ value: String, id: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(title).foregroundStyle(.secondary).fixedSize()
+                Spacer(minLength: 0)
+                Text(value).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).foregroundStyle(.secondary)
+                Text(value)
+            }
+        }
+        .font(.body)
+        .monospacedDigit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value))
+        .accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder private var imageStatus: some View {
+        if failed {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("无法生成图片", systemImage: "photo")
+                Button("重新生成") { attempt += 1 }
+                    .buttonStyle(.bordered).controlSize(.large)
+            }
+        } else {
+            ProgressView("正在生成报告图片").font(.subheadline)
+        }
+    }
 
     private func preview(_ image: Image) -> some View {
         image.resizable().scaledToFit()
@@ -157,7 +204,7 @@ private struct ReportCard: View {
             }
             .monospacedDigit()
             Divider()
-            Text(entry.reportPowerNotice ?? "只统计前台监测到的有效输入区间。平均功率按有效时间加权，缺失数据以 — 表示。")
+            Text(entry.reportScopeNotice)
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -170,6 +217,10 @@ private struct ReportCard: View {
 }
 
 private extension ChargeEntry {
+    var reportScopeNotice: String {
+        reportPowerNotice ?? "只统计前台监测到的有效输入区间。平均功率按有效时间加权，缺失数据以 — 表示。"
+    }
+
     var reportPowerNotice: String? {
         guard !HistoryText.hasPowerMetrics(self) else { return nil }
         if input.peak?.isFinite == true { return "有效功率时长不足，无法计算平均功率或能量。" }
