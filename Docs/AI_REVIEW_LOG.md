@@ -354,7 +354,11 @@
 - Python 校验脚本语法检查通过。
 - 修复后的 macOS DocumentTests 要等本提交的 CI。Linux 不能跑 PDFKit。
 
-### 13.4 下一轮
+### 13.4 media 任务
+
+`2debf50` 的 media 任务失败：`testDownloadSilentVideoReadItsCaptionsAndReturnToSelection` 点了「继续处理所选」之后，找不到「提取音频」。第 4 轮把系统菜单改成展开按钮，但默认是收起的。点按没有把动作露出来，按钮就不在界面上。现在处理动作默认展开，再点「继续处理所选」也保持展开，按钮仍是整行、至少 44 pt。
+
+### 13.5 下一轮
 
 1. 确认 documents 任务里这两条测试通过。
 2. 用合成 PDF 在模拟器上再转一次带白字蓝条的页面。

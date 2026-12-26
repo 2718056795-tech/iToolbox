@@ -10,7 +10,7 @@ struct LinkDownloadView: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.scenePhase) private var phase
     @State private var photoAccess = PhotoExport.access
-    @State private var showingActions = false
+    @State private var showingActions = true
 
     private enum Replacement { case clear, resolve }
     private static var initialText: String {
@@ -354,7 +354,6 @@ struct LinkDownloadView: View {
                     }
                 }
             }
-            .onChange(of: session.selectedCount) { _, _ in showingActions = false }
         }
     }
 
