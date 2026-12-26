@@ -180,6 +180,8 @@ struct PDFWorkspace: View {
                 rule
                 action(.sign)
                 rule
+                action(.redact, detail: "去掉文字")
+                rule
                 action(.ink, detail: "从图片提取")
             }
         }
@@ -390,7 +392,7 @@ struct PDFWorkspace: View {
                                 .accessibilityIdentifier("pdf-table")
                         }
                         Section("裁剪、水印与签名") {
-                            ForEach([DocumentTool.crop, .watermark, .sign]) { tool in
+                            ForEach([DocumentTool.crop, .watermark, .sign, .redact]) { tool in
                                 Button(tool.name, systemImage: tool.symbol) { session.prepare(tool) }
                             }
                         }

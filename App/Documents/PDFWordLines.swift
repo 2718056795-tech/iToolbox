@@ -34,7 +34,7 @@ enum PDFWordLines {
             if !run.isEmpty {
                 lines.append(WordLine(text: run, rect: bounds,
                                       fontSize: style.size ?? bounds.height * 0.85,
-                                      bold: style.bold, color: style.color))
+                                      bold: style.bold, italic: style.italic, color: style.color))
             }
             run = ""
             spaces = ""
@@ -101,13 +101,21 @@ enum PDFWordLines {
     private struct Style: Equatable {
         let size: CGFloat?
         let bold: Bool
+        let italic: Bool
         let color: UInt32
 
         init(_ attributes: [NSAttributedString.Key: Any] = [:]) {
             let font = attributes[.font] as? UIFont
             let points = font?.pointSize ?? 0
             size = points > 0 && points < 30_000 ? points : nil
-            bold = font?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            let name = font?.fontName ?? ""
+            // Subset fonts often drop the symbolic trait and keep the style
+            // only in the PostScript name, including the blue header labels.
+            bold = traits.contains(.traitBold) || name.localizedCaseInsensitiveContains("Bold")
+            italic = traits.contains(.traitItalic)
+                || name.localizedCaseInsensitiveContains("Italic")
+                || name.localizedCaseInsensitiveContains("Oblique")
             color = rgb(attributes[.foregroundColor] as? UIColor)
         }
     }
@@ -121,7 +129,12 @@ enum PDFWordLines {
 
     private static func rgb(_ color: UIColor?) -> UInt32 {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+        guard let color else { return 0 }
+        if !color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            var white: CGFloat = 0
+            guard color.getWhite(&white, alpha: &a) else { return 0 }
+            r = white; g = white; b = white
+        }
         func byte(_ value: CGFloat) -> UInt32 {
             guard value.isFinite else { return 0 }
             return UInt32((min(1, max(0, value)) * 255).rounded())

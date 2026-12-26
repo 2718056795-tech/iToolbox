@@ -371,8 +371,9 @@ enum WordDocument {
                 let halfPoints = cell.halfPoints(line, height: height, scale: scale)
                 let color = String(format: "%06X", line.color & 0xffffff)
                 let bold = line.bold ? "<w:b/>" : ""
+                let italic = line.italic ? "<w:i/>" : ""
                 text += """
-                    <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC" w:cs="Helvetica Neue"/>\(bold)<w:color w:val="\(color)"/>
+                    <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC" w:cs="Helvetica Neue"/>\(bold)\(italic)<w:color w:val="\(color)"/>
                     \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
                     """
                 if let previous, line.rect.minY - previous.rect.maxY > line.fontSize * 0.15 {

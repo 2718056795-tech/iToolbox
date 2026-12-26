@@ -261,6 +261,23 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
         XCTAssertTrue(doc.contains("PingFang SC"))
         XCTAssertTrue(doc.contains("Helvetica Neue"))
+        let styled = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
+            WordLine(text: "白字", rect: CGRect(x: 40, y: 80, width: 40, height: 14),
+                     fontSize: 12, bold: true, italic: false, color: 0xFFFFFF),
+            WordLine(text: "注释", rect: CGRect(x: 40, y: 110, width: 40, height: 12),
+                     fontSize: 10, bold: false, italic: true, color: 0x366092)
+        ], graphics: [WordGraphic(png: blue, rect: CGRect(x: 400, y: 40, width: 24, height: 24))], shapes: [
+            WordShape(rect: CGRect(x: 36, y: 140, width: 500, height: 0.28), fill: nil, stroke: 0x8AA0B8, lineWidth: 0.28)
+        ])
+        let styledURL = try destination()
+        try WordDocument.write(to: styledURL) { try $0.append(mixed: styled) }
+        let styledXML = try xml(Data(contentsOf: styledURL))
+        XCTAssertTrue(styledXML.contains("<w:b/>"))
+        XCTAssertTrue(styledXML.contains("<w:i/>"))
+        XCTAssertTrue(styledXML.contains(#"w:color w:val="FFFFFF""#))
+        XCTAssertTrue(styledXML.contains(#"w:color w:val="366092""#))
+        XCTAssertTrue(styledXML.contains(#"a:ln w="3556""#))
+        XCTAssertTrue(styledXML.contains("a:blip"))
         XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
         XCTAssertFalse(doc.contains("word/media/image"))
     }

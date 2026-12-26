@@ -7,6 +7,7 @@ struct WordLine {
     let rect: CGRect
     let fontSize: CGFloat
     let bold: Bool
+    var italic: Bool = false
     let color: UInt32 // 0xRRGGBB
 
     /// Same visual row when baselines are close. Fragments that occupy the

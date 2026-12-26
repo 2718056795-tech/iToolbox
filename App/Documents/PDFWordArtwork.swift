@@ -36,7 +36,7 @@ enum PDFWordArtwork {
             guard let paint = bitmap.palette(in: box) else { continue }
             edits.append((box, paint))
             editable.append(WordLine(text: line.text, rect: line.rect, fontSize: line.fontSize,
-                                     bold: line.bold, color: paint.ink.packedRGB))
+                                     bold: line.bold, italic: line.italic, color: paint.ink.packedRGB))
         }
         // A hidden, stale or misaligned text layer must never be superimposed
         // on the original page. Analyze all runs before changing any pixels.

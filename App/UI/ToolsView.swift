@@ -162,7 +162,7 @@ extension Tool {
         case .filter: return .scan
         case .cards: return .cards
         case .rename, .zip, .unzip, .store: return .copies
-        case .compose, .jpg, .png, .long, .compress, .merge, .split, .extractText, .word, .searchable, .pages, .crop, .watermark, .sign, .ink: return .pdf
+        case .compose, .jpg, .png, .long, .compress, .merge, .split, .extractText, .word, .searchable, .pages, .crop, .watermark, .sign, .redact, .ink: return .pdf
         }
     }
 
@@ -176,7 +176,7 @@ extension Tool {
                        "图片合成 PDF", "PDF 转 JPEG", "PDF 转照片", "拆分 PDF", "压缩 PDF", "PDF 压缩",
                        "删除页面", "旋转页面", "页面排序", "PDF 识字", "扫描版 PDF", "PDF 水印", "PDF 签名",
                        "DOCX", "Word", "图文混排", "仅文字", "整页识字", "整页图片", "PDF 转 Word",
-                       "转换体检", "质量体检", "原样对照"]
+                       "转换体检", "质量体检", "原样对照", "涂黑", "脱敏", "遮盖隐私", "PDF 涂黑"]
         case .table: aliases = ["表格转 Word", "表格转 DOCX", "PDF 转 Excel", "图片转 Excel", "PDF 转表格", "XLSX"]
         case .imageText: aliases = ["OCR", "图片转文字", "文字识别"]
         case .notes: aliases = ["文档识字", "转写", "摘要", "字幕"]

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 enum DocumentTool: String, CaseIterable, Identifiable, Codable {
     case compose, compress, merge, split, png, jpg, extractText, word, searchable, ocr, rename, store, zip, unzip, long,
-        pages, crop, watermark, sign, cards, ink, filter, table
+        pages, crop, watermark, sign, redact, cards, ink, filter, table
     var id: String { rawValue }
     var info: (String, String, String) {
         switch self {
@@ -13,6 +13,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
         case .pages: return ("整理与提取页面", "Organize pages", "rectangle.grid.2x2")
         case .crop: return ("裁剪页边", "Crop margins", "crop")
         case .watermark: return ("添加水印", "Watermark", "drop")
+        case .redact: return ("涂黑脱敏", "Redact PDF", "eye.slash")
         case .sign: return ("手写签名", "Sign PDF", "signature")
         case .cards: return ("证件排版与水印", "ID on A4", "person.text.rectangle")
         case .ink: return ("提取透明签名", "Extract signature", "pencil.tip.crop.circle")
@@ -58,11 +59,63 @@ struct DocumentStep: Codable, Identifiable {
     var mark = Mark()
     var margin = 0.05
     var crop: DocumentCrop?
+    var redactManual = false
+    var redactX = 0.12
+    var redactY = 0.18
+    var redactW = 0.42
+    var redactH = 0.06
     var page = 1
     var ink: Data?
     var style: ScanStyle = .original
     var range = ""
     var wordMode: WordMode?
+
+    init(tool: DocumentTool, paper: Paper = .a4, horizontal: Bool = false, target: Int = 0, text: String = "",
+         mark: Mark = Mark(), margin: Double = 0.05, crop: DocumentCrop? = nil, redactManual: Bool = false,
+         redactX: Double = 0.12, redactY: Double = 0.18, redactW: Double = 0.42, redactH: Double = 0.06,
+         page: Int = 1, ink: Data? = nil, style: ScanStyle = .original, range: String = "", wordMode: WordMode? = nil) {
+        self.tool = tool
+        self.paper = paper
+        self.horizontal = horizontal
+        self.target = target
+        self.text = text
+        self.mark = mark
+        self.margin = margin
+        self.crop = crop
+        self.redactManual = redactManual
+        self.redactX = redactX
+        self.redactY = redactY
+        self.redactW = redactW
+        self.redactH = redactH
+        self.page = page
+        self.ink = ink
+        self.style = style
+        self.range = range
+        self.wordMode = wordMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        id = try box.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        tool = try box.decode(DocumentTool.self, forKey: .tool)
+        paper = try box.decodeIfPresent(Paper.self, forKey: .paper) ?? .a4
+        horizontal = try box.decodeIfPresent(Bool.self, forKey: .horizontal) ?? false
+        target = try box.decodeIfPresent(Int.self, forKey: .target) ?? 0
+        text = try box.decodeIfPresent(String.self, forKey: .text) ?? ""
+        mark = try box.decodeIfPresent(Mark.self, forKey: .mark) ?? Mark()
+        margin = try box.decodeIfPresent(Double.self, forKey: .margin) ?? 0.05
+        crop = try box.decodeIfPresent(DocumentCrop.self, forKey: .crop)
+        redactManual = try box.decodeIfPresent(Bool.self, forKey: .redactManual) ?? false
+        redactX = try box.decodeIfPresent(Double.self, forKey: .redactX) ?? 0.12
+        redactY = try box.decodeIfPresent(Double.self, forKey: .redactY) ?? 0.18
+        redactW = try box.decodeIfPresent(Double.self, forKey: .redactW) ?? 0.42
+        redactH = try box.decodeIfPresent(Double.self, forKey: .redactH) ?? 0.06
+        page = try box.decodeIfPresent(Int.self, forKey: .page) ?? 1
+        ink = try box.decodeIfPresent(Data.self, forKey: .ink)
+        style = try box.decodeIfPresent(ScanStyle.self, forKey: .style) ?? .original
+        range = try box.decodeIfPresent(String.self, forKey: .range) ?? ""
+        wordMode = try box.decodeIfPresent(WordMode.self, forKey: .wordMode)
+    }
 }
 protocol ProcessingNode {
     var tool: DocumentTool { get }
@@ -90,7 +143,7 @@ extension DocumentStep: ProcessingNode {
             for file in files { try book.append(PDFProcessor.inspect(file, name: file.lastPathComponent)) }
             if !range.isEmpty { try book.select(range) }
             return DocumentProduct(files: [], book: book)
-        case .long, .crop, .watermark, .sign:
+        case .long, .crop, .watermark, .sign, .redact:
             var results = [URL]()
             for (i, file) in files.enumerated() {
                 _ = try PDFProcessor.inspect(file, name: file.lastPathComponent)
@@ -100,6 +153,8 @@ extension DocumentStep: ProcessingNode {
                 progress.completedUnitCount = 0
                 if tool == .long {
                     try PageEngine.longImage(doc, to: target, progress: progress)
+                } else if tool == .redact {
+                    try PageEngine.redact(doc, step: self, to: target, progress: progress)
                 } else {
                     try PageEngine.modify(doc, step: self, to: target, progress: progress)
                 }

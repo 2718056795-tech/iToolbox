@@ -34,17 +34,18 @@ try WordDocument.write(to: folder.appendingPathComponent("layout.docx")) { write
     }
 }
 
-func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
+func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat,
+              bold: Bool = false, italic: Bool = false, color: UInt32 = 0x10203A) -> WordLine {
     WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: height),
-             fontSize: size, bold: false, color: 0x10203A)
+             fontSize: size, bold: bold, italic: italic, color: color)
 }
 let mixedPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJklEQVR4nGM8ISfHgA8w4ZVlYGBgQWL/R5NjJMoEyhUgu4GRLBMA0E8CGQ2G8E8AAAAASUVORK5CYII=")!
 try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer in
     try writer.append(mixed: WordPage(
         points: CGSize(width: 595.276, height: 841.89),
         lines: [
-            fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8),
-            fragment("1,250.00", x: 500, y: 104, width: 62, height: 12, size: 10),
+            fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8, bold: true, color: 0xFFFFFF),
+            fragment("1,250.00", x: 500, y: 104, width: 62, height: 12, size: 10, italic: true, color: 0x366092),
             fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8),
             fragment("00125", x: 500, y: 140, width: 40, height: 12, size: 10),
             fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
@@ -55,7 +56,7 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
         ],
         shapes: [
             WordShape(rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7), fill: 0x366092, stroke: nil, lineWidth: 0),
-            WordShape(rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 1.8), fill: 0x366092, stroke: nil, lineWidth: 0)
+            WordShape(rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 0.28), fill: nil, stroke: 0x8AA0B8, lineWidth: 0.28)
         ]
     ))
 }
@@ -200,6 +201,11 @@ with ZipFile("mixed.docx") as archive:
     xml = archive.read("word/document.xml")
     assert b"wps:wsp" in xml and b"srgbClr val=\"366092\"" in xml
     assert b"PingFang SC" in xml and b"Helvetica Neue" in xml
+    assert b"<w:b/>" in xml and b"<w:i/>" in xml
+    assert b'w:color w:val="FFFFFF"' in xml and b'w:color w:val="366092"' in xml
+    assert b'srgbClr val="8AA0B8"' in xml
+    # 0.28 pt * 12700 EMU/pt
+    assert b'a:ln w="3556"' in xml
     assert xml.count(b"<w:sectPr>") == 1
 print("PASS mixed: A4 page, transparent logo, DrawingML rules, bilingual labels, amounts, footer")
 

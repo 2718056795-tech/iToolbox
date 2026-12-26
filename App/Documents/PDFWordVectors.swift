@@ -23,8 +23,12 @@ enum PDFWordVectors {
         var ctm = CGAffineTransform.identity
         var fill: UInt32 = 0
         var stroke: UInt32 = 0
+        var fillSpace = "DeviceGray"
+        var strokeSpace = "DeviceGray"
         var lineWidth: CGFloat = 1
         var rects = [CGRect]()
+        var point: CGPoint?
+        var segments = [(CGPoint, CGPoint)]()
     }
 
     private static func shapes(in tokens: [String], crop: CGRect, rotation: Int, points: CGSize) -> [WordShape] {
@@ -57,6 +61,32 @@ enum PDFWordVectors {
                 if let r = Double(tokens[index - 3]), let g = Double(tokens[index - 2]), let b = Double(tokens[index - 1]) {
                     state.stroke = rgb(r, g, b)
                 }
+            case "k" where index >= 4:
+                if let color = cmyk(tokens, at: index) { state.fill = color }
+            case "K" where index >= 4:
+                if let color = cmyk(tokens, at: index) { state.stroke = color }
+            case "cs" where index >= 1:
+                state.fillSpace = tokens[index - 1]
+            case "CS" where index >= 1:
+                state.strokeSpace = tokens[index - 1]
+            case "sc", "scn":
+                if let color = components(tokens, at: index, space: state.fillSpace) { state.fill = color }
+            case "SC", "SCN":
+                if let color = components(tokens, at: index, space: state.strokeSpace) { state.stroke = color }
+            case "m" where index >= 2:
+                if let x = Double(tokens[index - 2]), let y = Double(tokens[index - 1]) {
+                    state.point = CGPoint(x: x, y: y).applying(state.ctm)
+                }
+            case "h":
+                if let start = state.segments.first?.0, let end = state.point, start != end {
+                    state.segments.append((end, start))
+                }
+            case "l" where index >= 2:
+                if let x = Double(tokens[index - 2]), let y = Double(tokens[index - 1]), let start = state.point {
+                    let end = CGPoint(x: x, y: y).applying(state.ctm)
+                    state.segments.append((start, end))
+                    state.point = end
+                }
             case "re" where index >= 4:
                 if let x = Double(tokens[index - 4]), let y = Double(tokens[index - 3]),
                    let w = Double(tokens[index - 2]), let h = Double(tokens[index - 1]) {
@@ -73,8 +103,20 @@ enum PDFWordVectors {
                     }
                 }
                 state.rects.removeAll()
+                if stroked {
+                    for segment in state.segments {
+                        if let shape = rule(segment.0, segment.1, stroke: state.stroke, lineWidth: state.lineWidth,
+                                            crop: crop, rotation: rotation, points: points) {
+                            result.append(shape)
+                        }
+                    }
+                }
+                state.segments.removeAll()
+                state.point = nil
             case "n":
                 state.rects.removeAll()
+                state.segments.removeAll()
+                state.point = nil
             default:
                 break
             }
@@ -91,7 +133,46 @@ enum PDFWordVectors {
         let block = box.width >= 12 && box.height >= 8
         guard longRule || block, box.width < points.width * 0.98 || box.height < points.height * 0.98 else { return nil }
         guard let rect = display(box, crop: crop, rotation: rotation, points: points) else { return nil }
-        return WordShape(rect: rect, fill: fill, stroke: stroke, lineWidth: max(0.25, lineWidth))
+        // Keep the source width. The sample rules are about 0.2 pt; raising
+        // them to 0.25 pt, or leaving the PDF default of 1 pt, prints too heavy.
+        let width = lineWidth.isFinite && lineWidth > 0 ? lineWidth : 0.2
+        return WordShape(rect: rect, fill: fill, stroke: stroke, lineWidth: width)
+    }
+
+    /// Horizontal or vertical strokes become thin rectangles. Diagonal rules
+    /// stay out, because an axis-aligned box would cover nearby text.
+    private static func rule(_ start: CGPoint, _ end: CGPoint, stroke: UInt32, lineWidth: CGFloat,
+                             crop: CGRect, rotation: Int, points: CGSize) -> WordShape? {
+        let width = lineWidth.isFinite && lineWidth > 0 ? lineWidth : 0.2
+        let dx = abs(end.x - start.x), dy = abs(end.y - start.y)
+        let box: CGRect
+        if dy <= 0.8, dx >= 24 {
+            box = CGRect(x: min(start.x, end.x), y: min(start.y, end.y) - width / 2, width: dx, height: max(width, 0.2))
+        } else if dx <= 0.8, dy >= 24 {
+            box = CGRect(x: min(start.x, end.x) - width / 2, y: min(start.y, end.y), width: max(width, 0.2), height: dy)
+        } else {
+            return nil
+        }
+        guard let rect = display(box, crop: crop, rotation: rotation, points: points) else { return nil }
+        return WordShape(rect: rect, fill: stroke, stroke: nil, lineWidth: 0)
+    }
+
+    private static func cmyk(_ tokens: [String], at index: Int) -> UInt32? {
+        guard let c = Double(tokens[index - 4]), let m = Double(tokens[index - 3]),
+              let y = Double(tokens[index - 2]), let k = Double(tokens[index - 1]) else { return nil }
+        return rgb((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k))
+    }
+
+    private static func components(_ tokens: [String], at index: Int, space: String) -> UInt32? {
+        let name = space.split(separator: "/").last.map(String.init) ?? space
+        if name == "DeviceGray" || name == "CalGray", index >= 1, let gray = Double(tokens[index - 1]) {
+            return rgb(gray, gray, gray)
+        }
+        if name == "DeviceCMYK", let color = cmyk(tokens, at: index) { return color }
+        if index >= 3, let r = Double(tokens[index - 3]), let g = Double(tokens[index - 2]), let b = Double(tokens[index - 1]) {
+            return rgb(r, g, b)
+        }
+        return nil
     }
 
     private static func matrix(_ tokens: [String], at index: Int) -> CGAffineTransform? {
