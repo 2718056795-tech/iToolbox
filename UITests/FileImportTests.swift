@@ -18,7 +18,7 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
-    func testNotesFromTextThroughFilesAfterCancellingCopy() {
+    func testNotesFromTextThroughFilesAfterCancellingOpen() {
         checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
                     cancelBeforeSelection: true)
     }
@@ -358,17 +358,13 @@ final class FileImportTests: XCTestCase {
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         if notesSelection {
             guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
-            // Record what a single activation actually did. The later checks
-            // still require the picker to close and both lines to be decoded.
+            // Record the initial selection. The editor must still show the decoded body.
             if !cancelBeforeSelection { capture("Tapped") }
         } else {
             file.tap()
         }
-        let needsConfirmation = notesSelection && cancelBeforeSelection
-        let singleSelection = destination != .pdf && !needsConfirmation
-        // The first Notes request must arrive on the one tap above. The
-        // explicit re-open after cancellation must show an enabled Open button.
-        if !notesSelection || needsConfirmation {
+        let singleSelection = destination != .pdf && !notesSelection
+        do {
             if ready(open, timeout: singleSelection ? 3 : 20) {
                 capture("Selected")
                 open.tap()

@@ -74,6 +74,9 @@ struct ResultPreview: View {
     var files: [URL] { (published ?? saved)?.files ?? product.files }
     var body: some View {
         VStack(spacing: 10) {
+            if let notice = product.notice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
             if product.missed && product.before == 0 { Text("前序压缩未达到目标").foregroundStyle(.orange) }
             if product.before > 0 {
                 VStack(spacing: 4) {

@@ -22,7 +22,7 @@ let url = try ExcelWorkbook.write([original,corrected],into:destination)
 try original.csv().write(to:destination.appendingPathComponent("test.csv"))
 print(url.lastPathComponent)
 SWIFT
-swiftc Core/ExtractedTable.swift Core/ExcelWorkbook.swift "$sample/main.swift" -o "$sample/export"
+swiftc Core/OfficeArchive.swift Core/ExtractedTable.swift Core/ExcelWorkbook.swift "$sample/main.swift" -o "$sample/export"
 "$sample/export" "$sample"
 python3 - "$sample" <<'PY'
 from pathlib import Path

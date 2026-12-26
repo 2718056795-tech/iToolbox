@@ -150,7 +150,9 @@ struct FilteredFileList: View {
         case .images: return "photo.fill"
         case .movies: return "film.fill"
         case .whisperModel: return "waveform.circle.fill"
-        case .drive: return "doc.fill"
+        case .drive, .localFiles: return "doc.fill"
+        case .tableSources: return "tablecells"
+        case .zipArchive: return "doc.zipper"
         case .cad: return "cube"
         case .zemax, .codeV: return "camera.aperture"
         }

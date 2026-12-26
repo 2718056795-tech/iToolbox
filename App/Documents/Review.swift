@@ -168,9 +168,9 @@ struct SignOptions: View {
     @State private var error: String?
     @State private var keys: [URL] = []
     @State private var picking = false
-    static let path = URL.applicationSupportDirectory.appending(path: "Signatures")
+    private let store = SignatureStore.local
     func refresh() {
-        keys = (try? DocumentDisk.fm.contentsOfDirectory(at: Self.path, includingPropertiesForKeys: nil)) ?? []
+        do { keys = try store.list() } catch { self.error = error.localizedDescription }
     }
     var body: some View {
         Section(tr("签名笔迹", "Signature")) {
@@ -194,22 +194,23 @@ struct SignOptions: View {
                 Image(uiImage: image).resizable().scaledToFit().frame(height: 60).background(Color.white)
                 Button(tr("存为常用签名", "Save signature")) {
                     do {
-                        let path = try DocumentDisk.directory(Self.path)
-                        try data.write(
-                            to: path.appending(path: UUID().uuidString + ".png"), options: .completeFileProtection)
+                        try store.save(data)
                         refresh()
                     } catch { self.error = error.localizedDescription }
                 }
             }
             ForEach(keys, id: \.self) { url in
                 Button {
-                    step.ink = try? Data(contentsOf: url)
+                    do { step.ink = try store.read(url) }
+                    catch { self.error = error.localizedDescription }
                 } label: {
                     Thumbnail(url: url).background(.white)
                 }
+                .accessibilityLabel(tr("使用常用签名", "Use saved signature"))
+                .accessibilityIdentifier("use-signature")
                 .swipeActions {
                     Button(tr("移除", "Remove"), role: .destructive) {
-                        DocumentDisk.clean(url)
+                        do { try store.remove(url) } catch { self.error = error.localizedDescription }
                         refresh()
                     }
                 }
@@ -272,6 +273,22 @@ struct ExtraOptions: View {
         if tool == .compose || tool == .filter {
             Picker(tr("滤镜", "Filter"), selection: $step.style) {
                 ForEach(ScanStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
+            }
+        }
+        if tool == .word {
+            Section {
+                Picker(tr("内容", "Content"), selection: Binding(get: { step.wordMode ?? .text },
+                                                               set: { step.wordMode = $0 })) {
+                    ForEach(WordMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+                }.accessibilityIdentifier("word-mode")
+            } footer: {
+                if step.wordMode == .layout {
+                    Text(tr("按页嵌入图片，保留可见版面。文字不可单独编辑，批注和表单可能不显示。",
+                            "Embed page images. Text is not editable. Annotations and forms may be omitted."))
+                } else {
+                    Text(tr("正文按原页分页，扫描页本机识字。分栏、表格和字体不保留。遇到缺字可改选整页识字，请核对结果。",
+                            "Editable text with local OCR for scans. Layout, tables and fonts are not retained. Try OCR for missing characters."))
+                }
             }
         }
         if tool == .pages {

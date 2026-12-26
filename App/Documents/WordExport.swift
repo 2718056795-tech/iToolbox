@@ -1,0 +1,72 @@
+import PDFKit
+import UIKit
+
+enum WordMode: String, Codable, CaseIterable {
+    case text, ocr, layout
+    var title: String {
+        switch self {
+        case .text: return tr("可编辑正文", "Editable text")
+        case .ocr: return tr("整页识字", "OCR all pages")
+        case .layout: return tr("整页图片", "Page images")
+        }
+    }
+}
+
+enum WordExport {
+    static func convert(_ inputs: [URL], mode: WordMode, into folder: URL, progress: Progress) throws -> DocumentProduct
+    {
+        var outputs = [URL]()
+        var recognized = 0
+        var blank = 0
+        for source in inputs {
+            try PDFProcessor.check(progress)
+            let url = try DocumentDisk.available(folder, source.stem, "docx")
+            try WordDocument.write(to: url) { writer in
+                try PDFProcessor.forEachTextPage(source, progress: progress) { index, page in
+                    try autoreleasepool {
+                        try PDFProcessor.check(progress)
+                        if mode == .layout {
+                            guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref),
+                                let data = UIImage(cgImage: raster).jpegData(compressionQuality: 0.92)
+                            else { throw PDFProcessor.Failure.render(index + 1) }
+                            try writer.append(jpeg: data, points: PageEngine.dimensions(page))
+                        } else {
+                            let value: PDFPageText
+                            if mode == .ocr {
+                                guard let ref = page.pageRef, let lines = try PDFPageText.recognize(ref, rotation: 0)
+                                else {
+                                    throw PDFProcessor.Failure.recognition
+                                }
+                                value =
+                                    lines.isEmpty
+                                    ? .blank : .text(lines.map(\.text).joined(separator: "\n"), recognized: true)
+                            } else {
+                                value = try PDFPageText.read(page)
+                            }
+                            switch value {
+                            case .text(let text, let ocr):
+                                if ocr { recognized += 1 }
+                                try writer.append(text: text)
+                            case .blank:
+                                blank += 1
+                                try writer.append(text: "")
+                            case .unavailable: throw PDFProcessor.Failure.recognition
+                            }
+                        }
+                        try PDFProcessor.check(progress)
+                    }
+                }
+            }
+            outputs.append(url)
+        }
+        var result = DocumentProduct(files: outputs)
+        if mode == .layout {
+            result.notice = tr("每页为一张图片，无法逐字编辑。", "Pages are images without editable text.")
+        } else {
+            result.notice = tr(
+                "可编辑正文 · 识字 \(recognized) 页 · 无文字 \(blank) 页。请核对字序与数字。",
+                "Editable text · OCR \(recognized) pages · No text on \(blank) pages. Check order and numbers.")
+        }
+        return result
+    }
+}

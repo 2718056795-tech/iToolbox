@@ -9,6 +9,7 @@ extension DocumentTool {
         case .jpg: return .jpeg
         case .ocr, .extractText: return .plainText
         case .zip: return .zip
+        case .word: return UTType(filenameExtension: "docx") ?? .data
         case .table: return .spreadsheet
         case .cards, .unzip, .store, .rename: return nil
         }
@@ -32,6 +33,7 @@ struct Recipe: Identifiable, Codable {
             steps: [.init(tool: .filter, style: .enhance), .init(tool: .compose), .init(tool: .searchable)]),
         Recipe(name: "表格核对与导出", steps: [.init(tool: .table)]),
         Recipe(name: "证件正反面", steps: [.init(tool: .cards, text: "仅供本次办理使用")]),
+        Recipe(name: "图片识字转 Word", steps: [.init(tool: .compose, paper: .fit), .init(tool: .word, wordMode: .ocr)]),
     ]
     var failure: String? {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || steps.isEmpty { return "请命名并添加步骤。" }

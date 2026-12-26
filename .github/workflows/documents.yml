@@ -7,6 +7,9 @@ on:
       - App/PDF/**
       - Core/PDF*.swift
       - Core/ExcelWorkbook.swift
+      - Core/WordDocument.swift
+      - Core/OfficeArchive.swift
+      - Core/Import*.swift
       - Core/ExtractedTable.swift
       - DocumentTests/**
       - UITests/DocumentWorkshopTests.swift
@@ -23,7 +26,7 @@ jobs:
     timeout-minutes: 35
     concurrency:
       group: itoolbox-documents-${{ github.ref }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:

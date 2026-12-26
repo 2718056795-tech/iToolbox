@@ -169,7 +169,7 @@ extension Tool {
         case .filter: return .scan
         case .cards: return .cards
         case .rename, .zip, .unzip, .store: return .copies
-        case .compress, .merge, .split, .extractText, .searchable, .pages, .crop, .watermark, .sign, .ink: return .pdf
+        case .compress, .merge, .split, .extractText, .word, .searchable, .pages, .crop, .watermark, .sign, .ink: return .pdf
         }
     }
 

@@ -7,26 +7,28 @@ import UniformTypeIdentifiers
 /// the in-app list, file picker, drop and paste, before invoking any decoder.
 enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, zemax, codeV
+    case localFiles, tableSources, zipArchive
 
     // Let Files prepare a temporary copy for a document. ImportItem also
     // handles the scoped URLs returned by hosts that ignore the request.
     var requestDocumentCopy: Bool {
         switch self {
         case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive: return true
-        case .audiovisual, .images, .movies, .whisperModel: return false
+        case .audiovisual, .images, .movies, .whisperModel, .localFiles, .tableSources, .zipArchive: return false
         }
     }
 
-    // Normally a tap hands one document back to the app. If the user
-    // cancelled without a URL and asks again, give them a visible selection
-    // and an explicit Open button for the in-place attempt. This flag changes
-    // only the Files UI. The consumer still validates the document count.
-    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, asCopy: Bool) -> Bool {
-        !folder && !singleTap && (multiple || (self == .documents && !asCopy))
+    // A single tap may leave Files visible with no delegate callback.
+    // Offer explicit confirmation in both transfer modes. Notes still accepts one file.
+    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
+        !folder && !singleTap && (multiple || self == .documents)
     }
 
     var label: String {
         switch self {
+        case .localFiles: return "文件"
+        case .zipArchive: return "ZIP"
+        case .tableSources: return "PDF 或图片"
         case .pdf: return "PDF"
         case .documents: return "文档"
         case .subtitles: return "字幕"
@@ -43,6 +45,7 @@ enum ImportFormat: Sendable, Equatable {
 
     private var extensions: [String] {
         switch self {
+        case .zipArchive: return ["zip"]
         case .pdf: return ["pdf"]
         case .documents: return ["pdf", "docx", "txt", "md", "markdown", "csv", "tsv", "json"]
         case .subtitles: return ["srt", "vtt"]
@@ -57,6 +60,9 @@ enum ImportFormat: Sendable, Equatable {
     #if canImport(UniformTypeIdentifiers)
     var contentTypes: [UTType] {
         switch self {
+        case .tableSources: return [.pdf, .image]
+        case .zipArchive: return [.zip]
+        case .localFiles: return [.data]
         case .pdf: return [.pdf]
         case .documents, .subtitles, .whisperModel, .cad, .zemax, .codeV:
             // More than one installed app can declare a type for a suffix.
@@ -88,6 +94,7 @@ enum ImportFormat: Sendable, Equatable {
 
     func accepts(_ url: URL) -> Bool {
         guard url.isFileURL, !url.hasDirectoryPath else { return false }
+        if self == .localFiles { return !url.lastPathComponent.isEmpty && !url.lastPathComponent.hasPrefix(".") }
         if self == .drive { return DriveRequest.validName(url.lastPathComponent) }
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty else { return false }
@@ -160,19 +167,22 @@ enum ImportFormat: Sendable, Equatable {
     }
 }
 
-/// Files can stall before delivering any URL for a requested copy. If the user
-/// cancels and explicitly selects again, ask for a scoped read on that attempt.
-/// Never carry a URL, a grant or a mode change between tools.
+/// Alternate only on an explicit retry. For Notes, prefer a coordinated read:
+/// some providers never deliver a temporary document on the first selection.
 struct PickerTransfer {
-    private var lastCopy: ImportFormat?
+    private var unanswered: ImportFormat?
 
     mutating func begin(_ format: ImportFormat, folder: Bool) -> Bool {
-        let copy = !folder && format.requestDocumentCopy && lastCopy != format
-        lastCopy = copy ? format : nil
-        return copy
+        guard !folder && format.requestDocumentCopy else {
+            unanswered = nil
+            return false
+        }
+        let retry = unanswered == format
+        unanswered = retry ? nil : format
+        return format == .documents ? retry : !retry
     }
 
-    mutating func receivedFile() { lastCopy = nil }
+    mutating func receivedFile() { unanswered = nil }
 }
 
 enum ImportFailure: LocalizedError {

@@ -55,5 +55,36 @@
             XCTAssertTrue(app.navigationBars["工作流"].waitForExistence(timeout: 10))
             capture("Flows")
         }
+
+        @MainActor func testConvertPickedPDFToWordAndSave() {
+            continueAfterFailure = false
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                                   "-itb-picker-fixture", "-itb-folder-fixture"]
+            app.launch()
+            func touch(_ element: XCUIElement) {
+                XCTAssertTrue(element.waitForExistence(timeout: 20))
+                if !element.isHittable { app.swipeUp() }
+                XCTAssertTrue(element.isEnabled && element.isHittable)
+                element.tap()
+            }
+            let all = app.descendants(matching: .any)
+            touch(app.tabBars.buttons["文件"].firstMatch)
+            touch(all["tool-PDF 工具"].firstMatch)
+            touch(all["pdf-action-word"].firstMatch)
+            touch(all["document-folder"].firstMatch)
+            touch(all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.pdf")).firstMatch)
+            touch(app.buttons["导入已选的 1 项"].firstMatch)
+            touch(all["process"].firstMatch)
+            let file = all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.docx")).firstMatch
+            XCTAssertTrue(file.waitForExistence(timeout:20))
+            touch(app.buttons["save"].firstMatch)
+            XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout:20))
+            XCTAssertTrue(file.exists)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "iToolbox-Workshop-Word"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
     }
 #endif

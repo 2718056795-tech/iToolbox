@@ -245,5 +245,76 @@
             let updated = try await Repository.shared.records()
             XCTAssertFalse(updated.contains { $0.id == read.id })
         }
+
+        func testSignatureStoreReopenAndRemove() throws {
+            let folder = try stage()
+            let store = SignatureStore(folder: folder)
+            XCTAssertThrowsError(try store.save(Data([1, 2, 3])))
+            let sample = try XCTUnwrap(
+                Imaging.canvas(CGSize(width: 140, height: 50), opaque: false) { c in
+                    c.setStrokeColor(UIColor.black.cgColor)
+                    c.move(to: CGPoint(x: 8, y: 40))
+                    c.addLine(to: CGPoint(x: 94, y: 10))
+                    c.strokePath()
+                }.pngData())
+            try store.save(sample)
+            let reopened = SignatureStore(folder: folder)
+            let file = try XCTUnwrap(reopened.list().first)
+            XCTAssertEqual(try reopened.read(file), sample)
+            try reopened.remove(file)
+            XCTAssertTrue(try store.list().isEmpty)
+            XCTAssertThrowsError(try reopened.read(file))
+        }
+
+        func testWordTextAndImages() async throws {
+            let input = root.appending(path: "source.pdf")
+            let rect = CGRect(x: 0, y: 0, width: 410, height: 605)
+            try UIGraphicsPDFRenderer(bounds: rect).writePDF(to: input) { ctx in
+                for (i, token) in ["中英 Invoice 000123 <&>", "請求書 / END 2026"].enumerated() {
+                    ctx.beginPage(
+                        withBounds: i == 0 ? rect : CGRect(x: 0, y: 0, width: 605, height: 410), pageInfo: [:])
+                    (token as NSString).draw(
+                        at: CGPoint(x: 30, y: 110),
+                        withAttributes: [
+                            .font: UIFont.systemFont(ofSize: 24), .foregroundColor: UIColor.black,
+                        ])
+                }
+            }
+            let initial = try Data(contentsOf: input)
+            let export = try await run(.init(tool: .word), [input, input])
+            XCTAssertEqual(export.files.map(\.lastPathComponent), ["source.docx", "source (2).docx"])
+            let first = try XCTUnwrap(export.files.first)
+            try keep(first, "editable.docx")
+            let xml = try OfficeText.archiveMember(Data(contentsOf: first), name: "word/document.xml")
+            let content = String(decoding: xml, as: UTF8.self)
+            XCTAssertTrue(content.contains("000123") && content.contains("END"))
+            let images = try await run(.init(tool: .word, wordMode: .layout), [input])
+            try keep(XCTUnwrap(images.files.first), "layout.docx")
+            XCTAssertEqual(initial, try Data(contentsOf: input))
+        }
+
+        func testWordScanBothModes() async throws {
+            let inputs = try cards()
+            let scan = try await run(.init(tool: .compose, paper: .fit), inputs)
+            let auto = try await run(.init(tool: .word), scan.files)
+            let photos = try await template(5, inputs)
+            for (name, product) in [("scan", auto), ("photos", photos)] {
+                let file = try XCTUnwrap(product.files.first)
+                try keep(file, name + ".docx")
+                let xml = try OfficeText.archiveMember(Data(contentsOf: file), name: "word/document.xml")
+                let text = String(decoding: xml, as: UTF8.self).uppercased()
+                XCTAssertTrue(text.contains("ALPHA") && text.contains("BRAVO"))
+            }
+        }
+
+        func testImporterAfterProviderDropsTemporaryFile() async throws {
+            let inputs = try cards()
+            let values = try inputs.map { try Data(contentsOf: $0) }
+            let items = ImportItem.documents(inputs, format: .images)
+            for file in inputs { try FileManager.default.removeItem(at: file) }
+            let output = try await DocumentSession.stage(items, in: stage(), progress: progress)
+            XCTAssertEqual(output.map(\.lastPathComponent), inputs.map(\.lastPathComponent))
+            XCTAssertEqual(try output.map { try Data(contentsOf: $0) }, values)
+        }
     }
 #endif

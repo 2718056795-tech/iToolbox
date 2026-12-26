@@ -36,6 +36,30 @@ import VisionKit
             return try DocumentDisk.imported(url, into: folder)
         }
     }
+    func receive(_ items: [ImportItem]) {
+        start { folder, progress in
+            self.files += try await Self.stage(items, in: folder, progress: progress)
+        }
+    }
+    nonisolated static func stage(_ items: [ImportItem], in folder: URL, progress: Progress) async throws -> [URL] {
+        guard !items.isEmpty else { throw ImportFailure.unavailable }
+        var files = [URL]()
+        progress.totalUnitCount = Int64(items.count)
+        for item in items {
+            do {
+                try PDFProcessor.check(progress)
+                let copy = try await item.copy(into: folder)
+                let name = URL(fileURLWithPath: try DocumentDisk.safe(copy.name))
+                let dst = try DocumentDisk.available(folder, name.stem, name.pathExtension)
+                try FileManager.default.moveItem(at: copy.url, to: dst)
+                files.append(dst)
+                progress.completedUnitCount += 1
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw ImportFailure.message(item.describe(error)) }
+        }
+        try PDFProcessor.check(progress)
+        return files
+    }
     func finish() {
         work?.cancel()
         progress.cancel()
@@ -75,7 +99,7 @@ struct Composer: View {
     @State var session = DocumentSession()
     @State var step: DocumentStep
     @State private var scanPDF = true
-    @State var browsing = false
+    @State private var route: ImportRoute?
     @State var scanning = false
     @State private var didStart = false
     @State var picked = [PhotosPickerItem]()
@@ -98,7 +122,7 @@ struct Composer: View {
             return recipe.name
         }
         if launch.scan { return "扫描文稿" }
-        if tool == .unzip || tool == .store { return "" }
+        if tool == .unzip || tool == .store || tool == .word { return "" }
         return tool == .rename ? "iToolbox" : tool.name
     }
     var target: Int {
@@ -162,10 +186,8 @@ struct Composer: View {
                     }
                 }
                 .safeAreaInset(edge: .bottom) { bottom }
-                .fileImporter(isPresented: $browsing, allowedContentTypes: tool.types, allowsMultipleSelection: true) {
-                    result in
-                    do { session.load(try result.get()) } catch { session.failure = error.localizedDescription }
-                }
+                .modifier(DocumentImport(route: $route, format: tool.importFormat, multiple: true,
+                                         issue: $session.failure, receive: session.receive))
                 .fullScreenCover(isPresented: $scanning) {
                     Camera { result in
                         scanning = false
@@ -264,11 +286,12 @@ struct Composer: View {
                     }
                 }
             }
-            Button {
-                browsing = true
-            } label: {
+            Button { route = .directFiles } label: {
                 Label(tr("浏览文件", "Browse files"), systemImage: "folder")
-            }
+            }.accessibilityIdentifier("document-files")
+            Button { route = .folder } label: {
+                Label(tr("按文件夹筛选", "Filter a folder"), systemImage: "line.3.horizontal.decrease.circle")
+            }.accessibilityIdentifier("document-folder")
         }
     }
     @ViewBuilder var options: some View {

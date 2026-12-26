@@ -157,7 +157,7 @@ struct PDFWorkspace: View {
 
     private var documentActions: some View {
         Panel {
-            ForEach([DocumentTool.compress, .crop, .watermark, .sign, .ink]) { tool in
+            ForEach([DocumentTool.compress, .word, .crop, .watermark, .sign, .ink]) { tool in
                 Button {
                     session.action = DocumentLaunch(tool: tool)
                 } label: {
@@ -325,6 +325,8 @@ struct PDFWorkspace: View {
                                 Label(PDFOutput.searchable.rawValue, systemImage: "doc.text.magnifyingglass")
                             }
                             .accessibilityIdentifier("pdf-export-searchable")
+                            Button { session.prepare(.word) } label: { Label("PDF 转 Word", systemImage: "doc.text") }
+                                .accessibilityIdentifier("pdf-export-word")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
                             Button {
                                 if count > TableReader.limit {

@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 final class ImportItemTests: XCTestCase {
     func testOnlyAnUnansweredFileRequestChangesTheNextTransfer() {
         var picker = PickerTransfer()
-        for format in [ImportFormat.documents, .pdf, .subtitles, .drive, .zemax, .codeV, .cad] {
+        for format in [ImportFormat.pdf, .subtitles, .drive, .zemax, .codeV, .cad] {
             XCTAssertTrue(picker.begin(format, folder: false))
             XCTAssertFalse(picker.begin(format, folder: false))
             XCTAssertTrue(picker.begin(format, folder: false))
@@ -17,9 +17,9 @@ final class ImportItemTests: XCTestCase {
         }
         XCTAssertFalse(picker.begin(.cad, folder: true))
         XCTAssertTrue(picker.begin(.cad, folder: false))
-        XCTAssertTrue(picker.begin(.documents, folder: false))
+        XCTAssertFalse(picker.begin(.documents, folder: false))
         XCTAssertFalse(picker.begin(.documents, folder: true))
-        XCTAssertTrue(picker.begin(.documents, folder: false))
+        XCTAssertFalse(picker.begin(.documents, folder: false))
         XCTAssertFalse(picker.begin(.movies, folder: false))
         XCTAssertFalse(picker.begin(.movies, folder: false))
     }
@@ -33,37 +33,37 @@ final class ImportItemTests: XCTestCase {
         }
     }
 
-    func testSingleNoteInFilesWithoutChangingFolderAndDriveSelection() {
-        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false, asCopy: true))
-        for copy in [false, true] {
-            for format in [ImportFormat.pdf, .drive, .documents, .cad, .zemax, .codeV, .whisperModel, .subtitles] {
-                XCTAssertFalse(format.showsOpenButton(folder: true, multiple: true, singleTap: false, asCopy: copy))
-                XCTAssertFalse(format.showsOpenButton(folder: false, multiple: true, singleTap: true, asCopy: copy))
-                if format != .documents {
-                    XCTAssertFalse(format.showsOpenButton(folder: false, multiple: false, singleTap: false, asCopy: copy))
-                }
-            }
-            XCTAssertTrue(ImportFormat.pdf.showsOpenButton(folder: false, multiple: true, singleTap: false, asCopy: copy))
-            XCTAssertTrue(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: false, asCopy: copy))
+    func testVisibleConfirmationAndSingleSelection() {
+        for format in [ImportFormat.pdf, .drive, .documents, .cad, .zemax, .codeV, .whisperModel, .subtitles,
+                       .localFiles, .zipArchive, .tableSources] {
+            XCTAssertFalse(format.showsOpenButton(folder: true, multiple: true, singleTap: false))
+            XCTAssertFalse(format.showsOpenButton(folder: false, multiple: true, singleTap: true))
+            XCTAssertEqual(format.showsOpenButton(folder: false, multiple: false, singleTap: false), format == .documents)
+            XCTAssertTrue(format.showsOpenButton(folder: false, multiple: true, singleTap: false))
         }
     }
 
-    func testNoteUsesConfirmationOnlyOnExplicitReopenAfterUnansweredCopy() {
+    func testNotesOpensInPlaceAndOnlyRetriesCopyOnExplicitReopen() {
         var transfer = PickerTransfer()
-        func needsConfirmation() -> Bool {
-            let copy = transfer.begin(.documents, folder: false)
-            return ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false, asCopy: copy)
-        }
-        XCTAssertFalse(needsConfirmation())
+        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
+        XCTAssertFalse(transfer.begin(.documents, folder: false))
         transfer.receivedFile()
-        XCTAssertFalse(needsConfirmation())
-        XCTAssertTrue(needsConfirmation())
-        transfer.receivedFile()
-        XCTAssertFalse(needsConfirmation())
-        _ = transfer.begin(.documents, folder: true)
-        XCTAssertFalse(needsConfirmation())
-        _ = transfer.begin(.cad, folder: false)
-        XCTAssertFalse(needsConfirmation())
+        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertFalse(transfer.begin(.documents, folder: true))
+        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.pdf, folder: false))
+        XCTAssertFalse(transfer.begin(.documents, folder: false))
+    }
+
+    func testWorkshopFilterDoesNotApplyDriveRestrictions() {
+        let archive = URL(fileURLWithPath: "/tmp/sample.ZIP")
+        let plain = URL(fileURLWithPath: "/tmp/notes")
+        XCTAssertTrue(ImportFormat.zipArchive.accepts(archive))
+        XCTAssertFalse(ImportFormat.zipArchive.accepts(plain))
+        XCTAssertTrue(ImportFormat.localFiles.accepts(plain))
+        XCTAssertFalse(ImportFormat.localFiles.accepts(plain.appendingPathComponent("folder", isDirectory: true)))
+        XCTAssertNil(ImportFormat.localFiles.megabyteLimit(for: plain))
     }
 
     func testNotesKeepTemporarySuffixRecoveryForCopyOnlyHosts() async throws {

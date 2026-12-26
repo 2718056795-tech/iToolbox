@@ -140,7 +140,10 @@ actor Repository {
     }
     func remove(_ record: DocumentRecord) throws { try DocumentDisk.fm.removeItem(at: record.folder) }
     func clear() throws {
-        DocumentDisk.clean(URL.applicationSupportDirectory.appending(path: "Signatures"))
+        let signatures = SignatureStore.local.folder
+        if DocumentDisk.fm.fileExists(atPath: signatures.path) {
+            try DocumentDisk.fm.removeItem(at: signatures)
+        }
         if DocumentDisk.fm.fileExists(atPath: DocumentDisk.root.path) {
             try DocumentDisk.fm.removeItem(at: DocumentDisk.root)
         }

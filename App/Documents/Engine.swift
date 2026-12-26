@@ -4,7 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum DocumentTool: String, CaseIterable, Identifiable, Codable {
-    case compose, compress, merge, split, png, jpg, extractText, searchable, ocr, rename, store, zip, unzip, long,
+    case compose, compress, merge, split, png, jpg, extractText, word, searchable, ocr, rename, store, zip, unzip, long,
         pages, crop, watermark, sign, cards, ink, filter, table
     var id: String { rawValue }
     var info: (String, String, String) {
@@ -24,6 +24,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
         case .split: return ("逐页拆分", "Split PDF", "scissors")
         case .png: return ("PDF 转 PNG", "PDF to PNG", "photo")
         case .jpg: return ("PDF 转 JPG", "PDF to JPG", "photo.on.rectangle")
+        case .word: return ("PDF 转 Word", "PDF to Word · DOCX", "doc.text")
         case .extractText: return ("PDF 转文字", "PDF to text", "text.alignleft")
         case .searchable: return ("可搜索 PDF", "Searchable PDF", "doc.text.magnifyingglass")
         case .ocr: return ("图片识字", "Image to text", "text.viewfinder")
@@ -35,15 +36,16 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
     }
     var name: String { tr(info.0, info.1) }
     var symbol: String { info.2 }
-    var types: [UTType] {
+    var importFormat: ImportFormat {
         switch self {
-        case .compose, .ocr, .cards, .filter, .ink: return [.image]
-        case .table: return [.image, .pdf]
-        case .store, .rename, .zip: return [.data]
-        case .unzip: return [.zip]
-        default: return [.pdf]
+        case .compose, .ocr, .cards, .filter, .ink: return .images
+        case .table: return .tableSources
+        case .store, .rename, .zip: return .localFiles
+        case .unzip: return .zipArchive
+        default: return .pdf
         }
     }
+    var types: [UTType] { importFormat.contentTypes }
     var acceptsPhotos: Bool { types.contains(.image) || types.contains(.data) }
 }
 struct DocumentStep: Codable, Identifiable {
@@ -60,6 +62,7 @@ struct DocumentStep: Codable, Identifiable {
     var ink: Data?
     var style: ScanStyle = .original
     var range = ""
+    var wordMode: WordMode?
 }
 protocol ProcessingNode {
     var tool: DocumentTool { get }
@@ -70,6 +73,8 @@ extension DocumentStep: ProcessingNode {
         try PDFProcessor.check(progress)
         guard !files.isEmpty else { throw DocumentIssue.invalid }
         switch tool {
+        case .word:
+            return try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress)
         case .cards:
             return DocumentProduct(files: try PhotoEngine.cards(files, step: self, folder: folder))
         case .filter, .ink:
