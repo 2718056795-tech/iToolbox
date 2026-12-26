@@ -20,34 +20,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - suite: layout
-            runner: macos-15
-            fallback: macos-26
-            screens: layout-screens
-            log: layout-log
-          - suite: navigation
-            queue: workspaces
-            runner: macos-15
-            fallback: macos-26
-            screens: simulator-screens
-            log: navigation-log
-          - suite: imports
-            runner: macos-15
-            fallback: macos-26
-            screens: import-screens
-            log: import-log
-          - suite: media
-            runner: macos-15
-            fallback: macos-26
-            screens: media-screens
-            log: media-log
+        # Test-only pushes can exercise a single suite without scheduling
+        # another four simulators. Ordinary dev pushes run all suites.
+        suite: ${{ fromJSON(contains(github.event.head_commit.message, '[ui-media]') && '["media"]' || contains(github.event.head_commit.message, '[ui-imports]') && '["imports"]' || '["layout","navigation","imports","media"]') }}
     concurrency:
-      group: itoolbox-${{ matrix.queue || matrix.suite }}-${{ matrix.runner }}-${{ github.ref }}
+      group: itoolbox-${{ matrix.suite == 'navigation' && 'workspaces' || matrix.suite }}-macos-15-${{ github.ref }}
       cancel-in-progress: false
     # An explicit marker lets file-import tests use Intel during Arm queue outages.
     # A rerun always returns to an Apple Silicon pool.
-    runs-on: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') && matrix.suite == 'imports' && 'macos-15-intel' || (github.run_attempt == 2 || github.run_attempt == 4) && matrix.fallback || matrix.runner }}
+    runs-on: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') && matrix.suite == 'imports' && 'macos-15-intel' || (github.run_attempt == 2 || github.run_attempt == 4) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -75,7 +56,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.screens }}
+          name: ${{ matrix.suite == 'navigation' && 'simulator' || matrix.suite }}-screens
           path: |
             ${{ runner.temp }}/screens/*.png
             ${{ runner.temp }}/screens/*.jpg
@@ -86,5 +67,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.log }}
+          name: ${{ matrix.suite }}-log
           path: dist/navigation.log

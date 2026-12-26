@@ -17,8 +17,15 @@ final class WhisperTests: XCTestCase {
             image.lifetime = .keepAlways
             add(image)
         }
-        func tap(_ item: XCUIElement) {
-            XCTAssertTrue(item.waitForExistence(timeout: 15))
+        func tap(_ item: XCUIElement, expectedFile: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+            guard item.waitForExistence(timeout: 15) else {
+                if let name = expectedFile {
+                    capture("MissingRow-" + name)
+                    return XCTFail("文件列表中未出现测试所需的 " + name, file: file, line: line)
+                }
+                capture("MissingControl-\(line)")
+                return XCTFail("等待转写控件或文件列表超时", file: file, line: line)
+            }
             let ready = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
             if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: item)],
                              timeout: 6) != .completed {
@@ -31,7 +38,8 @@ final class WhisperTests: XCTestCase {
         func chooseFile(_ name: String) {
             // The resource screen also displays the suggested filename as text.
             // Require the selectable row in the actual filtered list.
-            tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch)
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            tap(row, expectedFile: name)
         }
         tap(app.tabBars.buttons["文件"].firstMatch)
         tap(elements["tool-笔记与转写"].firstMatch)
