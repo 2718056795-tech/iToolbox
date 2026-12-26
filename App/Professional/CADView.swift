@@ -4,6 +4,9 @@ struct CADView: View {
     @StateObject private var scene = CADScene()
     @State private var route: ImportRoute?
     @State private var wireframe = false
+    @State private var layers = false
+    @State private var visibility = CADVisibility()
+    @State private var transparent = true
     @State private var full = false
     @State private var parts = false
     @State private var query = ""
@@ -57,18 +60,34 @@ struct CADView: View {
         .modifier(DocumentImport(route: $route, format: .cad, multiple: false,
                                  issue: $scene.issue, receive: scene.open))
         .sheet(isPresented: $parts) { partList }
+        .sheet(isPresented: $layers) {
+            if let model = scene.details {
+                CADLayers(model: model, visibility: $visibility, transparent: $transparent, wireframe: wireframe)
+            }
+        }
         .onChange(of: scene.file) {
             wireframe = false
+            layers = false
+            visibility.showAll()
+            transparent = true
             full = false
             parts = false
             query = ""
         }
+        .onChange(of: scene.details?.initialTransparency) { _, value in
+            if let value { transparent = value }
+        }
+        .onChange(of: wireframe) { scene.send(.style, wireframe ? 1 : 0) }
+        .onChange(of: visibility) { scene.setHidden(visibility.hidden) }
+        .onChange(of: transparent) { scene.send(.transparent, transparent ? 1 : 0) }
         .onExitTool { if route == nil { scene.reset() } }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
+            let arguments = ProcessInfo.processInfo.arguments
+            let beam = arguments.contains("-itb-beam-fixture")
             if scene.file == nil, scene.loading.isEmpty,
-               ProcessInfo.processInfo.arguments.contains("-itb-cad-fixture"),
-               let sample = Bundle.main.url(forResource: "Mount", withExtension: "step") {
+               beam || arguments.contains("-itb-cad-fixture"),
+               let sample = Bundle.main.url(forResource: beam ? "Beam" : "Mount", withExtension: "step") {
                 scene.open([.picked(sample, format: .cad)])
             }
         }
@@ -78,7 +97,7 @@ struct CADView: View {
     @ViewBuilder private var inputs: some View {
         Panel {
             Label("查看 3D 模型", systemImage: "cube").font(.headline)
-            Text("打开 STEP、IGES、STL 或 OBJ，旋转查看模型，单独检查零件和外形尺寸。")
+            Text("打开 STEP、IGES、STL 或 OBJ，自由旋转并检查零件。STEP 中的独立光线和辅助曲线会随模型一起显示。")
                 .font(.subheadline).foregroundStyle(.secondary)
             Button { route = .singleFile } label: {
                 Label("选择 3D 文件", systemImage: "doc")
@@ -145,12 +164,27 @@ struct CADView: View {
             Menu {
                 Button("默认视角") { scene.send(.view, 0) }
                 Button("正视图") { scene.send(.view, 1) }
-                Button("俯视图") { scene.send(.view, 2) }
+                Button("后视图") { scene.send(.view, 5) }
+                Button("左视图") { scene.send(.view, 4) }
                 Button("右视图") { scene.send(.view, 3) }
+                Button("俯视图") { scene.send(.view, 2) }
+                Button("仰视图") { scene.send(.view, 6) }
             } label: {
                 Label("视图方向", systemImage: "rotate.3d")
                     .labelStyle(.iconOnly).frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+            }
+            if let model = scene.details {
+                if model.index >= 0 {
+                    control("返回装配", "square.stack.3d.up") { scene.send(.part, -1) }
+                        .accessibilityIdentifier("cad-assembly")
+                } else if model.layerCount > 1 || (model.transparentParts > 0 && !wireframe) {
+                    control("图层", visibility.hidden.isEmpty ? "square.3.layers.3d" : "eye.slash") {
+                        layers = true
+                    }
+                    .accessibilityIdentifier("cad-layers")
+                    .accessibilityValue(visibility.hidden.isEmpty ? "全部显示" : "已隐藏 \(visibility.hidden.count) 项")
+                }
             }
         }
     }
@@ -199,29 +233,70 @@ struct CADView: View {
                     }.accessibilityIdentifier("cad-parts")
                         .accessibilityHint("打开零件列表")
                     if model.index >= 0 {
-                        Button("显示全部零件") { scene.send(.part, -1) }.frame(minHeight: 44)
+                        Button("返回装配") { scene.send(.part, -1) }.frame(minHeight: 44)
                             .accessibilityIdentifier("cad-all")
                     }
                 }
+                if model.index < 0 && model.raySegments > 0 {
+                    if model.layerCount > 1 {
+                        CADLayerToggle(ids: model.rayIDs, total: model.layerCount, visibility: $visibility,
+                                       label: Label("光线 · \(model.raySegments) 段", systemImage: "rays"))
+                            .accessibilityIdentifier("cad-rays")
+                    } else {
+                        Label("光线 · \(model.raySegments) 段", systemImage: "rays")
+                    }
+                }
+                if model.index < 0, !visibility.hidden.isEmpty {
+                    HStack {
+                        Text("已隐藏 \(visibility.hidden.count) 项").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("全部显示") { visibility.showAll() }.frame(minHeight: 44)
+                            .accessibilityIdentifier("cad-restore")
+                    }
+                    .font(.subheadline)
+                }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("外形尺寸 · X × Y × Z").font(.footnote).foregroundStyle(.secondary)
+                    Text(model.hasSurfaces ? "外形尺寸 · X × Y × Z" : "曲线范围 · X × Y × Z")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Text(verbatim: size + (isCAD ? " mm" : ""))
                         .font(.title3.weight(.medium)).monospacedDigit().accessibilityIdentifier("cad-size")
-                    Text("\(model.triangles) 个三角面\(model.fallback ? " · 软件预览" : "")")
+                    if model.hasSurfaces {
+                        Text("\(model.triangles) 个三角面\(model.fallback ? " · 软件预览" : "")")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if model.index < 0 && model.curveCount > 0 {
+                        Text("辅助曲线 · \(model.curveCount) 条")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if model.hasSurfaces {
+                    Picker("显示方式", selection: $wireframe) {
+                        Text("实体").tag(false)
+                        Text("线框").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if model.limited {
+                    Label("文件记录较多，未加载独立曲线和透明度。", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if model.incompleteCurves || model.missingSurfaces {
+                    Label(model.missingSurfaces ? "未能读取实体，仅显示已识别的曲线。" :
+                          "部分辅助几何无法读取，仅显示已识别的部分。", systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Picker("显示方式", selection: $wireframe) {
-                    Text("实体").tag(false)
-                    Text("线框").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: wireframe) { scene.send(.style, wireframe ? 1 : 0) }
                 Divider()
-                Text(model.names.count > 1 ? "单指旋转，双指缩放或平移。点选零件单独查看。" : "单指旋转，双指缩放或平移。")
+                Text(model.names.count > 1 ? "单指任意方向旋转，双指缩放、平移或扭转。轻点零件单独查看。" :
+                     "单指任意方向旋转，双指缩放、平移或扭转。")
                     .font(.subheadline)
-                Text(isCAD ? "外形尺寸来自本机生成的网格包围盒，单位为毫米，仅供参考。" :
-                     "STL 和 OBJ 无统一单位，显示网格包围盒的原始数值。请向设计方确认比例。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                if model.index < 0 && model.raySegments > 0 {
+                    Text("光线来自文件，叠加在模型上显示。单独查看零件时隐藏光线和辅助曲线。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.hasSurfaces {
+                    Text(isCAD ? "外形尺寸仅计实体和曲面的网格包围盒，单位为毫米，仅供参考。" :
+                         "STL 和 OBJ 无统一单位，显示网格包围盒的原始数值。请向设计方确认比例。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -229,7 +304,7 @@ struct CADView: View {
     private var partList: some View {
         NavigationStack {
             List {
-                Button("显示全部零件") { scene.send(.part, -1); parts = false }
+                Button("查看装配") { scene.send(.part, -1); parts = false }
                     .accessibilityAddTraits(scene.details?.index == -1 ? .isSelected : [])
                 if let model = scene.details {
                     let matches = model.names.indices.filter { query.isEmpty || model.names[$0].localizedCaseInsensitiveContains(query) }

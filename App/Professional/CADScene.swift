@@ -4,13 +4,31 @@ import WebKit
 /// No network, no navigation, no native file URLs exposed to model content.
 /// Only this bundled viewport and its adjacent scripts are readable by WebKit.
 @MainActor
-final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler {
+final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMessageHandler, UIGestureRecognizerDelegate {
+    struct CurveLayer: Identifiable {
+        let id: Int
+        let name: String
+        let isRay: Bool
+        let count: Int
+    }
+
     struct Details {
         var names: [String]
         var index: Int
         var size: [Double]
         var triangles: Int
         var fallback: Bool
+        var raySegments: Int
+        var curveCount: Int
+        var groups: [CurveLayer]
+        var transparentParts: Int
+        var initialTransparency: Bool
+        var incompleteCurves: Bool
+        var limited: Bool
+        var missingSurfaces: Bool
+        var hasSurfaces: Bool { triangles > 0 }
+        var layerCount: Int { names.count + groups.count }
+        var rayIDs: [Int] { groups.filter(\.isRay).map(\.id) }
     }
     @Published var issue: String?
     @Published private(set) var file: URL?
@@ -162,11 +180,17 @@ final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScript
         }
     }
 
-    enum Command: String { case zoom, part, style, view }
+    enum Command: String { case zoom, part, style, view, transparent }
 
     func send(_ command: Command, _ value: Int) {
         guard let view = web, details != nil else { return }
         view.evaluateJavaScript("window.cad.command('\(command.rawValue)',\(value))", completionHandler: nil)
+    }
+
+    func setHidden(_ ids: Set<Int>) {
+        guard let view = web, let details, ids.count < details.layerCount else { return }
+        // Only integer indices go into the viewport, never file-supplied names.
+        view.evaluateJavaScript("window.cad.command('visibility',\(ids.sorted()))", completionHandler: nil)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -176,14 +200,64 @@ final class CADScene: NSObject, ObservableObject, WKNavigationDelegate, WKScript
             fail(body["message"] as? String ?? "模型无法解析。")
             return
         }
-        guard let names = body["names"] as? [String] ?? details?.names, !names.isEmpty,
+        let rays = body["raySegments"] as? Int ?? details?.raySegments ?? 0
+        let curves = body["curveCount"] as? Int ?? details?.curveCount ?? 0
+        guard event == "loaded" || event == "selection",
+              let names = body["names"] as? [String] ?? details?.names,
               let index = body["index"] as? Int, index == -1 || names.indices.contains(index),
               let size = body["size"] as? [Double], size.count == 3, size.allSatisfy({ $0.isFinite && $0 >= 0 }),
-              let count = body["triangles"] as? Int, count > 0 else { fail("模型数据不完整。"); return }
+              let count = body["triangles"] as? Int,
+              (count > 0 && !names.isEmpty) || (count == 0 && names.isEmpty && (rays > 0 || curves > 0))
+        else { fail("模型数据不完整。"); return }
+        var groups = details?.groups ?? []
+        if event == "loaded" {
+            groups = []
+            for row in body["groups"] as? [[String: Any]] ?? [] {
+                guard let name = row["name"] as? String, let isRay = row["ray"] as? Bool,
+                      let length = row["count"] as? Int, (1...100_000).contains(length)
+                else { fail("曲线分组无法读取。"); return }
+                groups.append(CurveLayer(id: names.count + groups.count, name: name, isRay: isRay, count: length))
+            }
+            guard groups.filter(\.isRay).reduce(0, { $0 + $1.count }) == rays,
+                  groups.filter({ !$0.isRay }).reduce(0, { $0 + $1.count }) == curves
+            else { fail("曲线数量不一致。"); return }
+        }
         timeout?.cancel()
         if !isCopying { loading = "" }
         details = Details(names: names, index: index, size: size, triangles: count,
-                          fallback: body["fallback"] as? Bool ?? details?.fallback ?? false)
+                          fallback: body["fallback"] as? Bool ?? details?.fallback ?? false,
+                          raySegments: rays, curveCount: curves, groups: groups,
+                          transparentParts: body["transparentParts"] as? Int ?? details?.transparentParts ?? 0,
+                          initialTransparency: body["transparent"] as? Bool ?? details?.initialTransparency ?? true,
+                          incompleteCurves: (body["skipped"] as? Int).map { $0 > 0 } ?? details?.incompleteCurves ?? false,
+                          limited: body["limited"] as? Bool ?? details?.limited ?? false,
+                          missingSurfaces: body["missingSurfaces"] as? Bool ?? details?.missingSurfaces ?? false)
+    }
+
+    // Only drags starting over the viewport take priority over iOS 26's
+    // full-content swipe back. Keep edge navigation and WebKit's touches.
+    @available(iOS 26.0, *)
+    private func isContentSwipe(_ other: UIGestureRecognizer) -> Bool {
+        var responder: UIResponder? = other.view
+        while let current = responder {
+            if let nav = current as? UINavigationController {
+                return other === nav.interactiveContentPopGestureRecognizer
+            }
+            responder = current.next
+        }
+        return false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        if #available(iOS 26.0, *) { return isContentSwipe(other) }
+        return false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        if #available(iOS 26.0, *), isContentSwipe(other) { return false }
+        return true
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -206,6 +280,16 @@ struct CADViewport: UIViewRepresentable {
         config.userContentController.add(scene, name: "cad")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = scene
+        view.accessibilityIdentifier = "cad-canvas"
+        view.isMultipleTouchEnabled = true
+        if #available(iOS 26.0, *) {
+            let pan = UIPanGestureRecognizer(target: nil, action: nil)
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
+            pan.delaysTouchesEnded = false
+            pan.delegate = scene
+            view.addGestureRecognizer(pan)
+        }
         view.scrollView.isScrollEnabled = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false

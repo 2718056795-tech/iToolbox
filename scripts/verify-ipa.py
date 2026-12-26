@@ -22,6 +22,11 @@ with zipfile.ZipFile(archive) as package:
                  "CADKit/occt-import-js.js", "CADKit/occt-import-js.wasm"]:
         assert package.getinfo(root + item).file_size > 0, item
     assert package.read(root + "CADKit/occt-import-js.wasm")[:4] == b"\x00asm"
+    canvas = package.read(root + "CADKit/index.html")
+    assert b'id="model"' in canvas and b'id="annotations"' in canvas, "Incomplete 3D viewport"
+    viewer = package.read(root + "CADKit/viewer.js")
+    for marker in (b"raySegments", b"transparentParts", b"visibility", b"pointermove"):
+        assert marker in viewer, f"Missing CAD functionality: {marker}"
     glass = package.read(root + "OpticalGlass.txt").decode("utf-8").splitlines()
     assert sum(1 for row in glass if row and not row.startswith("#")) == 1609
     assert any(row.startswith("SCHOTT\tN-BK7\t") for row in glass)

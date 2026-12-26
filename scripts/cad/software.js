@@ -5,13 +5,21 @@ export function softwareViewport(canvas, models) {
     const ctx = canvas.getContext('2d');
     const matrix = new Matrix4(), point = new Vector3(), normal = new Vector3(), edge = new Vector3();
     const light = new Vector3(-0.35, 0.6, 0.74).normalize();
-    let image, depth;
+    let image, depth, surface, shading, covered;
+    const hasAlpha = models.some(m => m.userData.opacity < 1);
     function setSize(w, h) {
         const scale = Math.min(devicePixelRatio, 1.5, 960 / Math.max(w, h));
-        canvas.width = Math.max(1, Math.round(w * scale));
-        canvas.height = Math.max(1, Math.round(h * scale));
+        const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+        if (image && canvas.width === width && canvas.height === height) return;
+        canvas.width = width;
+        canvas.height = height;
         image = ctx.createImageData(canvas.width, canvas.height);
         depth = new Float32Array(canvas.width * canvas.height);
+        if (hasAlpha) {
+            surface = new Float32Array(depth.length).fill(Infinity);
+            shading = new Float32Array(depth.length);
+            covered = new Uint32Array(depth.length);
+        }
     }
     function render(scene, camera) {
         const w = canvas.width, h = canvas.height;
@@ -19,9 +27,20 @@ export function softwareViewport(canvas, models) {
         depth.fill(Infinity);
         camera.updateMatrixWorld();
         matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-        for (const mesh of models) {
-            if (!mesh.visible) continue;
+        const ordered = models.filter(m => m.visible && m.material.opacity > 0);
+        if (hasAlpha) {
+            // Opaque surfaces first. Sort translucent parts back-to-front, then
+            // composite their closest surface once per pixel, not once per face.
+            for (const mesh of ordered) {
+                mesh.userData.sortZ = mesh.material.transparent
+                    ? mesh.geometry.boundingBox.getCenter(point).applyMatrix4(matrix).z : Infinity;
+            }
+            ordered.sort((a,b) => b.userData.sortZ-a.userData.sortZ);
+        }
+        for (const mesh of ordered) {
             const g = mesh.geometry, wire = mesh.material.wireframe;
+            const opacity = mesh.material.opacity;
+            let count = 0;
             const pos = g.getAttribute('position'), indices = g.index?.array;
             const rgb = mesh.material.color.clone().convertLinearToSRGB();
             const vertices = mesh.userData.points ??= Array.from({length:pos.count},()=>new Vector3());
@@ -53,12 +72,29 @@ export function softwareViewport(canvas, models) {
                     if (s<0 || t<0 || u<0 || (wire && Math.min(s,t,u)>.03)) continue;
                     const z=s*a.z+t*b.z+u*c.z, j=y*w+x;
                     if (z>=depth[j]) continue;
+                    if (opacity < 1) {
+                        if (z>=surface[j]) continue;
+                        if (surface[j]===Infinity) covered[count++]=j;
+                        surface[j]=z;
+                        shading[j]=f;
+                        continue;
+                    }
                     depth[j]=z;
                     image.data[j*4]=rgb.r*f*255;
                     image.data[j*4+1]=rgb.g*f*255;
                     image.data[j*4+2]=rgb.b*f*255;
                     image.data[j*4+3]=255;
                 }
+            }
+            for (let i=0;i<count;i++) {
+                const j=covered[i], p=j*4, dst=image.data;
+                const bg=dst[p+3]*(1-opacity)/255;
+                const alpha=opacity+bg, fg=opacity*255*shading[j];
+                dst[p]=(rgb.r*fg+dst[p]*bg)/alpha;
+                dst[p+1]=(rgb.g*fg+dst[p+1]*bg)/alpha;
+                dst[p+2]=(rgb.b*fg+dst[p+2]*bg)/alpha;
+                dst[p+3]=alpha*255;
+                surface[j]=Infinity;
             }
         }
         ctx.putImageData(image,0,0);

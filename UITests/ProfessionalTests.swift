@@ -1,5 +1,6 @@
 #if targetEnvironment(simulator)
 import XCTest
+import UIKit
 
 final class CADAndOpticsTests: XCTestCase {
     @MainActor
@@ -58,6 +59,79 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(size.label.contains("36"), "取消更换文件后应保留当前零件与尺寸")
         all.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: all)], timeout: 10)
+    }
+
+    @MainActor
+    func testDragStepAndToggleIndependentLayers() {
+        let app = enter("3D 文件", fixture: "-itb-beam-fixture")
+        let items = app.descendants(matching: .any)
+        let layers = app.buttons["cad-layers"].firstMatch
+        XCTAssertTrue(layers.waitForExistence(timeout: 140))
+        let viewport = app.webViews.firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 12))
+        let rays = items["cad-rays"].firstMatch
+        XCTAssertTrue(rays.waitForExistence(timeout: 10))
+        XCTAssertTrue(rays.label.contains("12"), rays.label)
+
+        // Compare the middle of the viewport. Movement of the navigation bar
+        // or of the XYZ compass alone must not count as rotating the assembly.
+        func sample() -> [UInt8] {
+            guard let source = viewport.screenshot().image.cgImage else { return [] }
+            let w = CGFloat(source.width), h = CGFloat(source.height)
+            guard let crop = source.cropping(to: CGRect(x: w * 0.24, y: h * 0.20,
+                                                       width: w * 0.52, height: h * 0.60)) else { return [] }
+            var bytes = [UInt8](repeating: 0, count: 96 * 72)
+            bytes.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: 96, height: 72, bitsPerComponent: 8,
+                                        bytesPerRow: 96, space: CGColorSpaceCreateDeviceGray(),
+                                        bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                context?.draw(crop, in: CGRect(x: 0, y: 0, width: 96, height: 72))
+            }
+            return bytes
+        }
+        func changed(from previous: [UInt8]) -> [UInt8] {
+            for _ in 0..<6 {
+                let next = sample()
+                let difference = zip(previous, next).filter { abs(Int($0.0) - Int($0.1)) > 10 }.count
+                if difference > 80 { return next }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            }
+            XCTFail("视图中央的模型未变化")
+            return previous
+        }
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            viewport.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        }
+        let initial = sample()
+        XCTAssertGreaterThan(Int(initial.max() ?? 0) - Int(initial.min() ?? 0), 30)
+        capture("CAD-Beam")
+        point(0.36, 0.5).press(forDuration: 0.1, thenDragTo: point(0.68, 0.5))
+        XCTAssertTrue(layers.exists)
+        let turned = changed(from: initial)
+        capture("CAD-Horizontal")
+        point(0.5, 0.65).press(forDuration: 0.1, thenDragTo: point(0.5, 0.32))
+        let tilted = changed(from: turned)
+        XCTAssertFalse(app.buttons["cad-all"].exists)
+        layers.tap()
+        let only = app.buttons["cad-rays-only"].firstMatch
+        XCTAssertTrue(only.waitForExistence(timeout: 12))
+        capture("CAD-Layers")
+        only.tap()
+        let done = app.buttons["cad-layers-done"].firstMatch
+        done.tap()
+        let restore = app.buttons["cad-restore"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 12))
+        XCTAssertEqual(layers.value as? String, "已隐藏 3 项")
+        let lines = changed(from: tilted)
+        capture("CAD-RaysOnly")
+        layers.tap()
+        let show = app.buttons["cad-show-all"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        show.tap()
+        done.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '全部显示'"),
+                                              object: layers)], timeout: 10)
+        _ = changed(from: lines)
     }
 
     @MainActor

@@ -17,7 +17,7 @@ https://github.com/openai/whisper
 
 Three.js 0.188.0 • Copyright © 2010-2026 three.js authors • MIT
 https://github.com/mrdoob/three.js/tree/ef8cc6431ec0caea30aa9326dcf5d55d83f77391
-3D 视图使用 Three.js、OrbitControls、OBJLoader 和 STLLoader。见 Three-LICENSE。
+3D 视图使用 Three.js、OBJLoader 和 STLLoader。自由旋转的四元数计算参考 Three.js TrackballControls。见 Three-LICENSE。
 
 occt-import-js 0.0.23 • kovacsv/occt-import-js • GNU LGPL 2.1
 https://github.com/kovacsv/occt-import-js/tree/c2148e54b456b571238d35cac037d304053d64b2

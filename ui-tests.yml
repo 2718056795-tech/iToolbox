@@ -9,6 +9,8 @@ targets:
     sources:
       - path: UITests/CAD/Mount.step
         buildPhase: resources
+      - path: UITests/CAD/Beam.step
+        buildPhase: resources
       - path: UITests/Video/ITBCaptions.mp4
         buildPhase: resources
       - path: UITests/Audio/ITBSpeech.m4a
@@ -17,10 +19,10 @@ targets:
         buildPhase: resources
     settings:
       base:
-        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": "ITBSpeech.m4a ITBSpeechVideo.mp4 ITBCaptions.mp4 Mount.step"
+        "EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": "ITBSpeech.m4a ITBSpeechVideo.mp4 ITBCaptions.mp4 Mount.step Beam.step"
       configs:
         Release:
-          EXCLUDED_SOURCE_FILE_NAMES: "ITBSpeech.m4a ITBSpeechVideo.mp4 ITBCaptions.mp4 Mount.step"
+          EXCLUDED_SOURCE_FILE_NAMES: "ITBSpeech.m4a ITBSpeechVideo.mp4 ITBCaptions.mp4 Mount.step Beam.step"
         Debug:
           "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
   ITBFiles:
