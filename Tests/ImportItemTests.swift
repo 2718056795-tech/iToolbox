@@ -34,13 +34,36 @@ final class ImportItemTests: XCTestCase {
     }
 
     func testSingleNoteInFilesWithoutChangingFolderAndDriveSelection() {
-        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false))
-        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: true))
-        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: true, multiple: true, singleTap: false))
-        XCTAssertTrue(ImportFormat.pdf.showsOpenButton(folder: false, multiple: true, singleTap: false))
-        XCTAssertFalse(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: true))
-        XCTAssertTrue(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: false))
-        XCTAssertFalse(ImportFormat.zemax.showsOpenButton(folder: false, multiple: false, singleTap: false))
+        XCTAssertFalse(ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false, asCopy: true))
+        for copy in [false, true] {
+            for format in [ImportFormat.pdf, .drive, .documents, .cad, .zemax, .codeV, .whisperModel, .subtitles] {
+                XCTAssertFalse(format.showsOpenButton(folder: true, multiple: true, singleTap: false, asCopy: copy))
+                XCTAssertFalse(format.showsOpenButton(folder: false, multiple: true, singleTap: true, asCopy: copy))
+                if format != .documents {
+                    XCTAssertFalse(format.showsOpenButton(folder: false, multiple: false, singleTap: false, asCopy: copy))
+                }
+            }
+            XCTAssertTrue(ImportFormat.pdf.showsOpenButton(folder: false, multiple: true, singleTap: false, asCopy: copy))
+            XCTAssertTrue(ImportFormat.drive.showsOpenButton(folder: false, multiple: true, singleTap: false, asCopy: copy))
+        }
+    }
+
+    func testNoteUsesConfirmationOnlyOnExplicitReopenAfterUnansweredCopy() {
+        var transfer = PickerTransfer()
+        func needsConfirmation() -> Bool {
+            let copy = transfer.begin(.documents, folder: false)
+            return ImportFormat.documents.showsOpenButton(folder: false, multiple: false, singleTap: false, asCopy: copy)
+        }
+        XCTAssertFalse(needsConfirmation())
+        transfer.receivedFile()
+        XCTAssertFalse(needsConfirmation())
+        XCTAssertTrue(needsConfirmation())
+        transfer.receivedFile()
+        XCTAssertFalse(needsConfirmation())
+        _ = transfer.begin(.documents, folder: true)
+        XCTAssertFalse(needsConfirmation())
+        _ = transfer.begin(.cad, folder: false)
+        XCTAssertFalse(needsConfirmation())
     }
 
     func testNotesKeepTemporarySuffixRecoveryForCopyOnlyHosts() async throws {

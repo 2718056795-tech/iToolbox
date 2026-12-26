@@ -24,6 +24,14 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testNotesFromTextThroughHostedDirectButton() {
+        // Exercise the actual secondary entry point in the hosted layout.
+        // This still opens Files. Do not grant the test app a folder.
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
+                    hosted: true)
+    }
+
+    @MainActor
     func testNotesFromTextThroughSystemFolderGrant() {
         checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]), selectDirectory: true)
     }
@@ -96,7 +104,8 @@ final class FileImportTests: XCTestCase {
         let name: String, tool: String, importID: String
         switch destination {
         case .pdf: (name, tool, importID) = ("PDF", "PDF 工具", "pdf-import")
-        case .notes: (name, tool, importID) = ("Notes", "笔记与转写", "notes-import")
+        case .notes: (name, tool, importID) = (hosted ? "HostedNotes" : "Notes", "笔记与转写",
+                                              hosted ? "import-direct" : "notes-import")
         case .drive: (name, tool, importID) = ("Drive", "无线 U 盘", "drive-import")
         case .zemax: (name, tool, importID) = ("Zemax", "光学文件", "optics-import")
         case .codeV: (name, tool, importID) = ("CODE V", "光学文件", "optics-import")
@@ -152,6 +161,8 @@ final class FileImportTests: XCTestCase {
         let importer = element(selectDirectory ? "import-folder" : importID)
         let error = element("import-error")
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
+        let kit = NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")
+        let currentFolder = app.navigationBars.descendants(matching: .any).matching(kit).firstMatch
         // Match only the system picker's navigation control, never an app action.
         let open = app.navigationBars.buttons.matching(NSPredicate(
             format: "label MATCHES[c] %@", #"^(打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)(\s*[（(]?[0-9]+.*)?$"#))
@@ -177,8 +188,6 @@ final class FileImportTests: XCTestCase {
 
         func showFile() -> Bool {
             let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
-            let kit = NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")
-            let currentFolder = app.navigationBars.descendants(matching: .any).matching(kit).firstMatch
             let samples = app.cells.matching(kit).firstMatch
             func enterSamples() -> Bool {
                 if !currentFolder.exists && !file.exists {
@@ -242,21 +251,21 @@ final class FileImportTests: XCTestCase {
             return showFile()
         }
 
-        // The Files view menu is remote and can expose a non-actionable
-        // "List" item. Stay in the user's layout. Hit the real thumbnail or
-        // filename in the named cell, never a cached absolute screen point.
-        func retrySingleFile() -> Bool {
-            guard ready(file, timeout: 8) else { return false }
-            let folder = app.navigationBars.descendants(matching: .any).matching(
-                NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")).firstMatch
-            guard folder.exists else { return false }
-            let frame = file.frame
+        // An icon cell includes its filename, size, time and empty margins.
+        // Tap the visible thumbnail itself, not the system cell's default
+        // activation point. A list row has its label beside the icon.
+        func tapDocument(_ item: XCUIElement, filenameOnly: Bool = false) -> Bool {
+            guard ready(item, timeout: 8), currentFolder.exists else { return false }
+            let frame = item.frame
             guard app.frame.contains(frame), frame.width > 0, frame.height > 0,
                   !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }
-            let listRow = frame.height <= 75
+            let listRow = frame.width > 2 * frame.height
             let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
-                                : CGVector(dx: 0.50, dy: 0.70)
-            file.coordinate(withNormalizedOffset: point).tap()
+                                : CGVector(dx: 0.50, dy: filenameOnly ? 0.70 : 0.28)
+            let coordinate = item.coordinate(withNormalizedOffset: point)
+            guard frame.contains(coordinate.screenPoint) else { return false }
+            print("Files \(listRow ? "list" : "grid") tap \(coordinate.screenPoint)")
+            coordinate.tap()
             return true
         }
 
@@ -347,11 +356,16 @@ final class FileImportTests: XCTestCase {
             capture("Filtered")
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
-        file.tap()
-        let singleSelection = destination != .pdf
-        // The standalone Notes picker returns a single file on the row tap.
-        // Other routes can still require an explicit confirmation in Files.
-        if !notesSelection {
+        if notesSelection {
+            guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
+        } else {
+            file.tap()
+        }
+        let needsConfirmation = notesSelection && cancelBeforeSelection
+        let singleSelection = destination != .pdf && !needsConfirmation
+        // The first Notes request must arrive on the one tap above. The
+        // explicit re-open after cancellation must show an enabled Open button.
+        if !notesSelection || needsConfirmation {
             if ready(open, timeout: singleSelection ? 3 : 20) {
                 capture("Selected")
                 open.tap()
@@ -364,8 +378,14 @@ final class FileImportTests: XCTestCase {
         // Retry the actual user action only if that sheet is still active.
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
-            if cancelBeforeSelection { return fail("取消后重新直选未读到 \(filename)") }
-            if notesSelection { return fail("点选 \(filename) 后未收到系统直选的导入结果") }
+            if notesSelection {
+                let visible = file.exists && file.isHittable
+                let selected = file.exists && file.isSelected
+                let confirm = open.exists && open.isEnabled && open.isHittable
+                print("Files after single tap: directory=\(currentFolder.exists), file=\(visible), selected=\(selected), confirm=\(confirm), alert=\(app.alerts.firstMatch.exists), importer=\(importer.exists && importer.isHittable)")
+                return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
+                            : "点选 \(filename) 后未收到系统直选的导入结果")
+            }
             if file.exists && file.isHittable {
                 capture("Retry")
                 if !singleSelection {
@@ -387,7 +407,7 @@ final class FileImportTests: XCTestCase {
                     // locate the same named document again before retrying.
                     guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
                     capture("Reopened")
-                    guard retrySingleFile() else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
+                    guard tapDocument(file, filenameOnly: true) else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
                     if ready(open, timeout: 5) { open.tap() }
                 }
                 guard ready(result, timeout: 25) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
@@ -398,6 +418,10 @@ final class FileImportTests: XCTestCase {
             }
         }
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
+        if notesSelection {
+            XCTAssertFalse(file.exists, "正文出现后系统文件选择器应已关闭")
+            XCTAssertFalse(currentFolder.exists)
+        }
         capture("Imported")
         if destination == .drive {
             let selected = app.descendants(matching: .any).matching(

@@ -17,9 +17,12 @@ enum ImportFormat: Sendable, Equatable {
         }
     }
 
-    // Use the Files confirmation button for actual multi-file selections only.
-    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
-        !folder && multiple && !singleTap
+    // Normally a tap hands one document back to the app. If the user
+    // cancelled without a URL and asks again, give them a visible selection
+    // and an explicit Open button for the in-place attempt. This flag changes
+    // only the Files UI. The consumer still validates the document count.
+    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, asCopy: Bool) -> Bool {
+        !folder && !singleTap && (multiple || (self == .documents && !asCopy))
     }
 
     var label: String {

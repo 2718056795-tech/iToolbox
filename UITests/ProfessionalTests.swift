@@ -27,6 +27,21 @@ final class CADAndOpticsTests: XCTestCase {
         add(screen)
     }
 
+    // Files is a system extension. Its first accessibility snapshot can
+    // arrive well after the app has presented it on a cold simulator.
+    @MainActor
+    private func filesCancel(in app: XCUIApplication, stage: String) -> XCUIElement {
+        let cancel = app.navigationBars.buttons.matching(NSPredicate(
+            format: "label IN %@", ["取消", "Cancel", "关闭", "Close"] as NSArray)).firstMatch
+        let enabled = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
+        let ready = XCTNSPredicateExpectation(predicate: enabled, object: cancel)
+        if XCTWaiter.wait(for: [ready], timeout: 45) != .completed {
+            capture(stage + "-Files-Failure")
+            XCTFail("未出现可操作的系统文件选择器")
+        }
+        return cancel
+    }
+
     @MainActor
     func testReadStepAndIsolateLens() {
         let app = enter("3D 文件", fixture: "-itb-cad-fixture")
@@ -49,9 +64,7 @@ final class CADAndOpticsTests: XCTestCase {
         let change = app.navigationBars.buttons["更换文件"].firstMatch
         XCTAssertTrue(change.waitForExistence(timeout: 10))
         change.tap()
-        let cancel = app.navigationBars.buttons.matching(NSPredicate(
-            format: "label IN %@", ["取消", "Cancel", "关闭", "Close"] as NSArray)).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 20))
+        let cancel = filesCancel(in: app, stage: "CAD-Replace")
         XCTAssertFalse(items["import-select-directory"].firstMatch.exists)
         cancel.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
@@ -145,11 +158,10 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertFalse(items["import-paste"].firstMatch.exists)
         open.tap()
 
-        let cancel = app.navigationBars.buttons.matching(NSPredicate(
-            format: "label IN %@", ["取消", "Cancel", "关闭", "Close"] as NSArray)).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        let cancel = filesCancel(in: app, stage: "CAD-Hosted")
         XCTAssertFalse(items["import-select-directory"].firstMatch.exists)
         XCTAssertFalse(items["import-select-direct"].firstMatch.exists)
+        capture("CAD-Hosted-Files")
         cancel.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
                                              object: open)], timeout: 10)

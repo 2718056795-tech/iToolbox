@@ -4,6 +4,13 @@ import PhotosUI
 private enum TableOutput: String {
     case excel = "Excel"
     case csv = "CSV"
+
+    var hint: String {
+        switch self {
+        case .excel: return "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
+        case .csv: return "CSV 只保留数据。疑似公式的内容会加上单引号。"
+        }
+    }
 }
 
 private extension TableReader {
@@ -309,12 +316,16 @@ struct TableExtractorView: View {
                 }
             }
             .accessibilityIdentifier("table-format")
-            Text(output == .excel
-                 ? "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
-                 : "CSV 只保留数据。疑似公式的内容会加上单引号。")
-                .font(.footnote).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // Size the footer for either explanation so switching formats
+            // doesn't move the segmented control under the user's finger.
+            ZStack(alignment: .topLeading) {
+                Text(TableOutput.excel.hint).hidden().accessibilityHidden(true)
+                Text(TableOutput.csv.hint).hidden().accessibilityHidden(true)
+                Text(output.hint)
+            }
+            .font(.footnote).foregroundStyle(Color.toolboxDetail)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             ResponsiveRow {
                 Button { session.share(output, all: false) } label: {
                     Label(session.tables.count > 1 ? "导出当前表" : "导出 \(output.rawValue)",

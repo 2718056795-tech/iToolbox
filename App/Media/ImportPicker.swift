@@ -148,13 +148,16 @@ private struct ImportPicker: UIViewControllerRepresentable {
             let copy = transfer.begin(configuration.format, folder: folder)
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = configuration.format.showsOpenButton(
-                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap)
+                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap, asCopy: copy)
             picker.shouldShowFileExtensions = true
             let proxy = RequestDelegate(self, id: route.id)
             callback = proxy
             picker.delegate = proxy
             active = picker
             ImportTrace.mark(folder ? "present-folder" : copy ? "present-copy" : "present-open")
+            if !configuration.multiple && picker.allowsMultipleSelection {
+                ImportTrace.mark("confirm-one")
+            }
             presenter.present(picker, animated: true) {
                 ImportTrace.mark("presented")
             }
@@ -388,6 +391,11 @@ struct ImportAlternatives: View {
 
     private var instructions: String {
         if format == .drive { return "也可在「文件」中长按原件并拷贝，回到这里点「粘贴」。" }
+        if format == .documents {
+            return format.prefersBrowser
+                ? "直接选择时可能看到其他格式。若点选后没返回，可取消后重选，或用上方入口按文件夹筛选。"
+                : "轻点文件缩略图即可导入。若没有返回，取消后重选一份，再点「打开」。"
+        }
         if format.prefersBrowser {
             return "按文件夹筛选时只显示" + format.label + "文件。直接选择时系统可能显示其他格式。"
         }

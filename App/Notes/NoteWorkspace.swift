@@ -293,7 +293,7 @@ struct NoteWorkspace: View {
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                primary("选择文档", "folder") { picking = .singleFile }
+                primary("选择文档", "doc") { picking = .files }
                     .accessibilityIdentifier("notes-import")
                 Button {
                     session.title = "文字笔记"

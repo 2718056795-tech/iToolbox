@@ -34,13 +34,22 @@ final class TableExtractorTests: XCTestCase {
         XCTAssertTrue(coffee.waitForExistence(timeout: 10))
         XCTAssertTrue((coffee.value as? String ?? "").lowercased().contains("coffee"))
         let format = app.segmentedControls.buttons[excel ? "Excel (.xlsx)" : "CSV"].firstMatch
-        XCTAssertTrue(format.waitForExistence(timeout: 8))
+        let ready = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: format)], timeout: 15)
+        let initialY = format.frame.midY
         if !excel { format.tap() }
-        XCTAssertTrue(format.isSelected)
+        let export = controls["table-export"].firstMatch
+        let selection = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: format)
+        let label = NSPredicate(format: "label CONTAINS %@ AND isHittable == true", excel ? "Excel" : "CSV")
+        let output = XCTNSPredicateExpectation(predicate: label, object: export)
+        let state = XCTWaiter.wait(for: [selection, output], timeout: 12)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = excel ? "iToolbox-Table-Excel" : "iToolbox-Table"
         image.lifetime = .keepAlways
         add(image)
+        XCTAssertEqual(state, .completed, "选中的格式和导出按钮必须一致")
+        XCTAssertTrue(format.isSelected)
+        XCTAssertEqual(format.frame.midY, initialY, accuracy: 1, "切换格式时选择器不应移动")
 
         coffee.tap()
         let editor = app.alerts.firstMatch
@@ -52,7 +61,8 @@ final class TableExtractorTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: editor)],
              timeout: 8)
         XCTAssertTrue((coffee.value as? String ?? "").contains("99"))
-        controls["table-export"].firstMatch.tap()
+        XCTAssertTrue(export.label.contains(excel ? "Excel" : "CSV"))
+        export.tap()
         let share = controls.matching(NSPredicate(format:
             "identifier == 'ActivityListView' OR label CONTAINS %@ OR label CONTAINS %@ OR label == %@ OR label == %@",
             "存储到", "Save to Files", "拷贝", "Copy")).firstMatch
