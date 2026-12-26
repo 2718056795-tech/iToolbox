@@ -22,9 +22,9 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.20（25）兼容版开发构建（04de31d）](https://github.com/2718056795-tech/iToolbox/actions/runs/51807053187)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,481,355 字节，SHA-256 为 `255055c71ecfa60bdd3206c9079f00982cdfce82270c971de126e7364a9f0164`。
+这是 [0.3.21（26）兼容版开发构建（4126498）](https://github.com/2718056795-tech/iToolbox/actions/runs/51870627214)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 7,681,364 字节，SHA-256 为 `17691e1169c9c7464e1bf1dedcaf3ccf4a7ce8d69e334084030d6f3f8e1d0163`。
 
-在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.19](https://raw.githubusercontent.com/2718056795-tech/iToolbox/9a0bf391de727f0bedea1137f675e80db0eb9f71/Downloads/iToolbox-compatible.ipa)
+在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.20](https://raw.githubusercontent.com/2718056795-tech/iToolbox/fa88ccb5ae64caaa0c1ac74c30d1443109fdc76b/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
@@ -119,7 +119,8 @@ Linux 上已用 Swift 下载器实测公开样本，验证了小红书和抖音�
 
 1. 打开「工具 → 专业工具 → 光学文件」。读取 `.zmx` 时选 Zemax，点「选择 ZMX 文件」。读取 `.seq` 时选 CODE V，点「选择 SEQ 文件」。
 2. 独立安装和 LiveContainer 都会直达系统「文件」。选中一份处方后，iToolbox 核对文件格式并读取镜头截面与 Lens Data 面表。
-3. 要打开另一份处方，点「重新选择」，按文件类型选择 Zemax 或 CODE V。
+3. 点「光线」查看全部视场、单个视场或隐藏光线。点图上的曲面或光阑端点定位面表，点表格行核对轮廓。双击或双指捏合放大，点右上角复位。
+4. 点「重新选择」可以更换文件或格式。点「取消」回到上一份处方。[口径含义、追迹条件与适用范围](Docs/Optics.md)
 
 独立安装时，系统可能仍显示灰色的其他文件。LiveContainer 可能放宽系统选择器显示的类型，应用会按当前模式检查选回的文件，并在格式不符时提示重新选择。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)
 
@@ -200,7 +201,8 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 打开「工具」，在「附近设备」下方找到「专业工具」。按[文件筛选步骤](#导入文件与筛选格式)选择原件。文件在本机只读处理。iCloud 文件首次取回需要网络。
 
 - **3D 文件**　支持 STEP／STP、IGES／IGS、STL、OBJ。单指旋转，双指平移或缩放。可切换正视、俯视、右视、实体和网格线框。点模型或在列表搜索零件单独查看，用「显示全部零件」返回。STEP 和 IGES 以毫米显示网格包围盒，STL 与 OBJ 使用文件原始坐标。单文件 24 MiB 以内，最多 1,000 个零件网格、100 万个三角面。无图形加速时上限 25,000 个三角面。复杂模型仍受设备内存限制。请使用含几何的单文件，不加载外部贴图或引用。尺寸取自网格，只适合预览。
-- **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。上方是可缩放的 2D 截面，默认从第一片玻璃开始绘制镜组。要查看前置物面与可绘制的空气面，可点截面右上角切到「全范围」。下方的 Lens Data 保留全部已解析的面，显示曲率半径、厚度或间距、材料、半口径与光阑。点选表格中的面可在图上定位可绘制的轮廓。截面根据处方绘制共轴平面、球面与支持的旋转对称二次曲面。特殊面型、复杂口径和缺少有效几何数据的面会略过，遇到偏心或倾斜等坐标变换则停止绘制后续面。截面仅供几何预览，不执行宏、求解或光线追迹。ZOS、ZAR 和 LEN 需在原软件中先导出相应的文本处方。
+- **光学文件**　支持 UTF-8 或 UTF-16 编码、8 MiB 以内的 Zemax 顺序模式 ZMX 和 CODE V 镜头 SEQ。ZOS、ZAR 和 LEN 请先导出对应文本。截面默认从第一片玻璃开始，点「镜组」切到「全范围」。Lens Data 分列显示原始半口径、通光半径和机械半径。横向滚动可查看曲率半径、厚度或间距、材料和其他列。
+- **本机光线追迹**　支持共轴透射镜头的子午截面，按参考波长、可用的折射率和光阑条件计算。点「光线」切换视场。缺少可信数据或遇到不支持的反射、偏心、复杂口径时，仍可查阅面表与可绘制的轮廓。仅供抽样预览，精密设计请在原软件核对。[查看计算方式和开源参考](Docs/Optics.md)
 
 ### 试用专业工具与文档导出
 
@@ -314,5 +316,7 @@ IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材�
 ## 许可
 
 本项目使用 [Apache License 2.0](LICENSE)。3D 文件功能使用 Open CASCADE Technology 和 Three.js，参阅[版本、源码与替换方法](Docs/CAD.md)。[第三方组件的归属与改动](Resources/Legal/NOTICE.txt)及对应许可随应用打包，可在设置中查看。
+
+光学工具的文件解析、曲面几何和折射计算采用独立 Swift 实现，参考 Optiland 与 RayOptics，离线玻璃系数来自 CC0 数据库 refractiveindex.info。[项目、版本与许可](Docs/Optics.md#参考项目与数据)
 
 链接下载参考 [parse-video](https://github.com/wujunwei928/parse-video) 和 [XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader) 等项目识别的公开网页数据格式，使用 Swift 独立实现，未引入这些项目的代码或运行时依赖。
