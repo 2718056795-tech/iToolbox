@@ -325,21 +325,8 @@ struct AdapterPanel: View {
     @Environment(\.dashboardMotionEnabled) private var motion
     @State private var expanded = false
 
-    private var reading: PowerReading {
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-itb-adapter-fixture") {
-            return PowerReading(externalConnected: true, details: [
-                "Name": "USB-C 模拟充电器", "Manufacturer": "模拟数据", "Model": "ITB-Test",
-                "SerialString": "ITB-DEMO-ONLY", "Source": "USB-C", "IsWireless": false,
-                "AdapterPowerTier": 2, "Voltage": 9000, "Current": 3000
-            ])
-        }
-        #endif
-        return monitor.reading
-    }
-
     var body: some View {
-        let reading = self.reading
+        let reading = monitor.reading
         let summary = AdapterSummary(reading, deviceIdentifier: Monitor.deviceIdentifier,
                                      fallbackConnected: monitor.connected)
         VStack(alignment: .leading, spacing: 12) {

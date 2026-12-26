@@ -77,22 +77,25 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
     xcrun simctl launch "$phone" "$providerID"
     container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
     [[ -n "$container" && -d "$container/Documents" ]]
-    python3 - "$container/Documents/ImportCheck" <<'PYTHON'
+    python3 - "$container" <<'PYTHON'
 from pathlib import Path
 import sys, time
+container = Path(sys.argv[1])
+directory = container / "Documents" / "ImportCheck"
+ready = container / "tmp" / "import-ready"
 files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
 assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
                       "05-Zemax.zmx", "06-CodeV.seq"}
 for attempt in range(120):
     try:
-        if all((Path(sys.argv[1]) / key).read_bytes() == data for key, data in files.items()):
+        if ready.read_bytes() == b"ready" and all((directory / key).read_bytes() == data for key, data in files.items()):
             print("Independent Files provider published six verified documents")
             break
     except FileNotFoundError:
         pass
     time.sleep(.5)
 else:
-    raise SystemExit("The sample publisher didn't write all documents")
+    raise SystemExit("The sample publisher did not confirm all six documents")
 PYTHON
     # System Files vends these documents independently of the source app.
     xcrun simctl terminate "$phone" "$providerID" || true

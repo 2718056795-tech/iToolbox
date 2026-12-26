@@ -1,15 +1,24 @@
 #if DEBUG && targetEnvironment(simulator)
 import Foundation
 
-/// Deterministic UI test. No identity, no persistence, no telemetry access.
+/// One synthetic reading for the entire dashboard. No persistence or telemetry.
 /// This entire file is excluded from both installable builds.
 @MainActor
 enum DashboardSample {
-    static let requested = ProcessInfo.processInfo.arguments.contains("-itb-contract-fixture")
+    private static let named = ProcessInfo.processInfo.arguments.contains("-itb-adapter-fixture")
+    static let requested = named || ProcessInfo.processInfo.arguments.contains("-itb-contract-fixture")
 
     static func populate(_ history: ChargeHistory, at now: Date) -> (HardwareWindow, PowerReading) {
-        let sample = PowerReading(externalConnected: true,
-                                  details: ["IsWireless": false, "Voltage": 9000, "Current": 3000],
+        var details: [String: Any] = ["IsWireless": false, "Voltage": 9000, "Current": 3000]
+        if named {
+            details["Name"] = "USB-C 模拟充电器"
+            details["Manufacturer"] = "模拟数据"
+            details["Model"] = "ITB-Test"
+            details["SerialString"] = "ITB-DEMO-ONLY"
+            details["Source"] = "USB-C"
+            details["AdapterPowerTier"] = 2
+        }
+        let sample = PowerReading(externalConnected: true, details: details,
                                   sensors: [
                                     .init(key: "VQ0u", name: "", kind: .voltage, value: 8.85),
                                     .init(key: "IQ0u", name: "", kind: .current, value: 0.924),
@@ -25,7 +34,7 @@ enum DashboardSample {
             let watts = offset == 0 ? sample.watts : base + ripple + (offset % 47 == 0 ? 1.5 : 0)
             window.record(at: date, temperature: temperature, watts: watts)
             history.record(at: date, connected: true, watts: watts, temperature: temperature,
-                           identity: nil, adapterKey: sample.adapterKey)
+                           identity: sample.deviceName, adapterKey: sample.adapterKey)
         }
         return (window, sample)
     }

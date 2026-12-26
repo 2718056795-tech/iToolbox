@@ -26,7 +26,13 @@ struct LinkDownloadView: View {
         if typeSize.isAccessibilitySize || session.items.count == 2 || session.items.count == 4 { return 2 }
         return 3
     }
-    private var largeGallery: Bool { session.items.count > columnCount * 2 }
+    private var pairedSources: Bool {
+        !typeSize.isAccessibilitySize && session.items.count == 2 && galleryOrigins.count == 2
+    }
+    private var largeGallery: Bool {
+        session.items.count > columnCount * 2 ||
+            (session.items.count > 2 && session.showsOrigins && galleryOrigins.count > 1)
+    }
     private var dockActions: Bool {
         largeGallery && !typeSize.isAccessibilitySize && heightClass != .compact && !editing
     }
@@ -239,18 +245,23 @@ struct LinkDownloadView: View {
     }
 
     private var galleryGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: columnCount), spacing: 7) {
-            if session.showsOrigins {
+        let column = GridItem(.flexible(), spacing: 7, alignment: .topLeading)
+        return LazyVGrid(columns: Array(repeating: column, count: columnCount), spacing: 7) {
+            if pairedSources {
+                // One attachment per source. Let the longest caption size the
+                // entire header row so both thumbnails stay aligned.
+                ForEach(galleryOrigins, id: \.self) { origin in
+                    sourceHeading(origin)
+                }
+                ForEach(session.items) { galleryTile($0, includingOrigin: true) }
+            } else if session.showsOrigins {
                 ForEach(galleryOrigins, id: \.self) { origin in
                     Section {
                         ForEach(session.items.filter { $0.link.origin == origin }) {
                             galleryTile($0, includingOrigin: true)
                         }
                     } header: {
-                        Text(verbatim: origin.downloadSourceTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityAddTraits(.isHeader)
+                        sourceHeading(origin)
                     }
                 }
             } else {
@@ -259,6 +270,14 @@ struct LinkDownloadView: View {
         }
         .id(session.batch)
         .disabled(session.busy || stale)
+    }
+
+    private func sourceHeading(_ origin: MediaOrigin) -> some View {
+        Text(verbatim: origin.downloadSourceTitle)
+            .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var galleryOrigins: [MediaOrigin] {

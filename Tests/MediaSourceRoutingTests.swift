@@ -49,6 +49,49 @@ final class MediaSourceRoutingTests: XCTestCase {
         XCTAssertEqual(items.first?.previewURL?.query, "name=small")
     }
 
+    func testQuoteSelectionDownloadsOnlyItsOwnOriginalAfterBothPreviews() async throws {
+        let reply = Data(#"""
+            {"status":{"id":"123","media":{"all":[
+              {"type":"photo","url":"https://pbs.twimg.com/media/first.png"}
+            ]},"quote":{"id":"124","author":{"screen_name":"coast"},"media":{"all":[
+              {"type":"photo","url":"https://pbs.twimg.com/media/second.png"}
+            ]}}}}
+            """#.utf8)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let small = try Data(contentsOf: root.appendingPathComponent("Docs/MediaCheck/orbit.jpg"))
+        let full = try Data(contentsOf: root.appendingPathComponent("Docs/MediaCheck/orbit.png"))
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        var requests: [String] = []
+        let fetch: MediaResolver.Fetch = { url, _, destination in
+            if url.absoluteString == "https://api.fxtwitter.com/2/status/123" { return .page(reply) }
+            XCTAssertEqual(url.host, "pbs.twimg.com")
+            requests.append(url.lastPathComponent + "?" + (url.query ?? ""))
+            if url.query == "name=small" {
+                XCTAssertNil(destination)
+                return .page(small)
+            }
+            guard let destination, url.path == "/media/second.png", url.query == "name=orig" else {
+                throw LinkError.invalidFile
+            }
+            try full.write(to: destination)
+            return .media(try XCTUnwrap(MediaFormat.detect(full)))
+        }
+        let items = try await MediaResolver.resolve(post, includeQuote: true, fetch: fetch)
+        XCTAssertEqual(items.map(\.origin), [.original, .quoted("coast")])
+        for item in items {
+            let preview = try await MediaResolver.previewData(item, fetch: fetch)
+            XCTAssertEqual(preview, small)
+        }
+        let selected = try XCTUnwrap(items.first(where: { $0.origin.isQuote }))
+        let local = try await MediaResolver.download(selected, to: folder, index: 2, fetch: fetch)
+        XCTAssertEqual(try Data(contentsOf: local), full)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [local.lastPathComponent])
+        XCTAssertEqual(requests, ["first.png?name=small", "second.png?name=small", "second.png?name=orig"])
+    }
+
     func testRedirectCannotChangeBoundPostOrFileBeforeFetch() async throws {
         for (source, substitute) in [
             (post, "https://twitter.com/someone/status/999"),

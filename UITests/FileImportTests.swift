@@ -358,6 +358,9 @@ final class FileImportTests: XCTestCase {
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         if notesSelection {
             guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
+            // Record what a single activation actually did. The later checks
+            // still require the picker to close and both lines to be decoded.
+            if !cancelBeforeSelection { capture("Tapped") }
         } else {
             file.tap()
         }

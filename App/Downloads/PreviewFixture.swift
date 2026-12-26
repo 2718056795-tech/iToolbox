@@ -93,11 +93,15 @@ enum PreviewFixture {
                 content = PreviewFixture.landscape(url.path.hasSuffix("cover.png") ? "2.png" : "1.png")
                 mime = "image/png"
             case "/media/quote-original.png", "/media/quote-cited.png":
-                guard PreviewFixture.quote, url.host == "pbs.twimg.com" else {
+                // Both previews are available. Only the selected quote has a
+                // downloadable original. Fetching the other source must fail.
+                let cited = url.path == "/media/quote-cited.png"
+                guard PreviewFixture.quote, url.host == "pbs.twimg.com",
+                      url.query == "name=small" || (cited && url.query == "name=orig") else {
                     client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
                     return
                 }
-                content = PreviewFixture.landscape(url.path.hasSuffix("quote-cited.png") ? "2.png" : "1.png")
+                content = PreviewFixture.landscape(cited ? "2.png" : "1.png")
                 mime = "image/png"
             case "/movie.mov" where PreviewFixture.photos:
                 do { content = try MediaOperationSample.sampleVideo() }

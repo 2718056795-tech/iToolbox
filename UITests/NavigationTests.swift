@@ -314,11 +314,18 @@ final class NavigationTests: XCTestCase {
     func testAdapterExpandsInlineAndRetainsStateAcrossTabs() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-adapter-fixture"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-appearance", "1", "-itb-adapter-fixture"]
         app.launch()
         let toggle = app.buttons["toggle-adapter"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertEqual(toggle.value as? String, "已收起")
+        let readings = app.descendants(matching: .any)
+        XCTAssertEqual(readings["power-reading"].firstMatch.label, "8.2 瓦")
+        XCTAssertLessThan(readings["power-chart"].firstMatch.frame.midY, toggle.frame.minY)
         XCTAssertTrue(toggle.label.contains("USB-C 模拟充电器"))
+        XCTAssertTrue(toggle.label.contains("连接方式 USB-C"))
         XCTAssertTrue(toggle.label.contains("协商档位 9 V × 3 A"))
         XCTAssertTrue(toggle.label.contains("协商上限 27 W"))
         XCTAssertFalse(toggle.label.contains("ITB-DEMO-ONLY"))
@@ -334,7 +341,7 @@ final class NavigationTests: XCTestCase {
         for (name, value) in [("名称", "USB-C 模拟充电器"), ("制造商", "模拟数据"),
                               ("型号", "ITB-Test"), ("序列号", "ITB-DEMO-ONLY"),
                               ("功率等级", "2"),
-                              ("协商档位", "9.0 V × 3.00 A"), ("连接方式", "有线")] {
+                              ("协商档位", "9.0 V × 3.00 A"), ("连接方式", "USB-C")] {
             let row = app.descendants(matching: .any).matching(NSPredicate(format:
                 "identifier != 'toggle-adapter' AND label CONTAINS %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
                 name, value, value)).firstMatch

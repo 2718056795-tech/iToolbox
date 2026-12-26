@@ -113,13 +113,21 @@ final class GalleryTests: XCTestCase {
         let share = find("link-share")
         XCTAssertFalse(share.isEnabled)
 
-        if !quote.isHittable { app.swipeUp() }
+        // A one-to-one quote pair should leave room for the save action
+        // without scrolling the composer off the screen on this test phone.
+        XCTAssertEqual(original.frame.minY, quote.frame.minY, accuracy: 1)
+        XCTAssertLessThanOrEqual(original.frame.maxX, quote.frame.minX)
+        XCTAssertEqual(original.frame.width, quote.frame.width, accuracy: 1)
         XCTAssertTrue(quote.isHittable)
         quote.tap()
         let selected = NSPredicate(format: "value == %@", "已选")
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: quote)], timeout: 8)
         XCTAssertEqual(original.value as? String, "未选")
         XCTAssertTrue(share.isEnabled)
+        let save = find("link-photos")
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        XCTAssertTrue(share.isHittable)
+        XCTAssertTrue(find("link-resolve").isHittable)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "iToolbox-DownloadQuote"
         screenshot.lifetime = .keepAlways
@@ -133,6 +141,10 @@ final class GalleryTests: XCTestCase {
         XCTAssertEqual(source.label, quoteSource)
         XCTAssertTrue(find("link-preview-image-2").label.contains(quoteSource))
         XCTAssertEqual(find("link-preview-select").value as? String, "已选")
+        let shown = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shown.name = "iToolbox-DownloadQuotePreview"
+        shown.lifetime = .keepAlways
+        add(shown)
         find("link-preview-prev").tap()
         XCTAssertTrue(find("link-preview-image-1").label.contains(originalSource))
         XCTAssertEqual(source.label, originalSource)
@@ -143,6 +155,20 @@ final class GalleryTests: XCTestCase {
         XCTAssertEqual(original.value as? String, "未选")
         XCTAssertEqual(quote.value as? String, "已选")
         XCTAssertTrue(share.isEnabled)
+        // PhotoKit is preauthorized for additions on the disposable simulator.
+        // Verify the selected quote alone advances, and cannot be saved twice.
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: save)], timeout: 10)
+        save.tap()
+        let count = app.descendants(matching: .any)["link-saved-count"].firstMatch
+        XCTAssertTrue(count.waitForExistence(timeout: 45))
+        XCTAssertTrue(count.label.contains("已保存 1 项到相册"), count.label)
+        XCTAssertEqual(quote.value as? String, "已保存，已选")
+        XCTAssertEqual(original.value as? String, "未选")
+        XCTAssertFalse(save.isEnabled)
+        let saved = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        saved.name = "iToolbox-DownloadQuoteSaved"
+        saved.lifetime = .keepAlways
+        add(saved)
     }
 }
 #endif
