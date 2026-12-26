@@ -20,6 +20,7 @@
 | 6 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d9e0eea7008ff745539de9fc8bb13c1bba186d0e](https://github.com/2718056795-tech/iToolbox/commit/d9e0eea7008ff745539de9fc8bb13c1bba186d0e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复深底白字被提前清除、DOCX 搜索误入表格，页脚改为独立 footer |
 | 6 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c](https://github.com/2718056795-tech/iToolbox/commit/6d7f6dd9aacdc506c3cd00ec77274f95a1a2b60c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载后的处理动作默认展开，提取音频按钮保持可见 |
 | 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 离线 PDF 差异对比，表格标题跨列合并 |
+| 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 7 轮记录与提交索引 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -393,6 +394,48 @@ PDF 工具增加「PDF 差异对比」。可选原版和新版，忽略多余空
 
 1. 看 document tests 与 dev UI 是否通过 Round 6 的修复。
 2. 用两份合成 PDF 在模拟器上走一遍差异对比。
+3. 双语标签的纵向合并单元格。
+
+## 15. Round 8 记录
+
+对照样例仍只统计结构：PDF 含字体和图像标记，DOCX 有 29 个表格、1 个媒体文件和页脚。没有写入原文。Linux 不能重跑 PDFKit 转换。
+
+### 15.1 Word 图文混排丢字
+
+`ee0b53cc` 的 documents 任务里，`testFilesRoutesAndLegacyPins` 已通过。`testWordGraphicsAndEditableCells` 仍失败：`mixed.docx` 没有 `<w:tbl>`、`REPORT`、`A001`、`17.25`，PNG 关系数是 3。
+
+在 iOS 27.2 模拟器上复现了同一组断言。第 1 页 PDFKit 字符串是 `REPORT` / `Item Total` / `A001 17.25`，共 28 个字符。`PDFWordLines.read` 返回 nil，因为 `17.25` 的最后两个字形框是 `(0,0,0,0)`。`Layout.bounds` 在并集为空时失败，整页被丢掉。`WordExport` 把 nil 当成没有文字，合成只留下两张原生 logo。所以表格和可编辑文字一起消失。`<wp:anchor` 和 `landscape` 仍然成立。
+
+同一次测量里还有两个坏框：`Item` 的 `m` 宽 287 pt；`Total` 的 `l` 落在 `A001` 那一行。矢量提取为 0，是因为 UIKit 用 `m`/`l`/`h`/`f` 画蓝条，内容流里没有 `re`。
+
+修复：
+- 空框、过宽框、离开基线的框，以及词内突然跳到另一列的框，都改用前一个可靠字形后面的估计框，并保留字符。
+- 空格之后仍用实测框，列间距继续拆行。
+- 四段横平竖直的填充路径按矩形导出。
+
+同一模拟器上，修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，`<w:tbl>` 存在，PNG 为 6 张。Linux 用同一组 `REPORT` / `A001` / `17.25` 结构做了回归。
+
+### 15.2 导入界面
+
+`ee0b53cc` 的 documents 任务里，`testConvertPDFToImagesFromFileTabAndSaveBoth` 和 `testHostedFolderFilterOpensListAndReusesOnlyFolderRequests` 失败。前两次同一分支的 documents 运行里这两条是通过的。失败时文件夹列表里的文件行没有出现。第 1 轮的选择器重试仍是窗口未就绪时再试，没有改成失败即放弃。这一轮没有改导入代码。下一轮 documents CI 再看这两条是否复现。
+
+### 15.3 PDF 隐私体检
+
+`Core/PDFPrivacyAudit.swift` 根据作者、标题、主题、关键词、创建软件、修改软件、创建时间、修改时间、批注、外链和表单字段计算风险和中文清单，并比较清除前后少了几项。
+
+PDF 工具增加「PDF 隐私体检」。可查看清单，清除元数据，并可选同时移除批注、链接和表单，然后导出副本并复检。搜索可找到「隐私」「元数据」「清除元数据」「metadata」「体检」。没有新增 `DOCX` 别名。
+
+### 15.4 实测
+
+- `swift test`：**503 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。
+- iOS 27.2 模拟器：`testWordGraphicsAndEditableCells` 在修正后通过。这不是 GitHub macOS CI。
+- 隐私体检界面和 PDFKit 清除要在本提交的 CI 或真机上看。
+
+### 15.5 下一轮
+
+1. 看本提交的 documents CI 是否通过图文混排和导入界面。
+2. 用合成 PDF 走一遍隐私体检和清除。
 3. 双语标签的纵向合并单元格。
 
 ## 10. 下一轮优先级

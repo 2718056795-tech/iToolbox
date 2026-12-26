@@ -162,6 +162,10 @@ struct PDFWorkspace: View {
                     actionLabel("PDF 差异对比", symbol: "arrow.left.arrow.right", detail: "原版与新版")
                 }.accessibilityIdentifier("pdf-diff")
                 rule
+                NavigationLink { PDFPrivacyView() } label: {
+                    actionLabel("PDF 隐私体检", symbol: "checkmark.shield", detail: "元数据与批注")
+                }.accessibilityIdentifier("pdf-privacy")
+                rule
                 NavigationLink { TableExtractorView() } label: {
                     actionLabel("提取表格", symbol: "tablecells", detail: "Excel、CSV、Word")
                 }.accessibilityIdentifier("pdf-table-source")

@@ -103,7 +103,14 @@ enum PDFWordVectors {
                     }
                 }
                 state.rects.removeAll()
-                if stroked {
+                // UIKit fills a banner as m/l/h/f, not as `re`. Keep that path
+                // when it is an axis-aligned rectangle.
+                if filled, let rect = rectangle(state.segments) {
+                    if let shape = shape(rect, fill: state.fill, stroke: stroked ? state.stroke : nil,
+                                         lineWidth: state.lineWidth, crop: crop, rotation: rotation, points: points) {
+                        result.append(shape)
+                    }
+                } else if stroked {
                     for segment in state.segments {
                         if let shape = rule(segment.0, segment.1, stroke: state.stroke, lineWidth: state.lineWidth,
                                             crop: crop, rotation: rotation, points: points) {
@@ -137,6 +144,22 @@ enum PDFWordVectors {
         // them to 0.25 pt, or leaving the PDF default of 1 pt, prints too heavy.
         let width = lineWidth.isFinite && lineWidth > 0 ? lineWidth : 0.2
         return WordShape(rect: rect, fill: fill, stroke: stroke, lineWidth: width)
+    }
+
+    /// A closed path of horizontal and vertical edges is the same banner UIKit
+    /// writes instead of `re`. Diagonal artwork stays out.
+    private static func rectangle(_ segments: [(CGPoint, CGPoint)]) -> CGRect? {
+        guard segments.count == 4 else { return nil }
+        var xs = [CGFloat](), ys = [CGFloat]()
+        for (start, end) in segments {
+            let dx = abs(end.x - start.x), dy = abs(end.y - start.y)
+            guard (dx <= 0.8 && dy >= 1) || (dy <= 0.8 && dx >= 1) else { return nil }
+            xs.append(start.x); xs.append(end.x)
+            ys.append(start.y); ys.append(end.y)
+        }
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max(),
+              maxX - minX >= 1, maxY - minY >= 1 else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// Horizontal or vertical strokes become thin rectangles. Diagonal rules

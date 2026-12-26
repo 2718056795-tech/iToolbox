@@ -58,8 +58,37 @@ enum PDFWordLines {
                 }
                 continue
             }
-            guard length <= 64, character.unicodeScalars.allSatisfy(readable),
-                  let box = layout.bounds(page, range: offset..<(offset + length)) else { return nil }
+            guard length <= 64, character.unicodeScalars.allSatisfy(readable) else { return nil }
+            if let styled, offset >= NSMaxRange(effective) {
+                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
+                if next != style {
+                    run += spaces
+                    finish()
+                    style = next
+                }
+            }
+            let fontSize = style.size ?? 12
+            let measured = layout.bounds(page, range: offset..<(offset + length))
+            let box: CGRect
+            let onBaseline = previous.isNull || measured.map {
+                abs($0.midY - previous.midY) <= max(previous.height, fontSize) * 0.6
+            } ?? false
+            // A space already marks a column break. Inside a word, a box that
+            // jumps across the page is a bad glyph, as A001's last digit was.
+            let beside = previous.isNull || !spaces.isEmpty || measured.map {
+                let gap = max($0.minX - previous.maxX, previous.minX - $0.maxX)
+                return gap <= fontSize * 2
+            } ?? false
+            if let measured, WordGlyphBox.usable(measured, fontSize: fontSize), onBaseline, beside {
+                box = measured
+            } else if !previous.isNull {
+                // PDFKit can return an empty box for a trailing digit, or a
+                // box as wide as the rest of the line. Keep the character and
+                // place it after the previous reliable glyph.
+                box = WordGlyphBox.following(previous, fontSize: fontSize)
+            } else {
+                return nil
+            }
 
             if !previous.isNull {
                 // Measure between ink boxes, never the PDF's synthetic spaces.
@@ -76,14 +105,6 @@ enum PDFWordLines {
                 guard repeated < 3, stacked < 2 else { return nil }
                 if newRow || gap > height * 0.75 {
                     finish()
-                }
-            }
-            if let styled, offset >= NSMaxRange(effective) {
-                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
-                if next != style {
-                    run += spaces
-                    finish()
-                    style = next
                 }
             }
             guard lines.count < 1_024 else { return nil }

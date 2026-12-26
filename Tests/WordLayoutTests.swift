@@ -348,6 +348,47 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(scan.summary.contains("整页识字"))
     }
 
+    func testGraphicsFixtureKeepsReportTableAndLandscapePage() throws {
+        let url = try destination()
+        let logo = WordGraphic(png: blue, rect: CGRect(x: 20, y: 18, width: 80, height: 40))
+        let banner = WordShape(rect: CGRect(x: 20, y: 80, width: 440, height: 40),
+                               fill: 0x0000FF, stroke: nil, lineWidth: 0)
+        let rule = WordShape(rect: CGRect(x: 20, y: 240, width: 440, height: 2),
+                             fill: 0x0000FF, stroke: nil, lineWidth: 0)
+        func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, color: UInt32 = 0x000000) -> WordLine {
+            WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: 16),
+                     fontSize: 14, bold: false, color: color)
+        }
+        try WordDocument.write(to: url) { writer in
+            try writer.append(mixed: WordPage(
+                points: CGSize(width: 480, height: 640),
+                lines: [
+                    fragment("REPORT", x: 32, y: 90, width: 70, color: 0xFFFFFF),
+                    fragment("Item", x: 26, y: 160, width: 36),
+                    fragment("Total", x: 340, y: 160, width: 40),
+                    fragment("A001", x: 26, y: 200, width: 40),
+                    fragment("17.25", x: 340, y: 200, width: 44)
+                ],
+                graphics: [logo],
+                shapes: [banner, rule]
+            ))
+            try writer.append(mixed: WordPage(
+                points: CGSize(width: 640, height: 480),
+                lines: [],
+                graphics: [WordGraphic(png: blue, rect: CGRect(x: 80, y: 160, width: 400, height: 200))]
+            ))
+        }
+        let bytes = try Data(contentsOf: url)
+        let doc = try xml(bytes)
+        let rels = try xml(bytes, "word/_rels/document.xml.rels")
+        for token in ["<wp:anchor", "<w:tbl>", "REPORT", "A001", "17.25", "landscape"] {
+            XCTAssertTrue(doc.contains(token), token)
+        }
+        XCTAssertEqual(doc.components(separatedBy: "A001").count, 2)
+        XCTAssertGreaterThanOrEqual(rels.components(separatedBy: ".png").count, 3)
+        XCTAssertTrue(doc.contains("wps:wsp"))
+    }
+
     func testCancellationBetweenPagesCleansUpArchive() async throws {
         let url = try destination()
         let page = WordPage(points: portrait, lines: [], graphics: [
