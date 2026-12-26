@@ -48,13 +48,14 @@ enum MediaVideo {
             try Task.checkCancellation()
             guard let session = AVAssetExportSession(asset: asset, presetName: preset),
                   session.supportedFileTypes.contains(.mp4) else { continue }
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
+            // Inspect each preset under its own URL. Never publish a partial
+            // export or reuse an AVAsset for an earlier, larger candidate.
+            let trial = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp4")
+            defer { try? FileManager.default.removeItem(at: trial) }
             session.fileLengthLimit = limit
             do {
-                try await export(session, to: url, type: .mp4)
-                let result = AVURLAsset(url: url)
+                try await export(session, to: trial, type: .mp4)
+                let result = AVURLAsset(url: trial)
                 let actualDuration = try await result.load(.duration).seconds
                 let outputVideo = try await videoRange(result).duration.seconds
                 let outputAudio = try await trackDurations(result, type: .audio)
@@ -68,8 +69,12 @@ enum MediaVideo {
                       actualDuration >= duration - min(0.15, duration * 0.01) else {
                     throw MediaFailure("压缩结果不完整。")
                 }
-                let output = try MediaFile(url)
-                if output.bytes <= limit { return }
+                let output = try MediaFile(trial)
+                if output.bytes <= limit {
+                    try Task.checkCancellation()
+                    try FileManager.default.moveItem(at: trial, to: url)
+                    return
+                }
                 smallest = min(smallest ?? output.bytes, output.bytes)
             } catch {
                 try Task.checkCancellation()

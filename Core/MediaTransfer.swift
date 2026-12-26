@@ -114,11 +114,16 @@ struct MediaFormat: Hashable, Sendable {
     /// Reject truncated containers before exporting files that require another player.
     /// This checks framing and media payload, independently of the installed codecs.
     func validatesVideoContainer(at url: URL) throws -> Bool {
-        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
+        // Foundation may cache fileSizeKey on a URL even after a replacement or
+        // truncation. Use the same open file for length, header and all seeks.
+        let endOffset = try file.seekToEnd()
+        guard (13...UInt64(Self.maximumFileBytes)).contains(endOffset) else { return false }
+        let size = Int(endOffset)
+        try file.seek(toOffset: 0)
         let bytes = Array(try file.read(upToCount: Self.probeLength) ?? Data())
-        guard size > 12, Self.detect(Data(bytes)) == self else { return false }
+        guard bytes.count == min(size, Self.probeLength), Self.detect(Data(bytes)) == self else { return false }
         switch ext {
         case "avi":
             var avi = AVIInspection(file: file)
@@ -328,6 +333,7 @@ private struct AVIInspection {
 
     private mutating func chunk(at position: Int, limit: Int) throws -> Chunk? {
         guard remainingChunks > 0, limit - position >= 8 else { return nil }
+        try Task.checkCancellation()
         remainingChunks -= 1
         let header = try read(position, count: min(12, limit - position))
         guard header.count >= 8 else { return nil }

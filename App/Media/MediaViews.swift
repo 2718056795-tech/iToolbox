@@ -125,14 +125,18 @@ struct MediaFile: Identifiable {
 
     init(_ url: URL) throws {
         self.url = url
-        let amount = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard amount > 0 else { throw MediaFailure("文件为空，无法继续。") }
-        bytes = Int64(amount)
+        // Measure the finished file. A URL may retain an earlier export's size.
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        guard let amount = Int64(exactly: try file.seekToEnd()), amount > 0 else {
+            throw MediaFailure("文件为空，无法继续。")
+        }
+        bytes = amount
     }
 }
 
 /// Keep input copies and exports out of Documents. In-flight operations retain their own folder.
-final class MediaFolder {
+final class MediaFolder: Sendable {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     init() throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

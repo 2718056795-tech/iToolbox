@@ -96,6 +96,27 @@ final class MediaFormatSignatureTests: XCTestCase {
         }
     }
 
+    func testReusedURLAfterTruncationAndRestoration() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let track = atom("trak", atom("mdia", handler("vide")))
+        for data in [openDML, webm, movie("mp4", tracks: track, payload: Data(repeating: 1, count: 6000))] {
+            try data.write(to: file)
+            let format = try XCTUnwrap(MediaFormat.detect(data))
+            // Deliberately prime the URL resource cache. A response may be
+            // retried or truncated while retaining the same URL instance.
+            _ = try file.resourceValues(forKeys: [.fileSizeKey])
+            XCTAssertTrue(try format.validatesVideoContainer(at: file))
+            let writer = try FileHandle(forWritingTo: file)
+            try writer.truncate(atOffset: UInt64(data.count - 1))
+            try writer.close()
+            XCTAssertEqual(try Data(contentsOf: file).count, data.count - 1)
+            XCTAssertFalse(try format.validatesVideoContainer(at: file), format.ext)
+            try data.write(to: file, options: .atomic)
+            XCTAssertTrue(try format.validatesVideoContainer(at: file), format.ext)
+        }
+    }
+
     func testMP4AndMOVIgnoreVideoMarkersOutsideTheHandlerSubtype() throws {
         let audioTrack = atom("trak", atom("mdia", handler("soun", name: "vide")))
         let decoys = [

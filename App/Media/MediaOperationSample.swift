@@ -155,6 +155,15 @@ private struct MediaChecks {
     }
 
     private func verifyMovies() async throws -> String {
+        let sample = root.appendingPathComponent("reused-output.tmp")
+        try Data(repeating: 0, count: 2048).write(to: sample)
+        _ = try sample.resourceValues(forKeys: [.fileSizeKey])
+        let first = try MediaFile(sample)
+        try Data(repeating: 0, count: 256).write(to: sample, options: .atomic)
+        let second = try MediaFile(sample)
+        try check(first.bytes == 2048 && second.bytes == 256, "使用了上一次导出的文件大小")
+        try FileManager.default.removeItem(at: sample)
+
         let clip = try fixture(Self.movie, "tone.mov")
         let original = try Data(contentsOf: clip)
         let silent = try fixture(Self.silent, "silent.mov")
