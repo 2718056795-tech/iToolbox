@@ -38,7 +38,13 @@ final class WhisperTests: XCTestCase {
         func chooseFile(_ name: String) {
             // The resource screen also displays the suggested filename as text.
             // Require the selectable row in the actual filtered list.
+            let list = app.navigationBars["Whisper 模型（.bin）"].firstMatch
+            if name.hasSuffix(".bin"), !list.waitForExistence(timeout: 20) {
+                capture("MissingList-" + name)
+                return XCTFail("模型文件夹列表没有打开")
+            }
             let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            for _ in 0..<4 where !row.exists { app.swipeUp() }
             tap(row, expectedFile: name)
         }
         tap(app.tabBars.buttons["文件"].firstMatch)

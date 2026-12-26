@@ -86,17 +86,18 @@
 - UIKit 用路径画出的横平竖直色带按矩形导出。
 - PDF 工具可做隐私体检，并清除元数据和可选批注后导出副本。
 - 文件夹导入测试在文件行出现后再绑定元素。`1f0e114` 的 UI documents 任务里，4 条失败是等待绑到了尚未出现的 Other 元素，或导入后仍用旧的元素类型。
+- 下载后的「提取音频」按钮先滚进屏幕再点。`fe85766` 的 media 任务里，这个按钮已经出现，但点按前不在可点区域。
 
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。Word 图文混排另在 iOS 27.2 模拟器上复跑了失败用例。GitHub macOS CI 要等本提交。
 
-- `swift test`：**503 项通过，0 失败**。导入测试修正后复跑仍是 503 项通过。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。导入测试修正后复跑同样通过。
+- `swift test`：**503 项通过，0 失败**。导入测试和媒体测试修正后复跑仍是 503 项通过。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。媒体测试修正后复跑同样通过。
 - iOS 27.2 模拟器：修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，表格存在，PNG 6 张。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、本机 UI 测试、第 51 版 IPA、`dev-latest` 发布。
-- GitHub：`1f0e114` 的 UI documents 任务失败，4 条 `FilteredImportTests`。`iToolbox document tests / documents` 因 macOS runner 未分配而取消，没有跑到图文混排用例。
+- GitHub：`1f0e114` 的 UI documents 任务失败，4 条 `FilteredImportTests`。`fe85766` 的 UI media 任务失败 2 条：提取音频按钮未滚进可点区域，以及 Whisper 模型列表未出现文件行。`iToolbox document tests / documents` 因 macOS runner 未分配而取消，没有跑到图文混排用例。
 
 Linux 上 `ImportItemTests` 只跑了不含 `UniformTypeIdentifiers` 的 15 项。Inbox 用例要在 macOS 再跑。
 

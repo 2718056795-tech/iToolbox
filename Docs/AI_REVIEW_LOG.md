@@ -23,6 +23,7 @@
 | 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 7 轮记录与提交索引 |
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复图文混排丢字，并加入 PDF 隐私体检 |
 | 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
+| 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进可见区域后再点按 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -431,14 +432,24 @@ PDF 工具增加「PDF 隐私体检」。可查看清单，清除元数据，并
 
 ### 15.4 实测
 
-- `swift test`：**503 项通过，0 失败**。导入测试修正后复跑仍是 503 项通过。
-- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。导入测试修正后复跑同样通过。
+- `swift test`：**503 项通过，0 失败**。导入测试和媒体测试修正后复跑仍是 503 项通过。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。媒体测试修正后复跑同样通过。
 - iOS 27.2 模拟器：`testWordGraphicsAndEditableCells` 在修正后通过。这不是 GitHub macOS CI。
 - 隐私体检界面和 PDFKit 清除要在本提交的 CI 或真机上看。
 
-### 15.5 下一轮
+### 15.5 `fe85766` 的 media 任务
 
-1. 看本提交的 documents CI 是否通过图文混排和导入界面。
+`fe85766` 的 UI media 任务失败 2 条。
+
+`testDownloadSilentVideoReadItsCaptionsAndReturnToSelection`：点了「继续处理所选」之后，`link-open-提取音频` 已经在无障碍树里，但 8 秒内没有变成可点按。随后按钮框不在屏幕内，测试报菜单项已不可见。处理动作默认展开，按钮在预览下方，可能落在底栏后面。测试改为先把按钮滚进屏幕再点。下载界面没有改。
+
+`testImportModelAndTranscribeEnglishRecording`：模型已写入模拟器 Documents，但 15 秒内文件列表没有出现 `ggml-small-q5_1.bin` 按钮。`1f0e114` 的同一条测试通过。测试改为先确认模型列表打开，再查找文件行。
+
+`iToolbox document tests / documents` 和 UI `layout` 因 macOS runner 未分配而取消。
+
+### 15.6 下一轮
+
+1. 看本提交的 documents CI 是否通过图文混排和导入界面，以及 media CI 是否点到提取音频。
 2. 用合成 PDF 走一遍隐私体检和清除。
 3. 双语标签的纵向合并单元格。
 

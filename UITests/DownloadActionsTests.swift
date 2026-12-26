@@ -50,6 +50,7 @@ final class DownloadActionsTests: XCTestCase {
         tap("link-resolve")
         tap("link-continue")
         let audio = menuItem(in: app, identifier: "link-open-提取音频", label: "提取音频")
+        revealAction(audio, in: app)
         let audioStarted = controls.matching(NSPredicate(format:
             "identifier == %@ OR identifier == %@", "link-cancel", "link-message")).firstMatch
         chooseMenuAction(in: app, item: audio, label: "提取音频", acknowledgement: audioStarted)
@@ -60,6 +61,7 @@ final class DownloadActionsTests: XCTestCase {
         }
         tap("link-continue")
         let action = menuItem(in: app, identifier: "link-open-提取画面字幕", label: "提取画面字幕")
+        revealAction(action, in: app)
         let screenCaptionsStarted = controls.matching(NSPredicate(format:
             "identifier == %@ OR identifier == %@", "link-cancel", "screen-current")).firstMatch
         guard action.waitForExistence(timeout: 8), action.isEnabled, !action.frame.isEmpty,
@@ -83,6 +85,16 @@ final class DownloadActionsTests: XCTestCase {
         XCTAssertTrue(choice.waitForExistence(timeout: 12))
         XCTAssertEqual(choice.value as? String, "已选")
         XCTAssertTrue(controls["link-photos"].firstMatch.isEnabled)
+    }
+
+    @MainActor
+    private func revealAction(_ item: XCUIElement, in app: XCUIApplication) {
+        // The processing buttons sit below the preview. A row can exist in the
+        // tree while its frame is still under the tab bar, so the tap never lands.
+        for _ in 0..<5 {
+            if item.exists, item.isHittable, !item.frame.isEmpty, app.frame.contains(item.frame) { return }
+            app.swipeUp()
+        }
     }
 }
 #endif
