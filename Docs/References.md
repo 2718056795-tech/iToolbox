@@ -1,23 +1,23 @@
 # iToolbox 开发参考与来源清单
 
-**0.3.23（37）** · [打包代码 d33bbfa](https://github.com/2718056795-tech/iToolbox/tree/d33bbfa09fe20fa911f9588d610ee599f1116ea2) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
+**0.3.23（38）** · [打包代码 f83a2c4](https://github.com/2718056795-tech/iToolbox/tree/f83a2c4bbeebf24d650b80233a94a4db6d00b072) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
 
 ## 开发和验收范围
 
-请按 iToolbox 0.3.23（37）开发一款原生 iPhone 工具箱，支持 iOS 17 及以上，保留「充电、文件、工具」三栏和各页滚动位置。用 SwiftUI、系统字体、SF Symbols 和薄荷绿强调色。文档、照片、音视频处理以本机为主，下载和模型安装再联网。只显示设备能实际读取的数据。按模块交付源码、许可、未签名兼容 IPA 和可核对的测试结果。
+请按 iToolbox 0.3.23（38）开发一款原生 iPhone 工具箱，支持 iOS 17 及以上，保留「充电、文件、工具」三栏和各页滚动位置。用 SwiftUI、系统字体、SF Symbols 和薄荷绿强调色。文档、照片、音视频处理以本机为主，下载和模型安装再联网。只显示设备能实际读取的数据。按模块交付源码、许可、未签名兼容 IPA 和可核对的测试结果。
 
 验收时从另一款应用的文件夹选入 TXT、DOCX、PDF，确认编辑器正文。Zemax 模式只接受 ZMX，CODE V 只接受 SEQ。用真实设备核对充电握手、后台恢复、文件权限和无线传输。链接下载应区分原图、预览、音轨和视频轨。充电器名称、连接方式、协商档位与上限直接显示，序列号仅在展开后显示。光学工具保留 Lens Data 与带限光检查的二维截面。3D 工具支持任意方向拖动和分别隐藏光线、零件、辅助曲线。
 
-下表收录 62 个外部 GitHub 仓库地址（含项目旧址），以及设计文章、网站、框架文档和工程入口。以提交记录、源码、许可证及设计资料为范围，未将未留记录的浏览经历算入。标注「补充文档」的是为交接新增的官方链接。
+下表收录 63 个外部 GitHub 仓库地址（含项目旧址），以及设计文章、网站、框架文档和工程入口。以提交记录、源码、许可证及设计资料为范围，未将未留记录的浏览经历算入。标注「补充文档」的是为交接新增的官方链接。
 
 ## 开发交接与版本基线
 
-交接前先核对版本、界面和许可。清单按 0.3.23（37）整理，对应应用代码 d33bbfa。
+交接前先核对版本、界面和许可。清单按 0.3.23（38）整理，对应应用代码 f83a2c4。
 
 |类别|项目或网站|对应功能和范围|本项目定位|
 |---|---|---|---|
 |原始工程|[iToolbox · dev](https://github.com/2718056795-tech/iToolbox/tree/dev)|持续开发分支，可能比本清单更新。工程用 Swift 和 SwiftUI 编写，最低支持 iOS 17。|[`App/iToolboxApp.swift`](../App/iToolboxApp.swift)|
-|版本快照|[0.3.23 源码](https://github.com/2718056795-tech/iToolbox/tree/d33bbfa09fe20fa911f9588d610ee599f1116ea2)|以此版本为准。三个底栏分别是充电、文件、工具。硬件与充电合并，没有总览、网速页或电量百分比。|[`README.md`](../README.md)|
+|版本快照|[0.3.23 源码](https://github.com/2718056795-tech/iToolbox/tree/f83a2c4bbeebf24d650b80233a94a4db6d00b072)|以此版本为准。三个底栏分别是充电、文件、工具。硬件与充电合并，没有总览、网速页或电量百分比。|[`README.md`](../README.md)|
 |界面规范|[布局与操作](../Docs/Design.md)|系统字体、SF Symbols、薄荷绿主色、浅雾背景。由内容决定布局，支持深浅色、大字和减弱动态效果。|[`App/UI/ToolboxStyle.swift`](../App/UI/ToolboxStyle.swift)|
 |界面实图|[模拟器截图](../Docs/Screens)|先看 Charge、FileTools、Tools，再看 Gallery、Optics 和 NotesTextResult，核对操作层级。|[`App/UI/ToolsView.swift`](../App/UI/ToolsView.swift)|
 |功能取舍|[技术选型记录](../Docs/TechnologyOptions.md)|对照每个模块的实际实现、适用范围和未采用的候选方案，避免把评估项目列为安装依赖。|[`FEATURES.md`](../FEATURES.md)|
@@ -115,12 +115,14 @@
 |图片样本|[Postiz · 图片显示问题](https://github.com/gitroomhq/postiz-app/issues/412)|核验三张图片的公开帖子，取回一张 2560 × 1440 JPEG 和独立缩略图。|[`Tests/MastodonExtractorTests.swift`](../Tests/MastodonExtractorTests.swift)|
 |视频样本|[Mastodon · MP4 与 GIFV](https://github.com/mastodon/mastodon/issues/33006)|核对公开 MP4 附件。另据同仓库第 42115 号问题检查 GIFV。未下载整段视频。|[`Tests/MastodonExtractorTests.swift`](../Tests/MastodonExtractorTests.swift)|
 
-## 点播与临时故障处理
+## 原件、点播与临时故障处理
 
-延用应用的网络请求和合并流程。核对清单与轨道数据，确认有画面且时长足够后再交付。不会跳过丢失的分片。
+沿用应用的网络请求和合并流程。核对清单与轨道数据，确认有画面且时长足够后再交付。不会跳过丢失的分片。
 
 |类别|项目或网站|对应功能和范围|本项目定位|
 |---|---|---|---|
+|路径参考|[MediaWiki · Filepath](https://github.com/wikimedia/mediawiki/blob/a7916a7b1f35a3cae40745e2b692caf9ebff21ad/includes/Specials/SpecialFilepath.php)|核对 Special:FilePath 对文件路径及宽、高的处理。仅查单个文件名。|[`Core/CommonsExtractor.swift`](../Core/CommonsExtractor.swift)|
+|参数参考|[MediaWiki · Redirect](https://github.com/wikimedia/mediawiki/blob/a7916a7b1f35a3cae40745e2b692caf9ebff21ad/includes/Specials/SpecialRedirect.php)|核对 Special:Redirect/file 的原件与缩略图差别。两个别名用同一接口复验。|[`Tests/CommonsExtractorTests.swift`](../Tests/CommonsExtractorTests.swift)|
 |重试参考|[yt-dlp · 分片下载](https://github.com/yt-dlp/yt-dlp/blob/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/downloader/fragment.py)|借鉴先重取单片、后写入的处理顺序。对临时错误最多追加两次请求。|[`Core/MediaResolver.swift`](../Core/MediaResolver.swift)|
 |重试参考|[yt-dlp · HTTP](https://github.com/yt-dlp/yt-dlp/blob/525b8ebc637f3b8c85172755d6a606bd741b4080/yt_dlp/downloader/http.py)|核对下载错误分类。遇到登录限制、访问验证或限流不自动重试。|[`Core/MediaTransfer.swift`](../Core/MediaTransfer.swift)|
 |标准|[RFC 9110 · Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)|可处理八秒以内的秒数提示。间隔更长或采用日期时，请用户稍后再试。|[`Core/MediaLink.swift`](../Core/MediaLink.swift)|

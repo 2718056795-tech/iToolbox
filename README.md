@@ -26,7 +26,7 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.23（37）兼容版开发构建（d33bbfa）](https://github.com/2718056795-tech/iToolbox/actions/runs/51897421297)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,388,670 字节，SHA-256 为 `352e26fdc40e323f5bc1749edc0351032107c5e0f826558dfb89c2c047efd2d7`。
+这是 [0.3.23（38）兼容版开发构建（f83a2c4）](https://github.com/2718056795-tech/iToolbox/actions/runs/51899517289)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,399,764 字节，SHA-256 为 `950e6b78b0133e3c52dd42c46fd9699a2012e46dda7b1f050092e6ed1da2da04`。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
