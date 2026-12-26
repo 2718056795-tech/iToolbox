@@ -2,6 +2,24 @@
 
 **在 `2718056795-tech/iToolbox` 的 `dev` 分支继续。** 版本号为 `0.3.31 (51)`。不要改 `main`。详细审核记录见 [Docs/AI_REVIEW_LOG.md](Docs/AI_REVIEW_LOG.md)。
 
+## 版本与历史链接索引
+
+分支 `cursor/v51-layout-import-audit-4a78`。PR：https://github.com/2718056795-tech/iToolbox/pull/1 。只追加提交，不 force-push，不改写已推送历史。
+
+| 轮次 | 版本 | 分支 | 提交 | PR | 摘要 |
+|---|---|---|---|---|---|
+| 1 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [b8a2ec7e080dba08b166d3d379f9b641b2a76efb](https://github.com/2718056795-tech/iToolbox/commit/b8a2ec7e080dba08b166d3d379f9b641b2a76efb) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 分行、字号、导入取样与审核记录 |
+| 2 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [920c8f15dc829ebcc6e256179bdc2883d09207a9](https://github.com/2718056795-tech/iToolbox/commit/920c8f15dc829ebcc6e256179bdc2883d09207a9) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 嵌入图透明通道与单页图文位置 |
+| 3 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [47747378bf034e5350641e8a84837568798dbde0](https://github.com/2718056795-tech/iToolbox/commit/47747378bf034e5350641e8a84837568798dbde0) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | DrawingML 色带与 PR 测试触发 |
+| 4 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [78e24daf20309e398de9e2c38013e3d28a9a3471](https://github.com/2718056795-tech/iToolbox/commit/78e24daf20309e398de9e2c38013e3d28a9a3471) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 模拟器卡点、Word 体检、dev 安装包直链 |
+
+进入 `dev` 且打包成功后，免登录直链是：
+
+- https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-compatible.ipa
+- https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-standalone.ipa
+
+历史构建保留在 `dev-b<构建号>-<短提交>` 预发布。PR 不发布安装包。
+
 本轮优先改排版引擎、导入链路和信息架构，界面继续沿用仓库内已有的系统分组背景、蓝色操作色和 iOS 26 Liquid Glass，不重做表面样式。
 
 ## 从哪里开始
@@ -30,14 +48,20 @@
 - 归类：搜索可找到「图文混排」「DOCX」「文档识字」；已打开 PDF 的「更多」可转 JPG 和长图。原有工具都还在。
 - CI：`documents.yml` 现在会因 `Core/Word*.swift`、`App/UI/ToolsView.swift`、导入与 Word 测试而触发。指向 `dev` 的 pull request 会跑文档测试、核心测试和模拟器测试，但不上传 IPA 或截图产物。
 
+## 第 4 轮已改
+
+- 转图后切换长图会立刻清掉旧结果。下载处理改成可点按的整行按钮。Whisper 校验不再占住主线程，选中后预载模型。文档类模拟器测试拆到 `documents` 组。
+- 图文混排补上表格底纹、按源细线决定的边框、列宽，以及 Helvetica Neue / PingFang SC 回退。结果页显示质量体检和原 PDF 对照。
+- `dev` 推送在 IPA 校验后发布 `dev-latest` 和按构建号归档的预发布。PR 仍只读。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。没有 Xcode、模拟器、soffice。
 
-- `swift test`：**484 项通过，0 失败**。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 现为 A4、透明标志、DrawingML 色带和页脚结构。`SKIP PDF rendering (soffice not found)`。
-- `python3 scripts/verify-ipa.py Downloads/iToolbox-compatible.ipa compatible`：旧包 **0.3.29 (49)** 结构通过，不是第 51 版。
-- 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA。
+- `swift test`：**485 项通过，0 失败**。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查 A4、透明标志、DrawingML、PingFang SC 和 Helvetica Neue。`SKIP PDF rendering (soffice not found)`。
+- Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
+- 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA、`dev-latest` 发布。
 
 Linux 上 `ImportItemTests` 只跑了不含 `UniformTypeIdentifiers` 的 15 项。Inbox 用例要在 macOS 再跑。
 

@@ -4,6 +4,17 @@
 
 审核入口：[HANDOFF.md](../HANDOFF.md) · [界面规范](Design.md) · 设计参考 [apple-style-ui-design](https://github.com/2718056795-tech/apple-style-ui-design)
 
+## 版本与历史链接索引
+
+工作分支 `cursor/v51-layout-import-audit-4a78`，PR [https://github.com/2718056795-tech/iToolbox/pull/1](https://github.com/2718056795-tech/iToolbox/pull/1)，base 为 `dev`。不改写已推送提交。
+
+| 轮次 | 版本 | 分支 | 提交 | PR | 摘要 |
+|---|---|---|---|---|---|
+| 1 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [b8a2ec7e080dba08b166d3d379f9b641b2a76efb](https://github.com/2718056795-tech/iToolbox/commit/b8a2ec7e080dba08b166d3d379f9b641b2a76efb) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 审核上一版分行与字号，修正导入取样、搜索归类和审核记录 |
+| 2 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [920c8f15dc829ebcc6e256179bdc2883d09207a9](https://github.com/2718056795-tech/iToolbox/commit/920c8f15dc829ebcc6e256179bdc2883d09207a9) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 保留 PDF 嵌入图和软掩模，按原坐标锚定，限制图文混排不跨页 |
+| 3 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [47747378bf034e5350641e8a84837568798dbde0](https://github.com/2718056795-tech/iToolbox/commit/47747378bf034e5350641e8a84837568798dbde0) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 色带改为 DrawingML，折行合并，指向 dev 的 PR 跑测试但不发布产物 |
+| 4 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [78e24daf20309e398de9e2c38013e3d28a9a3471](https://github.com/2718056795-tech/iToolbox/commit/78e24daf20309e398de9e2c38013e3d28a9a3471) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修模拟器测试卡点，Word 表格字体与质量体检，dev 推送后发布 IPA 预发布直链 |
+
 ## 1. 上一版 Grok 改动审计
 
 基线提交：`4a7939d`（`dev`）。上一版实际代码改动只有 `59997fc` 对 `Core/WordLayout.swift` 的两处调整，外加 HANDOFF / CHANGELOG 记录。
@@ -229,6 +240,56 @@
 1. 根据 PR CI 修 macOS 编译或 PDFKit 提取失败。
 2. 表格列边界改用各列左右边缘的中位数，减少金额列漂移。
 3. 有 workshop 产物后复读 mixed.docx 的图、色带和页脚。
+
+## 11. 第 4 轮迭代记录
+
+私人对照 PDF / DOCX 仍只在本地看结构，没有把原件、姓名、账号或原文写入仓库。
+
+### 11.1 四个模拟器测试卡点
+
+| 失败 | 根因 | 修复 |
+|---|---|---|
+| `FilteredImportTests` 在转图并保存后等待「保存或分享全部」消失超时。巡检记录里的 5 秒等待对应当时测试里切换长图后的旧结果。 | 分段控件改到「长图」后，结果列表要等 `onChange` 才清空。保存完成后界面仍留着旧按钮，查询又走整棵无障碍树。 | 格式绑定在同一轮里调用 `resetResults()`。结果行查询先看按钮和静态文字。 |
+| `testDownloadSilentVideoReadItsCaptionsAndReturnToSelection` 点「提取音频」时 hit point 无效。日志里按钮框是 `{{90, 674.7}, {250, 42}}`。 | 「继续处理所选」用系统 `Menu`。菜单项高度 42 pt，靠近底栏时激活点经常算不出来。第一次点按后菜单收起，重试仍然没有有效落点。 | 保留 `link-continue` 和 `link-open-提取音频`。点开后改成整行按钮，高度至少 44 pt。再次点「继续处理所选」只展开，不收起，避免测试第二次打开时把列表关掉。 |
+| `WhisperTests.testImportModelAndTranscribeEnglishRecording` 在模型已安装、已切到 Whisper 后，英文录音 105 秒内没有出现编辑器。 | `WhisperModelFile.check` 在调用方执行器上同步哈希约 190 MB，中间不让出。笔记会话在主线程启动转写，校验期间界面和无障碍查询都会停住。每次转写还要重新装模型。 | 哈希每读 1 MB 让出一次。同一文件大小和修改时间在本进程内不重复哈希。选中 Whisper 后预载模型。导出的 PCM 放到后台任务。没有靠加长超时。 |
+| navigation 组里 `testConvertImagesFromFileTabToPDF`、`SearchablePDFTests.testExportAndShareImageOnlyPDF` 报 `Timed out while evaluating UI query`，随后整组撞上 70 分钟上限。document tests 约 39 分钟。 | 文档转换、文件夹导入和表格测试与笔记、图库挤在同一台模拟器上。失败查询使用 `descendants(.any)`，页面结果出来后整树快照超时。单条用例本身就要 1 到 4 分钟。 | 新增 `documents` 组，单独跑 `DocumentWorkshopTests`、`FilteredImportTests`、`SearchablePDFTests`、`PDFTests`、`TableExtractorTests`。navigation 不再重复这些类。查询改走更窄的元素类型。 |
+
+这些 UI 结论来自 `dev` 上已完成的 macOS 日志。本 Linux 环境不能重跑模拟器，修完后的通过情况要等本 PR 的 macOS CI。
+
+### 11.2 PDF 转 Word
+
+- 表格继续用 PDF 列间隙算出的 `gridCol` 宽度。页面上有细横线时，表格才画细边框；没有格线的对账单不会凭空加上网格。
+- 色带盖住单元格大半面积时写入 `w:shd`。DrawingML 色带仍保留，打印不依赖阅读器是否显示底纹。
+- 西文用 Helvetica Neue，东亚文字用 PingFang SC。字宽仍按原有估算，避免长句挤进下一行。
+- 新增 `WordQualityReport`：页数、原图数、矢量数、可编辑段落、表格数、无文字页、溢出警告。结果页显示体检卡片，并在只有一份源 PDF 时给出原 PDF 对照。对照的是原件，不是把 DOCX 再渲染成打印稿。
+
+### 11.3 新功能取舍
+
+盘点 `ToolsView` 后，PDF 工具已经能拖动排序、旋转、删页、拆分和压缩。再做一套页面整理会重复现有入口。本轮把「转换质量体检与原样对照」放进 PDF 转 Word 的结果页：用户转完就能看到保留了什么、哪一页需要识字，并翻回原 PDF。界面沿用分组底、44 pt 行高和现有结果页，不新开一级工具。没有引入第三方转换库。
+
+### 11.4 安装包直链
+
+`.github/workflows/dev.yml` 的发布任务只在 `push` 且 `refs/heads/dev` 时运行，权限是该任务自己的 `contents: write`。拉取请求仍是只读，不发布。打包脚本和发布脚本都会跑 `verify-ipa.py`。
+
+- 滚动地址：`https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-compatible.ipa`
+- 独立版：`https://github.com/2718056795-tech/iToolbox/releases/download/dev-latest/iToolbox-standalone.ipa`
+- 归档标签：`dev-b<构建号>-<短提交>`
+
+`dev-latest` 只覆盖上传产物，不强制移动已有标签，避免改写发布历史。这两个直链要等改动进入 `dev` 并且该次 push 的打包任务成功后才会出现。本 PR 不会创建它们。
+
+### 11.5 实测
+
+- `swift test`：**485 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。mixed 现检查 PingFang SC 与 Helvetica Neue。仍跳过 soffice。
+- Python 校验脚本 `py_compile` 通过。
+- 未跑：模拟器 UI、workshop、第 51 版 IPA、`dev-latest` 发布。
+
+### 11.6 下一轮
+
+1. 看本 PR 的 documents / media / navigation 模拟器结果，确认四个卡点不再复现。
+2. 用合成 PDF 在 macOS 上核对表格底纹、字体回退和体检数字是否与 PDFKit 提取一致。
+3. 合并进 `dev` 后，匿名下载 `dev-latest` 两个 IPA，核对 SHA-256 与构建产物一致。
+4. 真机看结果页体检卡片、原 PDF 对照，以及下载页展开后的处理按钮。
 
 ## 10. 下一轮优先级
 
