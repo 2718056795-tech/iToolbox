@@ -1,0 +1,173 @@
+#!/bin/bash
+# Run with bash scripts/check-word.sh. No simulator, input files or build artifacts.
+# Requires swiftc, Python 3, python-docx and Pillow. With soffice, also install
+# PyMuPDF and CJK fonts for the headless PDF checks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# The Swift 6.3.1 Linux driver can crash when TMPDIR contains non-ASCII bytes.
+work=$(mktemp -d /tmp/itoolbox-word.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+export TMPDIR="$work"
+
+cat > "$work/main.swift" <<'SWIFT'
+import Foundation
+
+let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+try WordDocument.write(to: folder.appendingPathComponent("editable.docx")) { writer in
+    try writer.append(text: "  对账  000123\t<&> \"A\"  \r\n\r\n清\u{0}单\u{B}\u{1F}结束\r   \nA &amp; B")
+    try writer.append(text: "請求書 かな / 한글\n12345678901234567890\t-15.30\n12.5% 1.2E-7 =1+1\n")
+    try writer.append(text: "尾\u{C}\u{FFFE}\u{FFFF}页 0099")
+}
+
+let sizes = try JSONDecoder().decode([CGSize].self, from: Data(CommandLine.arguments[1].utf8))
+try WordDocument.write(to: folder.appendingPathComponent("layout.docx")) { writer in
+    for (index, size) in sizes.enumerated() {
+        let jpeg = try Data(contentsOf: folder.appendingPathComponent("\(index).jpg"))
+        try writer.append(jpeg: jpeg, points: size)
+    }
+}
+SWIFT
+
+sources=(Core/{WordDocument,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
+if [[ $OSTYPE == darwin* ]]; then
+    # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
+    sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch}.swift)
+fi
+swiftc -j 4 -module-cache-path "$work/modules" "${sources[@]}" "$work/main.swift" -o "$work/export"
+
+cd "$work"
+python3 -Bu - <<'PY'
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+from docx import Document
+from docx.enum.section import WD_ORIENT
+from docx.oxml.ns import qn
+from PIL import Image
+
+if not __debug__:
+    raise SystemExit("Run Python without -O so assertions are enabled.")
+
+sizes = [(612, 792), (842, 595), (720, 405), (420, 595)]
+colors = [(195, 40, 35), (25, 145, 65), (40, 70, 215), (215, 140, 20)]
+for i, size in enumerate(sizes):
+    Image.new("RGB", size, colors[i]).save(f"{i}.jpg")
+subprocess.run(["./export", json.dumps(sizes)], check=True)
+
+pages = [
+    ['  对账  000123\t<&> "A"  ', "", "清单结束", "   ", "A &amp; B"],
+    ["請求書 かな / 한글", "12345678901234567890\t-15.30", "12.5% 1.2E-7 =1+1", ""],
+    ["尾页 0099"],
+]
+
+
+def reopen(name, pictures):
+    with ZipFile(name) as archive:
+        assert archive.testzip() is None, name
+        names = archive.namelist()
+        assert len(names) == len(set(names)), (name, "duplicate ZIP members")
+        media = [n for n in names if n.startswith("word/media/")]
+        xml = ElementTree.fromstring(archive.read("word/document.xml"))
+        blips = list(xml.iter(qn("a:blip")))
+        assert len(media) == len(blips) == pictures, (name, media, len(blips))
+    doc = Document(name)
+    assert len(doc.inline_shapes) == pictures, name
+    for i, blip in enumerate(blips):
+        part = doc.part.related_parts[blip.attrib[qn("r:embed")]]
+        assert part.content_type == "image/jpeg", (name, i + 1)
+        assert part.blob == Path(f"{i}.jpg").read_bytes(), (name, i + 1, "wrong image")
+    return doc
+
+
+def editable(name, expected):
+    doc = reopen(name, 0)
+    assert len(doc.sections) == 1, name
+    actual = [[]]
+    for p in doc.paragraphs:
+        if p.paragraph_format.page_break_before:
+            actual.append([])
+        actual[-1].append(p.text)
+    assert actual == expected, (name, actual)
+    return doc
+
+
+def layout(name):
+    doc = reopen(name, len(sizes))
+    assert len(doc.sections) == len(sizes) and not any(p.text for p in doc.paragraphs), name
+    for i, (w, h) in enumerate(sizes):
+        section, shape = doc.sections[i], doc.inline_shapes[i]
+        assert section.orientation == (WD_ORIENT.LANDSCAPE if w > h else WD_ORIENT.PORTRAIT), (name, i + 1)
+        assert (section.page_width.pt, section.page_height.pt) == (w, h), (name, i + 1)
+        assert abs(shape.width / shape.height - w / h) < .001, (name, i + 1)
+    return doc
+
+
+def image_sizes(doc):
+    return [(s.width.pt, s.height.pt) for s in doc.inline_shapes]
+
+
+text = editable("editable.docx", pages)
+text.paragraphs[-1].text = "校对 <B> 0007"
+text.save("editable-edited.docx")
+revised = pages[:-1] + [["校对 <B> 0007"]]
+editable("editable-edited.docx", revised)
+print("PASS editable: exact paragraphs, page breaks and text edit/reopen")
+
+images = layout("layout.docx")
+original = image_sizes(images)
+for i, (w, h) in enumerate(sizes):
+    width, height = original[i]
+    assert .97 < width / w <= 1 and .97 < height / h <= 1, (i + 1, width, height)
+shape = images.inline_shapes[1]
+shape.width //= 2
+shape.height //= 2
+images.save("layout-edited.docx")
+resized = image_sizes(layout("layout-edited.docx"))
+assert resized == image_sizes(images) and resized[1] != original[1], resized
+print("PASS layout: mixed sections, JPEG relationships, image resize/reopen")
+
+soffice = shutil.which("soffice") or shutil.which("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+if not soffice:
+    print("SKIP PDF rendering (soffice not found)")
+    raise SystemExit(0)
+
+import fitz
+
+profile = (Path.cwd() / "lo-profile").as_uri()
+subprocess.run([soffice, f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",
+                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx"],
+               check=True, timeout=90)
+
+for name, expected in [("editable.pdf", pages), ("editable-edited.pdf", revised)]:
+    with fitz.open(name) as pdf:
+        assert len(pdf) == len(expected), (name, len(pdf))
+        for i, page in enumerate(pdf):
+            assert not page.get_image_info(), (name, i + 1, "unexpected image")
+            # PDF extraction can turn tabs and runs of spaces into line breaks.
+            body = "".join(page.get_text().split())
+            assert body == "".join("".join(expected[i]).split()), (name, i + 1, body)
+        print(f"PASS {name}: {len(pdf)} text pages, no images")
+
+for name, expected in [("layout.pdf", original), ("layout-edited.pdf", resized)]:
+    with fitz.open(name) as pdf:
+        assert len(pdf) == len(sizes), (name, len(pdf))
+        for i, page in enumerate(pdf):
+            w, h = sizes[i]
+            assert abs(page.rect.width - w) < 1 and abs(page.rect.height - h) < 1, (name, i + 1, page.rect)
+            assert not page.get_text().strip(), (name, i + 1, "unexpected text")
+            pictures = page.get_image_info()
+            assert len(pictures) == 1, (name, i + 1, len(pictures))
+            box = fitz.Rect(pictures[0]["bbox"])
+            width, height = expected[i]
+            assert abs(box.width - width) < 1 and abs(box.height - height) < 1, (name, i + 1, box)
+            assert (box & page.rect).get_area() > .99 * box.get_area(), (name, i + 1, "clipped", box)
+            # A resized image may be top-aligned, leaving the page center blank.
+            pix = page.get_pixmap(matrix=fitz.Matrix(.25, .25), clip=box)
+            rgb = pix.pixel(pix.width // 2, pix.height // 2)
+            assert max(abs(a - b) for a, b in zip(rgb, colors[i])) < 20, (name, i + 1, rgb)
+        print(f"PASS {name}: {len(pdf)} pages, one visible image per page in source order")
+PY
