@@ -4,7 +4,7 @@
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
-**第 42 版文档工具**　进入「文件 → 文档工坊」。从照片生成指定大小的 PDF，给证件加用途水印，核对表格后输出 Excel，或用工作流重复一组操作。已保存的内容在「文件 → 本地副本」。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
+**第 43 版文档工具**　进入「文件 → 文档工坊」。从照片生成指定大小的 PDF，给证件加用途水印，核对表格后输出 Excel，或用工作流重复一组操作。已保存的内容在「文件 → 本地副本」。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
 
 [竞品与交互依据](Docs/CompetitorAnalysis.md) · [文档需求](Docs/ProductRequirements.md) · [后续工作](Docs/FeatureRoadmap.md) · [依赖许可](Docs/Dependencies.md)
 
@@ -30,19 +30,19 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.24（42）兼容版开发构建（61058af）](https://github.com/2718056795-tech/iToolbox/actions/runs/51921331283)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,000,404 字节，SHA-256 为 `3d02cf4bdbf62d4b8f431da4393f73c08e6300fd360d0e4848d01ed2a87e72bc`。
+这是 [0.3.24（43）兼容版开发构建（60de602）](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987137)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,020,452 字节，SHA-256 为 `b5fd386b28608f53c07fc5aef5ef1e1874b183a8222afd3e41d7159c2d7a8a48`。
 
-上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.24（42）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)。上一版为 [0.3.23（41）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（40）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.24（43）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)。上一版为 [0.3.24（42）](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)。也可回退到 [0.3.23（41）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（40）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
 
-**第 42 版文档工坊**　iPhone 15 Pro Max 模拟器，iOS 26.2。[查看六张原图及测试结果](Docs/WorkshopTests.md)。
+**第 43 版文档工坊**　iPhone 15 Pro Max 模拟器，iOS 26.5。按阅读方向分别调整四边，表格用三角符号标出低置信度结果，文件大小未变时省去重复对比。[查看原图及测试结果](Docs/WorkshopTests.md)。
 
 | 文档工坊 | 调整图片顺序 | 工作流 |
 |:---:|:---:|:---:|
-| [![文档工坊](Docs/Screens/Workshop42/Home.png)](Docs/Screens/Workshop42/Home.png) | [![调整图片顺序](Docs/Screens/Workshop42/Order.png)](Docs/Screens/Workshop42/Order.png) | [![工作流](Docs/Screens/Workshop42/Flows.png)](Docs/Screens/Workshop42/Flows.png) |
+| [![文档工坊](Docs/Screens/Workshop43/Home.png)](Docs/Screens/Workshop43/Home.png) | [![调整图片顺序](Docs/Screens/Workshop43/Order.png)](Docs/Screens/Workshop43/Order.png) | [![工作流](Docs/Screens/Workshop43/Flows.png)](Docs/Screens/Workshop43/Flows.png) |
 
 **第 41 版的页内切换**　按住「实体」往「线框」滑，文字会随滑块逐渐变色，松手才切换显示方式。也可以直接轻点选项。Lens Data、笔记和视频转 GIF 等页面使用同一控件。iOS 26 起采用系统透明玻璃。开启「降低透明度」或「增强对比度」时改用实色，开启「减弱动态效果」或低电量模式时关闭回弹和缩放。
 

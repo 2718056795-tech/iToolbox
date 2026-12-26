@@ -2,6 +2,12 @@
 
 “已完成”指逻辑已有自动化验证。“待真机验证”指已有实现，仍需在 iPhone 检查显示、系统交互或实测。“受限”指可用性受数据源、签名或系统能力限制。所有硬件读数均须以本机为准。未做 iOS 27.3 真机验收。底栏为「充电」「文件」「工具」。文件页提供下载与传输、文档处理、文档转换、文字与表格、本机处理，工具页提供媒体处理、附近设备和专业工具。
 
+## 第 43 版 · 表格核对和 PDF 裁边
+
+[固定兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa) · [构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987137) · [专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987055) · [截图及测试记录](Docs/WorkshopTests.md)
+
+PDF 支持等距和分边裁剪，旋转页按屏幕所见方向调整。表格把系统文字候选分数较低的单元格标出来，保留内容供人工核对。原版与结果相同时简化大小提示。第 42 版签名、工作流、扫描和原有工具继续保留。
+
 ## 第 42 版 · 离线文档工坊
 
 [逐项矩阵](Docs/DocumentMatrix.md) · [实际测试与未验证范围](Docs/WorkshopTests.md) · [操作说明](Docs/Workshop.md)
