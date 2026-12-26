@@ -14,6 +14,7 @@
 | 2 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [920c8f15dc829ebcc6e256179bdc2883d09207a9](https://github.com/2718056795-tech/iToolbox/commit/920c8f15dc829ebcc6e256179bdc2883d09207a9) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 保留 PDF 嵌入图和软掩模，按原坐标锚定，限制图文混排不跨页 |
 | 3 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [47747378bf034e5350641e8a84837568798dbde0](https://github.com/2718056795-tech/iToolbox/commit/47747378bf034e5350641e8a84837568798dbde0) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 色带改为 DrawingML，折行合并，指向 dev 的 PR 跑测试但不发布产物 |
 | 4 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [78e24daf20309e398de9e2c38013e3d28a9a3471](https://github.com/2718056795-tech/iToolbox/commit/78e24daf20309e398de9e2c38013e3d28a9a3471) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修模拟器测试卡点，Word 表格字体与质量体检，dev 推送后发布 IPA 预发布直链 |
+| 4 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0155d29f51ebab6fb745a089c4cf86d7d2d72e0d](https://github.com/2718056795-tech/iToolbox/commit/0155d29f51ebab6fb745a089c4cf86d7d2d72e0d) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 4 轮根因、实测和历史链接索引 |
 
 ## 1. 上一版 Grok 改动审计
 
