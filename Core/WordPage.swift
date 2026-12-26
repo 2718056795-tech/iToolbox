@@ -37,8 +37,18 @@ struct WordGraphic {
     let rect: CGRect
 }
 
+/// Axis-aligned PDF fill or rule. Word stores these as DrawingML rectangles
+/// so print stays sharp instead of resampling a one-pixel PNG strip.
+struct WordShape {
+    let rect: CGRect
+    let fill: UInt32?
+    let stroke: UInt32?
+    let lineWidth: CGFloat
+}
+
 struct WordPage {
     let points: CGSize
     let lines: [WordLine]
     let graphics: [WordGraphic]
+    var shapes: [WordShape] = []
 }

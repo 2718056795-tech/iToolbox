@@ -25,6 +25,7 @@ enum WordDocument {
         fileprivate var count = 0
         fileprivate var mixedSection: String?
         fileprivate var graphicCount = 0
+        fileprivate var drawingCount = 0
 
         mutating func append(text input: String) throws {
             try Task.checkCancellation()
@@ -157,7 +158,7 @@ enum WordDocument {
         mutating func append(mixed page: WordPage) throws {
             try Task.checkCancellation()
             guard count == 0 || mixedSection != nil else { throw invalid }
-            guard page.lines.count <= 16_384, page.graphics.count <= 4092 - graphicCount else { throw large }
+            guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
             let layout = try WordLayout(page)
             if let section = mixedSection {
                 text += spacer(20, section: section)
@@ -173,7 +174,9 @@ enum WordDocument {
             for image in page.graphics {
                 try Task.checkCancellation()
                 graphicCount += 1
+                drawingCount += 1
                 let id = graphicCount
+                let drawingId = drawingCount
                 try archive.add("word/media/image\(id).png", image.png)
                 let unit = layout.scale * 12_700
                 let x = Int((image.rect.minX * unit).rounded())
@@ -181,15 +184,44 @@ enum WordDocument {
                 let cx = max(1, Int((image.rect.width * unit).rounded()))
                 let cy = max(1, Int((image.rect.height * unit).rounded()))
                 text += """
-                    <w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="\(id)" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">
+                    <w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="\(drawingId)" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">
                     <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>\(x)</wp:posOffset></wp:positionH>
                     <wp:positionV relativeFrom="page"><wp:posOffset>\(y)</wp:posOffset></wp:positionV>
-                    <wp:extent cx="\(cx)" cy="\(cy)"/><wp:wrapNone/><wp:docPr id="\(id)" name="Image \(id)"/>
+                    <wp:extent cx="\(cx)" cy="\(cy)"/><wp:wrapNone/><wp:docPr id="\(drawingId)" name="Image \(id)"/>
                     <a:graphic><a:graphicData uri="\(drawing)/picture"><pic:pic>
                     <pic:nvPicPr><pic:cNvPr id="\(id)" name="image\(id).png"/><pic:cNvPicPr/></pic:nvPicPr>
                     <pic:blipFill><a:blip r:embed="rId\(id)"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
                     <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm>
                     <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>
+                    </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>
+                    """
+                guard text.utf8.count <= xmlLimit else { throw large }
+            }
+            for shape in page.shapes {
+                try Task.checkCancellation()
+                drawingCount += 1
+                let id = drawingCount
+                let unit = layout.scale * 12_700
+                let x = Int((shape.rect.minX * unit).rounded())
+                let y = Int((shape.rect.minY * unit).rounded())
+                let cx = max(1, Int((shape.rect.width * unit).rounded()))
+                let cy = max(1, Int((shape.rect.height * unit).rounded()))
+                let fill = shape.fill.map { String(format: "<a:solidFill><a:srgbClr val=\"%06X\"/></a:solidFill>", $0 & 0xffffff) }
+                    ?? "<a:noFill/>"
+                let lineWidth = max(0, Int((shape.lineWidth * unit).rounded()))
+                let stroke = shape.stroke.map {
+                    "<a:ln w=\"\(max(1, lineWidth))\"><a:solidFill><a:srgbClr val=\"\(String(format: "%06X", $0 & 0xffffff))\"/></a:solidFill></a:ln>"
+                } ?? "<a:ln><a:noFill/></a:ln>"
+                text += """
+                    <w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="\(id)" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">
+                    <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>\(x)</wp:posOffset></wp:positionH>
+                    <wp:positionV relativeFrom="page"><wp:posOffset>\(y)</wp:posOffset></wp:positionV>
+                    <wp:extent cx="\(cx)" cy="\(cy)"/><wp:wrapNone/><wp:docPr id="\(id)" name="Shape \(id)"/>
+                    <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                    <wps:wsp><wps:cNvSpPr/><wps:spPr>
+                    <a:xfrm><a:off x="0" y="0"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm>
+                    <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>\(fill)\(stroke)
+                    </wps:spPr><wps:bodyPr/></wps:wsp>
                     </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>
                     """
                 guard text.utf8.count <= xmlLimit else { throw large }
@@ -310,7 +342,9 @@ enum WordDocument {
                     <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>\(bold)<w:color w:val="\(color)"/>
                     \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
                     """
-                if let previous, line.rect.minX - previous.rect.maxX > line.fontSize * 0.12,
+                if let previous, line.rect.minY - previous.rect.maxY > line.fontSize * 0.15 {
+                    text += #"</w:t><w:br/><w:t xml:space="preserve">"#
+                } else if let previous, line.rect.minX - previous.rect.maxX > line.fontSize * 0.12,
                     previous.text.last?.isWhitespace == false, line.text.first?.isWhitespace == false { text += " " }
                 try appendRunText(line.text)
                 text += "</w:t></w:r>"
@@ -379,7 +413,7 @@ enum WordDocument {
                     """) : imageBody()
             let xml = """
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <w:document xmlns:w="\(word)" xmlns:r="\(office)" xmlns:wp="\(drawing)/wordprocessingDrawing" xmlns:a="\(drawing)/main" xmlns:pic="\(drawing)/picture"><w:body>
+                <w:document xmlns:w="\(word)" xmlns:r="\(office)" xmlns:wp="\(drawing)/wordprocessingDrawing" xmlns:a="\(drawing)/main" xmlns:pic="\(drawing)/picture" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>
                 \(body)</w:body></w:document>
                 """
             guard xml.utf8.count <= xmlLimit else { throw large }

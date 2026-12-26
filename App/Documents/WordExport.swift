@@ -37,7 +37,9 @@ enum WordExport {
                             let lines = try PDFWordLines.read(page, points: points) ?? []
                             try PDFProcessor.check(progress)
                             let natives = (try? PDFWordImages.extract(page, points: points)) ?? []
-                            let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines, natives: natives)
+                            let shapes = (try? PDFWordVectors.extract(page, points: points)) ?? []
+                            let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines,
+                                                                  natives: natives, shapes: shapes)
                             if mixed.lines.isEmpty {
                                 imagePages += 1
                             } else {

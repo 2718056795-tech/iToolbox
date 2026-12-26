@@ -235,6 +235,34 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains("<wp:posOffset>\(logoY)</wp:posOffset>"))
     }
 
+    func testDrawingMLShapesAndWrappedParagraphStayEditable() throws {
+        let url = try destination()
+        let banner = WordShape(rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7),
+                               fill: 0x366092, stroke: nil, lineWidth: 0)
+        let rule = WordShape(rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 1.8),
+                             fill: 0x366092, stroke: nil, lineWidth: 0)
+        let page = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
+            WordLine(text: "Hello wrapped", rect: CGRect(x: 40, y: 200, width: 120, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A),
+            WordLine(text: "sentence here", rect: CGRect(x: 40, y: 214, width: 120, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A),
+            WordLine(text: "17.25", rect: CGRect(x: 500, y: 250, width: 50, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A)
+        ], graphics: [], shapes: [banner, rule])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("wps:wsp"))
+        XCTAssertTrue(doc.contains(#"<a:prstGeom prst="rect">"#))
+        XCTAssertTrue(doc.contains(#"<a:srgbClr val="366092"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: "wps:wsp").count - 1, 4)
+        XCTAssertTrue(doc.contains("<w:br/>"))
+        XCTAssertTrue(doc.contains("Hello wrapped"))
+        XCTAssertTrue(doc.contains("sentence here"))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
+        XCTAssertFalse(doc.contains("word/media/image"))
+    }
+
     func testCancellationBetweenPagesCleansUpArchive() async throws {
         let url = try destination()
         let page = WordPage(points: portrait, lines: [], graphics: [

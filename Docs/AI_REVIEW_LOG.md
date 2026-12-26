@@ -194,7 +194,43 @@
 - `bash scripts/check-word.sh`：mixed 样本改为 A4 后再次通过；仍跳过 soffice PDF 渲染。
 - 未跑：PDFKit 提取原图、iOS 编译、打印对照。Linux 不能执行 `PDFWordImages`。
 
-## 9. 下一轮优先级
+## 9. 第 3 轮迭代记录
+
+对照样例仍只在本地阅读。本轮确认：页面内容流里有填充矩形和大量字形描边；只有填充矩形和细长色带适合改写成 DrawingML。字形描边继续留在文字层，避免把每个字画成小方框。
+
+### 改动文件
+
+- `Core/WordPage.swift`：新增 `WordShape`。
+- `Core/WordDocument.swift`：用 `wps:wsp` + `prstGeom rect` 写出填充色和线宽；图片关系 ID 仍只对应 PNG。
+- `Core/WordLayout.swift`：同列、非金额的自然折行合并成一段，中间插入换行。
+- `App/Documents/PDFWordVectors.swift`：解析 `re` / `f` / `f*` 等矩形，忽略过小的字形块。
+- `App/Documents/PDFWordImages.swift`：递归读取 Form XObject，软掩模缺省按灰度处理，并允许掩模尺寸与原图不同。
+- `App/Documents/PDFWordArtwork.swift`、`WordExport.swift`：矢量矩形写入页面，并从残余栅格中遮掉。
+- `.github/workflows/documents.yml`、`dev.yml`、`dev-ui.yml`：指向 `dev` 的 PR 触发测试和构建校验，不上传 IPA、截图或日志。
+- `Tests/WordLayoutTests.swift`、`scripts/check-word.sh`：脱敏样本检查 DrawingML、透明 PNG、折行合并和单页。
+
+### 方案取舍
+
+- 选 DrawingML 矩形，不选继续裁薄 PNG：打印更清晰，对照页的色带正好是轴对齐填充。
+- 不把全部路径转成自定义几何：曲线和字形描边数量大，容易把文字再画一遍。
+- 折行合并只作用于单列非金额行：表格行和右对齐数字保持原结构。
+- PR CI 只做校验，不上传产物，避免把未发布构建当成可下载版本。
+
+### 实测
+
+- `swift test`：**484 项通过，0 失败**。
+- `bash scripts/check-word.sh`：mixed 样本通过，含 DrawingML 与透明 PNG；仍跳过 soffice。
+- `python3 -m py_compile` 校验脚本通过。`verify-ipa.py` 仍只验证到旧包 0.3.29 (49)。
+- `verify-workshop-output.py` 未跑，没有 workshop 产物。
+- PDFKit 矢量/图片提取要等本 PR 的 macOS CI。
+
+### 下一轮
+
+1. 根据 PR CI 修 macOS 编译或 PDFKit 提取失败。
+2. 表格列边界改用各列左右边缘的中位数，减少金额列漂移。
+3. 有 workshop 产物后复读 mixed.docx 的图、色带和页脚。
+
+## 10. 下一轮优先级
 
 1. P0：macOS 跑通 workshop 与导入 UI 测试，并用脱敏合成 PDF 验证原图提取和单页打印。
 2. P0：双语标签跨行单元格，减少为保行高而缩小字号。

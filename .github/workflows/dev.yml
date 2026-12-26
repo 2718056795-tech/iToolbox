@@ -13,12 +13,14 @@ on:
       - document-tests.yml
       - scripts/test-workshop.sh
       - .github/workflows/documents.yml
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test-build:
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
     concurrency:
       group: itoolbox-build-${{ github.ref }}
       cancel-in-progress: true
@@ -48,6 +50,7 @@ jobs:
       - name: Build compatibility IPA
         run: ./scripts/build.sh compatible
       - name: Upload LiveContainer build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-compatible
@@ -57,6 +60,7 @@ jobs:
       - name: Build standalone IPA
         run: ./scripts/build.sh standalone
       - name: Upload standalone build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-standalone
@@ -69,7 +73,7 @@ jobs:
           set -eo pipefail
           bash scripts/test-drive.sh 2>&1 | tee dist/drive.log
       - name: Upload logs
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: build-logs

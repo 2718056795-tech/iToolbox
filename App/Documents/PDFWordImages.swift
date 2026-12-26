@@ -19,35 +19,57 @@ enum PDFWordImages {
         guard CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources), let resources else { return [] }
         var xobjects: CGPDFDictionaryRef?
         guard CGPDFDictionaryGetDictionary(resources, "XObject", &xobjects), let xobjects else { return [] }
-        let images = decodeImages(xobjects)
+        var images = [String: Data]()
+        var forms = [String: CGPDFStreamRef]()
+        collect(xobjects, images: &images, forms: &forms, depth: 0)
         guard !images.isEmpty else { return [] }
-        let placements = placements(in: ref, crop: layout.crop, rotation: angle, points: points)
+        let placements = placements(in: ref, crop: layout.crop, rotation: angle, points: points,
+                                    images: images, forms: forms, depth: 0)
         var graphics = [WordGraphic]()
         for item in placements {
             try Task.checkCancellation()
-            guard let png = images[item.name], item.rect.width > 0.5, item.rect.height > 0.5,
+            guard item.rect.width > 0.5, item.rect.height > 0.5,
                   layout.crop.intersects(item.pdfRect) else { continue }
-            graphics.append(WordGraphic(png: png, rect: item.rect))
+            graphics.append(WordGraphic(png: item.png, rect: item.rect))
         }
         return graphics
     }
 
-    private static func decodeImages(_ xobjects: CGPDFDictionaryRef) -> [String: Data] {
-        var images = [String: Data]()
+    private static func collect(_ xobjects: CGPDFDictionaryRef, images: inout [String: Data],
+                                forms: inout [String: CGPDFStreamRef], depth: Int) {
+        guard depth < 6 else { return }
+        var pendingForms = [CGPDFStreamRef]()
         CGPDFDictionaryApplyBlock(xobjects, { key, object, _ in
             let name = String(cString: key)
             var stream: CGPDFStreamRef?
             guard CGPDFObjectGetValue(object, .stream, &stream), let stream,
                   let dictionary = CGPDFStreamGetDictionary(stream) else { return true }
             var subtype: UnsafePointer<CChar>?
-            guard CGPDFDictionaryGetName(dictionary, "Subtype", &subtype),
-                  let subtype, String(cString: subtype) == "Image" else { return true }
-            if let png = png(from: stream, dictionary: dictionary) {
-                images[name] = png
+            guard CGPDFDictionaryGetName(dictionary, "Subtype", &subtype), let subtype else { return true }
+            switch String(cString: subtype) {
+            case "Image":
+                if images[name] == nil, let png = png(from: stream, dictionary: dictionary) {
+                    images[name] = png
+                }
+            case "Form":
+                if forms[name] == nil {
+                    forms[name] = stream
+                    pendingForms.append(stream)
+                }
+            default:
+                break
             }
             return true
         }, nil)
-        return images
+        for stream in pendingForms {
+            guard let dictionary = CGPDFStreamGetDictionary(stream) else { continue }
+            var resources: CGPDFDictionaryRef?
+            var nested: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources), let resources,
+               CGPDFDictionaryGetDictionary(resources, "XObject", &nested), let nested {
+                collect(nested, images: &images, forms: &forms, depth: depth + 1)
+            }
+        }
     }
 
     private static func png(from stream: CGPDFStreamRef, dictionary: CGPDFDictionaryRef) -> Data? {
@@ -94,18 +116,25 @@ enum PDFWordImages {
             }
         }
         var array: CGPDFArrayRef?
-        if CGPDFDictionaryGetArray(dictionary, "ColorSpace", &array), let array, CGPDFArrayGetCount(array) >= 2 {
+        if CGPDFDictionaryGetArray(dictionary, "ColorSpace", &array), let array, CGPDFArrayGetCount(array) >= 1 {
             var spaceName: UnsafePointer<CChar>?
-            if CGPDFArrayGetName(array, 0, &spaceName), let spaceName, String(cString: spaceName) == "ICCBased" {
-                var stream: CGPDFStreamRef?
-                if CGPDFArrayGetStream(array, 1, &stream), let stream,
-                   let icc = CGPDFStreamGetDictionary(stream) {
-                    var n: CGPDFInteger = 0
-                    if CGPDFDictionaryGetInteger(icc, "N", &n) { return Int(n) }
+            if CGPDFArrayGetName(array, 0, &spaceName), let spaceName {
+                switch String(cString: spaceName) {
+                case "ICCBased" where CGPDFArrayGetCount(array) >= 2:
+                    var stream: CGPDFStreamRef?
+                    if CGPDFArrayGetStream(array, 1, &stream), let stream,
+                       let icc = CGPDFStreamGetDictionary(stream) {
+                        var n: CGPDFInteger = 0
+                        if CGPDFDictionaryGetInteger(icc, "N", &n) { return Int(n) }
+                    }
+                case "CalGray", "DeviceGray": return 1
+                case "CalRGB", "DeviceRGB": return 3
+                default: break
                 }
             }
         }
-        return 0
+        // Soft masks often omit ColorSpace and are a single gray channel.
+        return 1
     }
 
     private static func applySoftMask(_ image: CGImage, dictionary: CGPDFDictionaryRef) -> CGImage? {
@@ -113,8 +142,13 @@ enum PDFWordImages {
         guard CGPDFDictionaryGetStream(dictionary, "SMask", &stream), let stream,
               let maskDict = CGPDFStreamGetDictionary(stream) else { return image }
         var format = CGPDFDataFormat.raw
+        var maskWidth: CGPDFInteger = 0, maskHeight: CGPDFInteger = 0
+        CGPDFDictionaryGetInteger(maskDict, "Width", &maskWidth)
+        CGPDFDictionaryGetInteger(maskDict, "Height", &maskHeight)
+        let widthForMask = maskWidth > 0 ? Int(maskWidth) : image.width
+        let heightForMask = maskHeight > 0 ? Int(maskHeight) : image.height
         guard let copied = CGPDFStreamCopyData(stream, &format), format == .raw,
-              let mask = bitmap(copied as Data, width: image.width, height: image.height, dictionary: maskDict)
+              let mask = bitmap(copied as Data, width: widthForMask, height: heightForMask, dictionary: maskDict)
         else { return image }
         let width = image.width, height = image.height
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -141,16 +175,26 @@ enum PDFWordImages {
     }
 
     private struct Placement {
-        let name: String
+        let png: Data
         let pdfRect: CGRect
         let rect: CGRect
     }
 
-    private static func placements(in page: CGPDFPage, crop: CGRect, rotation: Int, points: CGSize) -> [Placement] {
-        guard let data = content(page), let text = String(data: data, encoding: .isoLatin1) ?? String(data: data, encoding: .ascii)
+    private static func placements(in page: CGPDFPage, crop: CGRect, rotation: Int, points: CGSize,
+                                   images: [String: Data], forms: [String: CGPDFStreamRef], depth: Int) -> [Placement] {
+        guard let data = content(page) else { return [] }
+        return placements(in: data, ctm: .identity, crop: crop, rotation: rotation, points: points,
+                          images: images, forms: forms, depth: depth)
+    }
+
+    private static func placements(in data: Data, ctm start: CGAffineTransform, crop: CGRect, rotation: Int,
+                                   points: CGSize, images: [String: Data], forms: [String: CGPDFStreamRef],
+                                   depth: Int) -> [Placement] {
+        guard depth < 6,
+              let text = String(data: data, encoding: .isoLatin1) ?? String(data: data, encoding: .ascii)
         else { return [] }
         let tokens = tokenize(text)
-        var ctm = CGAffineTransform.identity
+        var ctm = start
         var stack = [CGAffineTransform]()
         var result = [Placement]()
         var index = 0
@@ -159,7 +203,7 @@ enum PDFWordImages {
             if token == "q" {
                 stack.append(ctm)
             } else if token == "Q" {
-                ctm = stack.popLast() ?? .identity
+                ctm = stack.popLast() ?? start
             } else if token == "cm", index >= 6,
                       let a = Double(tokens[index - 6]), let b = Double(tokens[index - 5]),
                       let c = Double(tokens[index - 4]), let d = Double(tokens[index - 3]),
@@ -168,8 +212,26 @@ enum PDFWordImages {
             } else if token == "Do", index >= 1, tokens[index - 1].hasPrefix("/") {
                 let name = String(tokens[index - 1].dropFirst())
                 let pdfRect = CGRect(x: 0, y: 0, width: 1, height: 1).applying(ctm)
-                if let rect = display(pdfRect, crop: crop, rotation: rotation, points: points) {
-                    result.append(Placement(name: name, pdfRect: pdfRect, rect: rect))
+                if let png = images[name], let rect = display(pdfRect, crop: crop, rotation: rotation, points: points) {
+                    result.append(Placement(png: png, pdfRect: pdfRect, rect: rect))
+                } else if let form = forms[name], let dictionary = CGPDFStreamGetDictionary(form) {
+                    var format = CGPDFDataFormat.raw
+                    if let copied = CGPDFStreamCopyData(form, &format) {
+                        var nested = ctm
+                        var matrix: CGPDFArrayRef?
+                        if CGPDFDictionaryGetArray(dictionary, "Matrix", &matrix), let matrix, CGPDFArrayGetCount(matrix) == 6 {
+                            var values = [CGFloat](repeating: 0, count: 6)
+                            for i in 0..<6 {
+                                var number: CGPDFReal = 0
+                                if CGPDFArrayGetNumber(matrix, i, &number) { values[i] = CGFloat(number) }
+                            }
+                            nested = CGAffineTransform(a: values[0], b: values[1], c: values[2], d: values[3],
+                                                       tx: values[4], ty: values[5]).concatenating(ctm)
+                        }
+                        result.append(contentsOf: placements(in: copied as Data, ctm: nested, crop: crop,
+                                                             rotation: rotation, points: points,
+                                                             images: images, forms: forms, depth: depth + 1))
+                    }
                 }
             }
             index += 1

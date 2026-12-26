@@ -1,0 +1,170 @@
+import PDFKit
+import UIKit
+
+/// Extract filled rectangles and long rules from the page content stream.
+/// Glyph outlines are stroked paths with tiny bounds; those stay in the text
+/// layer and must not become DrawingML boxes.
+enum PDFWordVectors {
+    static func extract(_ page: PDFPage, points: CGSize) throws -> [WordShape] {
+        try Task.checkCancellation()
+        guard let ref = page.pageRef else { return [] }
+        let angle = (page.rotation % 360 + 360) % 360
+        guard angle % 90 == 0,
+              let layout = PDFRaster.png.layout(mediaBox: ref.getBoxRect(.mediaBox),
+                                                cropBox: ref.getBoxRect(.cropBox),
+                                                sourceRotation: angle, rotation: 0),
+              let data = content(ref),
+              let text = String(data: data, encoding: .isoLatin1) ?? String(data: data, encoding: .ascii)
+        else { return [] }
+        return shapes(in: tokenize(text), crop: layout.crop, rotation: angle, points: points)
+    }
+
+    private struct State {
+        var ctm = CGAffineTransform.identity
+        var fill: UInt32 = 0
+        var stroke: UInt32 = 0
+        var lineWidth: CGFloat = 1
+        var rects = [CGRect]()
+    }
+
+    private static func shapes(in tokens: [String], crop: CGRect, rotation: Int, points: CGSize) -> [WordShape] {
+        var state = State()
+        var stack = [State]()
+        var result = [WordShape]()
+        var index = 0
+        while index < tokens.count {
+            let token = tokens[index]
+            switch token {
+            case "q":
+                stack.append(state)
+            case "Q":
+                state = stack.popLast() ?? State()
+            case "cm" where index >= 6:
+                if let matrix = matrix(tokens, at: index) {
+                    state.ctm = matrix.concatenating(state.ctm)
+                }
+            case "w" where index >= 1:
+                if let width = Double(tokens[index - 1]) { state.lineWidth = CGFloat(width) }
+            case "g" where index >= 1:
+                if let gray = Double(tokens[index - 1]) { state.fill = rgb(gray, gray, gray) }
+            case "G" where index >= 1:
+                if let gray = Double(tokens[index - 1]) { state.stroke = rgb(gray, gray, gray) }
+            case "rg" where index >= 3:
+                if let r = Double(tokens[index - 3]), let g = Double(tokens[index - 2]), let b = Double(tokens[index - 1]) {
+                    state.fill = rgb(r, g, b)
+                }
+            case "RG" where index >= 3:
+                if let r = Double(tokens[index - 3]), let g = Double(tokens[index - 2]), let b = Double(tokens[index - 1]) {
+                    state.stroke = rgb(r, g, b)
+                }
+            case "re" where index >= 4:
+                if let x = Double(tokens[index - 4]), let y = Double(tokens[index - 3]),
+                   let w = Double(tokens[index - 2]), let h = Double(tokens[index - 1]) {
+                    state.rects.append(CGRect(x: x, y: y, width: w, height: h).applying(state.ctm))
+                }
+            case "f", "f*", "F", "B", "B*", "b", "b*", "S", "s":
+                let filled = token == "f" || token == "f*" || token == "F" || token.hasPrefix("B") || token.hasPrefix("b")
+                let stroked = token == "S" || token == "s" || token.hasPrefix("B") || token.hasPrefix("b")
+                for rect in state.rects {
+                    if let shape = shape(rect, fill: filled ? state.fill : nil,
+                                         stroke: stroked ? state.stroke : nil,
+                                         lineWidth: state.lineWidth, crop: crop, rotation: rotation, points: points) {
+                        result.append(shape)
+                    }
+                }
+                state.rects.removeAll()
+            case "n":
+                state.rects.removeAll()
+            default:
+                break
+            }
+            index += 1
+        }
+        return result
+    }
+
+    private static func shape(_ pdfRect: CGRect, fill: UInt32?, stroke: UInt32?, lineWidth: CGFloat,
+                              crop: CGRect, rotation: Int, points: CGSize) -> WordShape? {
+        let box = pdfRect.standardized
+        // Ignore hairlines that are really glyph pieces, and ignore full-page paper.
+        let longRule = (box.width >= 24 && box.height <= 6) || (box.height >= 24 && box.width <= 6)
+        let block = box.width >= 12 && box.height >= 8
+        guard longRule || block, box.width < points.width * 0.98 || box.height < points.height * 0.98 else { return nil }
+        guard let rect = display(box, crop: crop, rotation: rotation, points: points) else { return nil }
+        return WordShape(rect: rect, fill: fill, stroke: stroke, lineWidth: max(0.25, lineWidth))
+    }
+
+    private static func matrix(_ tokens: [String], at index: Int) -> CGAffineTransform? {
+        guard let a = Double(tokens[index - 6]), let b = Double(tokens[index - 5]),
+              let c = Double(tokens[index - 4]), let d = Double(tokens[index - 3]),
+              let e = Double(tokens[index - 2]), let f = Double(tokens[index - 1]) else { return nil }
+        return CGAffineTransform(a: a, b: b, c: c, d: d, tx: e, ty: f)
+    }
+
+    private static func rgb(_ r: Double, _ g: Double, _ b: Double) -> UInt32 {
+        func byte(_ value: Double) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
+        return byte(r) << 16 | byte(g) << 8 | byte(b)
+    }
+
+    private static func content(_ page: CGPDFPage) -> Data? {
+        guard let dictionary = page.dictionary else { return nil }
+        var stream: CGPDFStreamRef?
+        if CGPDFDictionaryGetStream(dictionary, "Contents", &stream), let stream {
+            var format = CGPDFDataFormat.raw
+            return CGPDFStreamCopyData(stream, &format) as Data?
+        }
+        var array: CGPDFArrayRef?
+        guard CGPDFDictionaryGetArray(dictionary, "Contents", &array), let array else { return nil }
+        var data = Data()
+        for i in 0..<CGPDFArrayGetCount(array) {
+            var item: CGPDFStreamRef?
+            guard CGPDFArrayGetStream(array, i, &item), let item else { continue }
+            var format = CGPDFDataFormat.raw
+            if let part = CGPDFStreamCopyData(item, &format) {
+                data.append(part as Data)
+                data.append(0x0a)
+            }
+        }
+        return data.isEmpty ? nil : data
+    }
+
+    private static func tokenize(_ text: String) -> [String] {
+        var tokens = [String]()
+        var current = ""
+        var literal = false
+        for character in text {
+            if literal {
+                if character == ")" { literal = false }
+                continue
+            }
+            if character == "(" { literal = true; continue }
+            if character.isWhitespace || "[]{}<>".contains(character) {
+                if !current.isEmpty { tokens.append(current); current = "" }
+                continue
+            }
+            current.append(character)
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
+    }
+
+    private static func display(_ box: CGRect, crop: CGRect, rotation: Int, points: CGSize) -> CGRect? {
+        guard box.width > 0, box.height > 0, crop.insetBy(dx: -1, dy: -1).intersects(box) else { return nil }
+        let clipped = box.intersection(crop)
+        guard !clipped.isEmpty else { return nil }
+        switch rotation {
+        case 0:
+            return CGRect(x: clipped.minX - crop.minX, y: crop.maxY - clipped.maxY,
+                          width: clipped.width, height: clipped.height)
+        case 90:
+            return CGRect(x: clipped.minY - crop.minY, y: clipped.minX - crop.minX,
+                          width: clipped.height, height: clipped.width)
+        case 180:
+            return CGRect(x: crop.maxX - clipped.maxX, y: clipped.minY - crop.minY,
+                          width: clipped.width, height: clipped.height)
+        default:
+            return CGRect(x: crop.maxY - clipped.maxY, y: crop.maxX - clipped.maxX,
+                          width: clipped.height, height: clipped.width)
+        }
+    }
+}

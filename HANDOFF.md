@@ -25,17 +25,17 @@
 
 ## 本轮已改
 
-- PDF 转 Word：同列叠行与跨列同行分开判断；字号能放下就保留原大小；拆行后的右侧金额仍右对齐。嵌入图优先按原 XObject 和软掩模写出，并按 PDF 坐标锚定。最后一行限制在页内，避免页脚把一页撑成两页。合成样本覆盖 A4、透明标志、双语标签、金额、前导零和页脚。对照用的私人 PDF / DOCX 没有入库。
+- PDF 转 Word：同列叠行与跨列同行分开判断；字号能放下就保留原大小；拆行后的右侧金额仍右对齐。嵌入图优先按原 XObject 和软掩模写出，并按 PDF 坐标锚定。色带和分隔线改写成 DrawingML 矩形，并从栅格层去掉。同列自然折行会合并成可编辑段落。最后一行限制在页内。合成样本覆盖 A4、透明标志、矢量色带、双语标签、金额、前导零和页脚。对照用的私人 PDF / DOCX 没有入库。
 - 文件导入：选择器关闭期间重试呈现；路径含 `Inbox` 的副本立即取样；协调读取失败后回退到已授权 URL。
 - 归类：搜索可找到「图文混排」「DOCX」「文档识字」；已打开 PDF 的「更多」可转 JPG 和长图。原有工具都还在。
-- CI：`documents.yml` 现在会因 `Core/Word*.swift`、`App/UI/ToolsView.swift`、导入与 Word 测试而触发。
+- CI：`documents.yml` 现在会因 `Core/Word*.swift`、`App/UI/ToolsView.swift`、导入与 Word 测试而触发。指向 `dev` 的 pull request 会跑文档测试、核心测试和模拟器测试，但不上传 IPA 或截图产物。
 
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。没有 Xcode、模拟器、soffice。
 
-- `swift test`：**483 项通过，0 失败**。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 现为 A4、透明标志和页脚结构。`SKIP PDF rendering (soffice not found)`。
+- `swift test`：**484 项通过，0 失败**。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 现为 A4、透明标志、DrawingML 色带和页脚结构。`SKIP PDF rendering (soffice not found)`。
 - `python3 scripts/verify-ipa.py Downloads/iToolbox-compatible.ipa compatible`：旧包 **0.3.29 (49)** 结构通过，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA。
 
@@ -43,7 +43,7 @@ Linux 上 `ImportItemTests` 只跑了不含 `UniformTypeIdentifiers` 的 15 项�
 
 ## 待 macOS CI / 真机
 
-1. macOS `swift test`，确认 UTI / Inbox 用例。
+1. 等 PR #1 的 macOS CI：`swift test`、workshop、模拟器导入与导航。确认 UTI / Inbox 用例，以及 PDFKit 能否抽出嵌入图和矢量矩形。
 2. `bash scripts/test-workshop.sh`，再用 `python3 scripts/verify-workshop-output.py dist/screens/proof` 复读 `mixed.docx`。
 3. 构建两种 IPA，用 `scripts/verify-ipa.py` 核对 `0.3.31 (51)`。
 4. 模拟器跑文件导入、PDF 更多菜单、搜索和图文混排。

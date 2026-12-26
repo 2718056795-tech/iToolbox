@@ -80,6 +80,13 @@ struct WordLayout {
             try validate(image.rect)
             guard image.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw WordDocument.invalid }
         }
+        for shape in page.shapes {
+            try validate(shape.rect)
+            guard shape.lineWidth.isFinite, shape.lineWidth >= 0, shape.lineWidth < 100 else {
+                throw WordDocument.invalid
+            }
+            guard shape.fill != nil || shape.stroke != nil else { throw WordDocument.invalid }
+        }
         var remaining = WordDocument.xmlLimit
         var lines = [WordLine]()
         for line in page.lines {
@@ -149,7 +156,40 @@ struct WordLayout {
             last = Row(top: last.top, height: heightLeft, cells: last.cells)
             result[result.count - 1] = last
         }
-        rows = result
+        rows = Self.mergeWrappedParagraphs(result)
+    }
+
+    /// Join naturally wrapped single-column lines into one editable paragraph.
+    /// Table rows and numeric columns stay split so amounts keep their alignment.
+    private static func mergeWrappedParagraphs(_ rows: [Row]) -> [Row] {
+        var merged = [Row]()
+        var index = 0
+        while index < rows.count {
+            var current = rows[index]
+            var next = index + 1
+            while next < rows.count, canMerge(current, rows[next]) {
+                var runs = current.cells[0].runs
+                runs.append(contentsOf: rows[next].cells[0].runs)
+                let cell = Cell(runs: runs, left: min(current.cells[0].left, rows[next].cells[0].left),
+                                right: max(current.cells[0].right, rows[next].cells[0].right))
+                let bottom = rows[next].top + rows[next].height
+                current = Row(top: current.top, height: max(current.height, bottom - current.top), cells: [cell])
+                next += 1
+            }
+            merged.append(current)
+            index = next
+        }
+        return merged
+    }
+
+    private static func canMerge(_ first: Row, _ second: Row) -> Bool {
+        guard first.cells.count == 1, second.cells.count == 1 else { return false }
+        let left = first.cells[0], right = second.cells[0]
+        guard abs(left.left - right.left) <= 80 else { return false }
+        guard second.top - first.top <= max(first.height, second.height) * 2 else { return false }
+        let leftAmount = left.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
+        let rightAmount = right.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
+        return !leftAmount && !rightAmount
     }
 
     /// Intersect the whitespace between columns across neighbouring rows.

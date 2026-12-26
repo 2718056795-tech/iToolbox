@@ -39,7 +39,6 @@ func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CG
              fontSize: size, bold: false, color: 0x10203A)
 }
 let mixedPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJklEQVR4nGM8ISfHgA8w4ZVlYGBgQWL/R5NjJMoEyhUgu4GRLBMA0E8CGQ2G8E8AAAAASUVORK5CYII=")!
-let bannerPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGMU8VzBQAgwEVQxqmgAFAEA2KkBHQF5VL0AAAAASUVORK5CYII=")!
 try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer in
     try writer.append(mixed: WordPage(
         points: CGSize(width: 595.276, height: 841.89),
@@ -52,8 +51,11 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
             fragment("請求書", x: 24, y: 812, width: 48, height: 12, size: 7.2)
         ],
         graphics: [
-            WordGraphic(png: mixedPNG, rect: CGRect(x: 26.11, y: 22.47, width: 136.59, height: 49.63)),
-            WordGraphic(png: bannerPNG, rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7))
+            WordGraphic(png: mixedPNG, rect: CGRect(x: 26.11, y: 22.47, width: 136.59, height: 49.63))
+        ],
+        shapes: [
+            WordShape(rect: CGRect(x: 22.6, y: 76.8, width: 547.4, height: 32.7), fill: 0x366092, stroke: nil, lineWidth: 0),
+            WordShape(rect: CGRect(x: 22.1, y: 254.1, width: 547.9, height: 1.8), fill: 0x366092, stroke: nil, lineWidth: 0)
         ]
     ))
 }
@@ -192,10 +194,13 @@ for paragraph in blocks:
 assert sizes and min(sizes) >= 6, sizes
 with ZipFile("mixed.docx") as archive:
     pngs = [name for name in archive.namelist() if name.startswith("word/media/") and name.endswith(".png")]
-    assert len(pngs) == 2, pngs
+    assert len(pngs) == 1, pngs
     logo = Image.open(__import__("io").BytesIO(archive.read(pngs[0])))
     assert logo.mode in ("RGBA", "LA") and logo.getextrema()[-1][0] == 0
-print("PASS mixed: A4 page, transparent logo, bilingual labels, amounts, footer, artwork")
+    xml = archive.read("word/document.xml")
+    assert b"wps:wsp" in xml and b"srgbClr val=\"366092\"" in xml
+    assert xml.count(b"<w:sectPr>") == 1
+print("PASS mixed: A4 page, transparent logo, DrawingML rules, bilingual labels, amounts, footer")
 
 soffice = shutil.which("soffice") or shutil.which("/Applications/LibreOffice.app/Contents/MacOS/soffice")
 if not soffice:
