@@ -8,6 +8,10 @@
 
 [未签名兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa) 为 iPhone arm64、iOS 17.0 起，Xcode 26.3（17C529）及 iPhoneOS 26.2 SDK。9,072,209 字节，SHA-256 为 `7292fdf8d4b127e23ac7f3c8f434bc36e1bfff6c020a9ab3398b19afad8df2e9`。完成包内检查、Mach-O 和版本核对，固定链接与 dev 链接分别重下后和 Actions 产物逐字节相同。
 
+[独立版，登录 GitHub 后下载并解开外层 ZIP](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713068/artifacts/17907094348) 为 9,242,762 字节，SHA-256 为 `217cdc1c4b648e449d4ef9dde5ed05366e00731a987641e7b54c1485efd0e200`。同一 SDK，iPhone arm64，未签名。重下后核对了版本、架构和包内结构。独立版带接收扩展与小组件，需自行配置签名和 App Group。
+
+[Mac 构建与验证](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713068/job/160571537745)成功。503 项核心测试及无线 U 盘本机回环通过。[排版组](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713064/job/160571538089) 13 项通过。其他常规回归组的最新结果见上方 Actions 链接。
+
 Linux Swift 6.3.1 核心测试 454 项通过。另提取本版文件页分组、处理动作归属、搜索、收藏转换逻辑，在隔离环境中模拟开启与隐藏无线 U 盘两种配置，各 22 种文档处理动作均匹配唯一的主入口。文件页分别显示 12 或 11 个工具，旧收藏去重检查通过。此项只核对逻辑，未加载 SwiftUI。
 
 Xcode 26.6，iPhone 15 Pro Max 模拟器，iOS 26.5。[文档专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713133/job/160571537678)通过 8 项应用内测试及 1 项界面测试。检查了 22 个动作的归属、收藏映射、损坏输入与取消、批次副本、证件与滤镜、裁剪、排序和字节目标、转换和签名、ZIP 和工作流。界面测试还明确检查「本机处理」「文档工坊」与 PDF 空白页的两个重复转换入口没有出现。
