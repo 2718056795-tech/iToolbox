@@ -4,7 +4,7 @@
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
-**第 47 版源代码**　「文件 → PDF 工具 → PDF 转 Word」可选择可编辑正文、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
+**第 47 版文档工具**　「文件 → PDF 工具 → PDF 转 Word」可选择可编辑正文、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
 
 **文件页**　PDF 编辑功能在「PDF 工具」，图片转换在「文档转换」，原图核对和跨页合并在「提取表格」。向下滚动可打开「扫描文稿」「证件排版」「本地副本」和「工作流」。长按工具可以收藏。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
 
@@ -40,11 +40,11 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 ## 界面预览
 
-**第 44 版文件页**　iPhone 15 Pro Max 模拟器，iOS 26.5。更多操作在下方，滚动可见。[更多原图和测试记录](Docs/WorkshopTests.md)
+**第 47 版文件页**　iPhone 15 Pro Max 模拟器，iOS 26.2。更多操作在下方，滚动可见。[更多原图和测试记录](Docs/WorkshopTests.md)
 
-|文件|PDF 工具|工作流|
+|文件|PDF 工具|表格导出 Word|
 |:---:|:---:|:---:|
-|[![文件](Docs/Screens/Files44/Home.png)](Docs/Screens/Files44/Home.png)|[![PDF 工具](Docs/Screens/Files44/PDF.png)](Docs/Screens/Files44/PDF.png)|[![工作流](Docs/Screens/Files44/Flows.png)](Docs/Screens/Files44/Flows.png)|
+|[![文件](Docs/Screens/Files47/FileTools.png)](Docs/Screens/Files47/FileTools.png)|[![PDF 工具](Docs/Screens/Files47/PDFTools.png)](Docs/Screens/Files47/PDFTools.png)|[![表格导出 Word](Docs/Screens/Files47/Table-Word.png)](Docs/Screens/Files47/Table-Word.png)|
 
 <details>
 <summary>第 43 版界面存档，旧入口已合并</summary>
@@ -206,11 +206,15 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 ## 导入文件与筛选格式
 
+**选中文件点「打开」后仍没有返回**
+
+先把云端文件下载到本机。在「笔记与转写」或「PDF 工具」退出系统选择器，点「按文件夹筛选」，授权目标文件所在的目录，在应用里选择文件。也可以在系统「文件」长按文件并拷贝，回来点「粘贴」。在 LiveContainer 中，若出现目录浏览器，可从那里选择目录和目标文件。第 47 版的模拟器曾有两次 TXT 直选停在系统面板，没有收到 URL。同一份 TXT 通过目录授权读到了正文。[测试截图与说明](Docs/WorkshopTests.md)
+
 **直接导入 TXT 或 Word**
 
 打开「文件 → 笔记与转写 → 文档」。在 LiveContainer 中点「直接选择文件」，独立安装时点「选择文档」。选一份 TXT 或 DOCX 后再点「打开」。请等待正文进入编辑器。应用只编辑副本。旧版 DOC 请先用 Word 另存为 DOCX。
 
-如果点选后仍停留在系统「文件」，先确认云盘原件已经下载，再关闭选择器并重新打开。笔记申请临时副本。第 47 版在正常取消后重选也使用副本，只有选择器未返回任何结果或取消通知时才会切换为只读访问。看到勾选标记后，只选一份并点右上角的「打开」。部分宿主会改变系统选择器的样式。如果系统仍未返回，可以拷贝原件后粘贴，或按文件夹筛选，授权原文件所在目录后选取文件。无需将文件发送给任何服务器。
+笔记默认申请临时副本，收到正常取消通知后重选也申请副本。部分宿主会改变系统选择器的样式。无需将文件发给任何服务器。
 
 **直接选择 3D 文件**
 

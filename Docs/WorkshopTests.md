@@ -2,6 +2,39 @@
 
 [实际操作](Workshop.md) · [30 项复测步骤](WorkshopCases.md) · [合成检查包](WorkshopCheck.zip) · [功能清单](DocumentMatrix.md)
 
+## 第 47 版 · 0.3.27
+
+[应用版本 0d4ad2f](https://github.com/2718056795-tech/iToolbox/commit/0d4ad2f900b129ab520bbaf11daa896be919a0f2) · [iPhone 构建和日志](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986537) · [常规回归](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986502) · [文档专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51953349584)
+
+- Linux Swift 6.3.1 运行 475 项、macOS Xcode 26.3 运行 526 项，各自全部通过。两套有重叠，不合计。无线 U 盘单独完成本机回环。
+- 两种未签名包均以 iPhoneOS 26.2 SDK 编译。下载后重做 ZIP 完整性、扩展布局、系统版本、arm64 可执行文件和 Word 写入器检查。均未发现夹带样本文档。包检查不能证明真机安装成功。
+- iPhone 15 Pro Max、iOS 26.2 模拟器。布局 13 项通过。检查文件页、PDF 工具、笔记、转图、多图转 PDF 及深色大字号表格页。长页底部项目可滚动。
+- [导航与处理记录](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986502/job/160613205902) 23 项，22 通过，缺少系统语音资源跳过 1 项。通过的用例包括正常 PDF 与坏文件同批导入、识别扫描件、Word 转笔记、按文件夹选择 PDF 转 Word 再保存、两页转图并写入相册、切换格式撤下旧结果。表格核对页实际修改单元格后，分别走到 Word、Excel 和 CSV 的系统分享界面。这里验证的是系统面板出现，不代表其他应用已接收文件。
+- [系统文件初测](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986502/job/160613205425) 15 项中 12 通过、1 项设备摘要跳过、2 项失败。系统「文件」中的 PDF 和 DOCX 都读到了笔记正文。两次 TXT 操作（首次、先取消再选）勾选后点「打开」，界面仍停留在系统选择器。两次都出现 `NSFileProviderErrorDomain -1005`，均无 `picked` 标记。相同 TXT 通过系统文件夹授权和模拟宿主直接选择都读到了中文及页码。这支持使用备用路径，不足以把直接选择判为稳定。
+- [媒体初测](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986502/job/160613206022) 8 项通过 7 项。已验证的 Whisper 样本未在 15 秒内出现可选择行。补充失败截图及调用位置后在独立模拟器[重测全部 8 项](https://github.com/2718056795-tech/iToolbox/actions/runs/51954478143)，均通过，包括本机导入、英文音视频转写和模型移除。应用与时限未改，初次超时原因未定。
+- [首次专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986488)因 Apple Silicon 运行机容量取消。补测提交 aa1e88d 只改调度，应用、用例及断言与 0d4ad2f 相同。
+
+### 文档专项与独立复读
+
+Intel 上的 iPhone 15 Pro Max 模拟器、iOS 26.2、Xcode 26.3。34 项处理与导入测试、4 项界面测试全部通过。12 个导入用例覆盖临时副本消失、后缀恢复、临时文件夹、读入前替换、同长度改写、分批冲突和部分失败清理。另测同名 PDF 拆分再压缩，解包后两页均可读，标题顺序正确。界面测试包括按目录选择 PDF 转 Word 并保存，图片排序、预览与保存，转图写入相册并撤下旧结果，以及修改表格后打开 Word 分享。这些测试与导航组有重复，不相加。
+
+[取回模拟器生成文件](https://github.com/2718056795-tech/iToolbox/actions/runs/51953349584/artifacts/17915876843)，使用 `python3 scripts/verify-workshop-output.py dist/screens/proof` 完成 12 组外部检查。5 份 DOCX 用 LibreOffice 重开。正文、整页图片、扫描和照片各两页，表格一页。原图和 PDF 各识别一张 4 行 3 列合成表，去除重复表头、修改一格后导出，Word 表格与 CSV 的 21 个单元格逐一相同。独立修改单元格为 `001.75`，保存和重开后仍为该文本。此项仅说明合成样本的结果。
+
+独立核对了 PDF 选页、旋转、合并与标记，图像格式、透明笔迹、证件尺寸、搜索层、表格、重命名、归档和实际写入相册的两张 PNG。1,580,074 字节的基准文件分别生成 400,136 字节的合成 PDF 和 365,262 字节的重压缩 PDF，目标为 500,000 字节。文字提取保留源 PDF 里的 U+2EDA「⻚」，按 U+9875「页」精确搜索可能漏掉。更多检查口径见第 44 版说明。
+
+|构建|字节|SHA-256|
+|---|---:|---|
+|[兼容版](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986537/artifacts/17913785558)|9,122,433|`8a4682cf0afc8836af4247866335be60b23cd60f429f41adf2c2009e85555f9d`|
+|[独立版](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986537/artifacts/17913088491)|9,292,304|`5c8c20971ba6d4839c17836f7c95b794472a04d88bb4194fabb60eee7060ec44`|
+
+[文件页](Screens/Files47/FileTools.png) · [PDF 工具](Screens/Files47/PDFTools.png) · [笔记](Screens/Files47/Notes.png) · [PDF 转图片](Screens/Files47/PDFToImages.png) · [多图转 PDF](Screens/Files47/PhotosToPDF.png) · [深色大字号](Screens/Files47/Table-Large.png)
+
+以上不覆盖实际 iPhone、iOS 27、LiveContainer、个人云盘、文件权限变更、低磁盘、真实相机取景和畸变矫正、手写触控、打印比例或分享扩展跨应用收发。iOS 17 是部署下限，未跑该系统的模拟器。OCR 和复杂原稿仍需对照原件。Word 写出测试与 PDF 识别精度分开评估。
+
+[表格转 Word](Screens/Files47/Table-Word.png) · [PDF 导出后](Screens/Files47/Workshop-Word.png) · [笔记读取 DOCX](Screens/Files47/FilteredFiles-Notes-Word.png) · [同批跳过损坏文件](Screens/Files47/FilteredFiles-PDF-Partial.png) · [工作流](Screens/Files47/Workshop-Flows.png)
+
+[笔记读取 PDF](Screens/Files47/Files-Notes-01-Pages-Imported.png) · [笔记读取 Word](Screens/Files47/Files-Notes-03-Word-Imported.png) · [TXT 直选未交回](Screens/Files47/Files-Notes-04-Windows-Failure.png) · [同一 TXT 改走文件夹成功](Screens/Files47/Files-Folder-04-Windows-Imported.png)
+
 ## Word 独立检查
 
 在装有 Swift、python-docx、Pillow、PyMuPDF、LibreOffice 与中日韩字体的机器运行 `bash scripts/check-word.sh`。使用合成内容编译发行版 Swift 写入器，再以独立库读取并修改。检查 DOCX 内部关系、每页方向、图片字节、文字顺序、表格结构和另存结果。没有安装 LibreOffice 时渲染步骤会明确跳过。
@@ -21,6 +54,8 @@ Linux 已运行并通过下列项目。没有实际运行 Microsoft Word 或 Pag
 [第 45 版补测](https://github.com/2718056795-tech/iToolbox/actions/runs/51946034743)在 Intel 运行机、Xcode 26.3、iOS 26.2、iPhone 15 Pro Max 模拟器完成。20 项处理测试、3 项界面测试通过。核对了 9 张截图，包括[实际保存的 DOCX](Screens/Files45/Word.png)。PDF 转 Word 的界面用例在应用内从合成目录选择、处理、保存到本地副本并检查分享入口。系统「文件」单文件直选由另一组测试负责。
 
 取回[合成输出](https://github.com/2718056795-tech/iToolbox/actions/runs/51946034743/artifacts/17912489260)，11 组独立检查通过。用 LibreOffice 打开 4 份由模拟器导出的 Word。正文、扫描、图片识字各两页，两个可见文字标记按原顺序出现。整页图片文档两页，分别是竖版和横版。常用签名保存、重新读取和移除使用合成笔画。另查了两张系统相册图片、压缩、版面、文字层、表格与压缩包。第 44 版所述的「页」字码位差异仍存在。
+
+[第 46 版 UI](https://github.com/2718056795-tech/iToolbox/actions/runs/51947018379)布局 13 项、媒体 8 项通过，导航 22 项中 21 通过、1 项系统语音资源测试跳过。包括同批导入正常与损坏 PDF、从文件夹导入图片与 PDF、转图后切换格式移除旧输出、表格编辑和导出 CSV 与 Excel、Whisper 本地模型转写。Intel 导入组运行到 50 分钟时被中断，不能判为通过。[部分日志](https://github.com/2718056795-tech/iToolbox/actions/runs/51947018379/artifacts/17913603784)中笔记 TXT、取消重选、模拟宿主、目录、DOCX 已过，PDF 直选超时。此时选择器条目已不再可见，尚未验证到正文。与第 45 版两次仍停留在系统选择器的现象不同。打包和文档专项被第 47 版接替，未发第 46 版安装包。
 
 ### 核对系统文件回调
 
