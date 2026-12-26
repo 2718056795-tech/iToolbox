@@ -1,0 +1,249 @@
+#if targetEnvironment(simulator)
+    import PDFKit
+    import UIKit
+    import XCTest
+
+    @testable import iToolbox
+
+    /// Keep only files produced from these in-memory fixtures. Another PDF reader,
+    /// image decoder and spreadsheet reader can independently inspect the results.
+    final class OutputProofs: XCTestCase {
+        private var root: URL!
+        override func setUpWithError() throws { root = try DocumentDisk.job() }
+        override func tearDownWithError() throws { if let root { DocumentDisk.clean(root) } }
+        private func stage() throws -> URL {
+            try DocumentDisk.directory(root.appending(path: UUID().uuidString))
+        }
+        private var progress: Progress { Progress(totalUnitCount: 1) }
+        private func run(_ step: DocumentStep, _ inputs: [URL]) async throws -> DocumentProduct {
+            try await step.run(inputs, in: stage(), progress: progress)
+        }
+        private func template(_ index: Int, _ inputs: [URL]) async throws -> DocumentProduct {
+            let saved = try JSONEncoder().encode(Recipe.examples[index])
+            let recipe = try JSONDecoder().decode(Recipe.self, from: saved)
+            return try await recipe.run(inputs, folder: stage(), progress: progress)
+        }
+        private func keep(_ data: Data, _ name: String) {
+            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.data")
+            attachment.name = "proof--" + name + "--"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        private func keep(_ url: URL, _ name: String) throws {
+            try DocumentDisk.verify(url)
+            keep(try Data(contentsOf: url), name)
+        }
+        private func png(_ image: UIImage, _ name: String) throws -> URL {
+            let url = root.appending(path: name + ".png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            return url
+        }
+        private func cards() throws -> [URL] {
+            try ["ALPHA", "BRAVO"].enumerated().map { index, label in
+                let image = Imaging.canvas(CGSize(width: 1011, height: 638)) { c in
+                    c.setFillColor((index == 0 ? UIColor.red : UIColor.blue).cgColor)
+                    c.fill(CGRect(x: 0, y: 0, width: 1011, height: 112))
+                    c.fill(CGRect(x: 0, y: 526, width: 1011, height: 112))
+                    (("RECEIPT " + label) as NSString).draw(
+                        at: CGPoint(x: 68, y: 260),
+                        withAttributes: [.font: UIFont.boldSystemFont(ofSize: 88), .foregroundColor: UIColor.black])
+                }
+                return try png(image, label)
+            }
+        }
+        func testConversionOrderSplitAndMerge() async throws {
+            let originals = try cards()
+            let bytes = try originals.map { try Data(contentsOf: $0) }
+            let value = try await template(0, Array(originals.reversed()))
+            XCTAssertFalse(value.missed)
+            let saved = try await Repository.shared.publish(
+                value.files, name: Recipe.examples[0].steps.last?.text, operation: "workflow")
+            XCTAssertEqual(saved.names, ["报名材料.pdf"])
+            try keep(XCTUnwrap(saved.files.first), "ordered.pdf")
+            try await Repository.shared.remove(saved)
+            let split = try await run(.init(tool: .split), value.files)
+            XCTAssertEqual(split.files.count, 2)
+            let merged = try await template(1, Array(split.files.reversed()))
+            try keep(XCTUnwrap(merged.files.first), "merged-mark.pdf")
+            for tool in [DocumentTool.jpg, .png, .long, .crop] {
+                let output = try await run(.init(tool: tool), value.files)
+                XCTAssertEqual(output.files.count, [.jpg, .png].contains(tool) ? 2 : 1)
+                for (index, file) in output.files.enumerated() {
+                    try keep(file, "\(tool.rawValue)-\(index+1).\(file.pathExtension)")
+                }
+            }
+            let stack = try await run(.init(tool: .watermark, text: "PROOF"), split.files)
+            XCTAssertEqual(stack.files.count, 2)
+            for (i, file) in stack.files.enumerated() { try keep(file, "marked-\(i+1).pdf") }
+            XCTAssertEqual(try originals.map { try Data(contentsOf: $0) }, bytes)
+        }
+        func testScansAndSignature() async throws {
+            let scan = Imaging.canvas(CGSize(width: 800, height: 320)) { c in
+                for x in 0..<800 {
+                    c.setFillColor(UIColor(white: 0.67 + CGFloat(x) / 3200, alpha: 1).cgColor)
+                    c.fill(CGRect(x: x, y: 0, width: 1, height: 320))
+                }
+                c.setLineWidth(9)
+                c.setStrokeColor(UIColor.black.cgColor)
+                c.move(to: CGPoint(x: 80, y: 220))
+                c.addLine(to: CGPoint(x: 260, y: 80))
+                c.addLine(to: CGPoint(x: 380, y: 200))
+                c.addLine(to: CGPoint(x: 700, y: 90))
+                c.strokePath()
+            }
+            let file = try png(scan, "scan")
+            for style in ScanStyle.allCases {
+                let product = try await run(.init(tool: .filter, style: style), [file])
+                try keep(XCTUnwrap(product.files.first), "\(style.rawValue).png")
+            }
+            let ink = try await run(.init(tool: .ink), [file])
+            let url = try XCTUnwrap(ink.files.first)
+            try keep(url, "ink.png")
+            let original = try await run(.init(tool: .compose), cards())
+            let sign = DocumentStep(tool: .sign, page: 2, ink: try Data(contentsOf: url))
+            let marked = try await run(sign, original.files)
+            try keep(XCTUnwrap(original.files.first), "unsigned.pdf")
+            try keep(XCTUnwrap(marked.files.first), "signed.pdf")
+        }
+        func testIDSheet() async throws {
+            let inputs = try cards()
+            let clean = try await run(.init(tool: .cards), inputs)
+            let marked = try await template(4, inputs)
+            for (label, product) in [("clean-card", clean), ("card", marked)] {
+                XCTAssertEqual(product.files.count, 2)
+                for file in product.files { try keep(file, label + "." + file.pathExtension) }
+            }
+        }
+        func testBatchOCRAndSearchable() async throws {
+            let photos = try cards()
+            let text = try await run(.init(tool: .ocr), photos)
+            let url = try XCTUnwrap(text.files.first)
+            try keep(url, "batch.txt")
+            let lines = try String(contentsOf: url, encoding: .utf8).uppercased()
+            let alpha = try XCTUnwrap(lines.range(of: "ALPHA"))
+            let bravo = try XCTUnwrap(lines.range(of: "BRAVO"))
+            XCTAssertLessThan(alpha.upperBound, bravo.lowerBound)
+            let pdf = try await template(2, photos)
+            let result = try XCTUnwrap(pdf.files.first)
+            try keep(result, "searchable.pdf")
+            let doc = try XCTUnwrap(PDFDocument(url: result))
+            XCTAssertEqual(doc.pageCount, 2)
+            for (index, label) in ["ALPHA", "BRAVO"].enumerated() {
+                let page = try XCTUnwrap(doc.page(at: index))
+                XCTAssertTrue(page.string?.uppercased().contains(label) == true)
+            }
+        }
+        func testVisionTablesAndCorrection() async throws {
+            let folder = try stage()
+            let pdf = try await TableSample.make(in: folder)
+            let raster = try await TableReader().preview(.page(PDFLeaf(file: pdf, name: "table", index: 0), number: 1))
+            let photo = try png(UIImage(cgImage: raster), "table")
+            let product = try await template(3, [pdf, photo])
+            let pages = product.tables.map(\.table)
+            XCTAssertEqual(pages.count, 2)
+            for (index, table) in pages.enumerated() {
+                keep(table.csv(), "raw-\(index+1).csv")
+                XCTAssertEqual(
+                    table.rows,
+                    [
+                        ["Item", "Count", "Price"], ["Coffee", "12", "36.50"], ["Tea", "25", "44.00"],
+                        ["Milk", "18", "20.50"],
+                    ])
+            }
+            var joined = try XCTUnwrap(ExtractedTable.joined(pages))
+            XCTAssertEqual(joined.rows.count, 7)
+            guard joined.rows.count == 7, joined.width == 3 else { return XCTFail("Missing cells") }
+            joined.rows[4][0] = "手动核对 0001"
+            keep(joined.csv(), "reviewed.csv")
+            try keep(ExcelWorkbook.write([joined], into: stage()), "reviewed.xlsx")
+        }
+        func testLargeDocumentAndSelection() async throws {
+            let source = root.appending(path: "mixed.pdf")
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 550)).writePDF(to: source) { ctx in
+                for i in 1...105 {
+                    ctx.beginPage()
+                    ("第 \(i) 页 / PAGE-\(i)" as NSString).draw(
+                        at: CGPoint(x: 10, y: 40),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 24), .foregroundColor: UIColor.black])
+                }
+            }
+            let data = try Data(contentsOf: source)
+            let result = try await run(.init(tool: .pages, range: "1,52,105"), [source])
+            var book = try XCTUnwrap(result.book)
+            XCTAssertEqual(book.selectedPages.map(\.index), [0, 51, 104])
+            let extracted = try PDFProcessor.export(book.selectedPages, as: .combined, to: stage(), progress: progress)
+            try keep(XCTUnwrap(extracted.first), "selected.pdf")
+            let text = try await run(.init(tool: .extractText), extracted)
+            try keep(XCTUnwrap(text.files.first), "mixed.txt")
+            try book.select("2-51,53-104")
+            book.remove()
+            guard book.pages.count == 3 else { return XCTFail("Page deletion") }
+            try book.select("2")
+            book.rotate()
+            book.move(book.pages[2].id, to: book.pages[0].id)
+            let output = try PDFProcessor.export(book.pages, as: .combined, to: stage(), progress: progress)
+            try keep(XCTUnwrap(output.first), "reordered.pdf")
+            XCTAssertEqual(try Data(contentsOf: source), data)
+        }
+        func testNontrivialCompression() async throws {
+            let width = 1520
+            let height = 1120
+            var state: UInt32 = 971
+            var pixels = [UInt8](repeating: 255, count: width * height * 4)
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                state = state &* 1_664_525 &+ 1_013_904_223
+                pixels[i] = UInt8(truncatingIfNeeded: state >> 24)
+                pixels[i + 1] = UInt8(truncatingIfNeeded: state >> 16)
+                pixels[i + 2] = UInt8(truncatingIfNeeded: state >> 8)
+            }
+            let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
+            let noise = try XCTUnwrap(
+                CGImage(
+                    width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            let raw = Imaging.canvas(CGSize(width: width, height: height)) { c in
+                c.draw(noise, in: CGRect(x: 0, y: 0, width: width, height: height))
+                c.setFillColor(UIColor.white.cgColor)
+                c.fill(CGRect(x: 0, y: 400, width: width, height: 320))
+                ("DOCUMENT 000123" as NSString).draw(
+                    at: CGPoint(x: 150, y: 490),
+                    withAttributes: [.font: UIFont.boldSystemFont(ofSize: 120), .foregroundColor: UIColor.black])
+            }
+            let input = try png(raw, "noisy")
+            let compose = try await run(.init(tool: .compose, paper: .fit, target: 500000), [input])
+            let before = try XCTUnwrap(compose.baseline)
+            try keep(before, "baseline.pdf")
+            try keep(XCTUnwrap(compose.files.first), "compose.pdf")
+            let shrink = try await run(.init(tool: .compress, target: 500000), [before])
+            try keep(XCTUnwrap(shrink.files.first), "compressed.pdf")
+            for result in [compose, shrink] {
+                XCTAssertGreaterThan(result.before, 500000)
+                XCTAssertEqual(try before.bytes(), result.before)
+                XCTAssertEqual(try result.files.first?.bytes(), result.after)
+                XCTAssertLessThanOrEqual(result.after, 500000)
+                XCTAssertFalse(result.missed)
+            }
+        }
+        func testZIPRenameAndHistory() async throws {
+            let originals = try cards()
+            let inputs = try await run(.init(tool: .store), originals)
+            let zip = try await run(.init(tool: .zip), inputs.files)
+            try keep(XCTUnwrap(zip.files.first), "photos.zip")
+            let unzipped = try await run(.init(tool: .unzip), zip.files)
+            let copies = try await run(.init(tool: .rename), unzipped.files)
+            let record = try await Repository.shared.publish(copies.files, name: "报销", operation: "rename")
+            let history = try await Repository.shared.records()
+            let read = try XCTUnwrap(history.first { $0.id == record.id })
+            XCTAssertEqual(read.names, ["报销-001.png", "报销-002.png"])
+            for (i, file) in read.files.enumerated() {
+                try keep(file, "copy-\(i+1).png")
+                XCTAssertEqual(try Data(contentsOf: file), try Data(contentsOf: originals[i]))
+            }
+            try await Repository.shared.remove(read)
+            let updated = try await Repository.shared.records()
+            XCTAssertFalse(updated.contains { $0.id == read.id })
+        }
+    }
+#endif

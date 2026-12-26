@@ -4,6 +4,11 @@ settings:
     Debug:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
 targets:
+  iToolbox:
+    settings:
+      configs:
+        Debug:
+          "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(BASE_ID).picker"
   DocumentTests:
     type: bundle.unit-test
     platform: iOS
@@ -17,7 +22,10 @@ targets:
   WorkshopUI:
     type: bundle.ui-testing
     platform: iOS
-    sources: [UITests/DocumentWorkshopTests.swift]
+    sources:
+      - UITests/DocumentWorkshopTests.swift
+      - UITests/FilteredImportTests.swift
+      - UITests/PDFTests.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).workshopui"

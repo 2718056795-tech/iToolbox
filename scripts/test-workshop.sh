@@ -19,7 +19,31 @@ args=(-project iToolbox.xcodeproj -scheme Workshop -configuration Debug
   -destination "platform=iOS Simulator,id=$phone" -parallel-testing-enabled NO -derivedDataPath build/workshop)
 xcodebuild "${args[@]}" build-for-testing
 xcrun simctl bootstatus "$phone" -b
+appPath=build/workshop/Build/Products/Debug-iphonesimulator/iToolbox.app
+bid=$(plutil -extract CFBundleIdentifier raw -o - "$appPath/Info.plist")
+xcrun simctl install "$phone" "$appPath"
+xcrun simctl privacy "$phone" grant photos-add "$bid"
 result=0
-xcodebuild "${args[@]}" test-without-building -resultBundlePath dist/Documents.xcresult || result=$?
+xcodebuild "${args[@]}" test-without-building \
+  -only-testing:DocumentTests \
+  -only-testing:WorkshopUI/DocumentWorkshopTests \
+  -only-testing:WorkshopUI/FilteredImportTests/testConvertPDFToImagesFromFileTabAndSaveBoth \
+  -resultBundlePath dist/Documents.xcresult || result=$?
 xcrun xcresulttool export attachments --path dist/Documents.xcresult --output-path dist/screens
+# Only this newly created test simulator receives the two synthetic pages.
+python3 - "$phone" <<'PYTHON'
+import json, pathlib, re, shutil, sys
+root = pathlib.Path("dist/screens")
+proof = root/"proof"
+proof.mkdir()
+for test in json.loads((root/"manifest.json").read_text()):
+    for item in test["attachments"]:
+        name = re.match(r"proof--([A-Za-z0-9_-]+[.][a-z]+)--", item["suggestedHumanReadableName"])
+        if name:
+            shutil.copyfile(root/item["exportedFileName"], proof/name[1])
+dcim = pathlib.Path.home()/"Library/Developer/CoreSimulator/Devices"/sys.argv[1]/"data/Media/DCIM"
+for i, photo in enumerate(sorted(p for p in dcim.glob("*/IMG_*") if p.suffix.lower() in (".jpg",".png",".heic"))):
+    shutil.copyfile(photo, proof/("album-%d%s" % (i+1, photo.suffix.lower())))
+print("Exported simulator fixtures:", sorted(p.name for p in proof.iterdir()))
+PYTHON
 exit "$result"
