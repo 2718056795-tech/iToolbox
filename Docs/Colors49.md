@@ -43,3 +43,19 @@
 [文件组](https://github.com/2718056795-tech/iToolbox/actions/runs/51964842535/job/160666132348)使用独立来源应用在各自目标地址写入合成样本，再从系统「文件」选取。第 49 版 12 项导入全部通过。另有 2 项摘要检查通过，1 项因系统模型不可用跳过。复核了[笔记读取 PDF](Screens/Colors49/Files-Notes-01-Pages-Imported.png)、[Word](Screens/Colors49/Files-Notes-03-Word-Imported.png)、[TXT](Screens/Colors49/Files-Notes-04-Windows-Imported.png)及[取消再选 TXT](Screens/Colors49/Files-Notes-Reopen-04-Windows-Imported.png)的正文。
 
 使用 [check-note-handoff.py](../scripts/check-note-handoff.py) 的 47 版回调规则（选择及取消后均请求副本，沿用至第 49 版）复查。五条笔记路径均收到选择器回调，进入副本处理、正文提取并显示结果。未靠改走文件夹路径通过直选断言。第 48 版[三次直选失败](Colors48.md#后续截图发现的问题)仍保留，配色更新未修改选择器传输逻辑。模拟器复测无法证明系统文件提供方在所有设备和容器上稳定。若点击「打开」后停在原处，退出选择器，使用「按文件夹筛选」。
+
+### 颜色与文档验证
+
+[第 49 版文档回归](https://github.com/2718056795-tech/iToolbox/actions/runs/51966979036/job/160672899488)中，36 项单元测试通过，6 项 UI 测试中 5 项通过。八组颜色环境下，链接最低 5.26∶1，说明文字最低 6.24∶1，按钮色与白字最低 5.34∶1，曲线最低 5.03∶1。深色模式下，两个按钮的实际截图均测得 5.33∶1。前一版分享按钮在深色下仅约 2∶1。
+
+| 浅色文件 | 深色文件 | 深色工具 |
+|---|---|---|
+| [![文件](Screens/Colors49/Workshop-Home.png)](Screens/Colors49/Workshop-Home.png) | [![深色文件](Screens/Colors49/Dark-Files.png)](Screens/Colors49/Dark-Files.png) | [![工具](Screens/Colors49/Dark-Tools.png)](Screens/Colors49/Dark-Tools.png) |
+
+| PDF 浅色 | PDF 深色 | 分享按钮修复后 |
+|---|---|---|
+| [![PDF 浅色](Screens/Colors49/Workshop-PDF.png)](Screens/Colors49/Workshop-PDF.png) | [![PDF 深色](Screens/Colors49/Dark-PDFTools.png)](Screens/Colors49/Dark-PDFTools.png) | [![分享](Screens/Colors49/Dark-Share.png)](Screens/Colors49/Dark-Share.png) |
+
+[表格与 Word](Screens/Colors49/Table-Word.png) · [PDF 转图片](Screens/Colors49/FilteredFiles-PDFToImages.png)
+
+第 49 版有一次界面测试超时。在 PDF 转图片页，已确认两页分别保存，随后点「长图」，等待旧分享按钮消失的 5 秒断言超时。对此次模拟器实际输出运行独立校验，12 组均通过。输出内容正确不能代替切换后界面的验证。第 50 版另测。
