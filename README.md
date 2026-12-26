@@ -4,7 +4,9 @@
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
-**第 47 版文档工具**　「文件 → PDF 工具 → PDF 转 Word」可选择可编辑正文、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
+**第 48 版配色**　文件和工具页改用单色线条图标，链接与选中操作使用蓝色。充电功率保留绿色。右上角「设置」可切换浅色、深色或跟随系统。[配色与验证](Docs/Colors48.md)
+
+**文档工具**　「文件 → PDF 工具 → PDF 转 Word」可选择可编辑正文、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
 
 **文件页**　PDF 编辑功能在「PDF 工具」，图片转换在「文档转换」，原图核对和跨页合并在「提取表格」。向下滚动可打开「扫描文稿」「证件排版」「本地副本」和「工作流」。长按工具可以收藏。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
 
@@ -22,7 +24,7 @@
 
 无线 U 盘离页后会停止传输，蓝牙扫描也会在离页时停止。兼容版隐藏 NFC 和系统扩展入口。蓝牙及无线 U 盘需要安装环境提供相应的权限说明。
 
-界面参考 [Apple 布局指南](https://developer.apple.com/design/human-interface-guidelines/layout)和 [Stringers Native](https://stringers.io/styles/?s=native) 的系统字体、晨雾背景和分组布局，以薄荷绿突出功率与当前操作。文件页与工具页在大字号下改用单列，文档处理和批量保存的操作栏避开系统底栏。深色模式适配暗色表面，保留系统导航和玻璃控件。功率数字随读数滚动，接通电源时闪电图标轻弹。曲线只在连续采样时平滑更新。点充电头卡片可以原地展开和收起握手信息。底栏切换时保持页面原位，按下卡片、完成转换或保存时有轻量反馈。开启系统「减弱动态效果」或低电量模式、应用不在前台时，会停用这些自定义动效。
+界面采用系统字体与分组背景，参照 Apple 的[颜色](https://developer.apple.com/design/human-interface-guidelines/color/)与[材质](https://developer.apple.com/design/human-interface-guidelines/materials)指南。文件页与工具页在大字号下改用单列，文档处理和批量保存的操作栏避开系统底栏。深色模式适配暗色表面，保留系统导航和玻璃控件。功率数字随读数滚动，接通电源时闪电图标轻弹。曲线只在连续采样时平滑更新。点充电头卡片可以原地展开和收起握手信息。底栏切换时保持页面原位，按下卡片、完成转换或保存时有轻量反馈。开启系统「减弱动态效果」或低电量模式、应用不在前台时，会停用这些自定义动效。
 
 ## 通过链接导入 LiveContainer
 
@@ -32,7 +34,7 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.27（47）兼容版开发构建（0d4ad2f）](https://github.com/2718056795-tech/iToolbox/actions/runs/51947986537)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,122,433 字节，SHA-256 为 `8a4682cf0afc8836af4247866335be60b23cd60f429f41adf2c2009e85555f9d`。
+这是 [0.3.28（48）兼容版开发构建（84de104）](https://github.com/2718056795-tech/iToolbox/actions/runs/51960512956)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,102,592 字节，SHA-256 为 `aee2754fa5550aba9c70875baf08cdbb48f0e6f8b15115589a6347171ebd5acc`。
 
 **测试范围**　已通过模拟器的文档专项和独立文件检查。iOS 27 真机与 LiveContainer 仍待验证。TXT 直选若停在「文件」请退出选择器，改用「按文件夹筛选」。[详情和失败截图](Docs/WorkshopTests.md)
 
@@ -42,11 +44,11 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 
 ## 界面预览
 
-**第 47 版文件页**　iPhone 15 Pro Max 模拟器，iOS 26.2。更多操作在下方，滚动可见。[更多原图和测试记录](Docs/WorkshopTests.md)
+**第 48 版文件页**　iPhone 15 Pro Max 模拟器，iOS 26.5。更多操作在下方，滚动可见。[新旧配色原图与对比度实测](Docs/Colors48.md)
 
 |文件|PDF 工具|表格导出 Word|
 |:---:|:---:|:---:|
-|[![文件](Docs/Screens/Files47/FileTools.png)](Docs/Screens/Files47/FileTools.png)|[![PDF 工具](Docs/Screens/Files47/PDFTools.png)](Docs/Screens/Files47/PDFTools.png)|[![表格导出 Word](Docs/Screens/Files47/Table-Word.png)](Docs/Screens/Files47/Table-Word.png)|
+|[![文件](Docs/Screens/Colors48/Workshop-Home.png)](Docs/Screens/Colors48/Workshop-Home.png)|[![PDF 工具](Docs/Screens/Colors48/Workshop-PDF.png)](Docs/Screens/Colors48/Workshop-PDF.png)|[![表格导出 Word](Docs/Screens/Colors48/Table-Word.png)](Docs/Screens/Colors48/Table-Word.png)|
 
 <details>
 <summary>第 43 版界面存档，旧入口已合并</summary>

@@ -47,16 +47,30 @@
 
 - 同一页的互斥选项使用 [GlassTabs](../App/UI/GlassTabs.swift)，底栏继续使用系统 TabView。每个选项用原生按钮，触控区至少 44 × 44 pt，支持直接点按。字太大或宽度不足时改用系统菜单，完整展示选项名称。
 - 横向拖动时，选中底片跟着手指移动。松手后才提交选择，取消手势则保留原来的值。纵向手势留给页面滚动。在画面字幕、笔记、GIF 和表格等页面中，路过中间选项不会触发额外处理。切换「处方」「口径」「面型」时仍保留选中面。
-- iOS 26 起使用无染色的 [UIGlassEffect](https://developer.apple.com/documentation/uikit/uiglasseffect) 透明样式，保留边缘反光，透出下方轨道。旧系统以透明高光和细边缘区分选中项。开启「降低透明度」或「增强对比度」时改用实色和轮廓。开启「减弱动态效果」或低电量模式时取消回弹和缩放。
+- iOS 26 起，选中项在中性灰轨道上使用一层常规 [UIGlassEffect](https://developer.apple.com/documentation/uikit/uiglasseffect)。旧系统、停用状态、「降低透明度」或「增强对比度」下改用实色。选中项保留轮廓与系统选中语义，开启「减弱动态效果」或低电量模式时取消回弹和缩放。
 - 手指按住滑块时轻微放大。拖动时保持按下的相对位置，文字固定字重、随滑块位置逐渐变色。慢拖松开时就近停靠，快速甩动仅在靠近分界时考虑速度，避免短距离抖动切错项。
 
 ## 信息与排版
 
 - 页面优先服从 iPhone 安全区。新增布局按 4 pt 的倍数组织间距。相关字段间用 4 或 8 pt，成组控件用 12 pt，页面左右通常留 16 pt，独立分区用 16 或 24 pt。沿用已有面板内边距和系统列表留白。
 - 标题、主要读数、单位和辅助信息用系统字级区分。功率等实时数字用等宽数字。文件名允许换行或从中间截断，中文任务名、权限提示和错误要完整可读。
-- 常用动作使用统一的薄荷绿色。工具图标可以用不同颜色帮助分组。保留系统警告色、危险操作红色和文字说明。背景色选择同时标出颜色名称和勾号，避免仅凭色相判断。
+- 链接、工具入口和选中标记统一使用蓝色。功率曲线与供电标志使用绿色。保留系统警告色、危险操作红色和文字说明。选中项有勾号、滑块或轮廓，表格识别置信度低时有三角标志和辅助功能提示。
 - iOS 26 及以上的玻璃效果集中在导航、工具栏和交互控件。内容面板保持稳定对比度，兼容 iOS 17 及以上的系统材料。深色、浅色、增强对比度及降低透明度均需可读。
 - 使用原生分段控件、列表和按钮。常用按钮目标至少 44 × 44 pt。横排放不下时用单列或自动换行，底部保存、取消和进度条避开系统标签栏、键盘与 Home 指示条。
+
+## 颜色和材质
+
+参照「文件」的分组和「预览」的阅读区，把注意力留给文件内容。Apple 建议让颜色含义保持一致，交互控件和导航可以使用玻璃。蓝色是 iToolbox 选用的操作色。实际颜色由 [ToolboxPalette](../App/UI/ToolboxStyle.swift) 随系统外观和对比度解析。
+
+| 使用位置 | 颜色与处理 |
+|---|---|
+| 页面、内容面板、内嵌预览槽 | 依次使用系统分组背景的三个层级。取掉整页渐变、外发光和面板高光，提高对比度时增加轮廓 |
+| 文件与工具入口 | 单色 SF Symbols 和文字并列。分区用标题与留白区分 |
+| 链接、标签栏、实心主按钮 | 从系统蓝分别得到前景和实心底色。深色模式提亮链接，主按钮维持白字与深蓝底 |
+| 功率与提示 | 曲线终点采用有轮廓的实心圆。温度、警告、成功提示保留各自的图标和名称 |
+| 用户文件与专业数据 | 照片、PDF、签名与导出内容沿用原色。光学截面的镜片颜色与界面操作色分开，避免和蓝色光线混淆 |
+
+[色彩测试](../DocumentTests/PaletteTests.swift) 在浅色和深色、普通和增强对比度、基础和浮层环境的八种组合中检查辅助文字、链接与白字按钮的对比度至少为 4.5∶1，功率线对面板至少为 3∶1。控件的实际玻璃、禁用态、滚动边缘另看模拟器截图与真机。
 
 ## 动作和反馈
 
@@ -80,7 +94,7 @@
 ## 参考资料如何使用
 
 - 参照 [Apple Design Skill](https://github.com/dickwu/apple-design-skill) 中的 Apple 指南摘录，按[视觉层级](https://developer.apple.com/design/human-interface-guidelines/layout)、[动态字体](https://developer.apple.com/design/human-interface-guidelines/typography)、[数据图表](https://developer.apple.com/design/human-interface-guidelines/charting-data)与[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)复核。布局章节的 “Group related items to clearly express related information or functions.” 用于判断哪些数据应同组。此仓库只用作审查参考。
-- [Stringers Native](https://stringers.io/styles/?s=native) 用于对照浅雾背景、系统字级、数字和读数分组。以 sRGB 色标计算，浅色正文辅助色 #505960 在 #F6F6F4 上约 6.60∶1，深色 #BDC2CA 在 #29292E 上约 8.09∶1。浅色强调色改为 #066E49，在 #DCE6EB 上约 4.97∶1。以上仅为平涂色标的对比度，仍需在实际系统材料上检查。
+- [Stringers Native](https://stringers.io/styles/?s=native) 用于对照系统字级和读数分组。页面颜色按 Apple 的[颜色](https://developer.apple.com/design/human-interface-guidelines/color/)、[材质](https://developer.apple.com/design/human-interface-guidelines/materials)和[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)指南审查。
 - [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/layout) 决定安全区、交互控件和平台行为。[Material 3](https://m3.material.io/foundations/layout/canonical-examples/overview) 用于判断空间不足时何时改为单列。
 - [Fluent 2](https://fluent2.microsoft.design/layout)、[Carbon](https://carbondesignsystem.com/building-blocks/foundations/spacing/overview) 与 [Atlassian](https://atlassian.design/foundations/spacing/) 用于统一间距层级。[Ant Design](https://ant.design/docs/spec/layout/) 用于理解栅格的对齐关系。手机布局优先使用系统尺寸和可用宽度。
 - [Open SwiftUI Animations](https://github.com/amosgyamfi/open-swiftui-animations) 与 [Pow](https://github.com/EmergeTools/Pow) 用于研究短反馈。[Reacticx](https://github.com/rit3zh/reacticx)、[HeroUI Native](https://github.com/heroui-inc/heroui-native)、[Voltra](https://github.com/callstackincubator/voltra) 和 [ShipSwift](https://github.com/signerlabs/ShipSwift) 用于比较交互与组件组织。应用本身使用 SwiftUI 和 WidgetKit。
