@@ -1,10 +1,10 @@
 # iToolbox 开发参考与来源清单
 
-**0.3.23（38）** · [打包代码 f83a2c4](https://github.com/2718056795-tech/iToolbox/tree/f83a2c4bbeebf24d650b80233a94a4db6d00b072) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
+**0.3.23（39）** · [打包代码 29e15ef](https://github.com/2718056795-tech/iToolbox/tree/29e15ef9ee450e1c59ab9db320a7b7cd3f7d4244) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
 
 ## 开发和验收范围
 
-请按 iToolbox 0.3.23（38）开发一款原生 iPhone 工具箱，支持 iOS 17 及以上，保留「充电、文件、工具」三栏和各页滚动位置。用 SwiftUI、系统字体、SF Symbols 和薄荷绿强调色。文档、照片、音视频处理以本机为主，下载和模型安装再联网。只显示设备能实际读取的数据。按模块交付源码、许可、未签名兼容 IPA 和可核对的测试结果。
+请按 iToolbox 0.3.23（39）开发一款原生 iPhone 工具箱，支持 iOS 17 及以上，保留「充电、文件、工具」三栏和各页滚动位置。用 SwiftUI、系统字体、SF Symbols 和薄荷绿强调色。文档、照片、音视频处理以本机为主，下载和模型安装再联网。只显示设备能实际读取的数据。按模块交付源码、许可、未签名兼容 IPA 和可核对的测试结果。
 
 验收时从另一款应用的文件夹选入 TXT、DOCX、PDF，确认编辑器正文。Zemax 模式只接受 ZMX，CODE V 只接受 SEQ。用真实设备核对充电握手、后台恢复、文件权限和无线传输。链接下载应区分原图、预览、音轨和视频轨。充电器名称、连接方式、协商档位与上限直接显示，序列号仅在展开后显示。光学工具保留 Lens Data 与带限光检查的二维截面。3D 工具支持任意方向拖动和分别隐藏光线、零件、辅助曲线。
 
@@ -12,12 +12,12 @@
 
 ## 开发交接与版本基线
 
-交接前先核对版本、界面和许可。清单按 0.3.23（38）整理，对应应用代码 f83a2c4。
+交接前先核对版本、界面和许可。清单按 0.3.23（39）整理，对应应用代码 29e15ef。
 
 |类别|项目或网站|对应功能和范围|本项目定位|
 |---|---|---|---|
 |原始工程|[iToolbox · dev](https://github.com/2718056795-tech/iToolbox/tree/dev)|持续开发分支，可能比本清单更新。工程用 Swift 和 SwiftUI 编写，最低支持 iOS 17。|[`App/iToolboxApp.swift`](../App/iToolboxApp.swift)|
-|版本快照|[0.3.23 源码](https://github.com/2718056795-tech/iToolbox/tree/f83a2c4bbeebf24d650b80233a94a4db6d00b072)|以此版本为准。三个底栏分别是充电、文件、工具。硬件与充电合并，没有总览、网速页或电量百分比。|[`README.md`](../README.md)|
+|版本快照|[0.3.23 源码](https://github.com/2718056795-tech/iToolbox/tree/29e15ef9ee450e1c59ab9db320a7b7cd3f7d4244)|以此版本为准。三个底栏分别是充电、文件、工具。硬件与充电合并，没有总览、网速页或电量百分比。|[`README.md`](../README.md)|
 |界面规范|[布局与操作](../Docs/Design.md)|系统字体、SF Symbols、薄荷绿主色、浅雾背景。由内容决定布局，支持深浅色、大字和减弱动态效果。|[`App/UI/ToolboxStyle.swift`](../App/UI/ToolboxStyle.swift)|
 |界面实图|[模拟器截图](../Docs/Screens)|先看 Charge、FileTools、Tools，再看 Gallery、Optics 和 NotesTextResult，核对操作层级。|[`App/UI/ToolsView.swift`](../App/UI/ToolsView.swift)|
 |功能取舍|[技术选型记录](../Docs/TechnologyOptions.md)|对照每个模块的实际实现、适用范围和未采用的候选方案，避免把评估项目列为安装依赖。|[`FEATURES.md`](../FEATURES.md)|

@@ -71,7 +71,7 @@
 
 ## 实现依据
 
-将这些已有项目的选定模块移植到 Swift，保留应用原有的 URLSession、文件和相册流程。无第三方下载中转站或通用 Python 运行时。可在「设置」查看[许可及改动](../Resources/Legal/NOTICE.txt)。
+将 parse-video、yt-dlp 和 file-type 的部分解析、格式判断逻辑移植到 Swift。下表也列出了使用的在线接口、协议和仅供参考的项目。应用通过 URLSession 获取原件，使用系统文件与相册接口保存。无需部署下载中转站或安装 Python。可在「设置」查看[许可及改动](../Resources/Legal/NOTICE.txt)。
 
 | 上游版本 | 所用部分 | 本地实现 |
 |---|---|---|
