@@ -14,7 +14,10 @@ struct WordLine: Equatable {
     /// same column stay separate unless they share a baseline, so a bilingual
     /// label is not merged with the value sitting between its two lines.
     func sharesBand(with other: WordLine) -> Bool {
-        let unit = min(rect.height, other.rect.height, fontSize, other.fontSize)
+        // A decimal point is much shorter than the digits beside it, and its
+        // midpoint sits on the baseline. Judge that row by the font size.
+        let short = min(rect.height, other.rect.height) < min(fontSize, other.fontSize) * 0.45
+        let unit = short ? min(fontSize, other.fontSize) : min(rect.height, other.rect.height, fontSize, other.fontSize)
         guard unit > 0 else { return false }
         let dy = abs(rect.midY - other.rect.midY)
         guard dy <= unit * 0.55 else { return false }

@@ -62,9 +62,15 @@ enum PDFWordLines {
             if let styled, offset >= NSMaxRange(effective) {
                 let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
                 if next != style {
-                    run += spaces
-                    finish()
-                    style = next
+                    // A decimal point can pick up a slightly different font
+                    // run. Keep it inside the amount instead of opening a new line.
+                    if !run.isEmpty, WordAmount.continues(run, character) {
+                        // Keep the digits' style. The point is the same amount.
+                    } else {
+                        run += spaces
+                        finish()
+                        style = next
+                    }
                 }
             }
             let fontSize = style.size ?? 12
@@ -93,7 +99,11 @@ enum PDFWordLines {
             if !previous.isNull {
                 // Measure between ink boxes, never the PDF's synthetic spaces.
                 // A space inserted by PDFKit can span an entire table gutter.
-                let height = min(previous.height, box.height)
+                let glyphHeight = min(previous.height, box.height)
+                // The dot in 17.25 is short and sits on the baseline. Comparing
+                // its midpoint with the digit midpoint against the dot's own
+                // height splits the amount into separate runs.
+                let height = WordAmount.continues(run, character) ? max(glyphHeight, fontSize * 0.8) : glyphHeight
                 let gap = max(box.minX - previous.maxX, previous.minX - box.maxX)
                 let newRow = abs(box.midY - bounds.midY) > height * 0.5
                 // Ligatures can share a box. A whole word at one point, or

@@ -178,7 +178,8 @@ extension Tool {
                        "DOCX", "Word", "图文混排", "仅文字", "整页识字", "整页图片", "PDF 转 Word",
                        "转换体检", "质量体检", "原样对照", "涂黑", "脱敏", "遮盖隐私", "PDF 涂黑",
                        "对比", "差异", "比对", "合同对比", "diff", "PDF 差异",
-                       "隐私", "元数据", "清除元数据", "metadata", "体检", "隐私体检"]
+                       "隐私", "元数据", "清除元数据", "metadata", "体检", "隐私体检",
+                       "防盗印", "防盗水印", "watermark"]
         // Bare "DOCX" opens PDF 转 Word. Table export stays under 表格转 Word.
         case .table: aliases = ["表格转 Word", "PDF 转 Excel", "图片转 Excel", "PDF 转表格", "XLSX"]
         case .imageText: aliases = ["OCR", "图片转文字", "文字识别"]

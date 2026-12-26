@@ -276,6 +276,58 @@
             XCTAssertThrowsError(try reopened.read(file))
         }
 
+        func testWatermarkKeepsTextAndDrawsInk() async throws {
+            let input = root.appending(path: "watermark-source.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                for marker in ["WATERMARKSOURCE", "SECONDPAGE"] {
+                    ctx.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 36, y: 48), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.black
+                    ])
+                }
+            }
+            let before = try Data(contentsOf: input)
+            var mark = Mark()
+            mark.placement = .tile
+            mark.opacity = 0.35
+            mark.color = 2
+            let export = try await run(.init(tool: .watermark, text: "仅供核对", mark: mark), [input])
+            let file = try XCTUnwrap(export.files.first)
+            let document = try XCTUnwrap(PDFDocument(url: file))
+            XCTAssertEqual(document.pageCount, 2)
+            let text = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }.joined()
+            XCTAssertTrue(text.contains("WATERMARKSOURCE"))
+            XCTAssertTrue(text.contains("SECONDPAGE"))
+            let page = try XCTUnwrap(document.page(at: 0))
+            let image = page.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox)
+            let ink = redPixels(image)
+            XCTAssertGreaterThan(ink, 40, "平铺水印应在页面上留下可见墨迹")
+            XCTAssertEqual(before, try Data(contentsOf: input))
+
+            mark.placement = .footer
+            mark.fontSize = 16
+            let footer = try await run(.init(tool: .watermark, text: "页脚标记", mark: mark), [input])
+            let footerDoc = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(footer.files.first)))
+            XCTAssertEqual(footerDoc.pageCount, 2)
+            XCTAssertTrue((footerDoc.page(at: 1)?.string ?? "").contains("SECONDPAGE"))
+        }
+
+        private func redPixels(_ image: UIImage) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            let width = cg.width, height = cg.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                if pixels[index] > 140, pixels[index + 1] < 120, pixels[index + 2] < 120 { count += 1 }
+            }
+            return count
+        }
+
         func testWordGraphicsAndEditableCells() async throws {
             let input = root.appending(path: "graphics.pdf")
             let logo = Imaging.canvas(CGSize(width: 120, height: 60)) { c in

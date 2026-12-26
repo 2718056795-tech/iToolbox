@@ -9,15 +9,43 @@ struct Mark: Codable {
     var x = 0.5
     var y = 0.75
     var scale = 1.0
+    /// `tile` keeps the existing diagonal repeat. Header and footer draw one line.
+    var placement = PDFWatermark.Placement.tile
+    /// `0` keeps the size derived from density.
+    var fontSize = 0.0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        angle = try box.decodeIfPresent(Double.self, forKey: .angle) ?? -28
+        opacity = try box.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.22
+        density = try box.decodeIfPresent(Int.self, forKey: .density) ?? 3
+        color = try box.decodeIfPresent(Int.self, forKey: .color) ?? 0
+        x = try box.decodeIfPresent(Double.self, forKey: .x) ?? 0.5
+        y = try box.decodeIfPresent(Double.self, forKey: .y) ?? 0.75
+        scale = try box.decodeIfPresent(Double.self, forKey: .scale) ?? 1
+        placement = try box.decodeIfPresent(PDFWatermark.Placement.self, forKey: .placement) ?? .tile
+        fontSize = try box.decodeIfPresent(Double.self, forKey: .fontSize) ?? 0
+    }
+
     func draw(_ text: String, in rect: CGRect, context c: CGContext) {
         guard !text.isEmpty else { return }
-        let color = [UIColor.darkGray, UIColor.systemBlue, UIColor.systemRed][color]
-        let cell = min(rect.width, rect.height) / CGFloat(density)
+        let colors: [UIColor] = [.darkGray, .systemBlue, .systemRed]
+        let ink = colors.indices.contains(color) ? colors[color] : .darkGray
+        let pointSize = PDFWatermark.fontSize(page: rect.size, density: density, requested: fontSize)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: cell * 0.12, weight: .medium),
-            .foregroundColor: color.withAlphaComponent(opacity),
+            .font: UIFont.systemFont(ofSize: pointSize, weight: .medium),
+            .foregroundColor: ink.withAlphaComponent(opacity),
         ]
         let size = (text as NSString).size(withAttributes: attrs)
+        if placement != .tile {
+            let band = PDFWatermark.band(page: rect.size, placement: placement, fontSize: pointSize)
+            let origin = CGPoint(x: band.midX - size.width / 2, y: band.midY - size.height / 2)
+            (text as NSString).draw(at: origin, withAttributes: attrs)
+            return
+        }
+        let cell = min(rect.width, rect.height) / CGFloat(max(1, density))
         c.saveGState()
         c.clip(to: rect)
         c.translateBy(x: rect.midX, y: rect.midY)
@@ -28,7 +56,7 @@ struct Mark: Codable {
             return
         }
         let count = Int(ceil(radius / cell))
-        let factor = min(1, cell * 0.9 / max(size.width, 1))
+        let factor = fontSize > 0 ? 1 : min(1, cell * 0.9 / max(size.width, 1))
         for row in -count...count {
             for col in -count...count {
                 c.saveGState()

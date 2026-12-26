@@ -348,6 +348,41 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(scan.summary.contains("整页识字"))
     }
 
+    func testSplitAmountRunsStayContiguousInDocumentXML() throws {
+        let url = try destination()
+        let digits = WordLine(text: "17.", rect: CGRect(x: 340, y: 200, width: 28, height: 16),
+                              fontSize: 14, bold: false, color: 0x101010)
+        // The decimal fragment is short, sits on the baseline, and sampled a
+        // slightly different ink. The written cell must still contain 17.25.
+        let tail = WordLine(text: "25", rect: CGRect(x: 369, y: 208, width: 16, height: 4),
+                            fontSize: 14, bold: false, color: 0x1C1C1C)
+        XCTAssertTrue(digits.sharesBand(with: tail))
+        try WordDocument.write(to: url) { writer in
+            try writer.append(mixed: WordPage(
+                points: CGSize(width: 480, height: 640),
+                lines: [
+                    WordLine(text: "A001", rect: CGRect(x: 26, y: 200, width: 40, height: 16),
+                             fontSize: 14, bold: false, color: 0x000000),
+                    digits, tail
+                ],
+                graphics: [WordGraphic(png: blue, rect: CGRect(x: 20, y: 18, width: 80, height: 40))]
+            ))
+        }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("17.25"), doc)
+        XCTAssertFalse(doc.contains("17.</w:t>"))
+        XCTAssertTrue(doc.contains("A001"))
+        XCTAssertEqual(WordAmount.merge([digits, tail]).map(\.text), ["17.25"])
+    }
+
+    func testAmountMergeKeepsAColumnGap() {
+        let label = WordLine(text: "A001", rect: CGRect(x: 26, y: 200, width: 40, height: 16),
+                             fontSize: 14, bold: false, color: 0x000000)
+        let amount = WordLine(text: "17.25", rect: CGRect(x: 340, y: 200, width: 44, height: 16),
+                              fontSize: 14, bold: false, color: 0x000000)
+        XCTAssertEqual(WordAmount.merge([label, amount]).map(\.text), ["A001", "17.25"])
+    }
+
     func testGraphicsFixtureKeepsReportTableAndLandscapePage() throws {
         let url = try destination()
         let logo = WordGraphic(png: blue, rect: CGRect(x: 20, y: 18, width: 80, height: 40))

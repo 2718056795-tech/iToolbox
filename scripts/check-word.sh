@@ -62,7 +62,7 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
 }
 SWIFT
 
-sources=(Core/{WordDocument,WordPage,WordPageAssembly,WordLayout,WordQuality,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
+sources=(Core/{WordDocument,WordPage,WordAmount,WordPageAssembly,WordLayout,WordQuality,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
 if [[ $OSTYPE == darwin* ]]; then
     # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
     sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch}.swift)

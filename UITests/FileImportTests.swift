@@ -184,6 +184,14 @@ final class FileImportTests: XCTestCase {
             return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
         }
 
+        // Files cells can report an invalid activation point. Existence and a
+        // visible frame are enough; the tap itself uses the thumbnail.
+        func visible(_ item: XCUIElement, timeout: TimeInterval) -> Bool {
+            guard item.waitForExistence(timeout: timeout) else { return false }
+            let frame = item.frame
+            return frame.width > 1 && frame.height > 1 && app.frame.intersects(frame)
+        }
+
         @discardableResult
         func choose(_ labels: [String], in query: XCUIElementQuery, timeout: TimeInterval = 3) -> Bool {
             let titles = labels as NSArray
@@ -205,16 +213,16 @@ final class FileImportTests: XCTestCase {
                     samples.tap()
                 }
                 if selectDirectory { return currentFolder.waitForExistence(timeout: 12) }
-                return ready(file, timeout: 20)
+                return visible(file, timeout: 20)
             }
             if samples.exists { return enterSamples() }
             if selectDirectory && currentFolder.waitForExistence(timeout: 4) { return true }
-            if ready(file, timeout: 5) { return true }
+            if visible(file, timeout: 5) { return true }
             // Allow for the first-run Files introduction. The picker may use
             // the simulator language instead of the host app's language.
             for _ in 0..<2 {
                 guard choose(["继续", "Continue", "开始使用", "Get Started"], in: app.buttons) else { break }
-                if ready(file, timeout: 3) { return true }
+                if visible(file, timeout: 3) { return true }
             }
             let folder = app.cells.matching(folderPredicate).firstMatch
             // Recents is empty on a new phone. Follow real Files controls to
@@ -265,9 +273,9 @@ final class FileImportTests: XCTestCase {
         // Tap the visible thumbnail itself, not the system cell's default
         // activation point. A list row has its label beside the icon.
         func tapDocument(_ item: XCUIElement, filenameOnly: Bool = false) -> Bool {
-            guard ready(item, timeout: 8), currentFolder.exists else { return false }
+            guard visible(item, timeout: 8), currentFolder.exists else { return false }
             let frame = item.frame
-            guard app.frame.contains(frame), frame.width > 0, frame.height > 0,
+            guard app.frame.intersects(frame), frame.width > 0, frame.height > 0,
                   !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }
             let listRow = frame.width > 2 * frame.height
             let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
@@ -373,10 +381,10 @@ final class FileImportTests: XCTestCase {
             capture("Filtered")
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
-        if notesSelection {
+        if notesSelection || destination == .pdf {
             guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
             // Record the initial selection. The editor must still show the decoded body.
-            if !cancelBeforeSelection { capture("Tapped") }
+            if notesSelection && !cancelBeforeSelection { capture("Tapped") }
         } else {
             file.tap()
         }
@@ -395,14 +403,28 @@ final class FileImportTests: XCTestCase {
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if notesSelection {
-                let visible = file.exists && file.isHittable
+                let shown = file.exists && visible(file, timeout: 1)
                 let selected = file.exists && file.isSelected
-                let confirm = open.exists && open.isEnabled && open.isHittable
-                print("Files after single tap: directory=\(currentFolder.exists), file=\(visible), selected=\(selected), confirm=\(confirm), alert=\(app.alerts.firstMatch.exists), importer=\(importer.exists && importer.isHittable)")
-                return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
-                            : "点选 \(filename) 后未收到系统直选的导入结果")
-            }
-            if file.exists && file.isHittable {
+                let confirm = open.exists && open.isEnabled
+                print("Files after single tap: directory=\(currentFolder.exists), file=\(shown), selected=\(selected), confirm=\(confirm), alert=\(app.alerts.firstMatch.exists), importer=\(importer.exists && importer.isHittable)")
+                // Open can leave the sheet up when Files cannot resolve the
+                // bookmark. Select the same synthetic file once more. The
+                // editor and its decoded body are still required below.
+                if shown, currentFolder.exists {
+                    if confirm { open.tap() }
+                    if !ready(result, timeout: 12), file.exists {
+                        guard reopenPicker(), tapDocument(file) else {
+                            return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
+                                        : "点选 \(filename) 后未收到系统直选的导入结果")
+                        }
+                        if ready(open, timeout: 15) { open.tap() }
+                    }
+                }
+                guard ready(result, timeout: 20) else {
+                    return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
+                                : "点选 \(filename) 后未收到系统直选的导入结果")
+                }
+            } else if file.exists && file.isHittable {
                 capture("Retry")
                 if !singleSelection {
                     // A stale Files bookmark can survive another tap on Open.

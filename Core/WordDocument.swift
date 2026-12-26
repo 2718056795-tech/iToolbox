@@ -402,7 +402,7 @@ enum WordDocument {
             let percent = try cell.widthPercent(available: right - left - indent, height: height, scale: scale)
             let stretch = percent < 100 ? "<w:w w:val=\"\(percent)\"/>" : ""
             var previous: WordLine?
-            for line in cell.runs {
+            for line in WordAmount.merge(cell.runs) {
                 let halfPoints = cell.halfPoints(line, height: height, scale: scale)
                 let color = String(format: "%06X", line.color & 0xffffff)
                 let bold = line.bold ? "<w:b/>" : ""

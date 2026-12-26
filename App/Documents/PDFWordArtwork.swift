@@ -24,7 +24,15 @@ enum PDFWordArtwork {
         var budget = width * height * 3
         for line in lines {
             try Task.checkCancellation()
-            guard let box = bitmap.box(line.rect) else { return try original() }
+            // A lone decimal point covers only a few pixels. Sample the em box
+            // above the baseline so the amount keeps the digits' ink.
+            var sample = line.rect
+            if sample.height < line.fontSize * 0.45, line.fontSize > 0 {
+                let extra = line.fontSize - sample.height
+                sample = CGRect(x: sample.minX, y: max(0, sample.minY - extra),
+                                width: sample.width, height: line.fontSize)
+            }
+            guard let box = bitmap.box(sample) else { return try original() }
             budget -= box.x.count * box.y.count
             guard budget >= 0 else { return try original() }
             guard let paint = bitmap.palette(in: box) else { continue }

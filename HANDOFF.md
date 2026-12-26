@@ -22,6 +22,7 @@
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 图文混排丢字修复与 PDF 隐私体检 |
 | 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹文件行出现后再绑定导入测试 |
 | 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081](https://github.com/2718056795-tech/iToolbox/commit/0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进屏幕后再点按 |
+| 9 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 金额小数点合并与防盗水印 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -89,12 +90,19 @@
 - 文件夹导入测试在文件行出现后再绑定元素。`1f0e114` 的 UI documents 任务里，4 条失败是等待绑到了尚未出现的 Other 元素，或导入后仍用旧的元素类型。
 - 下载后的「提取音频」按钮先滚进屏幕再点。`fe85766` 的 media 任务里，这个按钮已经出现，但点按前不在可点区域。
 
+## Round 9 已改
+
+- 小数点的矮框不再把 `17.25` 拆成多个 `<w:t>`。写入前合并相邻且颜色接近的金额片段。
+- 文件导入测试按缩略图坐标点选。笔记导入在选择器仍打开时重选一次，正文断言不变。
+- 添加水印可斜向平铺，也可放在页眉或页脚，可调字号并预览。
+- documents 工作流在失败时也上传 `mixed.docx` 和日志。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。Word 图文混排另在 iOS 27.2 模拟器上复跑了失败用例。GitHub macOS CI 要等本提交。
 
-- `swift test`：**503 项通过，0 失败**。导入测试和媒体测试修正后复跑仍是 503 项通过。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。媒体测试修正后复跑同样通过。
+- `swift test`：**507 项通过，0 失败**。含金额合并和水印排版。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
 - iOS 27.2 模拟器：修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，表格存在，PNG 6 张。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、本机 UI 测试、第 51 版 IPA、`dev-latest` 发布。

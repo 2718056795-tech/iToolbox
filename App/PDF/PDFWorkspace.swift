@@ -184,7 +184,7 @@ struct PDFWorkspace: View {
         }
         group("水印与签名") {
             rows {
-                action(.watermark)
+                action(.watermark, detail: "平铺或页眉页脚")
                 rule
                 action(.sign)
                 rule

@@ -24,6 +24,7 @@
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复图文混排丢字，并加入 PDF 隐私体检 |
 | 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
 | 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081](https://github.com/2718056795-tech/iToolbox/commit/0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进可见区域后再点按 |
+| 9 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 合并被小数点拆开的金额，并补上防盗水印 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -452,6 +453,25 @@ PDF 工具增加「PDF 隐私体检」。可查看清单，清除元数据，并
 1. 看本提交的 documents CI 是否通过图文混排和导入界面，以及 media CI 是否点到提取音频。
 2. 用合成 PDF 走一遍隐私体检和清除。
 3. 双语标签的纵向合并单元格。
+
+## 16. Round 9 记录
+
+`75f5439` 的 document tests 在 Xcode 26.6 / iOS 26.5 上只失败 `testWordGraphicsAndEditableCells` 的 `17.25`。`<w:tbl>`、`REPORT`、`A001` 已通过。失败的 pull request 没有上传 `mixed.docx`，因为产物步骤排除了 pull request。
+
+根因在写入，不在断言。小数点又矮又贴基线。`PDFWordLines` 用字形自身高度判断是否换行，点的中线低于数字中线时，`17.25` 被拆成相邻片段。表格段落把每个片段写成单独的 `<w:r><w:t>`，中间还可能插入空格。原始 XML 因此不含连续的 `17.25`，页面上仍可能看得到这个金额。逐段取色也可能让点和数字的颜色差几个色阶，进一步阻止合并。
+
+修复：
+- 同一金额 token 内不因小数点的矮框或样式抖动拆行，并保留数字的样式。
+- 矮框按字号判断是否同一行。
+- 写入 OOXML 前合并相邻、颜色接近的金额片段，使 `17.25` 落在同一个 `<w:t>`。
+- 单独的小数点按字号向上取样，避免细点采不到墨迹后被丢掉。
+- `documents.yml` 在失败和 pull request 上也上传 workshop 产物。
+
+`fe85766` 的 imports 任务里，笔记导入点了「打开」后没有 `picked`，同时 Files 报 `bookmark/NSFileProviderErrorDomain:-1005`。托管 PDF 的文件单元格激活点无效。测试改为按缩略图坐标点选，并在选择器仍打开时重选一次。正文断言未放宽。
+
+添加水印保留原来的斜向平铺，并增加页眉、页脚、字号和实时预览。搜索可找到「防盗印」「防盗水印」「watermark」。
+
+实测：Linux `swift test` 507 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器，图文混排和导入界面要等本提交的 macOS CI。私有样本只核对了 PDF 头、页标记和图像标记，没有写入原文。
 
 ## 10. 下一轮优先级
 

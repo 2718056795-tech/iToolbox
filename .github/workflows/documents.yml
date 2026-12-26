@@ -55,15 +55,17 @@ jobs:
           fi
           bash scripts/install-xcodegen.sh
       - run: bash scripts/test-workshop.sh
-      - if: always() && github.event_name != 'pull_request'
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: workshop-results
+          if-no-files-found: warn
           path: |
             dist/workshop.log
             dist/screens
-      - if: always() && github.event_name != 'pull_request'
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: workshop-xcresult
+          if-no-files-found: warn
           path: dist/Documents.xcresult

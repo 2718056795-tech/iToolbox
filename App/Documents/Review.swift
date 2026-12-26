@@ -355,11 +355,30 @@ struct ExtraOptions: View {
         if tool == .watermark || tool == .cards {
             Section {
                 TextField(tr("仅供…使用", "For … only"), text: $step.text)
+                    .accessibilityIdentifier("pdf-watermark-text")
                 if !step.text.isEmpty {
-                    Stepper(tr("密度", "Density") + " \(step.mark.density)", value: $step.mark.density, in: 1...6)
-                    HStack {
-                        Text(tr("角度", "Angle"))
-                        Slider(value: $step.mark.angle, in: -90...90)
+                    if tool == .watermark {
+                        Picker(tr("位置", "Placement"), selection: $step.mark.placement) {
+                            Text(tr("斜向平铺", "Tiled")).tag(PDFWatermark.Placement.tile)
+                            Text(tr("页眉", "Header")).tag(PDFWatermark.Placement.header)
+                            Text(tr("页脚", "Footer")).tag(PDFWatermark.Placement.footer)
+                        }
+                        .accessibilityIdentifier("pdf-watermark-placement")
+                    }
+                    if step.mark.placement == .tile || tool == .cards {
+                        Stepper(tr("密度", "Density") + " \(step.mark.density)", value: $step.mark.density, in: 1...6)
+                        HStack {
+                            Text(tr("角度", "Angle"))
+                            Slider(value: $step.mark.angle, in: -90...90)
+                        }
+                    }
+                    if tool == .watermark {
+                        HStack {
+                            Text(tr("字号", "Size"))
+                            Slider(value: $step.mark.fontSize, in: 0...48, step: 1)
+                            Text(step.mark.fontSize == 0 ? tr("自动", "Auto") : "\(Int(step.mark.fontSize))")
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }
                     }
                     HStack {
                         Text(tr("透明度", "Opacity"))
@@ -370,14 +389,59 @@ struct ExtraOptions: View {
                         Text(tr("蓝", "Blue")).tag(1)
                         Text(tr("红", "Red")).tag(2)
                     }
+                    if tool == .watermark {
+                        WatermarkPreview(text: step.text, mark: step.mark)
+                            .frame(height: 168)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                            .accessibilityIdentifier("pdf-watermark-preview")
+                    }
                 }
             } header: {
-                Text(tr("用途水印", "Purpose watermark"))
+                Text(tool == .watermark ? tr("防盗水印", "Anti-copy watermark") : tr("用途水印", "Purpose watermark"))
             } footer: {
                 Text(
-                    tr("仅作可视标记。请核对排版、签名和原有批注。", "Visual marks only. Check layout, signatures and existing annotations.")
+                    tr("仅作可视标记。导出保留原页文字和图片，原文件不变。",
+                       "Visual marks only. Export keeps the original text and images. The source file is unchanged.")
                 )
             }
+        }
+    }
+}
+
+/// Live layout of the mark on a blank page. Export still draws on the PDF itself.
+private struct WatermarkPreview: View {
+    let text: String
+    let mark: Mark
+
+    var body: some View {
+        GeometryReader { geo in
+            let page = CGSize(width: geo.size.width, height: geo.size.height)
+            let size = PDFWatermark.fontSize(page: page, density: mark.density, requested: mark.fontSize)
+            let ink = [Color.secondary, Color.blue, Color.red][min(2, max(0, mark.color))]
+                .opacity(mark.opacity)
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).fill(Color.white)
+                if mark.placement == .tile {
+                    let cell = min(page.width, page.height) / CGFloat(max(1, mark.density))
+                    ForEach(0..<(mark.density * mark.density), id: \.self) { index in
+                        let row = index / mark.density
+                        let col = index % mark.density
+                        Text(text)
+                            .font(.system(size: max(8, size), weight: .medium))
+                            .foregroundStyle(ink)
+                            .rotationEffect(.degrees(mark.angle))
+                            .position(x: cell * (CGFloat(col) + 0.5), y: cell * (CGFloat(row) + 0.5))
+                    }
+                } else {
+                    let band = PDFWatermark.band(page: page, placement: mark.placement, fontSize: size)
+                    Text(text)
+                        .font(.system(size: max(8, size), weight: .medium))
+                        .foregroundStyle(ink)
+                        .position(x: band.midX, y: band.midY)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.black.opacity(0.08)))
         }
     }
 }
