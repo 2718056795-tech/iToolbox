@@ -333,11 +333,11 @@ private struct HostedImportBrowser: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Button { route = .folder } label: {
                                 Label("选择文件夹", systemImage: "folder")
-                                    .font(.body.weight(.semibold)).foregroundStyle(Color.white)
+                                    .font(.body.weight(.semibold))
                                     .frame(maxWidth: .infinity, minHeight: 24)
                             }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                            .controlSize(.large).tint(Color.toolboxAction)
+                            .toolboxProminent().buttonBorderShape(.capsule)
+                            .controlSize(.large)
                             .accessibilityIdentifier("import-select-directory")
                             Button { route = .directFiles } label: {
                                 Label("直接选择文件", systemImage: "doc")

@@ -171,11 +171,10 @@ struct FilteredFileList: View {
             Button { finish(selection) } label: {
                 Text(selection.isEmpty ? "导入" : "导入已选的 \(selection.count) 项")
                     .font(.body.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(Color.white)
                     .frame(maxWidth: .infinity, minHeight: 24)
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .controlSize(.large).tint(Color.toolboxAction)
+            .toolboxProminent().buttonBorderShape(.capsule)
+            .controlSize(.large)
             .disabled(selection.isEmpty)
         }
     }

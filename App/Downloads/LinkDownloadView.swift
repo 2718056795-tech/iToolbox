@@ -371,25 +371,19 @@ struct LinkDownloadView: View {
         let count = session.eligibleCount
         let title = count > 0 ? "保存到相册（\(count)）" : "保存到相册"
         let enabled = count > 0 && !stale
-        let save = Button {
+        Button {
             session.processSelection(saveToPhotos: true)
         } label: {
             Text(title).font(.body.weight(.semibold))
-                .foregroundStyle(enabled ? Color.white : Color.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 24)
         }
         .buttonBorderShape(.capsule)
         .controlSize(.large)
-        .tint(enabled ? Color.toolboxAction : Color.toolboxWell)
+        .toolboxProminent(glass: true, active: enabled)
         .disabled(!enabled)
         .accessibilityIdentifier("link-photos")
-        if #available(iOS 26.0, *) {
-            save.buttonStyle(.glassProminent)
-        } else {
-            save.buttonStyle(.borderedProminent)
-        }
     }
 
     private var progress: some View {

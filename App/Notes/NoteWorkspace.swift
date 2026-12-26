@@ -603,11 +603,11 @@ struct NoteWorkspace: View {
     private func primary(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .foregroundStyle(Color.white).font(.body.weight(.semibold))
+                .font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 24)
         }
-        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-        .tint(Color.toolboxAction).controlSize(.large)
+        .toolboxProminent().buttonBorderShape(.capsule)
+        .controlSize(.large)
     }
 
     private func hint(_ text: String) -> some View {

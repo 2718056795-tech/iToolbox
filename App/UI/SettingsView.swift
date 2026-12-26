@@ -61,7 +61,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     if #available(iOS 26.0, *) {
-                        Button("完成") { dismiss() }.buttonStyle(.glassProminent)
+                        Button("完成") { dismiss() }.toolboxProminent(glass: true)
                     } else {
                         Button("完成") { dismiss() }
                     }

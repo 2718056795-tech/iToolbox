@@ -78,6 +78,20 @@ private struct PanelSurface: ViewModifier {
 }
 
 extension View {
+    /// Links brighten in Dark Mode. A filled control must never inherit that
+    /// foreground tint as the background behind its white label.
+    @ViewBuilder
+    func toolboxProminent(glass: Bool = false, active: Bool = true) -> some View {
+        let control = self
+            .foregroundStyle(active ? Color.white : Color.secondary)
+            .tint(active ? Color.toolboxAction : Color.toolboxWell)
+        if #available(iOS 26.0, *), glass {
+            control.buttonStyle(.glassProminent)
+        } else {
+            control.buttonStyle(.borderedProminent)
+        }
+    }
+
     func panelSurface(radius: CGFloat = 26) -> some View { modifier(PanelSurface(radius: radius)) }
 
     /// Keep the controls reachable above the tab bar, without overlaying the

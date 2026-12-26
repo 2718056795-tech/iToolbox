@@ -26,6 +26,8 @@ xcrun simctl privacy "$phone" grant photos-add "$bid"
 result=0
 xcodebuild "${args[@]}" test-without-building \
   -only-testing:DocumentTests \
+  -only-testing:WorkshopUI/AdaptiveLayoutTests/testDarkModePagesAtStandardTextSize \
+  -only-testing:WorkshopUI/AdaptiveLayoutTests/testDarkPDFShareButton \
   -only-testing:WorkshopUI/TableExtractorTests/testReadTableEditAndShareWord \
   -only-testing:WorkshopUI/DocumentWorkshopTests \
   -only-testing:WorkshopUI/FilteredImportTests/testConvertPDFToImagesFromFileTabAndSaveBoth \

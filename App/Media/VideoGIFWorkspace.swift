@@ -273,8 +273,7 @@ struct VideoGIFWorkspace: View {
 private extension View {
     func gifAction() -> some View {
         self.font(.body.weight(.semibold))
-            .foregroundStyle(Color.white)
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .controlSize(.large).tint(Color.toolboxAction)
+            .toolboxProminent().buttonBorderShape(.capsule)
+            .controlSize(.large)
     }
 }

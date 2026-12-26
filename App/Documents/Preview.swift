@@ -142,14 +142,14 @@ struct ResultPreview: View {
                         }
                     } label: {
                         Label(tr("保存副本", "Save copy"), systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).disabled(saving || original)
+                    }.toolboxProminent().controlSize(.large).disabled(saving || original)
                         .accessibilityIdentifier("save")
                 }.padding(.horizontal)
             } else {
                 ShareLink(items: files) {
                     Label(tr("分享或存储到文件", "Share or Save to Files"), systemImage: "square.and.arrow.up").frame(
                         maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal).disabled(original)
+                }.toolboxProminent().controlSize(.large).padding(.horizontal).disabled(original)
                     .accessibilityIdentifier("share")
             }
         }.padding(.bottom, 8).navigationTitle(

@@ -47,7 +47,7 @@ struct BluetoothView: View {
                               systemImage: scanner.requested ? "stop.circle.fill" : "antenna.radiowaves.left.and.right")
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .toolboxProminent()
                 case .restricted:
                     EmptyView()
                 @unknown default:

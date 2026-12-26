@@ -102,6 +102,73 @@ final class AdaptiveLayoutTests: XCTestCase {
         }
     }
 
+    // Check the actual pixels. A passing palette test can't catch a button
+    // that accidentally inherits a lighter link tint through a sheet.
+    @MainActor
+    private func assertReadableButton(_ button: XCUIElement) {
+        guard let image = button.screenshot().image.cgImage,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return XCTFail("未获得按钮截图")
+        }
+        let width = image.width, height = image.height
+        let stride = width * 4
+        guard width > 12, height > 12,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: stride, space: space,
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue |
+                                          CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return XCTFail("无法读取按钮色彩") }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        let linear = (0...255).map { index -> Double in
+            let v = Double(index) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        // Ignore the capsule edge and glass behind it. Measure typical
+        // background and bright glyph interiors, ignoring isolated highlights.
+        var values: [Double] = []
+        for y in (height / 4)..<(height * 3 / 4) {
+            for x in (width / 5)..<(width * 4 / 5) {
+                let i = y * stride + 4 * x
+                let red = linear[Int(bytes[i])]
+                let green = linear[Int(bytes[i + 1])]
+                let blue = linear[Int(bytes[i + 2])]
+                values.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+            }
+        }
+        values.sort()
+        let ratio = (values[values.count * 99 / 100] + 0.05) / (values[values.count / 2] + 0.05)
+        print("Rendered button contrast", button.identifier, ratio)
+        XCTAssertGreaterThanOrEqual(ratio, 4.5, button.identifier)
+    }
+
+    @MainActor
+    func testDarkPDFShareButton() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-appearance", "2", "-itb-pdf-fixture"]
+        app.launch()
+        let tab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        let controls = app.descendants(matching: .any)
+        let pdf = controls["tool-PDF 工具"].firstMatch
+        XCTAssertTrue(pdf.waitForExistence(timeout: 10))
+        pdf.tap()
+        XCTAssertTrue(controls["pdf-page-2"].firstMatch.waitForExistence(timeout: 30))
+        let export = controls["pdf-export"].firstMatch
+        XCTAssertTrue(export.waitForExistence(timeout: 10) && export.isEnabled)
+        export.tap()
+        let share = controls["pdf-share"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 35) && share.isHittable && share.isEnabled)
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "iToolbox-Dark-Share"
+        screen.lifetime = .keepAlways
+        add(screen)
+        assertReadableButton(share)
+    }
+
     @MainActor
     func testDarkModePagesAtStandardTextSize() {
         continueAfterFailure = false
@@ -137,6 +204,7 @@ final class AdaptiveLayoutTests: XCTestCase {
         pdf.tap()
         capture("PDFTools", title: "PDF 工具", control: app.buttons["pdf-import"].firstMatch)
 
+        assertReadableButton(app.buttons["pdf-import"].firstMatch)
         selectTab("工具")
         capture("Tools", title: "工具", control: elements["tool-按大小压缩"].firstMatch)
     }

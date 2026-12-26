@@ -158,11 +158,11 @@ struct OpticsView: View {
                     route = .singleFile
                 } label: {
                     Label(format == .zemax ? "选择 ZMX 文件" : "选择 SEQ 文件", systemImage: "doc")
-                        .font(.body.weight(.semibold)).foregroundStyle(Color.white)
+                        .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .tint(Color.toolboxAction).controlSize(.large)
+                .toolboxProminent().buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("optics-import")
             }
             Label("本机只读，支持 8 MiB 以内的 UTF-8 或 UTF-16 文本。请先将 ZOS、ZAR 或 LEN 文件导出为 ZMX 或 SEQ。", systemImage: "lock")

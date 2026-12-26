@@ -575,8 +575,8 @@ private struct TableCellEditor: View {
 
 private extension View {
     func tableAction() -> some View {
-        font(.body.weight(.semibold)).foregroundStyle(Color.white)
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .controlSize(.large).tint(Color.toolboxAction)
+        font(.body.weight(.semibold))
+            .toolboxProminent().buttonBorderShape(.capsule)
+            .controlSize(.large)
     }
 }

@@ -406,12 +406,8 @@ struct Composer: View {
     }
 }
 extension View {
-    @ViewBuilder func prominent() -> some View {
-        if #available(iOS 26, *) {
-            self.buttonStyle(.glassProminent).controlSize(.large)
-        } else {
-            self.buttonStyle(.borderedProminent).controlSize(.large)
-        }
+    func prominent() -> some View {
+        toolboxProminent(glass: true).controlSize(.large)
     }
 }
 struct Camera: UIViewControllerRepresentable {

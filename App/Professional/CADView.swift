@@ -101,11 +101,11 @@ struct CADView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             Button { route = .singleFile } label: {
                 Label("选择 3D 文件", systemImage: "doc")
-                    .font(.body.weight(.semibold)).foregroundStyle(Color.white)
+                    .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 24)
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            .tint(Color.toolboxAction).controlSize(.large)
+            .toolboxProminent().buttonBorderShape(.capsule)
+            .controlSize(.large)
             .accessibilityIdentifier("cad-open")
         }
         Label("本机只读，单个文件最多 24 MiB。请先解压，装配体需包含零件几何。不会读取外部引用或贴图。", systemImage: "lock")

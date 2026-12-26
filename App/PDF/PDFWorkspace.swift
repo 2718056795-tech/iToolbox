@@ -139,11 +139,10 @@ struct PDFWorkspace: View {
                 Button { importing = .files } label: {
                     Label("选择 PDF", systemImage: "folder")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .tint(Color.toolboxAction).controlSize(.large)
+                .toolboxProminent().buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("pdf-import")
                 ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
                 Divider()
@@ -302,10 +301,8 @@ struct PDFWorkspace: View {
                         Text(selected ? "导出所选" : "导出全部")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 30)
-                            .foregroundStyle(Color.white)
                     }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                    .tint(Color.toolboxAction)
+                    .toolboxProminent().buttonBorderShape(.capsule)
                     .accessibilityIdentifier("pdf-export")
                     Menu {
                         Section("按当前顺序导出 \(count) 页") {
@@ -400,7 +397,7 @@ private struct PDFOutputView: View {
                         Label("存到文件或分享", systemImage: "square.and.arrow.up")
                             .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 24)
                     }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .toolboxProminent().controlSize(.large)
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
                     if !export.files.isEmpty && export.files.allSatisfy({ $0.url.isPDF }) {
                         Menu {

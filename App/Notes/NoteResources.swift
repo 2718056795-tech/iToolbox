@@ -297,12 +297,11 @@ struct NoteResourcesView: View {
                         } else if resources.speech == .supported {
                             Button { resources.install() } label: {
                                 Label("下载语音包", systemImage: "arrow.down.circle")
-                                    .foregroundStyle(Color.white)
                                     .font(.body.weight(.semibold))
                                     .frame(maxWidth: .infinity, minHeight: 24)
                             }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                            .tint(Color.toolboxAction).controlSize(.large)
+                            .toolboxProminent().buttonBorderShape(.capsule)
+                            .controlSize(.large)
                             .accessibilityIdentifier("notes-speech-download")
                         }
                         if let failure = resources.failure {

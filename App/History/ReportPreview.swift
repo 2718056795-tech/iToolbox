@@ -125,12 +125,10 @@ struct ReportPreview: View {
         ShareLink(item: image, preview: SharePreview("充电报告", image: image)) {
             Label("分享报告图片", systemImage: "square.and.arrow.up")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(Color.white)
                 .frame(maxWidth: .infinity, minHeight: 24)
         }
-        .buttonStyle(.borderedProminent)
+        .toolboxProminent()
         .buttonBorderShape(.capsule)
-        .tint(Color.toolboxAction)
         .controlSize(.large)
         #if DEBUG && targetEnvironment(simulator)
         .accessibilityIdentifier("charge-report-share")

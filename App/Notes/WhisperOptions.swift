@@ -214,11 +214,11 @@ struct WhisperOptions: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { assets.install() } label: {
                     Label("下载模型 · 190 MB", systemImage: "arrow.down.circle")
-                        .foregroundStyle(Color.white).font(.body.weight(.semibold))
+                        .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .tint(Color.toolboxAction).controlSize(.large)
+                .toolboxProminent().buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .accessibilityIdentifier("whisper-download")
                 ResponsiveRow {
                     Button { route = .folder } label: {
