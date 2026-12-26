@@ -6,6 +6,7 @@ struct LinkDownloadView: View {
     @State private var replacement: Replacement?
     @FocusState private var editing: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
 
     private enum Replacement { case clear, resolve }
     private static var initialText: String {
@@ -21,7 +22,10 @@ struct LinkDownloadView: View {
         if typeSize.isAccessibilitySize || session.items.count == 2 || session.items.count == 4 { return 2 }
         return 3
     }
-    private var dockActions: Bool { session.items.count > columnCount * 2 }
+    private var largeGallery: Bool { session.items.count > columnCount * 2 }
+    private var dockActions: Bool {
+        largeGallery && !typeSize.isAccessibilitySize && heightClass != .compact && !editing
+    }
 
     var body: some View {
         ScrollView {
@@ -41,11 +45,7 @@ struct LinkDownloadView: View {
             .padding(.top, 10).padding(.bottom, 20)
         }
         .toolboxBottomBar(visible: dockActions) {
-            VStack(spacing: 7) {
-                feedback
-                actions
-                if !stale && session.selectedCount > 0 && !session.busy { moreActions }
-            }
+            resultActions
         }
         .background(ToolboxBackdrop())
         .tint(Color.toolboxTint)
@@ -113,6 +113,7 @@ struct LinkDownloadView: View {
                         Label("清空", systemImage: "xmark.circle.fill")
                             .labelStyle(.iconOnly).foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("link-clear")
@@ -178,6 +179,8 @@ struct LinkDownloadView: View {
                 }
                 .font(.subheadline)
             }
+            // If there is no room for a dock, keep actions near the selection count.
+            if largeGallery && !dockActions { resultActions }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: columnCount), spacing: 7) {
                 ForEach(session.items) { item in
                     Button { session.toggle(item.id) } label: {
@@ -192,12 +195,8 @@ struct LinkDownloadView: View {
             }
             .id(session.batch)
             .disabled(session.busy || stale)
-            if !dockActions {
-                actions
-                feedback
-            }
+            if !largeGallery { resultActions }
             if !stale && session.selectedCount > 0 {
-                if !dockActions { moreActions }
                 if session.actions.count <= 1 && session.selectedCount > 1 {
                     Text("单选视频可转 GIF 或提取字幕。只选图片可合成 PDF，最多 50 张可批量识字。无线 U 盘一次最多 32 项。")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -219,6 +218,14 @@ struct LinkDownloadView: View {
         }
     }
 
+    private var resultActions: some View {
+        VStack(spacing: 7) {
+            feedback
+            actions
+            if !stale && session.selectedCount > 0 && !session.busy { moreActions }
+        }
+    }
+
     @ViewBuilder private var moreActions: some View {
         let choices = session.actions
         if !choices.isEmpty {
@@ -233,7 +240,7 @@ struct LinkDownloadView: View {
                 HStack {
                     Label("继续处理所选", systemImage: "square.stack.3d.up")
                     Spacer()
-                    Image(systemName: "chevron.down").font(.caption.bold())
+                    Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
                 }
                 .font(.subheadline.weight(.medium))
                 .frame(minHeight: 44).contentShape(Rectangle())
@@ -256,6 +263,8 @@ struct LinkDownloadView: View {
                 } label: {
                     Text(title).font(.body.weight(.semibold))
                         .foregroundStyle(enabled ? Color.black.opacity(0.85) : Color.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
                 .buttonBorderShape(.capsule)
@@ -274,6 +283,7 @@ struct LinkDownloadView: View {
                         .font(.body.weight(.medium))
                         .frame(width: 48, height: 48)
                         .background(Color.toolboxWell, in: Circle())
+                        .contentShape(Circle())
                 }
                 .disabled(stale || session.selectedCount == 0)
                 .accessibilityIdentifier("link-share")

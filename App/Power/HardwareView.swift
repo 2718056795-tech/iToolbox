@@ -47,7 +47,10 @@ struct HardwareView: View {
                 Text("°C").font(.title3).foregroundStyle(.secondary)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("电池温度")
+        .accessibilityValue(celsius.map { "\(decimal($0)) 摄氏度" } ?? "暂无读数")
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var thermal: some View {
@@ -56,6 +59,7 @@ struct HardwareView: View {
             Text(monitor.thermal).font(.largeTitle.weight(.medium))
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -72,6 +72,15 @@ private struct ToolGroup: View {
     let second: Tool
     let featured: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var hasRoomForTiles = true
+
+    private var usesTiles: Bool { featured && typeSize < .xxLarge && hasRoomForTiles }
+
+    private var layout: AnyLayout {
+        usesTiles
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            : AnyLayout(VStackLayout(spacing: 0))
+    }
 
     init(_ title: String, _ first: Tool, _ second: Tool, featured: Bool = false) {
         self.title = title
@@ -84,25 +93,33 @@ private struct ToolGroup: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 .padding(.leading, 16).accessibilityAddTraits(.isHeader)
-            if featured && typeSize < .xxLarge {
-                HStack(alignment: .top, spacing: 12) {
-                    link(first, tile: true)
-                    link(second, tile: true)
+            layout {
+                link(first, tile: usesTiles)
+                    .overlay(alignment: .bottom) {
+                        if !usesTiles {
+                            Divider().padding(.leading, 52)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                link(second, tile: usesTiles)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, usesTiles ? 0 : 16)
+            .padding(.vertical, usesTiles ? 0 : 4)
+            .background {
+                if !usesTiles {
+                    Color.clear.panelSurface()
                 }
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(spacing: 0) {
-                    link(first)
-                    Divider().padding(.leading, 52)
-                    link(second)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 4)
-                .panelSurface()
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { geometry in
+            // Leave at least 150 points for each tile and 12 between them.
+            geometry.size.width >= 312
+        } action: { hasRoomForTiles = $0 }
     }
 
-    private func link(_ tool: Tool, tile: Bool = false) -> some View {
+    private func link(_ tool: Tool, tile: Bool) -> some View {
         let info = tool.info
         let icon = Image(systemName: info.symbol)
             .font(.system(size: tile ? 24 : 20, weight: .medium))

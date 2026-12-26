@@ -15,12 +15,16 @@ with zipfile.ZipFile(archive) as package:
     assert not any(f.lower().endswith((".bin", ".gguf", ".ggml", ".a", ".m4a", ".mp4")) for f in files)
     assert not any("whisper.framework" in f.lower() or "whisper.dylib" in f.lower() for f in files)
     for item in ["Whisper-LICENSE.txt", "WhisperCpp-LICENSE.txt", "ggml-LICENSE.txt",
-                 "iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt",
+                 "iToolbox", "PrivacyInfo.xcprivacy", "Assets.car", "NOTICE.txt", "OpticalGlass.txt",
                  "MiniWatts-LICENSE.txt", "MiniWatts-NOTICE.txt",
                  "Three-LICENSE.txt", "OCCT-LICENSE.txt", "OCCT-EXCEPTION.txt", "CADKit/index.html", "CADKit/viewer.js",
                  "CADKit/occt-import-js.js", "CADKit/occt-import-js.wasm"]:
         assert package.getinfo(root + item).file_size > 0, item
     assert package.read(root + "CADKit/occt-import-js.wasm")[:4] == b"\x00asm"
+    glass = package.read(root + "OpticalGlass.txt").decode("utf-8").splitlines()
+    assert sum(1 for row in glass if row and not row.startswith("#")) == 1609
+    assert any(row.startswith("SCHOTT\tN-BK7\t") for row in glass)
+    assert any(row.startswith("CDGM\tH-K9L\t") for row in glass)
     assert not any(f.lower().endswith((".stp", ".step", ".seq", ".zmx")) for f in files)
     app = plistlib.loads(package.read(root + "Info.plist"))
     assert not app["CFBundleIdentifier"].endswith(".picker")

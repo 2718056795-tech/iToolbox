@@ -89,6 +89,7 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(item.label.contains("S2"), item.label)
         let value = item.value as? String ?? ""
         XCTAssertTrue(value.contains("N-BK7"), value)
+        XCTAssertTrue(value.contains("DIAM") && value.contains("CLAP") && value.contains("MEMA"), value)
         let range = items["optics-section-range"].firstMatch
         XCTAssertTrue(range.waitForExistence(timeout: 10))
         XCTAssertEqual(range.value as? String, "镜组")
@@ -106,6 +107,53 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertFalse(app.segmentedControls.buttons["原文"].firstMatch.exists)
         XCTAssertFalse(items["optics-source"].firstMatch.exists)
         XCTAssertFalse(items["optics-export"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testTraceThreeFieldsInspectSurfaceAndResetZoom() {
+        let app = enter("光学文件", fixture: "-itb-optics-rays-fixture")
+        let items = app.descendants(matching: .any)
+        let plot = items["optics-section"].firstMatch
+        XCTAssertTrue(plot.waitForExistence(timeout: 20))
+        XCTAssertTrue(plot.label.contains("3 片"), plot.label)
+        let rays = app.buttons["optics-rays"].firstMatch
+        XCTAssertTrue(rays.waitForExistence(timeout: 10))
+        XCTAssertEqual(rays.value as? String, "3 个视场，9 条光线")
+        capture("OpticsRays")
+
+        func expectValue(_ element: XCUIElement, _ value: String) {
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value),
+                                                  object: element)], timeout: 12)
+        }
+        // First surface after the separate diaphragm, near the middle of the chart.
+        plot.coordinate(withNormalizedOffset: CGVector(dx: 0.465, dy: 0.5)).tap()
+        expectValue(plot, "已选 S5")
+        let row = app.buttons["optics-surface-5"].firstMatch
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"),
+                                             object: row)], timeout: 10)
+        capture("OpticsSelected")
+        rays.tap()
+        let field = app.buttons["optics-rays-field-2"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        capture("OpticsFields")
+        field.tap()
+        expectValue(rays, "视场角 6°")
+        let zoom = app.buttons["optics-zoom"].firstMatch
+        zoom.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '恢复原始大小'"),
+                                               object: zoom)], timeout: 10)
+        capture("OpticsZoom")
+        zoom.tap()
+        rays.tap()
+        let hide = app.buttons["optics-rays-off"].firstMatch
+        XCTAssertTrue(hide.waitForExistence(timeout: 10))
+        hide.tap()
+        expectValue(rays, "已隐藏")
+        app.navigationBars.buttons["重新选择"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["optics-import"].firstMatch.waitForExistence(timeout: 10))
+        app.navigationBars.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(plot.waitForExistence(timeout: 10))
+        expectValue(plot, "已选 S5")
     }
 }
 #endif

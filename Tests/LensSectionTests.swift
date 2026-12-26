@@ -120,11 +120,152 @@ final class LensSectionTests: XCTestCase {
         XCTAssertEqual(result.focusedProfiles.map(\.number), [1, 2])
     }
 
+    func testUnequalClearAperturesUseLargestRadiusForSharedRim() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 1e11
+        S 20 5 N-BK7; CIR 4; STO
+        S -24 3; CIR 6
+        S 0 1; CIR 3; STO
+        SI 0 0
+        """)
+
+        let front = result.profiles[0]
+        let back = result.profiles[1]
+        let stop = result.profiles[2]
+        let element = try XCTUnwrap(result.elements.first)
+        let edge = try XCTUnwrap(front.stopOpening?.upper)
+        XCTAssertEqual(edge.x, 20 - sqrt(384), accuracy: 1e-12)
+        XCTAssertEqual(edge.y, 4)
+        XCTAssertEqual(front.points.last?.y, 4)
+        XCTAssertEqual(front.rimPoints.last?.y, 6)
+        XCTAssertEqual(front.rimPoints.last?.x, edge.x)
+        XCTAssertEqual(back.rimPoints.last?.y, 6)
+        XCTAssertEqual(element.outline.map(\.y), front.rimPoints.map(\.y) + back.rimPoints.reversed().map(\.y))
+        XCTAssertEqual(result.halfHeight, 6)
+        XCTAssertFalse(front.isStandaloneStop)
+        XCTAssertTrue(stop.isStandaloneStop)
+        XCTAssertEqual(stop.stopOpening?.upper.y, 3)
+        XCTAssertEqual(stop.stopOpening?.lower.y, -3)
+    }
+
+    func testDeclaredMechanicalRimsRetainTheirIndividualRadii() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 3
+        S 0 5 N-BK7; CIR 3; CIR EDG 5
+        S 0 4; CIR 4; CIR EDG 6
+        S 0 4; CIR EDG 7; STO
+        SI 0 0
+        """)
+
+        let front = result.profiles[0]
+        let back = result.profiles[1]
+        let stop = result.profiles[2]
+        let outline = try XCTUnwrap(result.elements.first).outline
+        XCTAssertEqual(front.clearOpening?.upper.y, 3)
+        XCTAssertEqual(back.clearOpening?.upper.y, 4)
+        XCTAssertEqual(outline[front.rimPoints.count - 1].y, 5)
+        XCTAssertEqual(outline[front.rimPoints.count].y, 6)
+        XCTAssertEqual(outline[front.rimPoints.count].x, 5)
+        XCTAssertEqual(stop.rimPoints.last?.y, 7)
+        XCTAssertNil(stop.stopOpening)
+        XCTAssertTrue(stop.isStandaloneStop)
+    }
+
+    func testExplicitZemaxOpeningKeepsNominalCurvatureAndMechanicalShoulder() throws {
+        let result = try section("""
+        MODE SEQ
+        UNIT MM
+        SURF 0
+          CURV 0
+          DISZ INFINITY
+        SURF 1
+          CURV 0.05
+          DISZ 5
+          GLAS N-BK7
+          STOP
+          DIAM 5
+          MEMA 6
+          CLAP 0 3 0
+        SURF 2
+          CURV 0
+          DIAM 5
+          MEMA 6
+          DISZ 2
+        SURF 3
+          CURV 0
+        """, "zmx")
+
+        let front = result.profiles[0]
+        let opening = try XCTUnwrap(front.stopOpening)
+        let nominal = try XCTUnwrap(front.rimPoints.first { $0.y == 5 })
+        let rim = try XCTUnwrap(front.rimPoints.last)
+        XCTAssertEqual(opening.upper.y, 3)
+        XCTAssertEqual(opening.upper.x, 20 - sqrt(391), accuracy: 1e-12)
+        XCTAssertEqual(front.rimPoints.first { $0.y == 3 }?.x, opening.upper.x)
+        XCTAssertEqual(nominal.x, 20 - sqrt(375), accuracy: 1e-12)
+        XCTAssertEqual(rim.y, 6)
+        XCTAssertEqual(rim.x, nominal.x)
+        XCTAssertEqual(result.elements.count, 1)
+    }
+
+    func testCementedElementsShareOneContinuousInterface() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 3
+        S 0 5 N-BK7; CIR 4
+        S 25 5 F2; CIR 3
+        S 0 4; CIR 7
+        SI 0 0
+        """)
+
+        XCTAssertEqual(result.elements.count, 2)
+        let interface = result.profiles[1].rimPoints
+        XCTAssertEqual(interface.last?.y, 7)
+        XCTAssertEqual(result.profiles[1].clearOpening?.upper.y, 3)
+        XCTAssertEqual(result.elements[0].outline.suffix(interface.count).map(\.x), interface.reversed().map(\.x))
+        XCTAssertEqual(result.elements[1].outline.prefix(interface.count).map(\.x), interface.map(\.x))
+        XCTAssertEqual(result.elements[0].outline.suffix(interface.count).map(\.y), interface.reversed().map(\.y))
+        XCTAssertEqual(result.elements[1].outline.prefix(interface.count).map(\.y), interface.map(\.y))
+    }
+
+    func testNearbyOversizedImageDoesNotShrinkFocusedGlass() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 3
+        S 0 3 N-BK7; CIR 4
+        S 0 3; CIR 4
+        SI 0 0; CIR 100
+        """)
+
+        XCTAssertEqual(result.focusedProfiles.map(\.number), [1, 2])
+        XCTAssertEqual(result.profiles.map(\.number), [1, 2, 3])
+        XCTAssertTrue(result.imageIsOutsideFocus)
+        XCTAssertEqual(result.halfHeight, 4)
+        XCTAssertEqual(result.fullHalfHeight, 100)
+        XCTAssertEqual(result.imageVertex, 6)
+    }
+
+    func testGlassIsOmittedWhenTheSlopedMechanicalEdgeCrossesALargerFace() throws {
+        let result = try section("""
+        RDM Y; DIM M
+        SO 0 3
+        S 0 0.1 N-BK7; CIR 1; CIR EDG 1
+        S 5 4; CIR 5; CIR EDG 5
+        SI 0 0
+        """)
+
+        XCTAssertEqual(result.profiles.count, 2)
+        XCTAssertTrue(result.elements.isEmpty)
+        XCTAssertTrue(result.notice?.contains("相交") == true)
+    }
+
     func testMissingAperturesAndUnsupportedSurfacesAreOmittedWithoutLosingKnownPositions() throws {
         let result = try section("""
         RDM Y; DIM M; EPD 10
         SO 0 60
-        S 10 2 N-BK7; ASP; CIR 2
+        S 10 2 N-BK7; CYL; CIR 2
         S -10 4; CIR 2
         S 0 4; STO
         S 0 5; CIR 2

@@ -15,14 +15,29 @@ struct OpticsDocument: Sendable {
         var radius: Double?
         var thickness: Double?
         var glass = ""
+        var isModelGlass = false
+        var refractiveIndex: Double?
+        var abbeNumber: Double?
         var semiDiameter: Double?
+        var mechanicalSemiDiameter: Double?
+        fileprivate(set) var circularSemiDiameter: Double?
         var conic: Double?
+        var evenAsphereCoefficients: [Double] = []
         var stop = false
         var isObject = false
         var isImage = false
         var hasUnsupportedAperture = false
         var changesCoordinates = false
         var hasUnsupportedShape = false
+
+        /// Radial extent available for a centered optical section, in the file's length unit.
+        /// An automatically sized Zemax DIAM can describe this extent without clipping rays.
+        var effectiveSemiDiameter: Double? {
+            guard !hasUnsupportedAperture else { return nil }
+            if let circularSemiDiameter { return circularSemiDiameter }
+            guard let semiDiameter, semiDiameter.isFinite, semiDiameter > 0 else { return nil }
+            return semiDiameter
+        }
 
         var name: String { "S\(number)" + (stop ? " · 光阑" : "") }
     }
@@ -34,6 +49,18 @@ struct OpticsDocument: Sendable {
     private(set) var wavelengths = [Int: Double]()
     private(set) var primaryIndex: Int?
     private(set) var pupilDiameter: Double?
+    private(set) var fNumber: Double?
+    enum RayAiming: Int, Sendable { case off, paraxial, real }
+    private(set) var rayAiming: RayAiming?
+    private(set) var glassCatalogs = [String]()
+    private(set) var fieldType: Int?
+    private(set) var xFields = [Double]()
+    private(set) var yFields = [Double]()
+    private(set) var vdx = [Double]()
+    private(set) var vdy = [Double]()
+    private(set) var vcx = [Double]()
+    private(set) var vcy = [Double]()
+    private(set) var vignetteAngles = [Double]()
     private(set) var warnings = [String]()
     var primaryWavelength: Double? { primaryIndex.flatMap { wavelengths[$0] } }
     var maxAperture: Double { surfaces.compactMap(\.semiDiameter).max() ?? 0 }
@@ -79,7 +106,13 @@ struct OpticsDocument: Sendable {
         var indices = [Int: Int]()
         var radiusMode: Bool?
         var warningSet = Set<String>()
-        var fallbackApertures = [Int: Double]()
+        var zemaxAsphereParameters = [Int: [Int: Double]]()
+        var invalidZemaxAsphereParameters = Set<Int>()
+        var codeVClearApertureLabels = [Int: String]()
+        var codeVEdgeApertureLabels = [Int: String]()
+        var declaredFieldCount: Int?
+        var fieldColumns = [String: [Double]]()
+        var invalidFieldColumns = Set<String>()
         var current: Int? { document.surfaces.indices.last }
 
         mutating func warn(_ message: String) {
@@ -118,10 +151,22 @@ struct OpticsDocument: Sendable {
                 if let image = current, !document.surfaces[image].isObject {
                     document.surfaces[image].isImage = true
                 }
+                for i in document.surfaces.indices where document.surfaces[i].kind.uppercased() == "EVENASPH" {
+                    if invalidZemaxAsphereParameters.contains(i) {
+                        document.surfaces[i].hasUnsupportedShape = true
+                    }
+                    for (order, coefficient) in zemaxAsphereParameters[i] ?? [:] {
+                        setAsphereCoefficient(coefficient, index: order - 1, surface: i)
+                    }
+                }
             }
-            for (index, aperture) in fallbackApertures where (document.surfaces[index].semiDiameter ?? 0) == 0 {
-                document.surfaces[index].semiDiameter = aperture
-            }
+            document.xFields = fieldColumn("XFLN")
+            document.yFields = fieldColumn("YFLN")
+            document.vdx = fieldColumn("VDXN")
+            document.vdy = fieldColumn("VDYN")
+            document.vcx = fieldColumn("VCXN")
+            document.vcy = fieldColumn("VCYN")
+            document.vignetteAngles = fieldColumn("VANN")
             if !joined.isEmpty { warn("末尾有未完成的续行。") }
             guard !document.surfaces.isEmpty,
                   document.surfaces.contains(where: { $0.radius != nil || $0.thickness != nil }) else {
@@ -154,6 +199,39 @@ struct OpticsDocument: Sendable {
             return v
         }
 
+        func positiveValue(_ token: String) -> Double? {
+            guard let number = value(token), number > 0 else { return nil }
+            return number
+        }
+
+        mutating func setAsphereCoefficient(_ value: Double, index: Int, surface: Int) {
+            var coefficients = document.surfaces[surface].evenAsphereCoefficients
+            if index >= coefficients.count {
+                coefficients += Array(repeating: 0, count: index + 1 - coefficients.count)
+            }
+            coefficients[index] = value
+            document.surfaces[surface].evenAsphereCoefficients = coefficients
+        }
+
+        mutating func readFieldColumn(_ key: String, tokens: ArraySlice<String>, append: Bool) {
+            let remaining = 1024 - (append ? fieldColumns[key]?.count ?? 0 : 0)
+            guard remaining > 0 else { return }
+            let bounded = tokens.prefix(remaining)
+            let values = bounded.compactMap { value($0) }
+            guard !values.isEmpty, values.count == bounded.count else {
+                invalidFieldColumns.insert(key)
+                warn("有视场数据无法读取，请核对原文。")
+                return
+            }
+            if append { fieldColumns[key, default: []] += values }
+            else { fieldColumns[key] = values }
+        }
+
+        func fieldColumn(_ key: String) -> [Double] {
+            guard !invalidFieldColumns.contains(key), let values = fieldColumns[key] else { return [] }
+            return Array(values.prefix(declaredFieldCount ?? values.count))
+        }
+
         func radius(_ token: String, direct: Bool) -> Double? {
             guard let v = value(token, allowInfinity: direct) else { return nil }
             if v == 0 { return .infinity }
@@ -170,7 +248,25 @@ struct OpticsDocument: Sendable {
                 if first.uppercased() != "SEQ" { throw Failure("只支持顺序模式 ZMX，无法读取非顺序物体。") }
             case "NAME": document.title = words.dropFirst().joined(separator: " ")
             case "UNIT": document.unit = first.lowercased()
-            case "ENPD": document.pupilDiameter = value(first)
+            case "GCAT":
+                document.glassCatalogs += words.dropFirst().map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+            case "ENPD": document.pupilDiameter = positiveValue(first)
+            case "FNUM": document.fNumber = positiveValue(first)
+            case "RAIM":
+                // OpticStudio's "RAIM 0 <mode> ..." uses the second numeric argument.
+                if words.count > 2, let mode = Int(words[2]) {
+                    document.rayAiming = RayAiming(rawValue: mode)
+                }
+            case "FTYP":
+                document.fieldType = Int(first)
+                if words.count > 3, let count = Int(words[3]), count >= 0 {
+                    declaredFieldCount = count
+                }
+            case "XFLD", "YFLD":
+                let column = key == "XFLD" ? "XFLN" : "YFLN"
+                readFieldColumn(column, tokens: words.dropFirst(), append: true)
+            case "XFLN", "YFLN", "VDXN", "VDYN", "VCXN", "VCYN", "VANN":
+                readFieldColumn(key, tokens: words.dropFirst(), append: true)
             case "PWAV": document.primaryIndex = Int(first)
             case "WAVM":
                 if words.count >= 3, let n = Int(first), (1...1024).contains(n), let microns = value(words[2]),
@@ -190,21 +286,29 @@ struct OpticsDocument: Sendable {
                 case "COMM": document.surfaces[i].label = words.dropFirst().joined(separator: " ")
                 case "CURV": document.surfaces[i].radius = radius(first, direct: false)
                 case "DISZ": document.surfaces[i].thickness = value(first, allowInfinity: true)
-                case "GLAS": document.surfaces[i].glass = first
+                case "GLAS":
+                    document.surfaces[i].glass = first
+                    document.surfaces[i].isModelGlass = first.uppercased() == "___BLANK" || (words.count > 2 && words[2] == "1")
+                    document.surfaces[i].refractiveIndex = nil
+                    document.surfaces[i].abbeNumber = nil
+                    if words.count >= 6, !["MIRROR", "AIR"].contains(first.uppercased()),
+                       let index = positiveValue(words[4]) {
+                        document.surfaces[i].refractiveIndex = index
+                        document.surfaces[i].abbeNumber = value(words[5])
+                    }
                 case "DIAM": document.surfaces[i].semiDiameter = value(first).flatMap { $0 >= 0 ? $0 : nil }
-                case "MEMA":
-                    if let aperture = value(first), aperture > 0 { fallbackApertures[i] = aperture }
-                case "CLAP":
-                    if words.count >= 3, value(first) == 0, let aperture = value(words[2]), aperture > 0 {
-                        let nominal = document.surfaces[i].semiDiameter
-                        document.surfaces[i].semiDiameter = min(nominal.flatMap { $0 > 0 ? $0 : nil } ?? aperture, aperture)
+                case "MEMA": document.surfaces[i].mechanicalSemiDiameter = positiveValue(first)
+                case "CLAP", "FLAP":
+                    if words.count >= 3, (key == "FLAP" || value(first) == 0),
+                       let aperture = positiveValue(words[2]) {
+                        document.surfaces[i].circularSemiDiameter = aperture
                     } else {
                         document.surfaces[i].hasUnsupportedAperture = true
                     }
-                case "OBSC", "FLAP", "SQAP", "SQOB", "ELAP", "ELOB", "UDAP", "UDOB":
+                case "OBSC", "SQAP", "SQOB", "ELAP", "ELOB", "SPID", "USAP", "UDAP", "UDOB":
                     document.surfaces[i].hasUnsupportedAperture = true
                 case "OBDC":
-                    if words.dropFirst().contains(where: { value($0) != 0 }) {
+                    if words.count < 3 || words.dropFirst().prefix(2).contains(where: { value($0) != 0 }) {
                         document.surfaces[i].hasUnsupportedAperture = true
                     }
                 case "SCBD", "SCBDX", "SCBDY", "SCBDZ", "SCBDR":
@@ -214,6 +318,12 @@ struct OpticsDocument: Sendable {
                 case "CONI":
                     document.surfaces[i].conic = value(first)
                     if document.surfaces[i].conic == nil { document.surfaces[i].hasUnsupportedShape = true }
+                case "PARM":
+                    if words.count >= 3, let order = Int(first), (1...8).contains(order), let coefficient = value(words[2]) {
+                        zemaxAsphereParameters[i, default: [:]][order] = coefficient
+                    } else {
+                        invalidZemaxAsphereParameters.insert(i)
+                    }
                 default: break
                 }
             }
@@ -258,10 +368,24 @@ struct OpticsDocument: Sendable {
                 case "C", "CM": document.unit = "cm"
                 default: document.unit = first
                 }
-            case "EPD": document.pupilDiameter = value(first)
+            case "EPD": document.pupilDiameter = positiveValue(first)
+            case "CSO": document.glassCatalogs = Array(words.dropFirst())
             case "REF": document.primaryIndex = Int(first)
             case "WL":
-                for (i, word) in words.dropFirst().prefix(1024).enumerated() { document.wavelengths[i + 1] = value(word) }
+                for (i, word) in words.dropFirst().prefix(1024).enumerated() { document.wavelengths[i + 1] = positiveValue(word) }
+            case "XAN", "YAN", "XOB", "YOB", "XIM", "YIM", "XRI", "YRI":
+                let type = ["AN": 0, "OB": 1, "IM": 2, "RI": 3][String(key.suffix(2))]
+                let column = key.hasPrefix("X") ? "XFLN" : "YFLN"
+                if words.dropFirst().contains(where: isZoomReference) {
+                    warn("仅显示基础面表，未展开各变焦位置。")
+                } else {
+                    if let previous = document.fieldType, previous != type {
+                        fieldColumns.removeAll()
+                        invalidFieldColumns.removeAll()
+                    }
+                    document.fieldType = type
+                    readFieldColumn(column, tokens: words.dropFirst(), append: false)
+                }
             case "ZOO", "ZOM", "ZMX": warn("变焦结构仅显示基础面表。")
             case "IF", "FOR", "WHI", "IN", "INCLUDE":
                 warn("包含宏或外部引用，仅显示文件中的静态面数据。")
@@ -272,7 +396,7 @@ struct OpticsDocument: Sendable {
                 let i = try addFace(number)
                 document.surfaces[i].radius = radius(first, direct: radiusMode == true)
                 document.surfaces[i].thickness = value(words[2], allowInfinity: true)
-                if words.count > 3 { document.surfaces[i].glass = words[3] }
+                if words.count > 3 { setCodeVGlass(words[3], surface: i) }
                 if key == "SO" {
                     document.surfaces[i].kind = "物面"
                     document.surfaces[i].isObject = true
@@ -281,26 +405,29 @@ struct OpticsDocument: Sendable {
                     document.surfaces[i].kind = "像面"
                     document.surfaces[i].isImage = true
                 }
-            case "STO", "STOP", "THI", "GLA", "CIR", "RDY", "CUY", "SLB", "SPH", "CON", "ASP", "K", "REX", "REY", "ELX", "ELY", "XDE", "YDE", "ZDE", "ADE", "BDE", "CDE",
-                 "DAR", "BEN", "REV", "ADY", "ADX", "CYL", "DIF":
+            case "STO", "STOP", "THI", "GLA", "RDY", "CUY", "SLB", "SPH", "CON", "ASP", "K",
+                 "A", "B", "C", "D", "E", "F", "G", "H", "J",
+                 "CIR", "CIG", "REX", "REY", "REG", "ELX", "ELY", "ELG", "ADX", "ADY", "ARO",
+                 "XDE", "YDE", "ZDE", "ADE", "BDE", "CDE", "XOD", "YOD", "ZOD", "DAR", "BEN", "REV", "RET",
+                 "CYL", "DIF", "XTO", "YTO", "AAS", "RDX", "CUX", "CUF":
                 var index = current
                 var args = words.dropFirst()
-                if key != "SLB" && ["SO", "SI", "SS"].contains(qualifier) {
-                    switch qualifier {
+                if key != "SLB", let referenceIndex = args.firstIndex(where: isSurfaceReference) {
+                    let reference = args.remove(at: referenceIndex).uppercased()
+                    switch reference {
                     case "SO": index = document.surfaces.lastIndex(where: \.isObject)
-                    case "SI": index = document.surfaces.lastIndex(where: { $0.isImage })
-                    default: index = document.surfaces.lastIndex(where: \.stop)
+                    case "SI": index = document.surfaces.lastIndex(where: \.isImage)
+                    case "SS": index = document.surfaces.lastIndex(where: \.stop)
+                    default:
+                        guard let number = Int(reference.dropFirst()) else {
+                            warn("未展开指定多个面的命令，请核对原文。")
+                            return
+                        }
+                        index = indices[number]
                     }
-                    args = args.dropFirst()
-                } else if qualifier.hasPrefix("S"), let n = Int(qualifier.dropFirst()), key != "SLB" {
-                    index = indices[n]
-                    args = args.dropFirst()
-                } else if qualifier.hasPrefix("S"), qualifier.contains(".."), key != "SLB" {
-                    warn("未展开指定多个面的命令，请核对原文。")
-                    return
                 }
                 guard let i = index else { warn("有命令未匹配到对应面。"); return }
-                if args.first?.uppercased().hasPrefix("Z") == true, key != "GLA", key != "SLB" {
+                if key != "GLA", key != "SLB", args.contains(where: isZoomReference) {
                     warn("仅显示基础面表，未展开各变焦位置。")
                     return
                 }
@@ -308,37 +435,105 @@ struct OpticsDocument: Sendable {
                 switch key {
                 case "STO", "STOP": document.surfaces[i].stop = true
                 case "THI": if let depth = value(token, allowInfinity: true) { document.surfaces[i].thickness = depth }
-                case "GLA": if !token.isEmpty { document.surfaces[i].glass = token }
+                case "GLA": if !token.isEmpty { setCodeVGlass(token, surface: i) }
                 case "RDY", "CUY": document.surfaces[i].radius = radius(token, direct: key == "RDY")
                 case "SLB": document.surfaces[i].label = args.joined(separator: " ")
                 case "SPH", "CON", "ASP": document.surfaces[i].kind = key
                 case "K":
                     document.surfaces[i].conic = value(token)
                     if document.surfaces[i].conic == nil { document.surfaces[i].hasUnsupportedShape = true }
-                case "REX", "REY", "ELX", "ELY", "ADY", "ADX":
+                case "REX", "REY", "REG", "ELX", "ELY", "ELG":
                     document.surfaces[i].hasUnsupportedAperture = true
-                case "XDE", "YDE", "ZDE", "ADE", "BDE", "CDE":
-                    if value(token) != 0 { document.surfaces[i].changesCoordinates = true }
-                case "DAR", "BEN", "REV": document.surfaces[i].changesCoordinates = true
-                case "CYL", "DIF": document.surfaces[i].hasUnsupportedShape = true
-                case "CIR":
-                    switch token.uppercased() {
-                    case "CLR":
-                        if let argument = args.dropFirst().first, let aperture = value(argument), aperture > 0 {
-                            document.surfaces[i].semiDiameter = aperture
-                        }
-                    case "EDG":
-                        if let argument = args.dropFirst().first, let aperture = value(argument), aperture > 0 {
-                            fallbackApertures[i] = aperture
-                        }
-                    case "OBS", "HOL":
+                case "ADX", "ADY":
+                    if value(args.last ?? "") != 0 {
                         document.surfaces[i].hasUnsupportedAperture = true
-                    default:
-                        if let aperture = value(token), aperture > 0 { document.surfaces[i].semiDiameter = aperture }
+                    }
+                case "XDE", "YDE", "ZDE", "ADE", "BDE", "CDE", "XOD", "YOD", "ZOD":
+                    if value(token) != 0 { document.surfaces[i].changesCoordinates = true }
+                case "DAR", "BEN", "REV", "RET": document.surfaces[i].changesCoordinates = true
+                case "CYL", "DIF", "XTO", "YTO", "AAS", "RDX", "CUX":
+                    document.surfaces[i].hasUnsupportedShape = true
+                case "CUF":
+                    if value(token) != 0 { document.surfaces[i].hasUnsupportedShape = true }
+                case "CIR", "CIG": codeVCircularAperture(args, general: key == "CIG", surface: i)
+                case "A", "B", "C", "D", "E", "F", "G", "H", "J":
+                    if document.surfaces[i].kind == "ASP",
+                       let index = ["A", "B", "C", "D", "E", "F", "G", "H", "J"].firstIndex(of: key) {
+                        if let coefficient = value(token), args.count == 1 {
+                            setAsphereCoefficient(coefficient, index: index + 1, surface: i)
+                        } else {
+                            document.surfaces[i].hasUnsupportedShape = true
+                        }
                     }
                 default: break
                 }
             default: break
+            }
+        }
+
+        func isSurfaceReference(_ token: String) -> Bool {
+            let upper = token.uppercased()
+            return ["SO", "SI", "SS"].contains(upper) || (
+                upper.hasPrefix("S") && (Int(upper.dropFirst()) != nil || upper.contains(".."))
+            )
+        }
+
+        func isZoomReference(_ token: String) -> Bool {
+            let upper = token.uppercased()
+            return upper.hasPrefix("Z") && (Int(upper.dropFirst()) != nil || upper.contains(".."))
+        }
+
+        mutating func setCodeVGlass(_ token: String, surface i: Int) {
+            document.surfaces[i].glass = token
+            document.surfaces[i].refractiveIndex = nil
+            document.surfaces[i].abbeNumber = nil
+            let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+            guard let digits = parts.first, (3...9).contains(digits.count),
+                  let encodedIndex = Int(digits), digits.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
+            // CODE V accepts a six-digit glass code and a decimal model glass code.
+            if parts.count == 1, digits.count == 6 {
+                document.surfaces[i].refractiveIndex = 1 + Double(encodedIndex / 1000) / 1000
+                document.surfaces[i].abbeNumber = Double(encodedIndex % 1000) / 10
+            } else if parts.count == 2, !parts[1].isEmpty, parts[1].utf8.allSatisfy({ (48...57).contains($0) }),
+                      let abbeFraction = Double("0." + parts[1]) {
+                document.surfaces[i].refractiveIndex = 1 + Double(encodedIndex) / pow(10, Double(digits.count))
+                document.surfaces[i].abbeNumber = abbeFraction * 100
+            }
+        }
+
+        mutating func codeVCircularAperture(_ args: ArraySlice<String>, general: Bool, surface i: Int) {
+            let qualifiers = args.prefix { value($0) == nil }.map { $0.uppercased() }
+            let apertureTypes = qualifiers.filter { ["CLR", "EDG", "OBS", "HOL"].contains($0) }
+            let labels = qualifiers.filter { $0.hasPrefix("L") && $0.count > 1 }
+            let dimensions = args.dropFirst(qualifiers.count)
+            guard apertureTypes.count <= 1, labels.count <= 1,
+                  apertureTypes.count + labels.count == qualifiers.count,
+                  dimensions.count == (general ? 4 : 1),
+                  let first = dimensions.first, let aperture = positiveValue(first),
+                  !apertureTypes.contains("OBS"), !apertureTypes.contains("HOL") else {
+                document.surfaces[i].hasUnsupportedAperture = true
+                return
+            }
+            if general {
+                let position = dimensions.dropFirst()
+                guard position.prefix(2).allSatisfy({ value($0) == 0 }), value(position.last ?? "") != nil else {
+                    document.surfaces[i].hasUnsupportedAperture = true
+                    return
+                }
+            }
+            let label = labels.first ?? ""
+            if apertureTypes.first == "EDG" {
+                if let existing = codeVEdgeApertureLabels[i], existing != label || general {
+                    document.surfaces[i].hasUnsupportedAperture = true
+                }
+                codeVEdgeApertureLabels[i] = label
+                document.surfaces[i].mechanicalSemiDiameter = aperture
+            } else {
+                if let existing = codeVClearApertureLabels[i], existing != label || general {
+                    document.surfaces[i].hasUnsupportedAperture = true
+                }
+                codeVClearApertureLabels[i] = label
+                document.surfaces[i].semiDiameter = aperture
             }
         }
     }

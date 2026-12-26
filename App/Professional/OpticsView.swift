@@ -4,6 +4,7 @@ private struct LensPrescription: Sendable {
     let filename: String
     let document: OpticsDocument
     let section: LensSection
+    let trace: LensTrace
     let objectNumber: Int?
     let imageNumber: Int?
 
@@ -17,7 +18,9 @@ private struct LensPrescription: Sendable {
             let data = try Data(contentsOf: copy.url, options: .mappedIfSafe)
             let document = try OpticsDocument.read(data, extension: copy.url.pathExtension)
             try Task.checkCancellation()
-            return Self(filename: copy.name, document: document, section: LensSection(document),
+            let section = LensSection(document)
+            try Task.checkCancellation()
+            return Self(filename: copy.name, document: document, section: section, trace: LensTrace(document),
                         objectNumber: document.surfaces.first(where: \.isObject)?.number,
                         imageNumber: document.surfaces.first(where: \.isImage)?.number)
         }
@@ -35,6 +38,8 @@ struct OpticsView: View {
     @State private var route: ImportRoute?
     @State private var format = ImportFormat.zemax
     @State private var selected: Int?
+    @State private var chartSelection: Int?
+    @State private var changingFile = false
     @State private var issue: String?
     @State private var work: Task<Void, Never>?
     @State private var status = ""
@@ -43,9 +48,9 @@ struct OpticsView: View {
 
     var body: some View {
         Group {
-            if let prescription {
+            if let prescription, !changingFile {
                 GeometryReader { geometry in
-                    if geometry.size.height < 480 || typeSize.isAccessibilitySize {
+                    if geometry.size.height < 530 || typeSize.isAccessibilitySize {
                         ScrollView {
                             results(prescription, plotHeight: 160, tableHeight: 340)
                         }
@@ -71,11 +76,11 @@ struct OpticsView: View {
         .toolbar {
             if prescription != nil {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("重新选择") {
-                        prescription = nil
-                        selected = nil
+                    Button(changingFile ? "取消" : "重新选择") {
+                        changingFile.toggle()
                         issue = nil
                     }
+                    .disabled(busy)
                 }
             }
         }
@@ -91,13 +96,14 @@ struct OpticsView: View {
         .onExitTool { work?.cancel() }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
-            if !openedSample && ProcessInfo.processInfo.arguments.contains("-itb-optics-fixture") {
+            let multi = ProcessInfo.processInfo.arguments.contains("-itb-optics-rays-fixture")
+            if !openedSample && (multi || ProcessInfo.processInfo.arguments.contains("-itb-optics-fixture")) {
                 openedSample = true
                 do {
                     let folder = try MediaFolder()
                     defer { withExtendedLifetime(folder) {} }
-                    let url = folder.url.appendingPathComponent("Coast.zmx")
-                    try Self.sample.write(to: url, atomically: true, encoding: .utf16)
+                    let url = folder.url.appendingPathComponent(multi ? "Relay.zmx" : "Coast.zmx")
+                    try (multi ? Self.relay : Self.sample).write(to: url, atomically: true, encoding: .utf16)
                     receive([ImportItem.picked(url, format: .zemax)])
                 } catch { issue = error.localizedDescription }
             }
@@ -107,11 +113,21 @@ struct OpticsView: View {
 
     private func results(_ prescription: LensPrescription, plotHeight: CGFloat, tableHeight: CGFloat? = nil) -> some View {
         let document = prescription.document
-        return VStack(spacing: 16) {
-            LensSectionView(section: prescription.section, selected: selected,
+        let tableSelection = Binding<Int?>(get: { selected }, set: { number in
+            chartSelection = nil
+            selected = number
+        })
+        return VStack(spacing: 12) {
+            LensSectionView(section: prescription.section, trace: prescription.trace,
+                            warnings: document.warnings, selected: selected,
                             selectedObject: selected != nil && selected == prescription.objectNumber,
-                            selectedImage: selected != nil && selected == prescription.imageNumber, plotHeight: plotHeight)
-            LensDataView(document: document, filename: prescription.filename, selected: $selected)
+                            selectedImage: selected != nil && selected == prescription.imageNumber,
+                            plotHeight: plotHeight) { number in
+                selected = number
+                chartSelection = number
+            }
+            LensDataView(document: document, filename: prescription.filename, selected: tableSelection,
+                         chartSelection: chartSelection)
                 .frame(height: tableHeight)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
@@ -120,7 +136,7 @@ struct OpticsView: View {
     private var inputs: some View {
         VStack(alignment: .leading, spacing: 16) {
             Panel {
-                Label("镜头面表", systemImage: "scope").font(.headline)
+                Label("镜头截面与面表", systemImage: "scope").font(.headline)
                 Picker("光学格式", selection: $format) {
                     Text("Zemax").tag(ImportFormat.zemax).accessibilityIdentifier("optics-zemax")
                     Text("CODE V").tag(ImportFormat.codeV).accessibilityIdentifier("optics-codev")
@@ -128,8 +144,8 @@ struct OpticsView: View {
                 .pickerStyle(.segmented)
                 .onChange(of: format) { issue = nil }
                 Text(format == .zemax
-                     ? "读取 Zemax 顺序模式处方，查看曲率半径、间距、材料和光阑。"
-                     : "读取 CODE V 镜头处方，查看曲率半径、间距、材料和光阑。")
+                     ? "查看顺序模式镜组、口径和材料。共轴透射镜头可在本机追迹光线。"
+                     : "查看镜组、口径和材料。共轴透射镜头可在本机追迹光线。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     issue = nil
@@ -154,6 +170,8 @@ struct OpticsView: View {
             let result = try await LensPrescription.load(file)
             try Task.checkCancellation()
             selected = nil
+            chartSelection = nil
+            changingFile = false
             prescription = result
         }
     }
@@ -192,15 +210,70 @@ struct OpticsView: View {
       CURV 0.01923076923076923
       DISZ 4
       GLAS N-BK7
-      DIAM 12
+      DIAM 10
+      CLAP 0 11
+      MEMA 12
     SURF 3
       TYPE STANDARD
       CURV -0.01923076923076923
       DISZ 49
-      DIAM 12
+      DIAM 9
+      CLAP 0 9.5
+      MEMA 12
     SURF 4
       CURV 0
       DISZ 0
+    """
+    // Independent coaxial example for the simulator's interaction and visibility checks.
+    private static let relay = """
+    MODE SEQ
+    UNIT MM
+    WAVM 1 0.55 1
+    PWAV 1
+    FTYP 0 0 3
+    YFLN 0 3 6
+    SURF 0
+      CURV 0
+      DISZ INFINITY
+    SURF 1
+      CURV 0.037
+      DISZ 5
+      GLAS N-BK7
+      DIAM 8
+      CLAP 0 8.4
+      MEMA 9
+    SURF 2
+      CURV -0.021
+      DISZ 2.2
+      GLAS N-SF5
+      DIAM 7
+      CLAP 0 7.4
+      MEMA 9
+    SURF 3
+      CURV 0.013
+      DISZ 8
+      DIAM 6.9
+      CLAP 0 7
+      MEMA 9
+    SURF 4
+      CURV 0
+      STOP
+      DISZ 7
+      DIAM 3.5
+    SURF 5
+      CURV 0.025
+      DISZ 4
+      GLAS N-BK7
+      DIAM 6
+      MEMA 7
+    SURF 6
+      CURV -0.034
+      DISZ 22
+      DIAM 6.5
+      MEMA 7
+    SURF 7
+      CURV 0
+      DIAM 9
     """
     #endif
 }

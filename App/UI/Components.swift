@@ -214,19 +214,13 @@ struct PowerPanel: View {
     @Environment(\.dashboardMotionEnabled) private var motion
     @State private var plugPulse = 0
 
-    // Keep the chart in place when a measurement gains another digit.
-    private var readoutLayout: AnyLayout {
-        typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 6))
-    }
-
     private func figure(_ watts: Double?) -> some View {
         let fontSize = min(size, 80)
         return HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(decimal(watts))
                 .font(.system(size: fontSize, weight: .medium))
                 .tracking(-fontSize * 0.025)
+                .monospacedDigit()
                 .foregroundStyle(.primary)
                 .rollingDigits(watts)
             Text("W").font(.system(size: fontSize * 0.41, weight: .medium)).foregroundStyle(.secondary)
@@ -235,6 +229,34 @@ struct PowerPanel: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(watts == nil ? "暂无功率读数" : "\(decimal(watts)) 瓦")
         .accessibilityIdentifier("power-reading")
+    }
+
+    @ViewBuilder private func readout(watts: Double?, volts: Double?, amps: Double?) -> some View {
+        let power = figure(watts)
+        let voltage = volts.map { "\(decimal($0, digits: 2)) 伏" } ?? "暂无读数"
+        let current = amps.map { "\(decimal($0, digits: 2)) 安" } ?? "暂无读数"
+        let input = Text("\(decimal(volts, digits: 2))\u{00a0}V × \(decimal(amps, digits: 2))\u{00a0}A")
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel("手机端输入")
+            .accessibilityValue("电压 \(voltage)，电流 \(current)")
+            .accessibilityIdentifier("power-input")
+        let stacked = VStack(alignment: .leading, spacing: 2) {
+            power
+            input
+        }
+        if typeSize.isAccessibilitySize {
+            stacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    power
+                    Spacer(minLength: 0)
+                    input
+                }
+                stacked
+            }
+        }
     }
 
     private var emptyMessage: String {
@@ -259,19 +281,13 @@ struct PowerPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 ResponsiveRow {
                     CardTitle(title: "充电功率", icon: "bolt.fill", color: .toolboxTint, pulse: plugPulse)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     Text(monitor.supply)
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
-                readoutLayout {
-                    figure(current ? power.watts : nil)
-                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                    Text("\(decimal(on ? power.volts : nil, digits: 2))\u{00a0}V × \(decimal(on ? power.amps : nil, digits: 2))\u{00a0}A")
-                        .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                        .minimumScaleFactor(0.85)
-                        .accessibilityIdentifier("power-input")
-                }
+                readout(watts: current ? power.watts : nil,
+                        volts: on ? power.volts : nil, amps: on ? power.amps : nil)
             }
             VStack(spacing: 6) {
                 Trend(trace: window.power, end: window.end, color: .toolboxTint,

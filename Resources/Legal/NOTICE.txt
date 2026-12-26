@@ -27,3 +27,8 @@ Open CASCADE Technology 7.6.1 • OPEN CASCADE SAS • GNU LGPL 2.1 与 Open CAS
 https://github.com/Open-Cascade-SAS/OCCT/tree/d2abb6d844231cb8f29be6894440874a4700e4a5
 3D 文件工具通过上述 WebAssembly 模块使用 Open CASCADE Technology 的几何处理功能。见 OCCT-LICENSE 和 OCCT-EXCEPTION。
 对应源码、重建和替换方式见 https://github.com/2718056795-tech/iToolbox/blob/dev/Docs/CAD.md
+
+refractiveindex.info optical glass data • Mikhail N. Polyanskiy and contributors • CC0 1.0
+https://github.com/polyanskiy/refractiveindex.info-database/tree/e6d15e364f70de1cad8a96a20f75689f2fba8b21/database/data/specs
+https://creativecommons.org/publicdomain/zero/1.0/
+提取 CDGM、Hikari、Hoya、Ohara、Schott、Sumita 的公式 2、3 系数、适用波段及玻璃牌号，共 1,609 项。仅用于本机估算对应波长的折射率。

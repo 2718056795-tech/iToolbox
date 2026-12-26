@@ -9,7 +9,7 @@ extension Color {
     static let toolboxCanvas = adaptive(0xF6F6F4, 0x0B0B0D)
     static let toolboxMist = adaptive(0xDCE6EB, 0x151E23)
 
-    private static func adaptive(_ light: Int, _ dark: Int, alpha: (CGFloat, CGFloat) = (1, 1)) -> Color {
+    static func adaptive(_ light: Int, _ dark: Int, alpha: (CGFloat, CGFloat) = (1, 1)) -> Color {
         Color(uiColor: UIColor { traits in
             let night = traits.userInterfaceStyle == .dark
             let hex = night ? dark : light
