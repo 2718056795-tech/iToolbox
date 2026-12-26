@@ -20,6 +20,7 @@
 | 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | PDF 差异对比与表格跨列标题 |
 | 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 7 轮记录与提交索引 |
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 图文混排丢字修复与 PDF 隐私体检 |
+| 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹文件行出现后再绑定导入测试 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -90,8 +91,8 @@
 
 环境：Linux，Swift 6.0.3。Word 图文混排另在 iOS 27.2 模拟器上复跑了失败用例。GitHub macOS CI 要等本提交。
 
-- `swift test`：**503 项通过，0 失败**。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
+- `swift test`：**503 项通过，0 失败**。导入测试修正后复跑仍是 503 项通过。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。导入测试修正后复跑同样通过。
 - iOS 27.2 模拟器：修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，表格存在，PNG 6 张。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、本机 UI 测试、第 51 版 IPA、`dev-latest` 发布。

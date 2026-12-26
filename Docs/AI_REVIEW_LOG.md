@@ -22,7 +22,7 @@
 | 7 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [e41c96cf9d99986ea1957165ed31a16c77b68877](https://github.com/2718056795-tech/iToolbox/commit/e41c96cf9d99986ea1957165ed31a16c77b68877) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 离线 PDF 差异对比，表格标题跨列合并 |
 | 7 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [ee0b53cc114a1df04fb96a5095d0773ff9b9de7f](https://github.com/2718056795-tech/iToolbox/commit/ee0b53cc114a1df04fb96a5095d0773ff9b9de7f) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 7 轮记录与提交索引 |
 | 8 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991](https://github.com/2718056795-tech/iToolbox/commit/4fde8ee69ed3c0f82bd8e2019d261f0bf65fb991) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复图文混排丢字，并加入 PDF 隐私体检 |
-| 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
+| 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -431,8 +431,8 @@ PDF 工具增加「PDF 隐私体检」。可查看清单，清除元数据，并
 
 ### 15.4 实测
 
-- `swift test`：**503 项通过，0 失败**。
-- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。
+- `swift test`：**503 项通过，0 失败**。导入测试修正后复跑仍是 503 项通过。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。仍跳过 soffice。导入测试修正后复跑同样通过。
 - iOS 27.2 模拟器：`testWordGraphicsAndEditableCells` 在修正后通过。这不是 GitHub macOS CI。
 - 隐私体检界面和 PDFKit 清除要在本提交的 CI 或真机上看。
 
