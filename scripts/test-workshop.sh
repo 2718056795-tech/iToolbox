@@ -40,9 +40,11 @@ for test in json.loads((root/"manifest.json").read_text()):
     for item in test["attachments"]:
         name = re.match(r"proof--([A-Za-z0-9_-]+[.][a-z]+)--", item["suggestedHumanReadableName"])
         if name:
-            shutil.copyfile(root/item["exportedFileName"], proof/name[1])
+            output = re.sub(r"_\d+_[0-9a-fA-F-]{36}(?=\.)", "", name[1])
+            assert not (proof/output).exists()
+            shutil.copyfile(root/item["exportedFileName"], proof/output)
 dcim = pathlib.Path.home()/"Library/Developer/CoreSimulator/Devices"/sys.argv[1]/"data/Media/DCIM"
-for i, photo in enumerate(sorted(p for p in dcim.glob("*/IMG_*") if p.suffix.lower() in (".jpg",".png",".heic"))):
+for i, photo in enumerate(sorted(p for p in dcim.glob("*/IMG_*") if p.suffix.lower() == ".png")):
     shutil.copyfile(photo, proof/("album-%d%s" % (i+1, photo.suffix.lower())))
 print("Exported simulator fixtures:", sorted(p.name for p in proof.iterdir()))
 PYTHON

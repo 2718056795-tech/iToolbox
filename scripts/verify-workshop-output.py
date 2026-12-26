@@ -1,0 +1,268 @@
+"""Independent checks of synthetic files from the workshop-results/screens/proof artifact.
+Run locally with Python 3, PyMuPDF, numpy, Pillow, openpyxl, python-docx, and tesseract (eng).
+This script does not run in the app. Supply only test outputs, never personal documents.
+"""
+from pathlib import Path
+from zipfile import ZipFile
+from io import BytesIO
+import csv
+import re
+import subprocess
+import sys
+import tempfile
+import shutil
+
+from docx import Document
+import fitz
+import numpy as np
+import openpyxl
+from PIL import Image
+
+if not __debug__:
+    raise SystemExit("Use Python without -O to run the checks.")
+# xcresulttool may insert a counter and UUID before the file extension.
+# Normalize only the synthetic filenames in an isolated temporary directory.
+_workspace = tempfile.TemporaryDirectory()
+root = Path(_workspace.name)
+for source in Path(sys.argv[1]).iterdir():
+    if source.is_file() and not source.is_symlink():
+        name = re.sub(r"_\d+_[0-9a-fA-F-]{36}(?=\.)", "", source.name)
+        assert not (root/name).exists(), "duplicate test output"
+        shutil.copyfile(source, root/name)
+cases = []
+
+
+def check(f):
+    cases.append(f)
+    return f
+
+
+def raster(doc, n=0, scale=1):
+    img = doc[n].get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+    return np.frombuffer(img.samples, dtype=np.uint8).reshape(img.height, img.width, 3)
+
+
+def image(name, mode="RGB"):
+    with Image.open(root/name) as img:
+        img.load()
+        return np.asarray(img.convert(mode))
+
+
+def pdf(name, count):
+    doc = fitz.open(root/name)
+    assert len(doc) == count and not doc.needs_pass and not doc.is_repaired, name
+    return doc
+
+
+def label(rgb):
+    # Original cards have two red or blue bands covering ~15% of a full A4 page.
+    red = ((rgb[:, :, 0] > 190) & (rgb[:, :, 2] < 75)).mean()
+    blue = ((rgb[:, :, 2] > 190) & (rgb[:, :, 0] < 75)).mean()
+    assert max(red, blue) > .09 and min(red, blue) < .01, (red, blue)
+    return "A" if red > blue else "B"
+
+
+def text(arr):
+    stream = BytesIO()
+    Image.fromarray(arr).save(stream, format="PNG")
+    s = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6"],
+                       input=stream.getvalue(), check=True, capture_output=True).stdout
+    return re.sub(r"\s+", "", s.decode().upper())
+
+
+@check
+def page_order_and_conversions():
+    ordered = pdf("ordered.pdf", 2)
+    assert [label(raster(ordered, i)) for i in range(2)] == ["B", "A"]
+    for i, expected in enumerate(("B", "A"), 1):
+        for kind in ["jpg", "png"]:
+            name = f"{kind}-{i}.{kind}"
+            with Image.open(root/name) as f:
+                assert f.format == ("JPEG" if kind == "jpg" else "PNG")
+            assert label(image(name)) == expected
+    long = image("long-1.png")
+    assert long.shape[1] == 1200 and 3390 < len(long) < 3400
+    assert [label(a) for a in np.split(long, 2)] == ["B", "A"]
+    for p in pdf("crop-1.pdf", 2):
+        for a, b in [(p.cropbox.width, p.mediabox.width), (p.cropbox.height, p.mediabox.height)]:
+            assert abs(a/b - .9) < .002
+
+
+@check
+def split_merge_and_marks():
+    doc = pdf("merged-mark.pdf", 2)
+    assert [label(raster(doc, i)) for i in range(2)] == ["A", "B"]
+    originals = pdf("ordered.pdf", 2)
+    for i in range(2):
+        marked = pdf(f"marked-{i+1}.pdf", 1)
+        assert label(raster(marked)) == ["B", "A"][i]
+        for output in [raster(marked), raster(doc, 1-i)]:
+            # Above the bands the original A4 sheet is white. Check visible marks.
+            assert (output[10:200].mean(2) < 245).sum() > 250
+            assert (raster(originals, i)[10:200].mean(2) < 245).sum() == 0
+
+
+@check
+def selection_rotation_and_unicode():
+    selected = pdf("selected.pdf", 3)
+    arranged = pdf("reordered.pdf", 3)
+    for doc, expected in ((selected, [1, 52, 105]), (arranged, [105, 1, 52])):
+        assert [int(re.search("PAGE-([0-9]+)", p.get_text())[1]) for p in doc] == expected
+    assert [p.rotation for p in arranged] == [0, 0, 90]
+    body = (root/"mixed.txt").read_text()
+    assert re.findall(r"PAGE-(\d+)", body) == ["1", "52", "105"]
+    # Apple may encode the input glyph as U+2EDA instead of U+9875.
+    # Require exact fidelity to an independent PDF decoder first, then also
+    # check all tokens allowing only this known glyph substitution.
+    assert body.split() == [token for p in selected for token in p.get_text().split()]
+    expected = [f"第 {i} 页 / PAGE-{i}" for i in (1,52,105)]
+    assert body.replace("⻚", "页").split() == " ".join(expected).split()
+    if body.count("页") != 3:
+        print("NOTICE source PDF and TXT both contain U+2EDA for the page glyph (literal search may differ)")
+
+
+@check
+def jpeg_compression():
+    initial = (root/"baseline.pdf").stat().st_size
+    assert initial > 500_000
+    for name in ["compose.pdf", "compressed.pdf"]:
+        size = (root/name).stat().st_size
+        assert 0 < size <= 500_000, size
+        a = raster(pdf(name, 1), scale=1.5)
+        assert "DOCUMENT000123" in text(a[int(.4*len(a)):int(.6*len(a))])
+        print(name, initial, "->", size, "bytes")
+
+
+@check
+def signature_and_filters():
+    ink = image("ink.png", "RGBA")[:, :, 3]
+    assert (ink < 10).mean() > .85 and .01 < (ink > 180).mean() < .08, "lost ink or background"
+    clean = image("clean.png", "L")
+    original = image("original.png", "L")
+    enhanced = image("enhance.png", "L")
+    mono = image("mono.png", "L")
+    assert np.abs(enhanced.astype(float)-original).mean() > 1
+    assert ((mono < 5) | (mono > 250)).mean() > .99 and mono.min() < 5 and mono.max() > 250
+    assert clean[:40].mean() > original[:40].mean()+15 and (clean < 90).mean() > .01
+    unsigned = pdf("unsigned.pdf", 2)
+    signed = pdf("signed.pdf", 2)
+    for i in range(2):
+        a, b = raster(unsigned, i, 2), raster(signed, i, 2)
+        assert label(a) == label(b)
+        # Ink crosses the lower band. Exclude that band's existing colors by
+        # comparing new black pixels to the same area in the original.
+        delta = (b.max(2) < 75) & (a.max(2) > 175)
+        region = np.s_[int(.69*len(b)):int(.78*len(b)), int(.35*b.shape[1]):int(.65*b.shape[1])]
+        assert delta[region].sum() > 120 if i else delta[region].sum() == 0
+        delta[region] = False
+        assert delta.sum() < 24, "unexpected dark marks"
+
+
+@check
+def cards_and_watermarks():
+    clean = pdf("clean-card.pdf", 1)
+    marked = pdf("card.pdf", 1)
+    box = marked[0].rect
+    assert abs(box.width-595.28) < .1 and abs(box.height-841.89) < .1
+    for a, b in [(raster(clean, scale=3), raster(marked, scale=3)), (image("clean-card.png"), image("card.png"))]:
+        changed = np.max(abs(a.astype(np.int16)-b), axis=2) > 10
+        for channel, opposite in [(0, 2), (2, 0)]:
+            y, x = np.where((a[:, :, channel] > 190) & (a[:, :, opposite] < 75))
+            width, height = [(np.ptp(v)+1) / 3 * 25.4/72 for v in [x, y]]
+            assert abs(width-85.60) < .45 and abs(height-53.98) < .45, (width, height)
+            if channel == 0:
+                end = y.max()
+            else:
+                assert y.min() > end
+            box = np.s_[y.min()-2:y.max()+3, x.min()-2:x.max()+3]
+            assert changed[box].sum() > 500
+            changed[box] = False
+        assert not changed.any(), "mark outside cards"
+
+
+@check
+def ocr_and_text_layer():
+    body = (root/"batch.txt").read_text().upper()
+    assert body.index("ALPHA") < body.index("BRAVO")
+    doc = pdf("searchable.pdf", 2)
+    for i, expected in enumerate(["ALPHA", "BRAVO"]):
+        assert doc[i].search_for(expected), (i, expected)
+        assert label(raster(doc, i)) == expected[0]
+
+
+@check
+def recognition_spreadsheet_and_csv():
+    def rows(name):
+        with (root/name).open(encoding="utf-8-sig", newline="") as s:
+            return list(csv.reader(s))
+    source = [["Item", "Count", "Price"], ["Coffee", "12", "36.50"], ["Tea", "25", "44.00"], ["Milk", "18", "20.50"]]
+    for i in (1, 2):
+        assert rows(f"raw-{i}.csv") == source, rows(f"raw-{i}.csv")
+    expected = source + [["手动核对 0001", "12", "36.50"]] + source[2:]
+    assert rows("reviewed.csv") == expected
+    wb = openpyxl.load_workbook(root/"reviewed.xlsx")
+    sheet = wb.active
+    assert sheet.max_row == 7 and sheet.max_column == 3
+    for n, row in enumerate(sheet.values):
+        assert row[0] == expected[n][0]
+        if n:
+            assert list(map(float, row[1:])) == list(map(float, expected[n][1:]))
+    sheet["A2"] = "updated"
+    stream = BytesIO()
+    wb.save(stream)
+    assert openpyxl.load_workbook(stream).active["A2"].value == "updated"
+
+
+@check
+def zip_and_renamed_copies():
+    with ZipFile(root/"photos.zip") as z:
+        assert z.testzip() is None and z.namelist() == ["ALPHA.png", "BRAVO.png"]
+        for i, name in enumerate(z.namelist(), 1):
+            assert z.read(name) == (root/f"copy-{i}.png").read_bytes()
+
+
+@check
+def saved_photos():
+    files = sorted(root.glob("album-*.png"))
+    assert len(files) == 2, f"{len(files)} exported from simulator album"
+    values = [text(image(f.name)) for f in files]
+    for term in ("ITBPDFFIRST", "ITBPDFSECOND"):
+        assert sum(term in value for value in values) == 1, values
+
+
+@check
+def word_output():
+    for name in ["editable", "layout", "scan", "photos"]:
+        path = root/f"{name}.docx"
+        with ZipFile(path) as z:
+            assert z.testzip() is None
+        doc = Document(path)
+        if name == "layout":
+            assert len(doc.inline_shapes) == 2 and len(doc.sections) == 2
+            assert doc.sections[0].page_width < doc.sections[0].page_height
+            assert doc.sections[1].page_width > doc.sections[1].page_height
+        else:
+            paragraphs = "\n".join(p.text for p in doc.paragraphs)
+            first, last = ("中英", "請求書") if name == "editable" else ("ALPHA", "BRAVO")
+            assert paragraphs.index(first) < paragraphs.index(last)
+            if name == "editable":
+                assert "000123 <&>" in paragraphs
+            doc.paragraphs[0].text = "校对"
+            stream = BytesIO()
+            doc.save(stream)
+            assert Document(stream).paragraphs[0].text == "校对"
+
+
+failed = []
+for case in cases:
+    if case.__name__ == "word_output" and "--before-word" in sys.argv:
+        continue
+    try:
+        case()
+        print("PASS", case.__name__)
+    except Exception as e:
+        failed.append(case.__name__)
+        import traceback
+        print("FAIL", case.__name__, type(e).__name__, str(e), traceback.extract_tb(e.__traceback__)[-1].line)
+if failed:
+    raise SystemExit("Failed: " + ", ".join(failed))
