@@ -4,11 +4,15 @@
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
+**第 42 版文档工具**　进入「文件 → 文档工坊」。从照片生成指定大小的 PDF，给证件加用途水印，核对表格后输出 Excel，或用工作流重复一组操作。已保存的内容在「文件 → 本地副本」。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
+
+[竞品与交互依据](Docs/CompetitorAnalysis.md) · [文档需求](Docs/ProductRequirements.md) · [后续工作](Docs/FeatureRoadmap.md) · [依赖许可](Docs/Dependencies.md)
+
 底栏有三个入口，各自保留页面位置和导航记录。右上角齿轮可设置外观。
 
 | 充电 | 文件 | 工具 |
 |---|---|---|
-| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具、笔记与转写、多图转 PDF、PDF 转图片、批量识字、提取表格 | 按大小压缩、视频转 GIF、主体抠图等媒体转换、蓝牙扫描、NFC 标签、3D 文件、光学文件 |
+| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具、笔记与转写、多图转 PDF、PDF 转图片、批量识字、提取表格、文档工坊、本地副本 | 按大小压缩、视频转 GIF、主体抠图等媒体转换、蓝牙扫描、NFC 标签、3D 文件、光学文件 |
 
 充电页的曲线图下直接显示充电器摘要，日常查看无需点开。第一行优先显示有效名称或产品描述，也可显示厂商、型号。下一行显示连接方式和协商档位，例如「USB-C · 9 V × 3 A」。右侧标出「协商上限 27 W」，上方大数字仍是手机端的实际输入。缺少身份时，只展示能读到的连接信息和档位。没有协商档位时，仅将设备返回的 Watts 标为「上报功率」。点摘要可原地展开握手详情，再点一次收起。
 
@@ -26,13 +30,19 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.23（41）兼容版开发构建（8a6b7eb）](https://github.com/2718056795-tech/iToolbox/actions/runs/51914588636)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,408,778 字节，SHA-256 为 `6fe556873cd28b5e27564aa6957b92c7548a55f949fd10405d839b19c45b8b0c`。
+这是 [0.3.24（42）兼容版开发构建（61058af）](https://github.com/2718056795-tech/iToolbox/actions/runs/51921331283)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,000,404 字节，SHA-256 为 `3d02cf4bdbf62d4b8f431da4393f73c08e6300fd360d0e4848d01ed2a87e72bc`。
 
-上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.23（41）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（40）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.24（42）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)。上一版为 [0.3.23（41）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（40）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
+
+**第 42 版文档工坊**　iPhone 15 Pro Max 模拟器，iOS 26.2。[查看六张原图及测试结果](Docs/WorkshopTests.md)。
+
+| 文档工坊 | 调整图片顺序 | 工作流 |
+|:---:|:---:|:---:|
+| [![文档工坊](Docs/Screens/Workshop42/Home.png)](Docs/Screens/Workshop42/Home.png) | [![调整图片顺序](Docs/Screens/Workshop42/Order.png)](Docs/Screens/Workshop42/Order.png) | [![工作流](Docs/Screens/Workshop42/Flows.png)](Docs/Screens/Workshop42/Flows.png) |
 
 **第 41 版的页内切换**　按住「实体」往「线框」滑，文字会随滑块逐渐变色，松手才切换显示方式。也可以直接轻点选项。Lens Data、笔记和视频转 GIF 等页面使用同一控件。iOS 26 起采用系统透明玻璃。开启「降低透明度」或「增强对比度」时改用实色，开启「减弱动态效果」或低电量模式时关闭回弹和缩放。
 
@@ -131,10 +141,11 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 2. 在 Windows 解压外层 ZIP，保留里面的 .ipa 文件。若要校验，在 PowerShell 运行 `Get-FileHash .\iToolbox-compatible.ipa -Algorithm SHA256`，与该次任务 build-logs 中 compatible.log 末尾的 SHA-256 对照。
 3. 通过 iCloud Drive 等自选方式把 IPA 放进 iPhone 的“文件”。未签名 IPA 不能直接点击安装。
 4. **LiveContainer + SideStore 合体版建议选 iToolbox-compatible**。在 LiveContainer 的应用列表点添加，选择 IPA，按当前版本的签名或运行配置导入，启动 iToolbox。无需另装扩展。容器共享宿主权限，私有传感器、蓝牙或局域网可能受限。可用同一兼容包在 SideStore 内通过“我的 App”添加并独立重签，用来区分容器限制与系统限制。
-5. **独立安装并保留系统显示选 iToolbox-standalone**。主应用和小组件都要签名，签名器必须保留扩展、正确改写标识，并能匹配下文的 App Group 和 NFC 权限。若提示移除扩展、描述文件不匹配或当前账号不支持这些能力，请改用兼容版。按系统提示处理开发者模式和信任，使用个人签名时注意有效期和刷新。
+5. **独立安装并保留系统显示选 iToolbox-standalone**。主应用、小组件和分享扩展都要签名，签名器必须保留扩展、正确改写标识，并能匹配下文的 App Group 和 NFC 权限。若提示移除扩展、描述文件不匹配或当前账号不支持这些能力，请改用兼容版。按系统提示处理开发者模式和信任，使用个人签名时注意有效期和刷新。
 
 | 能力 | compatible | standalone |
 |---|---|---|
+|文档工坊与本地副本|支持向外分享，扫描取决于宿主相机权限|额外支持通过系统分享扩展接收图片、PDF、ZIP|
 |前台监测、历史、媒体和局域网传输、BLE|支持，受系统/容器权限影响|支持，受系统权限影响|
 |充电头、输入电流和电池温度|取决于系统暴露的私有数据|同样无法保证|
 |NFC NDEF 读写|不显示入口|需真机、兼容标签和 NFC 签名权限|
@@ -398,7 +409,7 @@ swift test
 
 IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX、GBK 文本、ZMX 和 SEQ。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 
-如需自行签名，先运行 `bash scripts/build-whisper.sh iphoneos` 和 `bash scripts/build-cad.sh`，然后运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为两个 target 选择同一开发团队。主应用使用 BASE_ID，扩展使用 BASE_ID 加 .widget。两者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保两份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
+如需自行签名，先运行 `bash scripts/build-whisper.sh iphoneos` 和 `bash scripts/build-cad.sh`，然后运行 `xcodegen generate --spec standalone.yml`，在 Xcode 打开生成的 iToolbox.xcodeproj。将项目级 BASE_ID 改为自己的唯一标识，为三个 target 选择同一开发团队。主应用使用 BASE_ID，小组件使用 BASE_ID 加 .widget，分享扩展使用 BASE_ID 加 .receive。三者加入同一 group.前缀加 BASE_ID 的 App Group，主应用开启 NFC Tag Reading，签名描述文件需包含 TAG。若通过其他侧载工具改写标识，也要确保三份 Info.plist 中的 SharedGroup 与实际授权一致。签名能力受开发账号和工具限制。
 
 ## 许可
 
