@@ -6,13 +6,22 @@
 
 | 位置 | 用户在这里做什么 | 新功能放在哪里 |
 |---|---|---|
-| 充电 | 看手机端输入、温度与本次监测 | 上方显示供电状态，功率与电压电流同排。点充电头展开握手信息，诊断和历史按需进入 |
+| 充电 | 看手机端输入、温度与本次监测 | 上方显示实时输入，下方直接给出充电器和协商档位。轻点展开握手，诊断和历史按需进入 |
 | 文件 | 获取、整理、转换和导出文件 | PDF 的新导出放到已打开文件的「更多」。时间轴笔记复用原编辑页。跨设备传输沿用无线 U 盘 |
 | 工具 | 处理照片、实况、视频和附近设备 | 视频转 GIF、图片转码和主体抠图归入媒体转换。「专业工具」放在附近设备下方，包含 3D 文件和光学文件。文档转换入口保留在文件页 |
 
 切换底栏保持原来的导航栈、列表位置和已选内容。链接解析后，在输入区下方展开结果和保存操作。原地能完成的选择不另开一整屏。只有系统选择器、权限、分享、预览或独立设置使用独立面板。
 
-### 文件页的操作顺序
+### 充电首页
+
+1. **现在充得多快**　把手机端功率和计算它的电压、电流放在同一行。功率数字用等宽数字，单位降低一级。下方留给五分钟曲线。电量看系统状态栏。
+2. **接了什么充电器**　把摘要放在曲线下，同一块面板内用分隔线区分输入与协商。第一行优先使用系统名称，其次为厂商或型号。第二行显示手机端连接方式与协商电压、电流。右侧给出协商上限。如果只读到了 Watts，标为「上报功率」。缺少身份时保留「充电头识别」标题，能读取的档位仍可见。
+3. **是否发热**　电池温度和系统热状态并排，辅助字号自动换行。已识别的芯片与核心数放在对比入口右侧。展开后拖动滑块查看同一时刻的温度与功率，范围限于已有样本。暂停期间不生成样本。
+4. **这次充了多少**　监测时长与标题同排，平均输入、峰值输入和输入能量组成一组。有效时长与总时长不同时单独说明。对比页按指标对照两次记录。报告先显示随字号缩放的文字，分享前可切换到脱敏图片。
+
+展开按钮保留状态，VoiceOver 可读出身份、连接方式、协商档位、数值和当前展开状态。序列号不进摘要。长名称可缩写为制造商和型号，完整值留在握手信息中。辅助字号采用纵向排列。
+
+### 文件与工具的操作顺序
 
 - 保留「下载与传输」「文档处理」「文档转换」的顺序。「批量识字」和「提取表格」排在最后一组「文字与表格」。大字号改为单列，阅读顺序不变。
 - 不支持的系统扩展、NFC 和缺少必要权限声明的入口不展示。隐藏无线 U 盘后使用「下载」分组，蓝牙与 NFC 均无法使用时隐藏「附近设备」。用户可以在系统设置恢复的权限被拒绝时，显示恢复操作。可用文件导出的结果始终保留分享入口。
@@ -21,7 +30,10 @@
 - 「提取画面字幕」从「笔记与转写」的「字幕」进入。和语音转写一样，识别结果回到笔记编辑页。有时间轴时，在结果下方展开「双语字幕」，原文、译文和导出放在一起。
 - 打开 PDF 后，用「更多」对所选页提取表格，保留页码。点单元格修改，核对完选择 Excel 或 CSV。批量识字复用笔记编辑、复制、摘要和导出操作。
 - 笔记下方展开思维导图。节点改名不覆盖原文，导出前区分完整结构和当前页图片。
-- 3D 文件的主按钮直接打开系统选择器，每次选择一个模型。取消更换或新文件复制失败时保留原来的模型和所选零件。旋转和缩放手势由模型视窗处理，尺寸和零件信息可单独滚动。
+- 笔记一次只选一份文档。短文本按内容增高，长文本限制编辑区高度。预览 PDF 时，页码放在导航栏，点文件名可查看和复制完整名称。表格在辅助字号下逐行核对。
+- 图片和视频的压缩操作各自保留原件、目标大小、单位和结果。处理中先完成或取消再换类型。GIF 编辑器在小高度或辅助字号时把操作放入页面滚动区域，避免遮住预览。NFC 可用时先展示读取摘要，长记录点开看全文。
+- 3D 文件的主按钮直接打开系统选择器，每次选择一个模型。取消更换或新文件复制失败时保留原来的模型和所选零件。旋转、缩放和双指平移只作用于模型视窗。水平右滑在视窗内优先旋转，边缘保留系统返回操作。左下角的坐标轴帮助识别轴对称零件的朝向。
+- 图层面板按文件实际内容提供开关。光线可在主界面直接开关，也能在面板内按组显示。显隐不重置观察角度。一次至少保留一项可见，隐藏后提供「全部显示」。点选零件会临时单独查看，返回装配时恢复原先选择。
 - 光学导入用分段切换 Zemax 和 CODE V，主按钮标明 ZMX 或 SEQ，并直接打开系统「文件」。独立安装和 LiveContainer 都使用相同入口，每次选择一份处方，按当前格式核对所选文件。
 - 光学结果上方显示 2D 截面，下方保留全部已解析面的 Lens Data 表格。默认从第一片玻璃开始等比例取景，「镜组」和「全范围」一键切换。点图中镜面可将面表滚到对应行，点表格行高亮通光边缘。
 - Lens Data 遵循 Apple 的[列表与表格](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)和[分段控件](https://developer.apple.com/design/human-interface-guidelines/segmented-controls)指引。一次比较一组数据，列名固定，数值右对齐，材料和备注左对齐。切换「处方」「口径」「面型」保留选中面。窄屏或辅助字号改为逐项纵排，允许长值换行。选中行用色块和边条同时标明，完整数值在面详情中可选取和拷贝。
@@ -57,6 +69,8 @@
 
 ## 参考资料如何使用
 
+- 参照 [Apple Design Skill](https://github.com/dickwu/apple-design-skill) 中的 Apple 指南摘录，按[视觉层级](https://developer.apple.com/design/human-interface-guidelines/layout)、[动态字体](https://developer.apple.com/design/human-interface-guidelines/typography)、[数据图表](https://developer.apple.com/design/human-interface-guidelines/charting-data)与[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)复核。布局章节的 “Group related items to clearly express related information or functions.” 用于判断哪些数据应同组。此仓库只用作审查参考。
+- [Stringers Native](https://stringers.io/styles/?s=native) 用于对照浅雾背景、系统字级、数字和读数分组。以 sRGB 色标计算，浅色正文辅助色 #505960 在 #F6F6F4 上约 6.60∶1，深色 #BDC2CA 在 #29292E 上约 8.09∶1。浅色强调色改为 #066E49，在 #DCE6EB 上约 4.97∶1。以上仅为平涂色标的对比度，仍需在实际系统材料上检查。
 - [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/layout) 决定安全区、交互控件和平台行为。[Material 3](https://m3.material.io/foundations/layout/canonical-examples/overview) 用于判断空间不足时何时改为单列。
 - [Fluent 2](https://fluent2.microsoft.design/layout)、[Carbon](https://carbondesignsystem.com/building-blocks/foundations/spacing/overview) 与 [Atlassian](https://atlassian.design/foundations/spacing/) 用于统一间距层级。[Ant Design](https://ant.design/docs/spec/layout/) 用于理解栅格的对齐关系。手机布局优先使用系统尺寸和可用宽度。
 - [Open SwiftUI Animations](https://github.com/amosgyamfi/open-swiftui-animations) 与 [Pow](https://github.com/EmergeTools/Pow) 用于研究短反馈。[Reacticx](https://github.com/rit3zh/reacticx)、[HeroUI Native](https://github.com/heroui-inc/heroui-native)、[Voltra](https://github.com/callstackincubator/voltra) 和 [ShipSwift](https://github.com/signerlabs/ShipSwift) 用于比较交互与组件组织。应用本身使用 SwiftUI 和 WidgetKit。

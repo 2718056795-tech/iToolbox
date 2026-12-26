@@ -2,13 +2,35 @@
 
 **iToolbox 使用 Open CASCADE Technology 处理 STEP 和 IGES 几何数据。** 在「工具 → 专业工具 → 3D 文件」中选择模型。SwiftUI 管理文件、状态、零件选择和视角控制，本机 WebKit 视图使用 Three.js 显示网格。查看模型无需连接在线转换服务。存放在云盘的原件可能需要先下载。
 
-STEP 和 IGES 按毫米生成网格。外形尺寸来自网格的轴对齐包围盒，只供预览。STL 和 OBJ 显示原始坐标尺寸，单位请向设计方确认。OBJ 仅读取所选文件中的几何数据。
+## 旋转与选择
+
+1. 单指在模型区域向任意方向拖动。拖过顶点后可以继续旋转，左下角的 XYZ 坐标轴随视角变化。在 iOS 26 上，模型区域的水平拖动优先于整页右滑返回。仍可使用屏幕边缘返回。
+2. 双指捏合缩放、同向移动平移、绕两指中点扭转。这三个动作可以组合。用视角菜单切换正、后、左、右、俯、仰视图。点复位回到默认视角。
+3. 打开「图层」单独显示或隐藏零件、光线、辅助曲线。选择「只看光线」保留导入的光线组。「全部显示」恢复可见性。切换图层保留角度、平移和缩放。至少保留一项可见。只有一项几何且没有透明度选项时，不显示图层按钮。
+4. 点零件或在零件列表中单独查看。此时按不透明方式显示该零件，暂时隐藏曲线，尺寸随零件切换。点「返回装配」恢复先前的图层组合。线框显示网格三角边。需要观察透明材质时请切回实体模式。
+
+有网格时，外形尺寸取自整个装配或单个选中零件的轴对齐网格包围盒，隐藏零件、标记、光线都不会改变装配尺寸。纯曲线 STEP 改为显示曲线范围。STEP 和 IGES 按毫米读取。STL 和 OBJ 显示原始坐标尺寸，单位请向设计方确认。尺寸仅供预览，不加载外部引用与贴图。
+
+## STEP 中的光线和辅助几何
+
+网格导入器只提供曲面三角形。针对 STEP Part 21，[独立曲线读取器](../scripts/cad/stepCurves.js)另行检查几何集和线框表示，应用装配实例位置、方向与长度单位。支持直线段、折线、圆、圆弧等常见几何。实体拓扑边不会被重复画成光线。
+
+- 按文件中的名称与颜色分组。明确带有 Rays、LightRays、光线、光路等名称的曲线组归入「光线」。其余放在「辅助曲线」。同组中的数字是绘制线段数或源曲线数。同一条光路可跨越多段。在同一组里没有独立编号的光线不能逐条筛选。
+- 原始点随同一个相机投影，光线和辅助曲线叠加在模型上，能穿过镜筒查看。深浅背景下若原色难以辨认，会换用对比色。光线较多时减小线宽，保留所有已读取的段。未写入文件的光线不会生成。需要计算二维折射路径时，请使用[光学文件](Optics.md)。
+- [透明度](../scripts/cad/stepAppearance.js)取自可唯一对应至实体的 STEP 表面显示样式。重名、冲突和部分面样式不做整件推断。图形加速与软件预览的透明叠加顺序可能有差异。透明度仅表示模型外观，不能用来推断光学透过率。
+- 单个文件不超过 24 MiB，最多 1,000 个网格和 100 万个三角面。无 WebGL 2 时使用软件预览，最多 25,000 个三角面。独立图层索引上限为 20 万条 STEP 记录，曲线上限为 256 个分组、10 万个显示线段。遇到超限或不支持的独立曲线时会提示。实体导入失败时，仍可显示成功读取的独立曲线。
+
+## 自测
+
+取用合成的 [Beam.step](../UITests/CAD/Beam.step)。导入后应有两个不对称零件、12 段光线与一个定位圆。右滑、左滑和上下拖动时，观察两个零件的位置和下方坐标轴。双指扭转后依次隐藏光线、定位圆与任一零件，检查其余几何保持原位。「只看光线」应隐藏其余三项。点「全部显示」，选择「实体」切换文件透明度。再打开 [Mount.step](../UITests/CAD/Mount.step)，应只有三个零件。
+
+[Swift 界面测试](../UITests/ProfessionalTests.swift)检查模型中央区域的像素变化，排除只有左下角的坐标轴转动的情况。合成模型和测试开关不会打入 IPA。
 
 ## 上游来源
 
 | 组件 | 对应源代码 | 用途与授权 |
 |---|---|---|
-| Three.js 0.188.0 | [mrdoob/three.js r188](https://github.com/mrdoob/three.js/tree/ef8cc6431ec0caea30aa9326dcf5d55d83f77391) · [npm 包](https://registry.npmjs.org/three/-/three-0.188.0.tgz) | 视图、OrbitControls、STLLoader 和 OBJLoader。[MIT](../Resources/Legal/Three-LICENSE.txt) |
+| Three.js 0.188.0 | [mrdoob/three.js r188](https://github.com/mrdoob/three.js/tree/ef8cc6431ec0caea30aa9326dcf5d55d83f77391) · [npm 包](https://registry.npmjs.org/three/-/three-0.188.0.tgz) | 视图、STLLoader、OBJLoader。[自由旋转](../scripts/cad/freeRotation.js)的计算参考 [TrackballControls](https://github.com/mrdoob/three.js/blob/ef8cc6431ec0caea30aa9326dcf5d55d83f77391/examples/jsm/controls/TrackballControls.js)。[MIT](../Resources/Legal/Three-LICENSE.txt) |
 | occt-import-js 0.0.23 | [kovacsv/occt-import-js](https://github.com/kovacsv/occt-import-js/tree/c2148e54b456b571238d35cac037d304053d64b2) · [npm 包](https://registry.npmjs.org/occt-import-js/-/occt-import-js-0.0.23.tgz) | 使用发布包的 `dist/occt-import-js.js` 和 `dist/occt-import-js.wasm` 原件。[GNU LGPL 2.1](../Resources/Legal/OCCT-LICENSE.txt) |
 | Open CASCADE Technology 7.6.1 | [Open-Cascade-SAS/OCCT](https://github.com/Open-Cascade-SAS/OCCT/tree/d2abb6d844231cb8f29be6894440874a4700e4a5) · [版本头文件](https://github.com/Open-Cascade-SAS/OCCT/blob/d2abb6d844231cb8f29be6894440874a4700e4a5/src/Standard/Standard_Version.hxx) | occt-import-js 的 `occt` 子模块，编入上述 WebAssembly 模块。[GNU LGPL 2.1](../Resources/Legal/OCCT-LICENSE.txt) 和 [Open CASCADE 例外 1.0](../Resources/Legal/OCCT-EXCEPTION.txt) |
 
@@ -22,6 +44,7 @@ STEP 和 IGES 按毫米生成网格。外形尺寸来自网格的轴对齐包围
 
 ```sh
 bash scripts/build-cad.sh
+bash scripts/test-cad.sh
 shasum -a 256 build/CADKit/occt-import-js.js build/CADKit/occt-import-js.wasm
 ```
 

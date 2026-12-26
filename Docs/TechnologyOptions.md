@@ -9,7 +9,7 @@
 | 用户关心的功能 | 已接入的实现 | 对应代码 |
 |---|---|---|
 | 公开媒体下载 | 将 parse-video 的快手、好看视频和央视网，以及 yt-dlp 的 Pinterest、Bluesky 和 Streamable 公开解析逻辑移植到 Swift。文件格式识别采用 file-type 的部分判断。无需额外登录或自建下载服务 | [逐站能力、样本和许可](Downloads.md) · [解析入口](../Core/MediaResolver.swift) |
-| 3D 文件 | 系统选择器一次导入一个模型。Three.js 渲染模型，Open CASCADE Technology 通过 occt-import-js 在本机把 STEP、IGES 转为网格 | [原生界面](../App/Professional/CADView.swift) · [视图](../scripts/cad/viewer.js) · [许可证和源码](CAD.md) |
+| 3D 文件 | Three.js 负责三维视图，Open CASCADE Technology 通过 occt-import-js 把 STEP、IGES 转为网格。单独读取 STEP 线框几何和透明度，提供自由旋转、光线与零件显隐 | [图层](../App/Professional/CADLayers.swift) · [视图](../scripts/cad/viewer.js) · [独立曲线](../scripts/cad/stepCurves.js) · [许可证和源码](CAD.md) |
 | Zemax 和 CODE V | 本机读取静态处方，区分原始半口径、通光半径和机械外缘。SwiftUI Canvas 绘制共轴截面，点图定位面表或反向选中。特殊口径或坐标变换等有明确限制 | [读取器](../Core/OpticsDocument.swift) · [截面几何](../Core/LensSection.swift) · [绘图](../App/Professional/LensSectionDrawing.swift) · [面表](../App/Professional/LensDataView.swift) |
 | 光线追迹 | 参考 Optiland 与 RayOptics 核对文件语义。独立 Swift 代码计算曲面交点和折射。内置 refractiveindex.info 六家厂商 1,609 项 CC0 色散数据，支持共轴透射镜头的主波长子午光线 | [追迹](../Core/LensTrace.swift) · [折射](../Core/LensRefraction.swift) · [离线目录](../Core/OpticalGlass.swift) · [参考与限制](Optics.md) |
 | Excel | 原生生成 Office Open XML 工作簿，多表分别保存，可保留数字与文本编号 | [工作簿](../Core/ExcelWorkbook.swift) |
