@@ -302,7 +302,10 @@
             let page = try XCTUnwrap(document.page(at: 0))
             let image = page.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox)
             let ink = redPixels(image)
+            let source = try XCTUnwrap(PDFDocument(url: input)?.page(at: 0))
+            let unmarked = redPixels(source.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox))
             XCTAssertGreaterThan(ink, 40, "平铺水印应在页面上留下可见墨迹")
+            XCTAssertGreaterThan(ink, unmarked, "水印墨迹应多于未加水印的原页")
             XCTAssertEqual(before, try Data(contentsOf: input))
 
             mark.placement = .footer
@@ -323,7 +326,10 @@
             context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
             var count = 0
             for index in stride(from: 0, to: pixels.count, by: 4) {
-                if pixels[index] > 140, pixels[index + 1] < 120, pixels[index + 2] < 120 { count += 1 }
+                // Opacity 0.35 red over white stays light. A visible mark is
+                // still clearly redder than the paper and the black source text.
+                let red = Int(pixels[index]), green = Int(pixels[index + 1]), blue = Int(pixels[index + 2])
+                if red > 140, red > green + 24, red > blue + 24 { count += 1 }
             }
             return count
         }

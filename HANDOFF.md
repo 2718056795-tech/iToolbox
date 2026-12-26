@@ -23,6 +23,7 @@
 | 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹文件行出现后再绑定导入测试 |
 | 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081](https://github.com/2718056795-tech/iToolbox/commit/0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进屏幕后再点按 |
 | 9 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [734716215f14de2d2ee367d3daef02155172c570](https://github.com/2718056795-tech/iToolbox/commit/734716215f14de2d2ee367d3daef02155172c570) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 金额小数点合并与防盗水印 |
+| 10 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 水印绘制上下文与笔记整句输入 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -97,11 +98,18 @@
 - 添加水印可斜向平铺，也可放在页眉或页脚，可调字号并预览。
 - documents 工作流在失败时也上传 `mixed.docx` 和日志。
 
+## Round 10 已改
+
+- 水印文字绘制前，把 PDF 上下文设为当前 UIKit 上下文。
+- 水印测试仍要求可见红墨多于 40，并多于原页。半透明红字按偏红像素计数。
+- 笔记输入若没有得到整句，就删掉重输并等待。期望句子不变。
+- `9bc9d12` 上 `testWordGraphicsAndEditableCells` 已通过。documents、imports、layout 被取消，没有跑。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。Word 图文混排另在 iOS 27.2 模拟器上复跑了失败用例。GitHub macOS CI 要等本提交。
 
-- `swift test`：**507 项通过，0 失败**。含金额合并和水印排版。
+- `swift test`：**507 项通过，0 失败**。Round 10 复跑仍是 507 项通过。
 - `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
 - iOS 27.2 模拟器：修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，表格存在，PNG 6 张。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。

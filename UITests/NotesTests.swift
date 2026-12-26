@@ -36,7 +36,7 @@ final class NotesTests: XCTestCase {
         XCTAssertFalse(generate.isEnabled)
         editor.tap()
         let original = "We agreed to deliver on Friday."
-        editor.typeText(original)
+        enter(original, into: editor, app: app)
         let close = app.buttons["收起"].firstMatch
         if close.exists && close.isHittable { close.tap() }
         XCTAssertEqual(try XCTUnwrap(editor.value as? String), original)
@@ -63,6 +63,22 @@ final class NotesTests: XCTestCase {
         shot.name = "iToolbox-PlainTextShare"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// Simulator typing can stop mid-sentence. Re-enter the same full sentence
+    /// until the editor value matches. The expected text is not shortened.
+    @MainActor
+    private func enter(_ sentence: String, into editor: XCUIElement, app: XCUIApplication) {
+        for _ in 0..<3 {
+            if (editor.value as? String) == sentence { return }
+            editor.tap()
+            if let current = editor.value as? String, !current.isEmpty, current != sentence {
+                editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2))
+            }
+            editor.typeText(sentence)
+            let matched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", sentence), object: editor)
+            if XCTWaiter.wait(for: [matched], timeout: 4) == .completed { return }
+        }
     }
 
     @MainActor

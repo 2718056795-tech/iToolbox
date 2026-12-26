@@ -25,6 +25,7 @@
 | 8 导入 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [02c142e202b891721ba1886b51caeb34555f24c5](https://github.com/2718056795-tech/iToolbox/commit/02c142e202b891721ba1886b51caeb34555f24c5) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文件夹列表出现后再绑定文件行，避免等待绑到空的 Other 元素 |
 | 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081](https://github.com/2718056795-tech/iToolbox/commit/0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进可见区域后再点按 |
 | 9 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [734716215f14de2d2ee367d3daef02155172c570](https://github.com/2718056795-tech/iToolbox/commit/734716215f14de2d2ee367d3daef02155172c570) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 合并被小数点拆开的金额，并补上防盗水印 |
+| 10 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | 本提交 | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 水印画进 PDF 上下文，笔记输入等到全文 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -472,6 +473,18 @@ PDF 工具增加「PDF 隐私体检」。可查看清单，清除元数据，并
 添加水印保留原来的斜向平铺，并增加页眉、页脚、字号和实时预览。搜索可找到「防盗印」「防盗水印」「watermark」。
 
 实测：Linux `swift test` 507 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器，图文混排和导入界面要等本提交的 macOS CI。私有样本只核对了 PDF 头、页标记和图像标记，没有写入原文。
+
+## 17. Round 10 记录
+
+`9bc9d12` 的 CI 已结束。`iToolbox dev` 成功。document tests 里 `testWordGraphicsAndEditableCells` 通过，用时 0.878 秒。`mixed.docx` 含连续的 `17.25`，以及 `REPORT` 和 `A001`。
+
+同一运行里，`testWatermarkKeepsTextAndDrawsInk` 失败：红色像素计数是 0，门槛仍是大于 40。页数和原文断言已经通过。透明度 0.35 的红字叠在白纸上会变成浅红，绿色和蓝色通道高于原来的 120，所以即使画上了水印，计数也是 0。另外，`NSString.draw` 画进当前 UIKit 上下文；PDF 渲染器持有的上下文不一定是当前上下文。修复：绘制前把 PDF 上下文推成当前上下文。测试仍要求红色墨迹多于 40，并多于未加水印的原页。计数改为识别明显偏红的像素，门槛没有降低。
+
+`navigation` 只失败 `testTypePlainTextAndSummarizeWithoutAppleIntelligence`。日志显示向 `notes-editor` 输入了整句，编辑器值停在 `We agreed to `。编辑器已关闭自动改正，正文绑定也没有截断。`fe85766` 和 `1f0e114` 上这条测试通过。这是模拟器输入中断，不是产品丢字。测试改为在值不等于整句时删掉重输，并等到整句出现。期望句子没有缩短，测试没有跳过。
+
+UI 的 documents、imports、layout 在排队时被取消，没有运行。`FileImportTests` 在这个 head 上仍未验证。media 通过。
+
+Linux `swift test` 507 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。
 
 ## 10. 下一轮优先级
 

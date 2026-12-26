@@ -31,6 +31,10 @@ struct Mark: Codable {
 
     func draw(_ text: String, in rect: CGRect, context c: CGContext) {
         guard !text.isEmpty else { return }
+        // NSString.draw paints into the current UIKit context. The PDF renderer
+        // owns `c`, but that context is not always the current one.
+        UIGraphicsPushContext(c)
+        defer { UIGraphicsPopContext() }
         let colors: [UIColor] = [.darkGray, .systemBlue, .systemRed]
         let ink = colors.indices.contains(color) ? colors[color] : .darkGray
         let pointSize = PDFWatermark.fontSize(page: rect.size, density: density, requested: fontSize)
