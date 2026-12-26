@@ -66,6 +66,7 @@ struct DocumentStep: Codable, Identifiable {
     var text = ""
     var mark = Mark()
     var margin = 0.05
+    var crop: DocumentCrop?
     var page = 1
     var ink: Data?
     var style: ScanStyle = .original

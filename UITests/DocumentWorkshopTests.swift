@@ -32,6 +32,9 @@
             capture("Order")
             tap("process")
             XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 20))
+            let size = app.staticTexts["result-size"].firstMatch
+            XCTAssertTrue(size.waitForExistence(timeout: 10))
+            XCTAssertFalse(size.label.contains("−0%"))
             capture("Preview")
             tap("save")
             XCTAssertTrue(app.buttons["share"].waitForExistence(timeout: 20))

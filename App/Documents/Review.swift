@@ -82,15 +82,20 @@ struct GridReview: View {
                     : tr("点按单元格校正，双击原图放大", "Edit cells. Double-tap the source to zoom.")
             )
             .foregroundStyle(.secondary).font(.footnote)
+            if !items[index].table.flagged.isEmpty {
+                Label(
+                    tr("识别把握较低，请核对标记的单元格", "Review marked cells with low OCR confidence."),
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.footnote).foregroundStyle(.primary)
+            }
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(spacing: 0) {
                     ForEach(items[index].table.rows.indices, id: \.self) { row in
                         HStack(spacing: 0) {
                             Text("\(row+1)").font(.caption).foregroundStyle(.secondary).frame(width: 36)
                             ForEach(0..<items[index].table.width, id: \.self) { col in
-                                TextField("", text: $items[index].table.rows[row][col]).autocorrectionDisabled()
-                                    .frame(width: 126, height: 44).padding(.horizontal, 6)
-                                    .border(.quaternary).accessibilityLabel("\(row+1), \(col+1)")
+                                reviewCell(row, col)
                             }
                         }
                     }
@@ -127,6 +132,22 @@ struct GridReview: View {
                     zoom = 1
                 }
             }
+    }
+
+    private func reviewCell(_ row: Int, _ col: Int) -> some View {
+        let flagged = items[index].table.flagged.contains(.init(row: row, column: col))
+        let label = "\(row + 1), \(col + 1)" + (flagged ? tr("，请核对", ", check reading") : "")
+        return HStack(spacing: 4) {
+            if flagged {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            TextField("", text: $items[index].table.rows[row][col])
+                .autocorrectionDisabled().accessibilityLabel(label)
+        }
+        .frame(width: 126, height: 44).padding(.horizontal, 6)
+        .background(flagged ? Color.orange.opacity(0.10) : .clear)
+        .border(.quaternary)
     }
 }
 
@@ -210,6 +231,40 @@ struct SignOptions: View {
     }
 }
 
+struct CropControls: View {
+    @Binding var step: DocumentStep
+
+    var body: some View {
+        Section {
+            Toggle(
+                tr("四边等距", "Equal margins"),
+                isOn: Binding(
+                    get: { step.crop == nil },
+                    set: { equal in
+                        if equal { step.margin = step.crop?.top ?? step.margin }
+                        step.crop = equal ? nil : DocumentCrop(all: step.margin)
+                    }))
+            if let crop = Binding($step.crop) {
+                control(tr("上", "Top"), crop.top)
+                control(tr("下", "Bottom"), crop.bottom)
+                control(tr("左", "Left"), crop.left)
+                control(tr("右", "Right"), crop.right)
+            } else {
+                control(tr("页边", "Margins"), $step.margin)
+            }
+        } footer: {
+            Text(tr("按阅读方向裁剪。仅隐藏页外内容，不能用于涂销。", "Crops as displayed. Hidden content is not redacted."))
+        }
+    }
+
+    func control(_ name: String, _ amount: Binding<Double>) -> some View {
+        VStack {
+            LabeledContent(name, value: amount.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
+            Slider(value: amount, in: 0...0.4, step: 0.01).accessibilityLabel(name)
+        }
+    }
+}
+
 struct ExtraOptions: View {
     @Binding var step: DocumentStep
     var body: some View {
@@ -222,14 +277,7 @@ struct ExtraOptions: View {
         if tool == .pages {
             TextField(tr("选页，如 1,3-5（可选）", "Pages, e.g. 1,3-5 (optional)"), text: $step.range)
         }
-        if tool == .crop {
-            Section {
-                LabeledContent(tr("四边等距", "All edges"), value: step.margin.formatted(.percent))
-                Slider(value: $step.margin, in: 0.01...0.4, step: 0.01)
-            } footer: {
-                Text(tr("仅改变显示区域，不会永久删除页外内容。", "Cropping hides content. It does not redact it."))
-            }
-        }
+        if tool == .crop { CropControls(step: $step) }
         if tool == .cards {
             Section(tr("正面在前 · 已裁边", "Cropped photos · Front first")) {
                 Toggle(tr("旋转 180°", "Rotate 180°"), isOn: $step.horizontal)

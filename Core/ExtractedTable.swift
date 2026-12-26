@@ -7,11 +7,23 @@ struct ExtractedTable: Sendable {
         let rows: ClosedRange<Int>
         let columns: ClosedRange<Int>
         let text: String
+        var confidence: Float? = nil
     }
 
     struct Fragment: Sendable {
         let bounds: CGRect
         let text: String
+        var confidence: Float? = nil
+    }
+
+    struct Position: Sendable, Hashable {
+        let row: Int
+        let column: Int
+    }
+    // Prioritize review, never edit a transcript based on a confidence score.
+    private static func needsCheck(_ score: Float?) -> Bool {
+        guard let score else { return false }
+        return score < 0.8
     }
 
     var page: Int
@@ -19,6 +31,7 @@ struct ExtractedTable: Sendable {
     let estimated: Bool
     var rows: [[String]]
     var merged: [Cell] = []
+    var flagged: Set<Position> = []
 
     var width: Int { rows.first?.count ?? 0 }
     var title: String { "第 \(page) 页 · 表 \(number)" }
@@ -29,16 +42,20 @@ struct ExtractedTable: Sendable {
               cells.allSatisfy({ $0.rows.lowerBound >= 0 && $0.columns.lowerBound >= 0 }),
               cells.contains(where: { !$0.text.isEmpty }) else { return nil }
         var rows = Array(repeating: Array(repeating: "", count: lastColumn + 1), count: lastRow + 1)
+        var flagged = Set<Position>()
         // The same merged cell can appear in multiple rows. Write only its top left.
         for cell in cells {
             rows[cell.rows.lowerBound][cell.columns.lowerBound] = cell.text
+            if !cell.text.isEmpty, needsCheck(cell.confidence) {
+                flagged.insert(Position(row: cell.rows.lowerBound, column: cell.columns.lowerBound))
+            }
         }
         var seen = Set<String>()
         let merged = cells.filter { cell in
             (cell.rows.count > 1 || cell.columns.count > 1) &&
             seen.insert("\(cell.rows.lowerBound)-\(cell.columns.lowerBound)").inserted
         }
-        return Self(page: page, number: number, estimated: false, rows: rows, merged: merged)
+        return Self(page: page, number: number, estimated: false, rows: rows, merged: merged, flagged: flagged)
     }
 
     /// Vision's normalized coordinates start at the bottom left. Group by
@@ -59,23 +76,26 @@ struct ExtractedTable: Sendable {
         guard lines.count <= 500 else { return nil }
         lines = lines.map { $0.sorted { $0.bounds.minX < $1.bounds.minX } }
         guard let anchors = lines.max(by: { $0.count < $1.count }), anchors.count <= 64 else { return nil }
+        var flagged = Set<Position>()
         if anchors.count < 2 {
             // Short receipts are often read as one line per item, price at right.
             var pairs = 0
-            let rows = lines.map { line -> [String] in
+            let rows = lines.enumerated().map { row, line -> [String] in
                 let text = line[0].text
+                if needsCheck(line[0].confidence) { flagged.insert(Position(row: row, column: 0)) }
                 if let split = text.lastIndex(where: \.isWhitespace) {
                     let amount = String(text[text.index(after: split)...])
                     if amount.range(of: #"^[¥￥$€]?[-+]?[0-9]+([.,][0-9]+)*$"#, options: .regularExpression) != nil {
                         pairs += 1
+                        if needsCheck(line[0].confidence) { flagged.insert(Position(row: row, column: 1)) }
                         return [String(text[..<split]).trimmingCharacters(in: .whitespaces), amount]
                     }
                 }
                 return [text, ""]
             }
-            return pairs >= 2 ? Self(page: page, number: 1, estimated: true, rows: rows) : nil
+            return pairs >= 2 ? Self(page: page, number: 1, estimated: true, rows: rows, flagged: flagged) : nil
         }
-        let rows = lines.map { line -> [String] in
+        let rows = lines.enumerated().map { row, line -> [String] in
             var values = Array(repeating: "", count: anchors.count)
             var next = 0
             for (index, fragment) in line.enumerated() {
@@ -86,11 +106,12 @@ struct ExtractedTable: Sendable {
                 }
                 let column = (next...last).min { distance($0) < distance($1) } ?? next
                 values[column] = fragment.text
+                if needsCheck(fragment.confidence) { flagged.insert(Position(row: row, column: column)) }
                 next = column + 1
             }
             return values
         }
-        return Self(page: page, number: 1, estimated: true, rows: rows)
+        return Self(page: page, number: 1, estimated: true, rows: rows, flagged: flagged)
     }
 
     /// Always quote cells. Protect spreadsheet readers against formulas,
@@ -132,6 +153,9 @@ extension ExtractedTable {
                 }
                 result.merged.append(Cell(rows:(cell.rows.lowerBound + offset)...(cell.rows.upperBound + offset),
                                           columns:cell.columns, text:cell.text))
+            }
+            for cell in page.flagged {
+                result.flagged.insert(Position(row: cell.row == 0 ? 0 : cell.row + offset, column: cell.column))
             }
             result.rows += page.rows.dropFirst()
         }

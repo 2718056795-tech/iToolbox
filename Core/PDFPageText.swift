@@ -16,6 +16,7 @@ enum PDFPageText {
         let text: String
         /// Vision coordinates are normalized, with the origin at the lower left.
         let bounds: CGRect
+        var confidence: Float? = nil
     }
 
     static func read(_ page: PDFPage, rotation: Int = 0) throws -> Self {
@@ -49,9 +50,10 @@ enum PDFPageText {
         if !preferred.isEmpty { request.recognitionLanguages = preferred }
         try VNImageRequestHandler(cgImage: raster, options: [:]).perform([request])
         let lines = (request.results ?? []).compactMap { result -> Line? in
-            guard let text = result.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !text.isEmpty else { return nil }
-            return Line(text: text, bounds: result.boundingBox)
+            guard let candidate = result.topCandidates(1).first else { return nil }
+            let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return Line(text: text, bounds: result.boundingBox, confidence: candidate.confidence)
         }
         return lines.contains { $0.text.rangeOfCharacter(from: .alphanumerics) != nil } ? lines : []
     }

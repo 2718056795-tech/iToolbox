@@ -64,6 +64,31 @@ final class OfflineDocuments: XCTestCase {
         try DocumentDisk.verify(signed.files[0], pages: 2)
         XCTAssertEqual(try Data(contentsOf: pdf.files[0]), original)
     }
+    func testIndependentCropAcrossTwoPDFsAndStoredRecipe() async throws {
+        let first = try await run(.compose, [image("left")])
+        let second = try await run(.compose, [image("right")])
+        var crop = DocumentCrop(all: 0)
+        crop.left = 0.25
+        crop.top = 0.10
+        let recipe = Recipe(name: "去掉页眉和左边栏", steps: [DocumentStep(tool: .crop, crop: crop)])
+        let stored = try JSONDecoder().decode(Recipe.self, from: JSONEncoder().encode(recipe))
+        let originals = first.files + second.files
+        let result = try await stored.run(originals, folder: stage(), progress: Progress(totalUnitCount: 1))
+        XCTAssertEqual(result.files.count, 2)
+        for file in result.files {
+            let pdf = try XCTUnwrap(PDFDocument(url: file))
+            let page = try XCTUnwrap(pdf.page(at: 0))
+            let rect = page.bounds(for: .cropBox)
+            let box = page.bounds(for: .mediaBox)
+            XCTAssertEqual(rect.width, box.width * 0.75, accuracy: 1)
+            XCTAssertEqual(rect.minX, box.minX + box.width * 0.25, accuracy: 1)
+            XCTAssertEqual(rect.height, box.height * 0.9, accuracy: 1)
+        }
+        for source in originals {
+            let page = try XCTUnwrap(PDFDocument(url: source)?.page(at: 0))
+            XCTAssertEqual(page.bounds(for: .cropBox), page.bounds(for: .mediaBox))
+        }
+    }
     func testFiltersIDAndTransparency() async throws {
         let samples = try [image("front"), image("back")]
         for style in ScanStyle.allCases {

@@ -53,3 +53,26 @@ extension ExtractedTableTests {
         XCTAssertNil(ExtractedTable.joined(Array(repeating:one,count:501)))
     }
 }
+
+extension ExtractedTableTests {
+    func testConfidenceFollowsCellsAndPageOffsetsWithoutEditingText() throws {
+        let table = try XCTUnwrap(ExtractedTable.structured([
+            .init(rows: 0...0, columns: 0...0, text: "名称", confidence: 0.97),
+            .init(rows: 0...0, columns: 1...1, text: "编号"),
+            .init(rows: 1...1, columns: 1...1, text: "00123", confidence: 0.6)
+        ], page: 1, number: 1))
+        XCTAssertEqual(table.flagged, [.init(row: 1, column: 1)])
+        let joined = try XCTUnwrap(ExtractedTable.joined([table, table]))
+        XCTAssertEqual(joined.flagged, [.init(row: 1, column: 1), .init(row: 2, column: 1)])
+        XCTAssertEqual(joined.rows[2][1], "00123")
+    }
+
+    func testEstimatedReceiptMarksBothFieldsWhenOneLineIsUncertain() throws {
+        let table = try XCTUnwrap(ExtractedTable.estimate([
+            .init(bounds: CGRect(x: 0, y: 0.25, width: 1, height: 0.1), text: "牛奶 ¥6", confidence: 0.82),
+            .init(bounds: CGRect(x: 0, y: 0.6, width: 1, height: 0.1), text: "咖啡 9.8", confidence: 0.42)
+        ], page: 1))
+        XCTAssertEqual(table.flagged, [.init(row: 0, column: 0), .init(row: 0, column: 1)])
+        XCTAssertEqual(table.rows.first, ["咖啡", "9.8"])
+    }
+}

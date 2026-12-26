@@ -61,16 +61,25 @@ struct ResultPreview: View {
     @State private var saving = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
+    var sizeSummary: String {
+        let result = sizeText(product.after)
+        let sizes = sizeText(product.before) + " → " + result + "  ·  "
+        switch DocumentSizeChange(before: product.before, after: product.after) {
+        case .unchanged:
+            return product.target == 0 ? result : result + tr("  ·  大小未变", "  ·  Unchanged")
+        case .reduced(let amount): return sizes + tr("节省 ", "Saved ") + amount
+        case .increased(let amount): return sizes + tr("增加 ", "Added ") + amount
+        }
+    }
     var files: [URL] { (published ?? saved)?.files ?? product.files }
     var body: some View {
         VStack(spacing: 10) {
             if product.missed && product.before == 0 { Text("前序压缩未达到目标").foregroundStyle(.orange) }
             if product.before > 0 {
                 VStack(spacing: 4) {
-                    Text(
-                        "\(sizeText(product.before)) → \(sizeText(product.after))  ·  −\(Int(100*(1-Double(product.after)/Double(product.before))))%"
-                    )
-                    .font(.headline).monospacedDigit()
+                    Text(sizeSummary)
+                        .accessibilityIdentifier("result-size")
+                        .font(.headline).monospacedDigit()
                     if product.target > 0 {
                         Text(
                             "目标 ≤ \(product.target) 字节"
@@ -85,7 +94,7 @@ struct ResultPreview: View {
                         )
                         .font(.footnote).foregroundStyle(.orange)
                     }
-                    if product.baseline != nil {
+                    if let baseline = product.baseline, baseline != product.files.first {
                         GlassTabs(
                             "对比", selection: $original, options: [true, false],
                             title: { $0 ? tr("原版", "Original") : tr("结果", "Result") })

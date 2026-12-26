@@ -89,7 +89,11 @@ enum PageEngine {
                 try PDFProcessor.check(progress)
                 guard let page = doc.page(at: i) else { throw DocumentIssue.invalid }
                 let rect = page.bounds(for: .cropBox)
-                page.setBounds(rect.insetBy(dx: rect.width * step.margin, dy: rect.height * step.margin), for: .cropBox)
+                let margins = step.crop ?? DocumentCrop(all: step.margin)
+                guard let cropped = margins.bounds(in: rect, rotation: page.rotation) else {
+                    throw DocumentIssue.invalid
+                }
+                page.setBounds(cropped, for: .cropBox)
                 progress.completedUnitCount += 1
             }
             guard doc.write(to: url) else { throw DocumentIssue.write }

@@ -73,7 +73,7 @@ actor TableReader {
         }
         try Task.checkCancellation()
         let pieces = try PDFPageText.recognize(image).map {
-            ExtractedTable.Fragment(bounds: $0.bounds, text: $0.text)
+            ExtractedTable.Fragment(bounds: $0.bounds, text: $0.text, confidence: $0.confidence)
         }
         try Task.checkCancellation()
         guard let table = ExtractedTable.estimate(pieces, page: page) else { return [] }
@@ -91,7 +91,8 @@ actor TableReader {
             let cells = table.rows.flatMap { row in
                 row.map { cell in
                     ExtractedTable.Cell(rows: cell.rowRange, columns: cell.columnRange,
-                        text: cell.content.text.transcript.trimmingCharacters(in: .whitespacesAndNewlines))
+                        text: cell.content.text.transcript.trimmingCharacters(in: .whitespacesAndNewlines),
+                        confidence: cell.content.text.lines.compactMap { $0.topCandidates(1).first?.confidence }.min())
                 }
             }
             if let grid = ExtractedTable.structured(cells, page: page, number: grids.count + 1) {
