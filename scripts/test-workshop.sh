@@ -34,13 +34,19 @@ xcodebuild "${args[@]}" test-without-building \
   -resultBundlePath dist/Documents.xcresult || result=$?
 xcrun xcresulttool export attachments --path dist/Documents.xcresult --output-path dist/screens
 # Only this newly created test simulator receives the two synthetic pages.
-python3 - "$phone" <<'PYTHON'
+python3 - "$phone" "$result" <<'PYTHON'
 import json, pathlib, re, shutil, sys
 root = pathlib.Path("dist/screens")
 proof = root/"proof"
 proof.mkdir()
+# A filtered or renamed test must not silently drop the appearance evidence.
+required = {"iToolbox-Dark-" + name for name in ("Files", "Tools", "PDFTools", "Share")}
 for test in json.loads((root/"manifest.json").read_text()):
     for item in test["attachments"]:
+        if item["exportedFileName"].lower().endswith((".png", ".jpeg", ".jpg")):
+            label = item["suggestedHumanReadableName"].split("_", 1)[0]
+            if (root/item["exportedFileName"]).stat().st_size:
+                required.discard(label)
         name = re.match(r"proof--([A-Za-z0-9_-]+[.][a-z]+)--", item["suggestedHumanReadableName"])
         if name:
             output = re.sub(r"_\d+_[0-9a-fA-F-]{36}(?=\.)", "", name[1])
@@ -50,5 +56,7 @@ dcim = pathlib.Path.home()/"Library/Developer/CoreSimulator/Devices"/sys.argv[1]
 for i, photo in enumerate(sorted(p for p in dcim.glob("*/IMG_*") if p.suffix.lower() == ".png")):
     shutil.copyfile(photo, proof/("album-%d%s" % (i+1, photo.suffix.lower())))
 print("Exported simulator fixtures:", sorted(p.name for p in proof.iterdir()))
+if sys.argv[2] == "0" and required:
+    raise SystemExit("Missing dark-mode screenshots: " + ", ".join(sorted(required)))
 PYTHON
 exit "$result"
