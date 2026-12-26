@@ -6,7 +6,19 @@
 
 [应用代码 acda113](https://github.com/2718056795-tech/iToolbox/commit/acda113b3508e8d215ab7ef60d458e4273c26797) · [设备构建](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713068) · [模拟器专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713133) · [常规回归](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713064)
 
+[未签名兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa) 为 iPhone arm64、iOS 17.0 起，Xcode 26.3（17C529）及 iPhoneOS 26.2 SDK。9,072,209 字节，SHA-256 为 `7292fdf8d4b127e23ac7f3c8f434bc36e1bfff6c020a9ab3398b19afad8df2e9`。完成包内检查、Mach-O 和版本核对，固定链接与 dev 链接分别重下后和 Actions 产物逐字节相同。
+
 Linux Swift 6.3.1 核心测试 454 项通过。另提取本版文件页分组、处理动作归属、搜索、收藏转换逻辑，在隔离环境中模拟开启与隐藏无线 U 盘两种配置，各 22 种文档处理动作均匹配唯一的主入口。文件页分别显示 12 或 11 个工具，旧收藏去重检查通过。此项只核对逻辑，未加载 SwiftUI。
+
+Xcode 26.6，iPhone 15 Pro Max 模拟器，iOS 26.5。[文档专项](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713133/job/160571537678)通过 8 项应用内测试及 1 项界面测试。检查了 22 个动作的归属、收藏映射、损坏输入与取消、批次副本、证件与滤镜、裁剪、排序和字节目标、转换和签名、ZIP 和工作流。界面测试还明确检查「本机处理」「文档工坊」与 PDF 空白页的两个重复转换入口没有出现。
+
+以下是此次模拟器测试的六张原图。文件页上半部保留原有分组，PDF 页面提供压缩、裁边、水印、签名。向下滚动可达文件管理。原有「多图转 PDF」可以打开排版页。将第 2 张移到最前，预览第一页和保存后均显示第 2 张的测试内容。最后从文件页直接进入工作流。固定截图只展示当时的可见区域。尚未真机验收相机、系统签名、分享接收、文件提供方、LiveContainer 或 iOS 27。
+
+|文件|PDF 工具|调整顺序|
+|:---:|:---:|:---:|
+|[![文件](Screens/Files44/Home.png)](Screens/Files44/Home.png)|[![PDF 工具](Screens/Files44/PDF.png)](Screens/Files44/PDF.png)|[![调整顺序](Screens/Files44/Order.png)](Screens/Files44/Order.png)|
+|预览|保存后|工作流|
+|[![预览](Screens/Files44/Preview.png)](Screens/Files44/Preview.png)|[![已保存](Screens/Files44/Saved.png)](Screens/Files44/Saved.png)|[![工作流](Screens/Files44/Flows.png)](Screens/Files44/Flows.png)|
 
 ## 第 43 版
 
@@ -28,6 +40,8 @@ Linux Swift 6.3.1 核心测试 454 项通过。另提取本版文件页分组、
 - iOS 26.2 的[媒体组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160540827105) 8 项通过。[导入与摘要组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160540827154) 14 项通过，包括全部 12 项文件导入。系统未生成设备摘要，跳过 1 项，已验证本机摘录和恢复原文。
 - 首次调度的导航和排版任务因 macOS 托管机器容量不足被取消，未开始测试。换用 iOS 26.5 的[导航组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160554524149) 19 项通过、1 项跳过、1 项失败。工坊排序、预览、保存和工作流通过。系统英语语音包不可用，跳过语音用例。笔记思维导图的折叠按钮存在，但滑动后仍不可点击。
 - 同轮[排版组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160554523845) 11 项通过、2 项失败。3D 图层恢复「全部显示」等待超时，下一项启动系统文件选择器前未能终止上一进程。不能据此确认是运行环境还是应用问题。上述两组用同一应用提交在另一批机器复测，最终状态见上方实时结果。未修改这三条测试或对应的原有功能。
+
+- 同一份第 43 版代码在 iOS 26.2 复测。[排版组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160565240117) 13 项通过，包括 3D 图层与文件选取。[导航组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160565240403) 20 项通过，包括思维导图展开和收起，跳过系统英语语音包 1 项。按各组最终结果共 55 项通过、2 项跳过、0 失败。此次通过不能排除 iOS 26.5 的兼容问题。
 
 ### 工坊专项原始画面
 

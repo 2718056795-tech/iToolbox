@@ -30,13 +30,19 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.24（43）兼容版开发构建（60de602）](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987137)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,020,452 字节，SHA-256 为 `b5fd386b28608f53c07fc5aef5ef1e1874b183a8222afd3e41d7159c2d7a8a48`。
+这是 [0.3.24（44）兼容版开发构建（acda113）](https://github.com/2718056795-tech/iToolbox/actions/runs/51934713068)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 9,072,209 字节，SHA-256 为 `7292fdf8d4b127e23ac7f3c8f434bc36e1bfff6c020a9ab3398b19afad8df2e9`。
 
-上方地址随 dev 版本更新。要保留这一版，可长按复制 [0.3.24（43）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)。上一版为 [0.3.24（42）](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)。也可回退到 [0.3.23（41）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)。如需回退，请用 [0.3.23（40）兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
+上方地址随 dev 版本更新。也可复制 [0.3.24（44）固定地址](https://raw.githubusercontent.com/2718056795-tech/iToolbox/6ab310d0d2fbc3a08de56676ce5fcdc22f915282/Downloads/iToolbox-compatible.ipa)。此前构建有 [第 43 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa)、[第 42 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/1838a9cd5e76c87f41831279e69123aab233fa78/Downloads/iToolbox-compatible.ipa)、[第 41 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/b1916565d0edadd91efedc503ef765c206a4acb6/Downloads/iToolbox-compatible.ipa)和[第 40 版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/e73c7956d6ebf88bf4acea163feea57e6a7b2032/Downloads/iToolbox-compatible.ipa)。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
 ## 界面预览
+
+**第 44 版文件页**　iPhone 15 Pro Max 模拟器，iOS 26.5。更多操作在下方，滚动可见。[更多原图和测试记录](Docs/WorkshopTests.md)
+
+|文件|PDF 工具|工作流|
+|:---:|:---:|:---:|
+|[![文件](Docs/Screens/Files44/Home.png)](Docs/Screens/Files44/Home.png)|[![PDF 工具](Docs/Screens/Files44/PDF.png)](Docs/Screens/Files44/PDF.png)|[![工作流](Docs/Screens/Files44/Flows.png)](Docs/Screens/Files44/Flows.png)|
 
 <details>
 <summary>第 43 版界面存档，旧入口已合并</summary>
