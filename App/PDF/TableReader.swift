@@ -63,6 +63,11 @@ actor TableReader {
         }
     }
 
+    func preview(_ source: Source) throws -> CGImage {
+        try Task.checkCancellation()
+        return try raster(source)
+    }
+
     func read(_ source: Source) async throws -> [ExtractedTable] {
         let page = source.number
         try Task.checkCancellation()

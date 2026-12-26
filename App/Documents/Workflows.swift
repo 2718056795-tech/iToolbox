@@ -83,7 +83,7 @@ struct Recipe: Identifiable, Codable {
 }
 
 struct WorkflowShelf: View {
-    let library: DocumentLibrary
+    @State private var library = DocumentLibrary()
     @State private var saved = [Recipe]()
     @State private var draft: Recipe?
     @State private var error: String?
@@ -92,6 +92,7 @@ struct WorkflowShelf: View {
         URL.applicationSupportDirectory.appending(path: "DocumentWorkflows").appending(path: "Recipes.json")
     }
     var body: some View {
+        @Bindable var library = library
         List {
             if !saved.isEmpty {
                 Section("我的工作流") {
@@ -105,6 +106,9 @@ struct WorkflowShelf: View {
             }
         }
         .navigationTitle("工作流")
+        .sheet(item: $library.selection) { request in
+            Composer(launch: request).environment(library)
+        }
         .toolbar {
             Button("新建", systemImage: "plus") { draft = Recipe(name: "", steps: []) }
         }

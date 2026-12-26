@@ -27,7 +27,7 @@ struct PDFWorkspace: View {
                     if inlineNotice { ImportNotice(message: $session.importIssue) }
                     if empty {
                         welcome
-                        conversions
+                        documentActions
                     } else {
                         pageControls
                         pages
@@ -110,6 +110,9 @@ struct PDFWorkspace: View {
             TableExtractorView(pages: book.tablePages)
         }
         .sheet(item: $session.output) { PDFOutputView(export: $0) }
+        .sheet(item: $session.action) { request in
+            Composer(launch: request).environment(DocumentLibrary())
+        }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             PDFSample.startIfRequested(session)
@@ -152,28 +155,33 @@ struct PDFWorkspace: View {
         }
     }
 
-    private var conversions: some View {
+    private var documentActions: some View {
         Panel {
-            conversion(.toPDF, icon: "photo.stack")
-            Divider()
-            conversion(.fromPDF, icon: "doc.richtext")
+            ForEach([DocumentTool.compress, .crop, .watermark, .sign, .ink]) { tool in
+                Button {
+                    session.action = DocumentLaunch(tool: tool)
+                } label: {
+                    actionLabel(tool.name, symbol: tool.symbol)
+                }.buttonStyle(.plain).accessibilityIdentifier("pdf-action-" + tool.rawValue)
+                Divider()
+            }
+            Menu {
+                ForEach([DocumentTool.split, .extractText, .searchable]) { tool in
+                    Button(tool.name, systemImage: tool.symbol) { session.action = DocumentLaunch(tool: tool) }
+                }
+            } label: {
+                actionLabel("按文件批量导出", symbol: "square.stack")
+            }
         }
     }
 
-    private func conversion(_ mode: MediaJob, icon: String) -> some View {
-        NavigationLink {
-            mode.destination
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 28).foregroundStyle(Color.toolboxTint)
-                Text(mode.rawValue).fontWeight(.medium)
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-            }
-            .frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("pdf-" + mode.rawValue)
+    private func actionLabel(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 28).foregroundStyle(Color.toolboxTint)
+            Text(title).fontWeight(.medium).foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+        }.frame(minHeight: 44).contentShape(Rectangle())
     }
 
     private var pageControls: some View {
@@ -303,7 +311,10 @@ struct PDFWorkspace: View {
                         Section("按当前顺序导出 \(count) 页") {
                             Button { session.export(.combined) } label: { Label("合并为 PDF", systemImage: "doc.on.doc") }
                             Button { session.export(.split) } label: { Label("逐页拆分", systemImage: "scissors") }
-                            Button { session.export(.compressed) } label: {
+                            Menu {
+                                Button("自动优化") { session.export(.compressed) }
+                                Button("指定大小压缩") { session.prepare(.compress) }
+                            } label: {
                                 Label("压缩 PDF", systemImage: "arrow.down.right.and.arrow.up.left")
                             }
                             Button { session.export(.images) } label: {
@@ -323,6 +334,11 @@ struct PDFWorkspace: View {
                                 }
                             } label: { Label("提取表格", systemImage: "tablecells") }
                                 .accessibilityIdentifier("pdf-table")
+                            Menu {
+                                ForEach([DocumentTool.crop, .watermark, .sign]) { tool in
+                                    Button(tool.name, systemImage: tool.symbol) { session.prepare(tool) }
+                                }
+                            } label: { Label("裁剪、水印与签名", systemImage: "signature") }
                         }
                     } label: {
                         if typeSize.isAccessibilitySize {

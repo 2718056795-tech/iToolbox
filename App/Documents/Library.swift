@@ -175,4 +175,6 @@ struct DocumentLaunch: Identifiable {
     var files: [URL] = []
     var scan = false
     var recipe: Recipe? = nil
+    // Retain selected-page exports until the editor has its own copy.
+    var sourceFolder: MediaFolder?
 }

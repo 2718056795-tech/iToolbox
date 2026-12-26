@@ -32,6 +32,21 @@ final class OfflineDocuments: XCTestCase {
     private func run(_ tool: DocumentTool, _ files: [URL], text: String = "") async throws -> DocumentProduct {
         try await DocumentStep(tool: tool, text: text).run(files, in: stage(), progress: Progress(totalUnitCount: 1))
     }
+    @MainActor func testFilesRoutesAndLegacyPins() {
+        let files = Tool.files
+        XCTAssertEqual(Set(files).count, files.count)
+        XCTAssertEqual(files.filter { $0.matches("合并 PDF") }, [.pdf])
+        XCTAssertEqual(files.filter { $0.matches("PDF 转 JPG") }, [.fromPDF])
+        XCTAssertEqual(files.filter { $0.matches("图片转PDF") }, [.toPDF])
+        XCTAssertEqual(files.filter { $0.matches("表格转 Excel") }, [.table])
+        XCTAssertEqual(files.filter { $0.matches("图片识字") }, [.imageText])
+        for action in DocumentTool.allCases {
+            XCTAssertEqual(files.filter { $0 == Tool.owner(of: action) }.count, 1)
+        }
+        XCTAssertEqual(Tool.favorites("compose,png,jpg,long,ocr,merge,split,crop,zip,unzip"),
+                       [.toPDF, .fromPDF, .imageText, .pdf, .copies])
+    }
+
     func testOrderBudgetAndOriginal() async throws {
         let a = try image("a")
         let b = try image("b", width: 510, height: 860)

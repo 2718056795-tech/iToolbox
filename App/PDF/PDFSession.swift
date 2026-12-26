@@ -65,6 +65,7 @@ final class PDFSession: ObservableObject {
     @Published var failure: String?
     @Published var importIssue: String?
     @Published var output: PDFExport?
+    @Published var action: DocumentLaunch?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
     @Published private(set) var isCancelling = false
@@ -114,6 +115,24 @@ final class PDFSession: ObservableObject {
                   page.file == first.file && page.index == index && page.rotation == 0
               }) else { return nil }
         return try? MediaFile(first.file).bytes
+    }
+
+    // A tool opened on selected pages must see edits, rotations and their current order.
+    func prepare(_ tool: DocumentTool) {
+        let pages = book.selected.isEmpty ? book.pages : book.selectedPages
+        guard !pages.isEmpty, !busy else { return }
+        if let first = pages.first, fullSourceSize(pages) != nil {
+            action = DocumentLaunch(tool: tool, files: [first.file])
+            return
+        }
+        run("正在整理 \(pages.count) 页…") { [self] in
+            let folder = try MediaFolder()
+            let tracker = Progress(totalUnitCount: Int64(pages.count))
+            progress = tracker
+            let files = try await worker.write(pages, mode: .combined, directory: folder.url, progress: tracker)
+            try Task.checkCancellation()
+            action = DocumentLaunch(tool: tool, files: files.map(\.url), sourceFolder: folder)
+        }
     }
 
     func export(_ mode: PDFOutput) {

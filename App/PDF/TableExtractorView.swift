@@ -36,6 +36,24 @@ private final class TableSession: ObservableObject {
     @Published private(set) var isCancelling = false
     var busy: Bool { !status.isEmpty }
     private let reader = TableReader()
+    private var originals: MediaFolder?
+    private var sources = [TableReader.Source]()
+
+    func clear() {
+        selection = 0
+        tables = []
+        sources = []
+        originals = nil
+        issue = nil
+        exportIssue = nil
+    }
+
+    func reference(at index: Int) async throws -> UIImage {
+        guard sources.indices.contains(index) else { throw DocumentIssue.invalid }
+        let image = try await reader.preview(sources[index])
+        try Task.checkCancellation()
+        return UIImage(cgImage: image)
+    }
     private var work: Task<Void, Never>?
 
     func cancel() {
@@ -54,12 +72,16 @@ private final class TableSession: ObservableObject {
     func load(_ format: ImportFormat, copy: @escaping (URL) async throws -> [URL]) {
         run("正在读取\(format.label)") { [self] in
             let folder = try MediaFolder()
-            defer { withExtendedLifetime(folder) {} }
             let files = try await copy(folder.url)
-            guard files.count == 1, let file = files.first else { throw MediaFailure("请一次选择一个文件。") }
-            try Task.checkCancellation()
-            let sources = try await reader.inputs(for: file, format: format)
-            try await recognize(sources)
+            try await reader.checkCount(files.count)
+            var inputs = [TableReader.Source]()
+            for file in files {
+                try Task.checkCancellation()
+                inputs += try await reader.inputs(for: file, format: format)
+                try await reader.checkCount(inputs.count)
+            }
+            try await recognize(inputs, renumber: files.count > 1)
+            originals = folder
         }
     }
 
@@ -82,16 +104,19 @@ private final class TableSession: ObservableObject {
         }
     }
 
-    private func recognize(_ sources: [TableReader.Source]) async throws {
+    private func recognize(_ sources: [TableReader.Source], renumber: Bool = false) async throws {
+        var references = [TableReader.Source]()
         var skipped: [String] = []
         var found: [ExtractedTable] = []
         for (index, source) in sources.enumerated() {
             status = "正在识别第 \(index + 1) / \(sources.count) 页"
             do {
                 try Task.checkCancellation()
-                let result = try await reader.read(source)
+                var result = try await reader.read(source)
                 try Task.checkCancellation()
-                if result.isEmpty { skipped.append(String(source.number)) }
+                if renumber { for i in result.indices { result[i].page = index + 1 } }
+                references += Array(repeating: source, count: result.count)
+                if result.isEmpty { skipped.append(String(renumber ? index + 1 : source.number)) }
                 found.append(contentsOf: result)
             } catch {
                 if Task.isCancelled {
@@ -99,13 +124,14 @@ private final class TableSession: ObservableObject {
                     break
                 }
                 if sources.count == 1 { throw error }
-                skipped.append(String(source.number))
+                skipped.append(String(renumber ? index + 1 : source.number))
             }
         }
         guard !found.isEmpty else {
             try Task.checkCancellation()
             throw MediaFailure("未识别出表格。请裁去多余背景，选择文字清晰、列对齐的票据、截图或 PDF。")
         }
+        self.sources = references
         tables = found
         selection = 0
         if !skipped.isEmpty && !Task.isCancelled {
@@ -113,9 +139,16 @@ private final class TableSession: ObservableObject {
         }
     }
 
-    func share(_ format: TableOutput, all: Bool) {
+    func share(_ format: TableOutput, all: Bool, join: Bool = false, save: Bool = false) {
         guard tables.indices.contains(selection) else { return }
-        let items = all ? tables : [tables[selection]]
+        let items: [ExtractedTable]
+        if all && join {
+            guard let combined = ExtractedTable.joined(tables) else {
+                exportIssue = "合并需要列数和首行一致，且总行数不超过 500。"
+                return
+            }
+            items = [combined]
+        } else { items = all ? tables : [tables[selection]] }
         run("正在生成 \(format.rawValue)", exporting: true) { [self] in
             let folder = try MediaFolder()
             let files: [URL]
@@ -124,7 +157,13 @@ private final class TableSession: ObservableObject {
             case .csv: files = try await reader.write(items, into: folder.url)
             }
             try Task.checkCancellation()
-            export = Export(folder: folder, files: files)
+            if save {
+                _ = try await Repository.shared.publish(files, name: nil, operation: DocumentTool.table.rawValue)
+                issue = "已保存到「本地副本」。"
+            } else {
+                export = Export(folder: folder, files: files)
+            }
+            withExtendedLifetime(folder) {}
         }
     }
 }
@@ -138,6 +177,9 @@ struct TableExtractorView: View {
     @State private var route: ImportRoute?
     @State private var photos = false
     @State private var clear = false
+    @State private var join = false
+    @State private var showOriginal = false
+    @State private var image: UIImage?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -186,16 +228,16 @@ struct TableExtractorView: View {
         }
         .confirmationDialog("清除当前表格和未导出的编辑？", isPresented: $clear, titleVisibility: .visible) {
             Button("清除并重新选择", role: .destructive) {
-                session.selection = 0
-                session.tables = []
-                session.issue = nil
-                session.exportIssue = nil
+                join = false
+                showOriginal = false
+                image = nil
+                session.clear()
             }
             Button("取消", role: .cancel) {}
         }
-        .modifier(DocumentImport(route: $route, format: format, multiple: false, issue: $session.issue, receive: receive))
+        .modifier(DocumentImport(route: $route, format: format, multiple: true, issue: $session.issue, receive: receive))
         .sheet(isPresented: $photos) {
-            MediaPicker(mode: .jpg) { results in
+            MediaPicker(mode: .toPDF, maximum: TableReader.limit) { results in
                 photos = false
                 guard !results.isEmpty else { return }
                 session.load(.images) { try await MediaSources.photos(results, job: .jpg, in: $0) }
@@ -239,14 +281,14 @@ struct TableExtractorView: View {
                 Divider()
                 ImportAlternatives(format: format, route: $route, receive: receive)
             }
-            Text(format == .images ? "一次识别一张图片。动图只取首帧。请尽量裁去多余背景，保持文字水平。" :
+            Text(format == .images ? "可按顺序选择最多 30 张图片。动图只取首帧。请尽量裁去多余背景，保持文字水平。" :
                  "一次最多 \(TableReader.limit) 页。较长的文档可以在「PDF 工具」中选页后提取。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private func receive(_ items: [ImportItem]) {
-        guard items.count == 1 else { session.issue = "请一次选择一个文件。"; return }
+        guard (1...TableReader.limit).contains(items.count) else { session.issue = "请选择 1 至 30 份文件。"; return }
         session.load(format) { try await MediaSources.documents(items, in: $0) }
     }
 
@@ -269,10 +311,40 @@ struct TableExtractorView: View {
             let explanation = table.estimated ? "已按文字位置推测行列，请核对数字和空格。" : "合并单元格的内容放在左上角。"
             Text(explanation + (typeSize.isAccessibilitySize ? "点按一项即可修改。" : "横滑查看更多列，点单元格修改。"))
                 .font(.subheadline).foregroundStyle(.secondary)
+            if !table.flagged.isEmpty {
+                Label("请核对带标记的低置信度单元格", systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+            }
+            DisclosureGroup("原图对照", isExpanded: $showOriginal) {
+                Group {
+                    if let image {
+                        TableReferenceImage(image: image)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
+            .task(id: showOriginal ? session.selection : -1) {
+                image = nil
+                guard showOriginal else { return }
+                do { image = try await session.reference(at: session.selection) }
+                catch { if !Task.isCancelled { showOriginal = false; session.issue = error.localizedDescription } }
+            }
             TableGrid(table: table) { row, column, text in
                 session.tables[session.selection].rows[row][column] = text
             }
             .id(session.selection)
+            if session.tables.count > 1 {
+                Toggle("合并同表头，去掉重复首行", isOn: $join)
+                if join && ExtractedTable.joined(session.tables) == nil {
+                    Text("请核对首行、列数及合并单元格，总行数不能超过 500。").font(.footnote)
+                }
+            }
+            Button {
+                session.share(output, all: true, join: join, save: true)
+            } label: {
+                Label(session.tables.count == 1 ? "保存到本地副本" : "全部保存到本地副本", systemImage: "folder.badge.plus")
+            }.frame(minHeight: 44)
         }
     }
 
@@ -316,14 +388,29 @@ struct TableExtractorView: View {
                 }
                 .tableAction().accessibilityIdentifier("table-export")
                 if session.tables.count > 1 {
-                    Button(output == .excel ? "全部存入工作簿" : "导出全部 CSV") {
-                        session.share(output, all: true)
+                    Button(join ? "合并导出" : (output == .excel ? "全部存入工作簿" : "导出全部 CSV")) {
+                        session.share(output, all: true, join: join)
                     }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("table-export-all")
                 }
             }
         }
+    }
+}
+
+private struct TableReferenceImage: View {
+    let image: UIImage
+    @State private var zoom: CGFloat = 1
+    var body: some View {
+        GeometryReader { size in
+            ScrollView([.horizontal, .vertical]) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(width: size.size.width * zoom, height: size.size.height * zoom)
+                    .onTapGesture(count: 2) { zoom = zoom == 1 ? 2.5 : 1 }
+                    .accessibilityLabel("表格原图，双击放大")
+            }
+        }.frame(height: 210)
     }
 }
 
@@ -388,6 +475,7 @@ private struct TableGrid: View {
 
     private func cell(_ r: Int, _ c: Int) -> some View {
         let value = table.rows[r][c]
+        let flagged = table.flagged.contains(.init(row: r, column: c))
         return Button {
             row = r
             column = c
@@ -415,13 +503,19 @@ private struct TableGrid: View {
                 }
             }
             .padding(.horizontal, 8)
-            .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
+            .background(flagged ? Color.orange.opacity(0.13) : Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) {
+                if flagged {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("第 \(r + 1) 行，第 \(c + 1) 列")
         .accessibilityValue(value.isEmpty ? "空白" : value)
-        .accessibilityHint("编辑单元格")
+        .accessibilityHint(flagged ? "低置信度，请核对并编辑" : "编辑单元格")
         .accessibilityIdentifier("table-cell-\(r)-\(c)")
         .privacySensitive()
     }

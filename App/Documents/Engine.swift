@@ -45,17 +45,6 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
         }
     }
     var acceptsPhotos: Bool { types.contains(.image) || types.contains(.data) }
-    var group: String {
-        switch self {
-        case .cards, .filter: return tr("扫描与证件", "Scan and ID")
-        case .sign, .ink, .watermark: return tr("签名与隐私", "Sign and protect")
-        case .table: return tr("表格", "Spreadsheets")
-        case .compose, .png, .jpg, .extractText, .long: return tr("PDF 转换", "Convert PDF")
-        case .searchable, .ocr: return tr("文字识别", "Recognize text")
-        case .store, .rename, .zip, .unzip: return tr("文件管理", "Manage files")
-        default: return tr("PDF 编辑", "Edit PDF")
-        }
-    }
 }
 struct DocumentStep: Codable, Identifiable {
     var id = UUID()

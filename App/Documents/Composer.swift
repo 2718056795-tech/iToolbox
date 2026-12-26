@@ -74,6 +74,7 @@ struct Composer: View {
     let launch: DocumentLaunch
     @State var session = DocumentSession()
     @State var step: DocumentStep
+    @State private var scanPDF = true
     @State var browsing = false
     @State var scanning = false
     @State private var didStart = false
@@ -96,10 +97,12 @@ struct Composer: View {
             if let last = recipe.steps.last, last.tool == .rename { return last.text }
             return recipe.name
         }
+        if launch.scan { return "扫描文稿" }
         if tool == .unzip || tool == .store { return "" }
         return tool == .rename ? "iToolbox" : tool.name
     }
     var target: Int {
+        if launch.scan && !scanPDF { return 0 }
         if step.target >= 0 { return step.target }
         guard let n = Int(custom), (1...1_000_000).contains(n) else { return -1 }
         return n * 1000
@@ -109,6 +112,12 @@ struct Composer: View {
         NavigationStack {
             List {
                 input
+                if launch.scan {
+                    Picker("输出", selection: $scanPDF) {
+                        Text("PDF").tag(true)
+                        Text("PNG").tag(false)
+                    }.pickerStyle(.segmented)
+                }
                 if let recipe = launch.recipe {
                     Section("步骤") { Text(recipe.summary).font(.subheadline) }
                 } else {
@@ -146,7 +155,7 @@ struct Composer: View {
                 }
             }.disabled(session.work != nil)
                 .scrollContentBackground(.hidden).background(ToolboxBackdrop())
-                .navigationTitle(launch.recipe?.name ?? tool.name).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(launch.scan ? "扫描文稿" : (launch.recipe?.name ?? tool.name)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(tr("关闭", "Close")) { dismiss() }.disabled(session.work != nil)
@@ -218,7 +227,8 @@ struct Composer: View {
         .task {
             guard !didStart else { return }
             didStart = true
-            if launch.scan { scanning = true }
+            if launch.scan && VNDocumentCameraViewController.isSupported
+                && PermissionPurpose.has("NSCameraUsageDescription") { scanning = true }
             if !launch.files.isEmpty { session.load(launch.files) }
             #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-itb-document-fixture"), tool == .compose {
@@ -262,7 +272,7 @@ struct Composer: View {
         }
     }
     @ViewBuilder var options: some View {
-        if tool == .compose {
+        if tool == .compose || (launch.scan && scanPDF) {
             Section(tr("页面", "Page")) {
                 Picker(tr("尺寸", "Size"), selection: $step.paper) {
                     ForEach(Paper.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -270,10 +280,10 @@ struct Composer: View {
                 if step.paper != .fit { Toggle(tr("横向", "Landscape"), isOn: $step.horizontal) }
             }
         }
-        if tool == .compose || tool == .compress {
+        if tool == .compose || tool == .compress || (launch.scan && scanPDF) {
             Section {
                 Picker(tr("目标大小", "Target size"), selection: $step.target) {
-                    if tool == .compose { Text(tr("原始画质优先", "High quality")).tag(0) }
+                    if tool == .compose || launch.scan { Text(tr("原始画质优先", "High quality")).tag(0) }
                     ForEach([100, 200, 500, 1000, 2000, 5000, 10000], id: \.self) { kb in
                         Text(kb < 1000 ? "\(kb) KB" : "\(kb/1000) MB").tag(kb * 1000)
                     }
@@ -323,6 +333,7 @@ struct Composer: View {
     }
     func run() {
         var action = step
+        if launch.scan { action.tool = scanPDF ? .compose : .filter }
         action.target = target
         let files = session.files
         session.start { folder, progress in

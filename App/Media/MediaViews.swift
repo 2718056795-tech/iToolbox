@@ -100,7 +100,7 @@ enum MediaJob: String {
         case .jpg: return "支持 HEIC 等图片。导出首帧为 JPG，透明区域填白。长边最多 6144 像素。"
         case .png: return "支持 HEIC 等图片。导出首帧为 PNG，保留透明区域。长边最多 6144 像素。"
         case .toPDF: return "按选择顺序生成 PDF，每张图片一页。"
-        case .fromPDF: return "按页导出 PNG，长边最多 2400 像素。只需部分页面时，在「PDF 工具」中选页后点底部的「更多 → PDF 转图片」。"
+        case .fromPDF: return "可选择多份 PDF。按页导出 PNG、JPG 或将每份 PDF 拼为长图。"
         case .rename: return "按选择顺序编号，保留原格式与文件元数据。"
         case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。若原件在 iCloud，请联网。"
         case .liveGIF: return "提取实况照片的动态画面，生成无声 GIF。若原件在 iCloud，请联网。"
@@ -110,7 +110,7 @@ enum MediaJob: String {
     }
 
     var isLive: Bool { self == .liveMovie || self == .liveGIF }
-    var multi: Bool { self == .toPDF || self == .rename || self == .cutout }
+    var multi: Bool { self == .toPDF || self == .fromPDF || self == .rename || self == .cutout }
     var compresses: Bool { self == .imageSize || self == .movieSize }
     var fileFormat: ImportFormat {
         switch self {
@@ -349,6 +349,7 @@ struct MediaWorkbench: View {
     let mode: MediaJob
     var downloads: [DownloadedFile] = []
     @State private var layoutRequest: DocumentLaunch?
+    @State private var pageImage = DocumentTool.png
     @State private var loadedDownloads = false
     private let ownsBackdrop: Bool
     @StateObject private var session: MediaSession
@@ -540,6 +541,10 @@ struct MediaWorkbench: View {
     private func generate() {
         editing = false
         let files = session.inputs
+        if mode == .fromPDF, pageImage != .png || files.count > 1 {
+            layoutRequest = DocumentLaunch(tool: pageImage, files: files.map(\.url))
+            return
+        }
         let budget = bytes
         let name = safeName
         let job = mode
@@ -572,7 +577,15 @@ struct MediaWorkbench: View {
     }
 
     @ViewBuilder private var options: some View {
-        if mode.compresses {
+        if mode == .fromPDF {
+            Section("输出格式") {
+                Picker("图片格式", selection: $pageImage) {
+                    Text("PNG").tag(DocumentTool.png)
+                    Text("JPG").tag(DocumentTool.jpg)
+                    Text("长图").tag(DocumentTool.long)
+                }.pickerStyle(.segmented).accessibilityIdentifier("media-pdf-format")
+            }
+        } else if mode.compresses {
             Section {
                 if typeSize.isAccessibilitySize {
                     sizeField
