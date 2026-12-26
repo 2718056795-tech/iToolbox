@@ -26,7 +26,7 @@
 https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbox-compatible.ipa
 ```
 
-这是 [0.3.23（35）兼容版开发构建（234de88）](https://github.com/2718056795-tech/iToolbox/actions/runs/51891300425)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,319,445 字节，SHA-256 为 `4757db7a9d3e384c92e134476980b5c82e153ec32121f8ec256c5f2dd7a24f2a`。
+这是 [0.3.23（36）兼容版开发构建（177586c）](https://github.com/2718056795-tech/iToolbox/actions/runs/51893883810)，未签名、无扩展，需先配置好 LiveContainer。文件大小为 8,318,431 字节，SHA-256 为 `77414c38bf18c50aa7049fd4472702df23e870627dbf196ef9afaa2aa5c1e51e`。
 
 在「工具 → 光学文件」选 Zemax 只导入 `.zmx`，选 CODE V 只导入 `.seq`。光学与 3D 文件均直接调用系统「文件」，每次选择一份。查看[导入与筛选步骤](#导入文件与筛选格式)，或用[五份混合样本](Docs/Check0312.zip)试用[专业工具与文档导出](#试用专业工具与文档导出)。[验收记录](FEATURES.md) · [回退到 0.3.22](https://raw.githubusercontent.com/2718056795-tech/iToolbox/aaf9140357c0dfa5db7f0430830211b868c63384/Downloads/iToolbox-compatible.ipa)
 
@@ -129,7 +129,7 @@ https://raw.githubusercontent.com/2718056795-tech/iToolbox/dev/Downloads/iToolbo
 1. 打开「工具 → 专业工具 → 光学文件」。读取 `.zmx` 时选 Zemax，点「选择 ZMX 文件」。读取 `.seq` 时选 CODE V，点「选择 SEQ 文件」。
 2. 独立安装和 LiveContainer 都会直达系统「文件」。选中一份处方后，iToolbox 核对文件格式并读取镜头截面与 Lens Data 面表。
 3. 点「光线」查看全部视场、单个视场或隐藏光线。点图上的曲面或光阑端点定位面表，点表格行核对轮廓。双击或双指捏合放大，点右上角复位。
-4. 在下方 Lens Data 切换「处方」「口径」「面型」。点选镜面后，点面表右上角的面详情可查看并拷贝完整数值。
+4. 在 Lens Data 上方点按或左右拖动「处方」「口径」「面型」，松手后切换，已选镜面保持不变。面号、数据和表头等宽居中。点面表右上角的面详情可查看并拷贝完整数值。字号很大时可横滑面表。
 5. 点「重新选择」可以更换文件或格式。点「取消」回到上一份处方。[口径含义、追迹条件与适用范围](Docs/Optics.md)
 
 独立安装时，系统可能仍显示灰色的其他文件。LiveContainer 可能放宽系统选择器显示的类型，应用会按当前模式检查选回的文件，并在格式不符时提示重新选择。[LiveContainer 的选择器](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/TweakLoader/DocumentPicker.m#L9-L50)
@@ -323,6 +323,8 @@ swift test
 ```
 
 开发构建和模拟器测试分别运行。打包任务先运行核心测试，兼容版通过校验后即可下载。若 GitHub 因 Mac 容量不足取消打包，重试可选用另一种标准 Mac 构建机，不必等待模拟器。模拟器结果请在同一提交的 iToolbox dev UI 中核对。
+
+模拟器测试分为四组并行运行。单独验证充电首页、动态字体、三维视窗和镜头面表，可运行 ./scripts/navigation.sh layout。其余三组分别是系统文件选择与摘要（imports）、下载与音视频（media）、PDF、笔记及其他操作（navigation）。不带参数时执行全部用例。
 
 IPA 和日志保存在 dist。构建脚本还会检查 ZIP、资源、签名材料缺失、最低版本和扩展结构。无线 U 盘联调脚本只在 Mac 的回环接口传输合成文件。导航测试需要 Xcode 已安装可用的 iOS 模拟器。脚本创建并清理独立模拟器，只为其中的测试应用授权相册添加权限，使用合成文件。系统选取测试从另一应用 ITBFiles 的本地文件夹选择 PDF、DOCX、GBK 文本、ZMX 和 SEQ。普通应用和开发版 IPA 不会开放 Documents 目录。测试不会主动安装系统语音包。媒体测试在临时模拟器里校验并导入 Whisper 模型，使用一段单声道录音和一段只有右声道说话的双声道视频，检查转写内容及时间戳。模型删除和中断清理在核心测试里单独核对。模型站点暂时不可达时会单独标记跳过。Linux 可用 `swift test` 验证核心逻辑和下载流程，不能构建 iOS 应用。不要提交个人签名、描述文件或密钥。
 

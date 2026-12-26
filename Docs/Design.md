@@ -37,9 +37,15 @@
 - 图层面板按文件实际内容提供开关。光线可在主界面直接开关，也能在面板内按组显示。显隐不重置观察角度。一次至少保留一项可见，隐藏后提供「全部显示」。点选零件会临时单独查看，返回装配时恢复原先选择。
 - 光学导入用分段切换 Zemax 和 CODE V，主按钮标明 ZMX 或 SEQ，并直接打开系统「文件」。独立安装和 LiveContainer 都使用相同入口，每次选择一份处方，按当前格式核对所选文件。
 - 光学结果上方显示 2D 截面，下方保留全部已解析面的 Lens Data 表格。默认从第一片玻璃开始等比例取景，「镜组」和「全范围」一键切换。点图中镜面可将面表滚到对应行，点表格行高亮通光边缘。
-- Lens Data 遵循 Apple 的[列表与表格](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)和[分段控件](https://developer.apple.com/design/human-interface-guidelines/segmented-controls)指引。一次比较一组数据，列名固定，数值右对齐，材料和备注左对齐。切换「处方」「口径」「面型」保留选中面。窄屏或辅助字号改为逐项纵排，允许长值换行。选中行用色块和边条同时标明，完整数值在面详情中可选取和拷贝。
+- Lens Data 参考 Apple 的[列表与表格](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)和[分段控件](https://developer.apple.com/design/human-interface-guidelines/segmented-controls)指引。面号与各数据列等分可用宽度。表头、数字、材料、无穷大符号和空值在各自列内居中。物面、光阑、像面在面号下标注。常规竖屏按完整行展示，表头留在上方。空间不足时允许横向移动整张表，表头与各行共用一组列宽。选中行用底色和边条同时标明，完整数值可在面详情中拷贝。
 - 截面支持双击、捏合与放大后平移。手势之外保留放大与复位按钮。点「光线」在系统面板切换视场和查看计算条件。单个视场可独立显示，打开系统「不依靠颜色来区分」时加入线型区分。[操作说明](Optics.md) · [Apple 手势指南](https://developer.apple.com/design/human-interface-guidelines/gestures/) · [Apple 辅助功能指南](https://developer.apple.com/design/human-interface-guidelines/accessibility/)
 - 文件类型受限的工具优先使用系统格式筛选，收到文件后按当前工具校验格式。无线 U 盘可以传输支持的普通文件。
+
+## 页内分段切换
+
+- 同一页的互斥选项使用 [GlassTabs](../App/UI/GlassTabs.swift)，底栏继续使用系统 TabView。每个选项用原生按钮，触控区至少 44 × 44 pt，支持直接点按。字太大或宽度不足时改用系统菜单，完整展示选项名称。
+- 横向拖动时，选中底片跟着手指移动。松手后才提交选择，取消手势则保留原来的值。纵向手势留给页面滚动。在画面字幕、笔记、GIF 和表格等页面中，路过中间选项不会触发额外处理。切换「处方」「口径」「面型」时仍保留选中面。
+- iOS 26 起选中项使用 [Liquid Glass](https://developer.apple.com/documentation/swiftui/glass/clear)，下方轨道只用低对比度底色。旧系统使用系统材料。开启「降低透明度」或「增强对比度」时改用实色和轮廓。开启「减弱动态效果」或低电量模式时取消回弹和缩放。
 
 ## 信息与排版
 
