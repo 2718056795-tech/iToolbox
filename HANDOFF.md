@@ -21,7 +21,7 @@
 
 - 新入口和新工作流默认选「图文混排」，旧工作流缺少 wordMode 时保持原先文字行为。保留仅文字、整页识字、整页图片。入口在 App/Documents/Composer.swift、Review.swift、Workflows.swift 和 WordExport.swift。
 - App/Documents/PDFWordLines.swift 从 PDFKit 读取字形、样式、裁切与旋转。PDFWordArtwork.swift 对页面渲染结果分离文字和图形。Core/WordPage.swift、WordLayout.swift、WordDocument.swift 生成定位 PNG、可编辑段落和无边框表格。图片是重新渲染的图块，不保证等同于原始嵌入对象。扫描页及复杂区域可能保留为图片。不要让文字和原字图层重叠。
-- 重点未修。双语标签两行之间有垂直居中的值时，行中心仅相差 4 至 6 pt，WordLayout 会把 8 pt 文字缩成约一半。按独立列和基线对齐，必要时跨行或优先可读性。回归加入金额、前导零、右对齐、双语多行标签、非等距列，检查页尾日文字形是否截断。测试次数和输出页数都要有证据。
+- **已改进**：WordLayout 中行分组容差从 0.55 调整为 0.35，避免双语标签与中间值（行中心相差 4–6 pt）被合并导致字号被缩到约一半。halfPoints 优先原始字号，仅在行极窄时温和缩小，优先可读性。仍需真实 PDFKit 渲染验证金额、前导零、右对齐、双语多行标签、页脚日文。合成样本待补。
 - 早期本地样本中标志和下方的线被切开。当前纵向分隔阈值已调到 4.5 pt，增加背景取色，仍需重新渲染，检查是否误合并不同图片。单测要覆盖白字深底、白底黑字、复杂照片、图形和多页横竖版、空白页、扫描件、旋转裁边、取消和权限限制。核查遇到隐藏文字、遮盖和批注时不会泄露内容。
 - 合成回归样本应覆盖单页独立图片、带底色的标题、双语表格、金额和页脚。仅用其他解析器输入 Swift 排版和像素处理的结果，不能证明 iOS PDFKit 端到端通过。只使用应用实际导出的 DOCX 验收，CI 只用合成样本。
 
@@ -37,3 +37,5 @@
 - 复测 PDF、Word、TXT、图片在系统文件、文件夹、粘贴、临时副本、网盘、同名文件、取消后重选时是否能读。要真正打开、核对内容、保存并重读。区分选择器未返回 URL 与后续解析失败。真机 LiveContainer 和 iOS 27 待测。第 49 版有在 PNG 两页存相册后切换长图，旧结果未在 5 秒内消失的界面测试失败。新测试等待选中和旧结果清空，请定位是否有真实产品问题。
 - Linux Swift 核心测试通过 480 项。没有第 51 版 Xcode 编译、iOS 模拟器验证、真机结果或安装包。复跑 swift test、bash scripts/check-word.sh。macOS/Xcode 跑 bash scripts/test-workshop.sh，使用 python3 scripts/verify-workshop-output.py dist/screens/proof 复读，包括 mixed.docx 的独立图片、蓝条、数字及单元格修改重开。验证截图、选取和分享。注意 .github/workflows/documents.yml 当前路径仅对 Core/WordDocument.swift 触发，后续把 Core/Word*.swift、App/UI/ToolsView.swift 纳入。
 - 仅 dev 提交，使用现有标准免费 Actions，消息可带 [individual-files]。保留两种 IPA，使用 scripts/verify-ipa.py 校验版本、架构、扩展与哈希。报告所测版本、未通过项、截图与链接。未签名 IPA 需要兼容容器或自行签名。不要承诺任意文件 100% 保真。
+
+**本次接手进展**：已提交 Core/WordLayout.swift 的排版改进（双语行分离与字号保护）。文件打开问题仍需在真机/LiveContainer 下复测。分类已基本完成，继续审计。请在 macOS 环境跐行完整测试与构建。
