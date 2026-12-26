@@ -12,6 +12,9 @@ enum PreviewFixture {
         && ProcessInfo.processInfo.arguments.contains("-itb-pin-fixture")
     static let quote = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-quote-fixture")
+    // The selected original is 840 × 840. Both previews are 420 × 420.
+    // Share the exact response bytes with the simulator-only PhotoKit assertion.
+    static let quoteOriginal = landscape("2.png", scale: 2)
     static let missingOriginal = Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true
         && ProcessInfo.processInfo.arguments.contains("-itb-download-failure-fixture")
     static let enabled = photos || captions || pin || quote || missingOriginal
@@ -101,7 +104,8 @@ enum PreviewFixture {
                     client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
                     return
                 }
-                content = PreviewFixture.landscape(cited ? "2.png" : "1.png")
+                content = url.query == "name=orig"
+                    ? PreviewFixture.quoteOriginal : PreviewFixture.landscape(cited ? "2.png" : "1.png")
                 mime = "image/png"
             case "/movie.mov" where PreviewFixture.photos:
                 do { content = try MediaOperationSample.sampleVideo() }
@@ -147,7 +151,7 @@ enum PreviewFixture {
         override func stopLoading() {}
     }
 
-    private static func landscape(_ filename: String) -> Data {
+    private static func landscape(_ filename: String, scale: CGFloat = 1) -> Data {
         let colors: [Int]
         let sun: CGPoint
         switch filename {
@@ -166,7 +170,7 @@ enum PreviewFixture {
                     blue: CGFloat(rgb & 255) / 255, alpha: 1)
         }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        format.scale = scale
         format.opaque = true
         return UIGraphicsImageRenderer(size: CGSize(width: 420, height: 420), format: format).pngData { renderer in
             let context = renderer.cgContext

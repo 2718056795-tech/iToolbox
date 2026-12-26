@@ -31,18 +31,12 @@ struct AdapterSummary: Equatable, Sendable {
         }
 
         let port = reading.transport(deviceIdentifier: deviceIdentifier)
-        // A connector is not a product name. Keep the useful manufacturer
-        // or model even when the other half of the identity is absent.
-        let name = reading.deviceName.flatMap { text -> String? in
-            if text == reading.serial || ["usb-c", "usb", "lightning", "无线", "有线"].contains(text.lowercased()) {
-                return nil
-            }
-            return text
-        }
-        let maker = reading.manufacturer.flatMap { $0 == reading.serial ? nil : $0 }
-        let model = reading.model.flatMap { $0 == reading.serial ? nil : $0 }
+        // The dashboard can show a partial identity without treating it as
+        // a stable key in the history. Use the disclosure's sanitized fields.
+        let maker = reading.manufacturer
+        let model = reading.model
         let pair = [maker, model == maker ? nil : model].compactMap { $0 }.joined(separator: " · ")
-        title = name ?? (pair.isEmpty ? heading : pair)
+        title = reading.deviceName ?? (pair.isEmpty ? heading : pair)
         shortTitle = !pair.isEmpty && pair.count < title.count ? pair : title
 
         let profile = reading.contract.map { p in

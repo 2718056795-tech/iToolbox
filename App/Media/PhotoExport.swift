@@ -34,6 +34,17 @@ enum PhotoExport {
     static func save(_ files: [MediaFile], as type: PHAssetResourceType) async throws {
         try Task.checkCancellation()
         guard !files.isEmpty else { throw MediaFailure("没有可保存的文件。") }
+        #if DEBUG && targetEnvironment(simulator)
+        if PreviewFixture.quote {
+            // A successful Photos transaction alone cannot distinguish the
+            // selected original from a scaled preview or the first post.
+            guard type == .photo, files.count == 1,
+                  let bytes = try? Data(contentsOf: files[0].url),
+                  bytes == PreviewFixture.quoteOriginal else {
+                throw MediaFailure("相册写入检查未匹配所选的引用原图。")
+            }
+        }
+        #endif
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 for file in files {

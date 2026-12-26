@@ -80,12 +80,29 @@ struct PowerReading: Sendable {
         let supply = externalConnected == false ? nil : details
         self.source = supply == nil ? nil : source
 
-        deviceName = Self.label(supply?["Name"]) ?? Self.label(supply?["Description"])
-        manufacturer = Self.label(supply?["Manufacturer"])
-        model = Self.label(supply?["Model"]) ?? Self.integer(supply?["Model"]).flatMap {
-            $0 > 0 ? Self.label(String($0)) : nil
+        let privateID = Self.label(supply?["SerialString"])
+        serial = privateID
+        // Select fields once, before the dashboard, disclosure, VoiceOver and
+        // history diverge. A connector label must not hide a useful Description.
+        func productField(_ value: Any?) -> String? {
+            guard let label = Self.label(value) else { return nil }
+            let key = label.lowercased().replacingOccurrences(of: "‑", with: "-")
+            guard !["usb-c", "usb c", "usb", "lightning", "无线", "有线"].contains(key) else { return nil }
+            if let privateID {
+                // Some supplies repeat the serial inside a friendly name.
+                // Very short codes can also occur in a rating (e.g. "35W").
+                let id = privateID.lowercased()
+                let text = label.lowercased()
+                if text == id || (privateID.count >= 6 && text.contains(id)) ||
+                    text.components(separatedBy: .alphanumerics.inverted).contains(id) { return nil }
+            }
+            return label
         }
-        serial = Self.label(supply?["SerialString"])
+        deviceName = productField(supply?["Name"]) ?? productField(supply?["Description"])
+        manufacturer = productField(supply?["Manufacturer"])
+        model = productField(supply?["Model"]) ?? Self.integer(supply?["Model"]).flatMap {
+            $0 > 0 ? productField(String($0)) : nil
+        }
         adapterSource = Self.label(supply?["Source"]) ?? Self.code(supply?["Source"]).map { String($0) }
         powerTier = Self.code(supply?["AdapterPowerTier"])
         if let value = supply?["Watts"] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),

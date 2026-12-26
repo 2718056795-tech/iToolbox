@@ -36,6 +36,8 @@
 
 ### 如何避免存成预览图
 
+在 X 复制的图片地址有时带有 `?name=large` 或 `:large`。这里的 large 是显示尺寸。应用将它用于预览，并单独请求 `name=orig`。如果取不到原件，不会把已知的缩放地址当作原件重试。未指定尺寸的来源仍可作为同一附件的备用地址。缩略图跳转到其他附件或站点时停止预览，防止本帖和引用帖错配。
+
 优先粘贴原帖或文件页地址。应用会拦截能确认是预览的链接，例如 Pinterest 的 `236x`、`474x`、`736x`、Bluesky 的 `feed_thumbnail`、Mastodon 的 `small` 和维基的 `thumb`。即使从原件地址跳到这些预览，也不会把小图存成原件。此检查不影响在界面内看缩略图。
 
 维基共享资源的[原件链接](https://commons.wikimedia.org/wiki/Special:FilePath/Example.jpg)和[文件页](https://commons.wikimedia.org/wiki/File:Example.jpg)指向同一张图片。若原件链接带有 `width` 或 `height` 等参数，请改用文件页。两种别名都只用文件名查询接口。
@@ -58,6 +60,7 @@
 以下是开发时的匿名样本结果。网站、地区、链接有效期和设备编码支持会影响结果。一条成功记录不能证明整个平台始终可用。
 
 - **完整保存**　使用项目的 Swift 下载器，Pinterest 长链和短链分别保存 JPEG，Bluesky 保存 WebP。X 原图取回 2502 × 1162 的 JPEG，[公开 GIF 样本](https://gist.github.com/takke/822125c6cc91d682da225df4b0edbc4e)取回 2.4 秒、25 帧的无声 MP4。维基共享资源的 [Example.jpg](https://commons.wikimedia.org/wiki/File:Example.jpg) 为 9,022 字节，透明 PNG 为 224,566 字节，后者的预览为 63,291 字节。mastodon.social 三图样本中的第一张为 2560 × 1440 的 JPEG，496,579 字节，预览只有 41,834 字节。合计完整取回七张图片和一个无声动图视频。
+- **X 尺寸对照**　同一张公开图片的 large 预览是 2048 × 951、180,659 字节。粘贴两种 large 链接均保存为 2502 × 1162、239,103 字节，与从原帖取得的 JPEG 逐字节一致。两次复测使用相同内容，未重复计入上面的样本数量。
 - **附件与清晰度**　[公开引用示例](https://github.com/yt-dlp/yt-dlp/issues/14664)的主帖和引用帖各解析出一个视频，各有三个 MP4 地址。「笔记与转写 → 链接」只取主帖。mastodon.social 另核对了视频与 GIFV 的原件和预览地址，跨站转发样本被拒绝。这些检查止于解析，没有把视频元数据计作已下载文件。
 - **第 38 版复测**　[FilePath 样本](https://commons.wikimedia.org/wiki/Special:FilePath/Example.jpg)和[Redirect 样本](https://commons.wikimedia.org/wiki/Special:Redirect/file/PNG_transparency_demonstration_1.png)分别保存 JPEG 与透明 PNG，和文件页获得的两个原件逐字节一致。另用构造的 Pinterest 和 Bluesky 响应检查正常预览、直接粘贴缩略图以及原件重定向到缩略图。18 个自有样本的本地与 HTTPS 复测均通过。
 - **公开播放地址与轨道**　快手 1 条、好看视频 2 条、Pinterest 1 条和 Streamable 2 条。6 个地址都返回 HTTP 206。分段读取文件头和 MP4 的电影元数据（`moov`），确认每个样本都有 H.264 画面轨和 AAC 音轨。画面时长为 9.35 至 83.48 秒，包含横屏与竖屏。未下载这 6 段完整视频，不能据此判断整段能否解码或写入相册。

@@ -57,9 +57,39 @@ final class OriginalDownloadTests: XCTestCase {
         let media = try await MediaResolver.resolve("https://x.com/i/status/42") { _, _, _ in
             .page(Data(#"{"tweet":{"id":"42","media":{"all":[{"type":"photo","url":"https://pbs.twimg.com/media/post?format=jpg&name=large"}]}}}"#.utf8))
         }
-        XCTAssertEqual(media.first?.url.query, "format=jpg&name=orig")
-        XCTAssertEqual(media.first?.previewURL?.query, "format=jpg&name=small")
-        XCTAssertEqual(media.first?.alternatives.first?.query, "format=jpg&name=large")
+        let item = try XCTUnwrap(media.first)
+        XCTAssertEqual(item.url.query, "format=jpg&name=orig")
+        XCTAssertEqual(item.previewURL?.query, "format=jpg&name=small")
+        XCTAssertTrue(item.alternatives.isEmpty)
+        do {
+            _ = try await MediaResolver.download(item, to: FileManager.default.temporaryDirectory, index: 1) { url, _, _ in
+                XCTAssertEqual(url, item.url)
+                throw LinkError.http(404)
+            }
+            XCTFail("A resized image must not be saved when the original is unavailable")
+        } catch LinkError.http(404) {}
+    }
+
+    func testXPhotoWithoutASizeRetainsItsSourceAsFallback() async throws {
+        let media = try await MediaResolver.resolve("https://x.com/i/status/42") { _, _, _ in
+            .page(Data(#"{"tweet":{"id":"42","media":{"all":[{"type":"photo","url":"https://pbs.twimg.com/media/post.png"}]}}}"#.utf8))
+        }
+        let item = try XCTUnwrap(media.first)
+        let source = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/post.png"))
+        XCTAssertEqual(item.alternatives, [source])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var requests = [URL]()
+        let file = try await MediaResolver.download(item, to: folder, index: 1) { url, _, output in
+            requests.append(url)
+            if url == item.url { throw LinkError.http(404) }
+            XCTAssertEqual(url, source)
+            try self.png.write(to: XCTUnwrap(output))
+            return .media(try XCTUnwrap(MediaFormat.detect(self.png)))
+        }
+        XCTAssertEqual(requests, [item.url, source])
+        XCTAssertEqual(try Data(contentsOf: file), png)
     }
 
     func testDirectRedPreviewRetainsAllPublicSourcesAndUsesOnlyPreviewForGrid() async throws {
@@ -91,7 +121,8 @@ final class OriginalDownloadTests: XCTestCase {
 
     func testDirectXThumbnailNeverBecomesExportAlternative() async throws {
         for suffix in ["?format=jpg&name=small", "?name=thumb", ".jpg:small", ".jpg:thumb",
-                       ".jpg:medium", "?name=360x360", "?name=medium", "?NAME=120x120"] {
+                       ".jpg:medium", "?name=360x360", "?name=medium", "?NAME=120x120",
+                       ".jpg:large", "?name=large", "?NAME=LaRgE", "?name=4096x4096"] {
             let url = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/example" + suffix))
             let items = try await MediaResolver.resolve(url.absoluteString) { _, _, _ in
                 XCTFail("Do not probe a thumbnail as an export")
@@ -108,6 +139,46 @@ final class OriginalDownloadTests: XCTestCase {
                 }
                 XCTFail("An X thumbnail must never be saved")
             } catch LinkError.invalidFile {}
+        }
+    }
+
+    func testXQuotePreviewCannotRedirectToADifferentAttachmentOrHost() async throws {
+        let original = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/quote.png?name=orig"))
+        let preview = try XCTUnwrap(URL(string: "https://pbs.twimg.com/media/quote.png?name=small"))
+        let item = MediaLink(url: original, kind: .image, referer: nil, previewURL: preview, origin: .quoted("coast"))
+        for address in ["https://pbs.twimg.com/media/main.png?name=small",
+                        "https://pbs.twimg.com/profile_images/author.png",
+                        "https://cdn.example.org/media/quote.png?name=small",
+                        "https://localhost/media/quote.png?name=small"] {
+            let replacement = try XCTUnwrap(URL(string: address))
+            var requests = [URL]()
+            do {
+                _ = try await MediaResolver.previewData(item) { url, _, _ in
+                    requests.append(url)
+                    if url == replacement { return .page(self.png) }
+                    return .redirect(replacement)
+                }
+                XCTFail("Displayed an unrelated image as a quote preview: \(address)")
+            } catch LinkError.invalidFile {}
+            XCTAssertEqual(requests, [preview, original])
+        }
+    }
+
+    func testPreviewAllowsXSizeAliasesAndNormalRedirectsOnOtherHosts() async throws {
+        for (start, end) in [
+            ("https://pbs.twimg.com/media/quote.png:small", "https://pbs.twimg.com/media/quote.png?name=medium"),
+            ("https://i.pinimg.com/474x/pin.png", "https://cdn.example.org/images/pin.png")
+        ] {
+            let preview = try XCTUnwrap(URL(string: start))
+            let final = try XCTUnwrap(URL(string: end))
+            let item = MediaLink(url: preview, kind: .image, referer: nil, previewURL: preview)
+            var requests = [URL]()
+            let data = try await MediaResolver.previewData(item) { url, _, _ in
+                requests.append(url)
+                return url == preview ? .redirect(final) : .page(self.png)
+            }
+            XCTAssertEqual(data, png)
+            XCTAssertEqual(requests, [preview, final])
         }
     }
 

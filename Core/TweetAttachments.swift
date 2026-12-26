@@ -89,7 +89,7 @@ enum TweetAttachments {
     private static func photo(_ value: Any?, origin: MediaOrigin) -> MediaLink? {
         guard let source = cdnURL(value, host: "pbs.twimg.com"), source.path.hasPrefix("/media/"),
               let original = TweetMedia.photo(source, size: "orig"), isImageURL(original) else { return nil }
-        let alternatives = source != original && !TweetMedia.isThumbnail(source) ? [source] : []
+        let alternatives = source != original && !TweetMedia.isResizedPhoto(source) ? [source] : []
         return MediaLink(url: original, kind: .image, referer: nil, alternatives: alternatives,
                          previewURL: TweetMedia.photo(source, size: "small"), origin: origin)
     }

@@ -104,4 +104,63 @@ final class AdapterSummaryTests: XCTestCase {
         XCTAssertFalse(card.spoken.contains("Private"))
         XCTAssertEqual(card.spoken.components(separatedBy: "USB-C").count, 2)
     }
+
+    func testDescriptionRescuesGenericOrPrivateNameInBothViews() {
+        for name in ["USB-C", "USB‑C", "USB C", "  lightning ", "usb", "无线", "有线", "ITB12345"] {
+            let data = PowerReading(externalConnected: true, details: [
+                "Name": name, "Description": "Desk Charger", "SerialString": "ITB12345",
+                "IsWireless": false, "Voltage": 9000, "Current": 3000
+            ])
+            XCTAssertEqual(data.deviceName, "Desk Charger")
+            let summary = AdapterSummary(data, deviceIdentifier: device)
+            XCTAssertEqual(summary.title, data.deviceName)
+            XCTAssertEqual(summary.detail, "USB-C · 9 V × 3 A")
+            XCTAssertNil(data.identity)
+        }
+    }
+
+    func testRepeatedSerialIsNeverSavedAsAnIdentityOrShownInPreview() throws {
+        let serial = "ITB12345"
+        for field in ["Manufacturer", "Model", "Name", "Description"] {
+            var fields: [String: Any] = [
+                "Manufacturer": "Lab", "Model": "M2", "SerialString": serial,
+                "Voltage": 9000, "Current": 3000, "IsWireless": false
+            ]
+            fields[field] = "USB Charger · " + serial.lowercased()
+            let data = PowerReading(externalConnected: true, details: fields)
+            let summary = AdapterSummary(data, deviceIdentifier: device)
+            XCTAssertEqual(data.serial, serial)
+            XCTAssertFalse(summary.spoken.lowercased().contains(serial.lowercased()))
+            if field == "Manufacturer" || field == "Model" {
+                XCTAssertNil(data.identity)
+                XCTAssertNil(data.adapterKey)
+            } else {
+                XCTAssertEqual(data.identity, "Lab · M2")
+            }
+            var book = HistoryBook()
+            book.record(at: Date(), connected: true, watts: 8.2, temperature: nil,
+                        identity: data.identity, adapterKey: data.adapterKey)
+            let entry = try XCTUnwrap(book.current)
+            let json = try JSONEncoder().encode(entry)
+            XCTAssertFalse(String(decoding: json, as: UTF8.self).lowercased().contains(serial.lowercased()))
+        }
+    }
+
+    func testNumericModelMatchingSerialIsHiddenButShortSerialDoesNotEraseNames() {
+        let reading = PowerReading(externalConnected: true, details: [
+            "Manufacturer": "Lab", "Name": "35W USB-C Power Adapter",
+            "SerialString": "35", "Model": 35
+        ])
+        XCTAssertNil(reading.model)
+        XCTAssertNil(reading.identity)
+        XCTAssertNil(reading.adapterKey)
+        XCTAssertEqual(reading.deviceName, "35W USB-C Power Adapter")
+        XCTAssertEqual(reading.serial, "35")
+        let marked = PowerReading(externalConnected: true, details: [
+            "Manufacturer": "Lab", "Name": "Dock S/N:35", "Description": "Desk Dock",
+            "SerialString": "35", "Model": "ITB-35"
+        ])
+        XCTAssertEqual(marked.deviceName, "Desk Dock")
+        XCTAssertNil(marked.identity)
+    }
 }

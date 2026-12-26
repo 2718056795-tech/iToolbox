@@ -15,7 +15,7 @@ enum MediaResolver {
         guard !ShareURL.isPreviewOnly(initial) else { throw LinkError.previewOnly }
         // A pasted preview identifies the source without probing a single CDN. Keep the
         // lightweight preview for the grid and all source hosts for download retries.
-        if ChineseMediaParser.isRedPreview(initial) || TweetMedia.isThumbnail(initial) {
+        if ChineseMediaParser.isRedPreview(initial) || TweetMedia.isResizedPhoto(initial) {
             let candidates = ChineseMediaParser.originalLinks(for: initial, kind: .image)
             guard let item = source(candidates, kind: .image, referer: nil, preview: initial) else {
                 throw LinkError.watermarked
@@ -209,7 +209,7 @@ enum MediaResolver {
         let all = (original.map { [$0] } ?? []) + candidates
         var seen = Set<URL>()
         let safe = all.compactMap { try? ShareURL.secure($0) }.filter {
-            !ChineseMediaParser.isWatermarked($0) && !TweetMedia.isThumbnail($0)
+            !ChineseMediaParser.isWatermarked($0) && !TweetMedia.isResizedPhoto($0)
                 && !ShareURL.isPreviewOnly($0) && seen.insert($0).inserted
         }
         guard let first = safe.first else { return nil }
@@ -349,7 +349,13 @@ enum MediaResolver {
             try Task.checkCancellation()
             var target = try ShareURL.secure(next)
             if !preview && ShareURL.isPreviewOnly(target) { throw LinkError.previewOnly }
-            if destination != nil && TweetMedia.isThumbnail(target) { throw LinkError.invalidFile }
+            if destination != nil && TweetMedia.isResizedPhoto(target) { throw LinkError.invalidFile }
+            // Keep an X preview tied to the displayed attachment across redirects.
+            if preview, url.host?.lowercased() == "pbs.twimg.com",
+               target.host?.lowercased() != "pbs.twimg.com" ||
+               TweetMedia.assetPath(url) != TweetMedia.assetPath(target) {
+                throw LinkError.invalidFile
+            }
             // These CDNs identify the original by its path. Do not store an
             // avatar, thumbnail, or a different attachment after a redirect.
             if destination != nil, let host = url.host?.lowercased(),

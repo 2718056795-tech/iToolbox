@@ -221,18 +221,30 @@ enum ShareURL {
 }
 
 enum TweetMedia {
-    static func isThumbnail(_ url: URL) -> Bool {
+    static func isResizedPhoto(_ url: URL) -> Bool {
         guard url.host?.lowercased() == "pbs.twimg.com", url.path.hasPrefix("/media/"),
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-        func scaled(_ value: String) -> Bool {
-            let value = value.lowercased()
-            return ["small", "thumb", "medium"].contains(value)
-                || value.range(of: #"^[0-9]{1,5}x[0-9]{1,5}$"#, options: .regularExpression) != nil
+        if let colon = parts.path.lastIndex(of: ":"),
+           isResized(String(parts.path[parts.path.index(after: colon)...])) {
+            return true
         }
-        if let colon = parts.path.lastIndex(of: ":"), scaled(String(parts.path[parts.path.index(after: colon)...])) { return true }
         return parts.queryItems?.contains {
-            $0.name.lowercased() == "name" && scaled($0.value ?? "")
+            $0.name.lowercased() == "name" && isResized($0.value ?? "")
         } == true
+    }
+
+    private static func isResized(_ value: String) -> Bool {
+        let size = value.lowercased()
+        return ["thumb", "small", "medium", "large"].contains(size)
+            || size.range(of: #"^[0-9]{1,5}x[0-9]{1,5}$"#, options: .regularExpression) != nil
+    }
+
+    static func assetPath(_ url: URL) -> String {
+        let path = url.path
+        guard path.hasPrefix("/media/"), let colon = path.lastIndex(of: ":") else { return path }
+        let size = String(path[path.index(after: colon)...]).lowercased()
+        guard size == "orig" || isResized(size) else { return path }
+        return String(path[..<colon])
     }
 
     // Ask X's public image CDN for the uploaded size instead of the feed thumbnail.
@@ -241,9 +253,8 @@ enum TweetMedia {
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         var query = parts.queryItems ?? []
         query.removeAll { $0.name.lowercased() == "name" }
-        if let colon = parts.path.lastIndex(of: ":") {
-            parts.path = String(parts.path[..<colon])
-        }
+        let path = assetPath(url)
+        if parts.path != path { parts.path = path }
         query.append(URLQueryItem(name: "name", value: size))
         parts.queryItems = query
         return parts.url

@@ -23,7 +23,7 @@ final class TweetAttachmentsTests: XCTestCase {
         XCTAssertEqual(links.map(\.kind), [.image, .video, .video])
         XCTAssertEqual(links.map(\.origin), [.original, .original, .original])
         XCTAssertEqual(links[0].url.absoluteString, "https://pbs.twimg.com/media/a?format=jpg&name=orig")
-        XCTAssertEqual(links[0].alternatives.map(\.absoluteString), ["https://pbs.twimg.com/media/a?format=jpg&name=large"])
+        XCTAssertTrue(links[0].alternatives.isEmpty)
         XCTAssertEqual(links[0].previewURL?.absoluteString, "https://pbs.twimg.com/media/a?format=jpg&name=small")
         XCTAssertEqual(links[1].url.lastPathComponent, "high.mp4")
         XCTAssertEqual(links[1].alternatives.map(\.lastPathComponent), ["low.mp4", "base.mp4"])

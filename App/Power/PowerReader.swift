@@ -22,7 +22,8 @@ final class PowerReader {
 
     func read(fallbackConnected: Bool?) -> PowerReading {
         let values = registry?.read()
-        let connected = PowerReading.connectionFlag(values?["ExternalConnected"]) ?? fallbackConnected
+        let connected = PowerSnapshotChoice.connection(
+            registry: PowerReading.connectionFlag(values?["ExternalConnected"]), battery: fallbackConnected)
         if readsSinceScan == 0 || connected != previousConnection {
             hid?.scan()
             readsSinceScan = 0
@@ -31,24 +32,19 @@ final class PowerReader {
         previousConnection = connected
 
         // Always take a fresh snapshot. Never retain identity across samples.
-        var details: [String: Any]?
-        var source: String?
+        let snapshot: PowerSnapshotChoice?
         if connected != false {
-            if let current = copyDetails?()?.takeRetainedValue() as? [String: Any], !current.isEmpty {
-                details = current
-                source = "powerd · IOPSCopyExternalPowerAdapterDetails"
-            } else {
-                for key in ["AdapterDetails", "AppleRawAdapterDetails"] {
-                    if let current = values?[key] as? [String: Any], !current.isEmpty {
-                        details = current
-                        source = "IOPMPowerSource · " + key
-                        break
-                    }
-                }
-            }
+            snapshot = PowerSnapshotChoice.preferred([
+                .init(copyDetails?()?.takeRetainedValue() as? [String: Any],
+                      source: "powerd · IOPSCopyExternalPowerAdapterDetails"),
+                .init(values?["AdapterDetails"] as? [String: Any], source: "IOPMPowerSource · AdapterDetails"),
+                .init(values?["AppleRawAdapterDetails"] as? [String: Any], source: "IOPMPowerSource · AppleRawAdapterDetails")
+            ])
+        } else {
+            snapshot = nil
         }
-        return PowerReading(externalConnected: connected, details: details, sensors: hid?.read() ?? [],
-                            source: source, hasAdapterAPI: copyDetails != nil,
+        return PowerReading(externalConnected: connected, details: snapshot?.details, sensors: hid?.read() ?? [],
+                            source: snapshot?.source, hasAdapterAPI: copyDetails != nil,
                             hidServices: hid?.serviceCount)
     }
 }
