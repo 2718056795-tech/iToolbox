@@ -248,8 +248,18 @@ enum WordDocument {
                 let row = layout.rows[index]
                 if row.top > cursor { text += spacer(row.top - cursor) }
                 if row.cells.count == 1 {
-                    try paragraph(row.cells[0], height: row.height, left: 0, right: layout.width, scale: layout.scale)
-                    index += 1
+                    let cell = row.cells[0]
+                    let nextTable = index + 1 < layout.rows.count && layout.rows[index + 1].cells.count > 1
+                    let wide = cell.right - cell.left > layout.width / 2
+                    let centered = abs((cell.left + cell.right) / 2 - layout.width / 2) < layout.width / 6
+                    if nextTable && (wide || centered) {
+                        let table = layout.table(at: index + 1)
+                        try appendRows(layout, range: index..<table.end, edges: table.edges, shapes: page.shapes)
+                        index = table.end
+                    } else {
+                        try paragraph(row.cells[0], height: row.height, left: 0, right: layout.width, scale: layout.scale)
+                        index += 1
+                    }
                 } else {
                     let table = layout.table(at: index)
                     try appendRows(layout, range: index..<table.end, edges: table.edges, shapes: page.shapes)
@@ -313,6 +323,17 @@ enum WordDocument {
                     <w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="\(height)" w:hRule="exact"/></w:trPr>
                     """
                 var column = 0
+                // A lone title or total on a table row spans the grid. Leaving it
+                // in the first column wraps the heading and shifts later amounts.
+                if row.cells.count == 1, edges.count > 2 {
+                    let cell = row.cells[0]
+                    text += cellStart(edges[edges.count - 1] - edges[0], span: edges.count - 1,
+                                      fill: shading(cell, row: row, layout: layout, shapes: shapes))
+                    try paragraph(cell, height: row.height, left: edges[0], right: edges[edges.count - 1], scale: layout.scale)
+                    text += "</w:tc></w:tr>"
+                    guard text.utf8.count <= xmlLimit else { throw large }
+                    continue
+                }
                 for cell in row.cells {
                     while column + 2 < edges.count, edges[column + 1] <= cell.left {
                         text += cellStart(edges[column + 1] - edges[column], span: 1) + spacer(20) + "</w:tc>"
@@ -371,8 +392,10 @@ enum WordDocument {
             // A lone amount in the right half of the page still needs right
             // alignment after bilingual rows split the label from the value.
             let amount = numeric && (left > 0 || cell.left * 2 > right)
-            let indent = amount ? max(0, right - cell.right) : max(0, cell.left - left)
-            let alignment = amount ? "right" : "left"
+            let span = max(1, right - left)
+            let centered = !amount && cell.left - left > span / 5 && right - cell.right > span / 5
+            let indent = amount ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
+            let alignment = amount ? "right" : (centered ? "center" : "left")
             text += paragraphStart(height, alignment: """
                 <w:ind w:\(alignment)="\(indent)"/><w:jc w:val="\(alignment)"/>
                 """)

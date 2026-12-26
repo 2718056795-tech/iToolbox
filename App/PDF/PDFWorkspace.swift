@@ -158,6 +158,10 @@ struct PDFWorkspace: View {
                 rule
                 action(.extractText, detail: "TXT")
                 rule
+                NavigationLink { PDFDiffView() } label: {
+                    actionLabel("PDF 差异对比", symbol: "arrow.left.arrow.right", detail: "原版与新版")
+                }.accessibilityIdentifier("pdf-diff")
+                rule
                 NavigationLink { TableExtractorView() } label: {
                     actionLabel("提取表格", symbol: "tablecells", detail: "Excel、CSV、Word")
                 }.accessibilityIdentifier("pdf-table-source")

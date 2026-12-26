@@ -195,6 +195,28 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains("Qty"))
     }
 
+    func testSpanningTitleUsesGridSpanAndCenteredHeading() throws {
+        let url = try destination()
+        let page = WordPage(points: portrait, lines: [
+            WordLine(text: "汇总", rect: CGRect(x: 250, y: 70, width: 80, height: 16),
+                     fontSize: 14, bold: true, color: 0x10203A),
+            WordLine(text: "项目", rect: CGRect(x: 40, y: 110, width: 40, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "金额", rect: CGRect(x: 420, y: 110, width: 40, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "服务", rect: CGRect(x: 40, y: 140, width: 40, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "12.00", rect: CGRect(x: 420, y: 140, width: 48, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A)
+        ], graphics: [])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("汇总"))
+        XCTAssertTrue(doc.contains("<w:gridSpan"))
+        XCTAssertTrue(doc.contains(#"<w:jc w:val="center"/>"#))
+        XCTAssertTrue(doc.contains("<w:tbl>"))
+    }
+
     func testA4PageKeepsTransparentLogoTableNumbersAndFooterOnOnePage() throws {
         let a4 = CGSize(width: 595.276, height: 841.89)
         let alpha = Data(base64Encoded:
