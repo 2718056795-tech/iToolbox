@@ -276,6 +276,50 @@
             XCTAssertThrowsError(try reopened.read(file))
         }
 
+        func testWordGraphicsAndEditableCells() async throws {
+            let input = root.appending(path: "graphics.pdf")
+            let logo = Imaging.canvas(CGSize(width: 120, height: 60)) { c in
+                c.setFillColor(UIColor.red.cgColor)
+                c.fill(CGRect(x: 0, y: 0, width: 120, height: 60))
+                c.setFillColor(UIColor.yellow.cgColor)
+                c.fill(CGRect(x: 12, y: 8, width: 30, height: 24))
+            }
+            let paper = CGRect(x: 0, y: 0, width: 480, height: 640)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                ctx.beginPage()
+                logo.draw(in: CGRect(x: 20, y: 18, width: 80, height: 40))
+                let c = ctx.cgContext
+                c.setFillColor(UIColor.blue.cgColor)
+                c.fill(CGRect(x: 20, y: 80, width: 440, height: 40))
+                c.fill(CGRect(x: 20, y: 240, width: 440, height: 2))
+                func label(_ value: String, _ x: CGFloat, _ y: CGFloat, _ ink: UIColor = .black) {
+                    (value as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 14), .foregroundColor: ink
+                    ])
+                }
+                label("REPORT", 32, 90, .white)
+                label("Item", 26, 160)
+                label("Total", 340, 160)
+                label("A001", 26, 200)
+                label("17.25", 340, 200)
+                ctx.beginPage(withBounds: CGRect(x: 0, y: 0, width: 640, height: 480), pageInfo: [:])
+                logo.draw(in: CGRect(x: 80, y: 160, width: 400, height: 200))
+            }
+            let original = try Data(contentsOf: input)
+            let export = try await run(.init(tool: .word, wordMode: .mixed), [input])
+            let file = try XCTUnwrap(export.files.first)
+            try keep(file, "mixed.docx")
+            let data = try Data(contentsOf: file)
+            let xml = String(decoding: try OfficeText.archiveMember(data, name: "word/document.xml"), as: UTF8.self)
+            for token in ["<wp:anchor", "<w:tbl>", "REPORT", "A001", "17.25", "landscape"] {
+                XCTAssertTrue(xml.contains(token), token)
+            }
+            XCTAssertEqual(xml.components(separatedBy: "A001").count, 2)
+            let rels = try OfficeText.archiveMember(data, name: "word/_rels/document.xml.rels")
+            XCTAssertGreaterThanOrEqual(String(decoding: rels, as: UTF8.self).components(separatedBy: ".png").count, 5)
+            XCTAssertEqual(original, try Data(contentsOf: input))
+        }
+
         func testWordTextAndImages() async throws {
             let input = root.appending(path: "source.pdf")
             let rect = CGRect(x: 0, y: 0, width: 410, height: 605)

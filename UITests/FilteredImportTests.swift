@@ -132,12 +132,13 @@ final class FilteredImportTests: XCTestCase {
 
         let share = app.buttons["保存或分享全部"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 5))
-        let longImage = app.buttons["长图"].firstMatch
-        if !longImage.isHittable { app.swipeDown() }
-        XCTAssertTrue(longImage.waitForExistence(timeout: 5))
+        let longImage = app.segmentedControls["media-pdf-format"].buttons["长图"].firstMatch
+        for _ in 0..<3 where !longImage.isHittable { app.swipeDown() }
+        XCTAssertTrue(longImage.waitForExistence(timeout: 10) && longImage.isHittable)
         longImage.tap()
-        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: share)],
-             timeout: 5)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: longImage)
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: share)
+        wait(for: [selected, cleared], timeout: 18)
         XCTAssertFalse(row("第001页.png", in: app).exists)
         XCTAssertFalse(row("第002页.png", in: app).exists)
         XCTAssertTrue(app.buttons["media-generate"].firstMatch.isEnabled)
@@ -325,7 +326,13 @@ final class FilteredImportTests: XCTestCase {
         let filesTab = app.tabBars.buttons["文件"].firstMatch
         XCTAssertTrue(filesTab.waitForExistence(timeout: 15))
         filesTab.tap()
-        for id in ["tool-" + tool, "import-folder"] {
+        let path: [String]
+        switch tool {
+        case "多图转 PDF": path = ["tool-PDF 工具", "pdf-toPDF"]
+        case "PDF 转图片": path = ["tool-PDF 工具", "pdf-fromPDF"]
+        default: path = ["tool-" + tool]
+        }
+        for id in path + ["import-folder"] {
             if id == "import-folder", let mode {
                 let tab = app.buttons[mode].firstMatch
                 XCTAssertTrue(tab.waitForExistence(timeout: 10))

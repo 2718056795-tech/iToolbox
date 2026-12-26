@@ -1,0 +1,169 @@
+import Foundation
+
+/// Page coordinates are converted to twips once. All row heights, column
+/// boundaries and paragraph indents come from the same absolute positions.
+struct WordLayout {
+    struct Cell {
+        var runs: [WordLine]
+        let left: Int
+        var right: Int
+
+        func halfPoints(_ run: WordLine, height: Int, scale: CGFloat) -> Int {
+            max(2, min(1638, Int((run.fontSize * scale * 2).rounded()), height / 11))
+        }
+
+        /// Arial can be wider than the original PDF font. Estimate advances
+        /// in ems, then condense just the horizontal dimension so a long
+        /// description won't wrap into the next row. Allow room for rounding.
+        func widthPercent(available: Int, height: Int, scale: CGFloat) throws -> Int {
+            var natural: CGFloat = 0
+            for run in runs {
+                let size = CGFloat(halfPoints(run, height: height, scale: scale)) * 10
+                var em: CGFloat = 0
+                for (index, scalar) in run.text.unicodeScalars.enumerated() {
+                    if index % 4096 == 0 { try Task.checkCancellation() }
+                    switch scalar {
+                    case "i", "l", "I", "j", "'", ".", ",", " ", "!", ":", ";", "|": em += 0.28
+                    case "f", "r", "t", "-", "(", ")", "/": em += 0.34
+                    case "M", "W", "m", "w", "@", "%": em += 0.89
+                    case "A"..."Z": em += 0.71
+                    case "0"..."9": em += 0.56
+                    case "a"..."z": em += run.bold ? 0.60 : 0.55
+                    case "\u{0}"..."\u{ff}": em += 0.63
+                    default: em += scalar.properties.generalCategory == .nonspacingMark ? 0 : 1
+                    }
+                }
+                natural += size * em
+            }
+            let target = min(CGFloat(right - left) * 1.04, CGFloat(available) * 0.96)
+            return max(1, min(100, Int(target * 100 / max(1, natural))))
+        }
+    }
+
+    struct Row {
+        let top: Int
+        let height: Int
+        let cells: [Cell]
+    }
+
+    let width: Int
+    let height: Int
+    let scale: CGFloat
+    let rows: [Row]
+
+    init(_ page: WordPage) throws {
+        let size = page.points
+        guard size.width.isFinite, size.height.isFinite, min(size.width, size.height) > 0,
+            max(size.width, size.height) < 30_000 else { throw WordDocument.invalid }
+        // Word caps either dimension at 22 inches.
+        let scale = min(1, 1580 / max(size.width, size.height))
+        self.scale = scale
+        let unit = scale * 20
+        width = max(1440, Int((size.width * unit).rounded()))
+        height = max(1440, Int((size.height * unit).rounded()))
+
+        let bounds = CGRect(origin: .zero, size: size)
+        func validate(_ rect: CGRect) throws {
+            guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+                rect.size.width > 0, rect.size.height > 0,
+                rect.size.width < 30_000, rect.size.height < 30_000,
+                bounds.intersects(rect) else { throw WordDocument.invalid }
+        }
+        for image in page.graphics {
+            try validate(image.rect)
+            guard image.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw WordDocument.invalid }
+        }
+        var remaining = WordDocument.xmlLimit
+        var lines = [WordLine]()
+        for line in page.lines {
+            try Task.checkCancellation()
+            try validate(line.rect)
+            guard line.fontSize > 0, line.fontSize < 30_000 else { throw WordDocument.invalid }
+            remaining -= line.text.utf8.count
+            guard remaining >= 0 else { throw WordDocument.large }
+            if !line.text.isEmpty { lines.append(line) }
+        }
+
+        // Compare with the first fragment, so small baseline jitter cannot
+        // chain several consecutive lines into one row.
+        lines.sort { $0.rect.midY < $1.rect.midY }
+        var bands = [(center: Int, leading: Int, cells: [Cell])]()
+        var start = 0
+        while start < lines.count {
+            try Task.checkCancellation()
+            let first = lines[start]
+            var end = start + 1
+            while end < lines.count {
+                let next = lines[end]
+                let tolerance = min(first.rect.height, next.rect.height, first.fontSize, next.fontSize) * 0.55
+                if next.rect.midY - first.rect.midY > tolerance { break }
+                end += 1
+            }
+            let fragments = lines[start..<end].sorted { $0.rect.minX < $1.rect.minX }
+            var cells = [Cell]()
+            var font: CGFloat = 0
+            for line in fragments {
+                font = max(font, min(line.fontSize, line.rect.height * 1.15))
+                let left = min(width - 1, max(0, Int((line.rect.minX * unit).rounded())))
+                let right = max(left + 1, min(width, Int((line.rect.maxX * unit).rounded())))
+                // Neighbouring runs (e.g. a bold word) belong in one paragraph.
+                if let last = cells.last?.right, left - last < max(2, Int(line.fontSize * unit * 0.5)) || cells.count == 63 {
+                    cells[cells.count - 1].runs.append(line)
+                    cells[cells.count - 1].right = max(last, right)
+                } else {
+                    cells.append(Cell(runs: [line], left: left, right: right))
+                }
+            }
+            let center = Int((lines[(start + end) / 2].rect.midY * unit).rounded())
+            bands.append((center, max(20, Int((font * unit * 1.22).rounded())), cells))
+            start = end
+        }
+
+        // Reserve a tiny paragraph at each end for drawings and section breaks.
+        // Split tight leading between neighbours and never accumulate rounding
+        // errors by independently rounding all the inter-line gaps.
+        let bottom = height - 60
+        guard bands.count * 20 <= bottom - 20 else { throw WordDocument.large }
+        var result = [Row]()
+        var cursor = 20
+        for (i, band) in bands.enumerated() {
+            let limit = bottom - (bands.count - i - 1) * 20
+            var leading = min(band.leading, limit - cursor)
+            if i + 1 < bands.count {
+                leading = min(leading, max(20, bands[i + 1].center - band.center))
+            }
+            let top = min(limit - leading, max(cursor, band.center - leading / 2))
+            result.append(Row(top: top, height: leading, cells: band.cells))
+            cursor = top + leading
+        }
+        rows = result
+    }
+
+    /// Intersect the whitespace between columns across neighbouring rows.
+    /// Amounts can have very different left edges but share the same right edge.
+    /// A missing value leaves an empty cell instead of shifting later values.
+    func table(at start: Int) -> (end: Int, edges: [Int]) {
+        func gaps(_ row: Row) -> [ClosedRange<Int>] {
+            zip(row.cells, row.cells.dropFirst()).map { $0.right...$1.left }
+        }
+        var spaces = gaps(rows[start])
+        var end = start + 1
+        while end < rows.count, rows[end].cells.count > 1 {
+            let previous = rows[end - 1]
+            guard rows[end].top - previous.top <= previous.height * 3 else { break }
+            let candidates = (spaces + gaps(rows[end])).sorted { $0.lowerBound < $1.lowerBound }
+            var common = [ClosedRange<Int>]()
+            for gap in candidates {
+                if let last = common.last, last.overlaps(gap) {
+                    common[common.count - 1] = gap.lowerBound...min(last.upperBound, gap.upperBound)
+                } else {
+                    common.append(gap)
+                }
+            }
+            guard common.count < max(rows[end].cells.count, spaces.count + 1) else { break }
+            spaces = common
+            end += 1
+        }
+        return (end, [0] + spaces.map { ($0.lowerBound + $0.upperBound) / 2 } + [width])
+    }
+}

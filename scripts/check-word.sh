@@ -35,7 +35,7 @@ try WordDocument.write(to: folder.appendingPathComponent("layout.docx")) { write
 }
 SWIFT
 
-sources=(Core/{WordDocument,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
+sources=(Core/{WordDocument,WordPage,WordLayout,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
 if [[ $OSTYPE == darwin* ]]; then
     # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
     sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch}.swift)

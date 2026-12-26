@@ -1,0 +1,207 @@
+import PDFKit
+import UIKit
+
+/// The caller checks copy permission. An empty array means no native text,
+/// while nil asks the caller to preserve the entire page as an image.
+enum PDFWordLines {
+    static func read(_ page: PDFPage, points: CGSize) throws -> [WordLine]? {
+        try Task.checkCancellation()
+        let count = page.numberOfCharacters
+        guard (0...32_000).contains(count) else { return nil }
+        let text = page.string ?? ""
+        try Task.checkCancellation()
+        guard text.utf16.count == count else { return nil }
+        guard !text.isEmpty else { return [] }
+        guard let layout = Layout(page, points: points) else { return nil }
+        let styled = page.attributedString
+        if let styled {
+            guard styled.length == count, styled.string.utf16.elementsEqual(text.utf16) else { return nil }
+        }
+        try Task.checkCancellation()
+
+        var lines = [WordLine]()
+        var run = ""
+        var spaces = ""
+        var bounds = CGRect.null
+        var previous = CGRect.null
+        var style = Style()
+        var effective = NSRange(location: 0, length: 0)
+        var offset = 0
+        var repeated = 0
+        var stacked = 0
+
+        func finish() {
+            if !run.isEmpty {
+                lines.append(WordLine(text: run, rect: bounds,
+                                      fontSize: style.size ?? bounds.height * 0.85,
+                                      bold: style.bold, color: style.color))
+            }
+            run = ""
+            spaces = ""
+            bounds = .null
+            previous = .null
+            repeated = 0
+        }
+
+        // PDFKit and NSAttributedString index UTF-16. Keep each grapheme
+        // intact, including surrogate pairs, combining marks and CRLF.
+        for character in text {
+            try Task.checkCancellation()
+            let length = character.utf16.count
+            defer { offset += length }
+            if character.isWhitespace {
+                stacked = 0
+                if character.isNewline || character == "\t" || spaces.count >= 2 {
+                    finish()
+                } else if !run.isEmpty {
+                    spaces.append(character)
+                }
+                continue
+            }
+            guard length <= 64, character.unicodeScalars.allSatisfy(readable),
+                  let box = layout.bounds(page, range: offset..<(offset + length)) else { return nil }
+
+            if !previous.isNull {
+                // Measure between ink boxes, never the PDF's synthetic spaces.
+                // A space inserted by PDFKit can span an entire table gutter.
+                let height = min(previous.height, box.height)
+                let gap = max(box.minX - previous.maxX, previous.minX - box.maxX)
+                let newRow = abs(box.midY - bounds.midY) > height * 0.5
+                // Ligatures can share a box. A whole word at one point, or
+                // continuous vertical writing, cannot be laid out horizontally.
+                repeated = box == previous ? repeated + 1 : 0
+                let vertical = newRow && abs(box.midX - previous.midX) < height * 0.25
+                    && abs(box.midY - previous.midY) <= height * 1.3
+                stacked = vertical ? stacked + 1 : 0
+                guard repeated < 3, stacked < 2 else { return nil }
+                if newRow || gap > height * 0.75 {
+                    finish()
+                }
+            }
+            if let styled, offset >= NSMaxRange(effective) {
+                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
+                if next != style {
+                    run += spaces
+                    finish()
+                    style = next
+                }
+            }
+            guard lines.count < 1_024 else { return nil }
+            run += spaces
+            spaces = ""
+            run.append(character)
+            bounds = bounds.union(box)
+            previous = box
+        }
+        finish()
+        try Task.checkCancellation()
+        return ordered(lines)
+    }
+
+    private struct Style: Equatable {
+        let size: CGFloat?
+        let bold: Bool
+        let color: UInt32
+
+        init(_ attributes: [NSAttributedString.Key: Any] = [:]) {
+            let font = attributes[.font] as? UIFont
+            let points = font?.pointSize ?? 0
+            size = points > 0 && points < 30_000 ? points : nil
+            bold = font?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+            color = rgb(attributes[.foregroundColor] as? UIColor)
+        }
+    }
+
+    private static func readable(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .privateUse, .unassigned: return false
+        default: return scalar.value != 0xfffd && scalar.value != 0xfffc
+        }
+    }
+
+    private static func rgb(_ color: UIColor?) -> UInt32 {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+        func byte(_ value: CGFloat) -> UInt32 {
+            guard value.isFinite else { return 0 }
+            return UInt32((min(1, max(0, value)) * 255).rounded())
+        }
+        return byte(r) << 16 | byte(g) << 8 | byte(b)
+    }
+
+    // Bucket by row before sorting by x. PDF text streams can paint a whole
+    // column at a time, and amounts can sit a fraction above their labels.
+    private static func ordered(_ lines: [WordLine]) -> [WordLine]? {
+        var result = lines.sorted { $0.rect.midY < $1.rect.midY }
+        var first = 0
+        while first < result.count {
+            let anchor = result[first]
+            var end = first + 1
+            while end < result.count {
+                let next = result[end]
+                let tolerance = min(anchor.rect.height, next.rect.height, anchor.fontSize, next.fontSize) * 0.55
+                guard next.rect.midY - anchor.rect.midY <= tolerance else { break }
+                end += 1
+            }
+            result[first..<end].sort { $0.rect.minX < $1.rect.minX }
+            for i in (first + 1)..<end {
+                let left = result[i - 1].rect, right = result[i].rect
+                guard left.maxX - right.minX <= min(left.width, right.width) * 0.25 else { return nil }
+            }
+            first = end
+        }
+        return result
+    }
+
+    private struct Layout {
+        let crop: CGRect
+        let rotation: Int
+
+        init?(_ page: PDFPage, points: CGSize) {
+            let angle = (page.rotation % 360 + 360) % 360
+            guard angle % 90 == 0, let ref = page.pageRef,
+                  (Int(ref.rotationAngle) % 360 + 360) % 360 == angle,
+                  let layout = PDFRaster.png.layout(mediaBox: ref.getBoxRect(.mediaBox),
+                                                     cropBox: ref.getBoxRect(.cropBox),
+                                                     sourceRotation: angle, rotation: 0) else { return nil }
+            crop = layout.crop
+            rotation = angle
+            let size = angle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
+            guard min(points.width, points.height) > 0, max(points.width, points.height) < 30_000,
+                  abs(points.width - size.width) < 0.0001, abs(points.height - size.height) < 0.0001
+            else { return nil }
+        }
+
+        func bounds(_ page: PDFPage, range: Range<Int>) -> CGRect? {
+            var rect = CGRect.null
+            for index in range {
+                let box = page.characterBounds(at: index)
+                // Continuation units may have no independent glyph.
+                if box.isNull || box.isEmpty { continue }
+                guard !box.isInfinite, box.minX.isFinite, box.minY.isFinite,
+                      box.maxX.isFinite, box.maxY.isFinite else { return nil }
+                rect = rect.union(box)
+            }
+            // Avoid exposing cropped text or silently losing a visible letter.
+            guard !rect.isNull, crop.insetBy(dx: -1, dy: -1).contains(rect) else { return nil }
+            let box = rect.intersection(crop)
+            guard !box.isEmpty else { return nil }
+            // PDF page space is bottom-left, unrotated. Rotate clockwise
+            // about the visible crop and return top-left display coordinates.
+            switch rotation {
+            case 0:
+                return CGRect(x: box.minX - crop.minX, y: crop.maxY - box.maxY,
+                              width: box.width, height: box.height)
+            case 90:
+                return CGRect(x: box.minY - crop.minY, y: box.minX - crop.minX,
+                              width: box.height, height: box.width)
+            case 180:
+                return CGRect(x: crop.maxX - box.maxX, y: box.minY - crop.minY,
+                              width: box.width, height: box.height)
+            default:
+                return CGRect(x: crop.maxY - box.maxY, y: crop.maxX - box.maxX,
+                              width: box.height, height: box.width)
+            }
+        }
+    }
+}

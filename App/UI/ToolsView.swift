@@ -57,18 +57,18 @@ struct ToolsView: View {
     }
 
     var body: some View {
-        ToolGroup("媒体处理", .compression, .conversion, featured: true)
+        ToolGroup("图片与视频", .compression, .conversion, featured: true)
         let radios = availableRadios
         if let first = radios.first {
             ToolGroup("附近设备", first, radios.dropFirst().first)
         }
-        ToolGroup("专业工具", .cad, .optics)
+        ToolGroup("3D 与光学", .cad, .optics)
     }
 }
 
 enum Tool: String {
     case scan, cards, copies, flows
-    case download, drive, pdf, notes, imageText, table, toPDF, fromPDF, compression, conversion, bluetooth, cad, optics
+    case download, drive, pdf, notes, imageText, table, compression, conversion, bluetooth, cad, optics
     #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
     case nfc
     #endif
@@ -81,14 +81,12 @@ enum Tool: String {
         case .copies: return ("本地副本", "处理记录、批量重命名与 ZIP", "folder")
         case .download: return ("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle")
         case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below")
-        case .pdf: return ("PDF 工具", "整理、压缩、裁剪、水印与签名", "doc.on.doc")
-        case .notes: return ("笔记与转写", "文档摘要、音视频转写与字幕导出", "note.text")
-        case .imageText: return ("批量识字", "按图片顺序合并为一份笔记", "text.viewfinder")
+        case .pdf: return ("PDF 工具", "图片互转、转 Word、整理、压缩与签名", "doc.on.doc")
+        case .notes: return ("笔记与转写", "文档摘要、音视频转文字与字幕", "note.text")
+        case .imageText: return ("批量识字", "识别多张图片，合并为一份笔记", "text.viewfinder")
         case .table: return ("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells")
-        case .toPDF: return (MediaJob.toPDF.rawValue, "调整顺序、纸张与目标大小", "photo.stack")
-        case .fromPDF: return (MediaJob.fromPDF.rawValue, "按页转 PNG、JPG 或拼成一张长图", "doc.richtext")
         case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left")
-        case .conversion: return ("媒体转换", "视频转 GIF、主体抠图和图片转码", "photo.stack")
+        case .conversion: return ("媒体转换", "抠图、转码、提取音频与实况照片转换", "photo.stack")
         case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right")
         case .cad: return ("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube")
         case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture")
@@ -112,8 +110,6 @@ enum Tool: String {
         case .notes: NoteWorkspace()
         case .imageText: NoteWorkspace(images: [])
         case .table: TableExtractorView()
-        case .toPDF: MediaJob.toPDF.destination
-        case .fromPDF: MediaJob.fromPDF.destination
         case .compression: CompressionView()
         case .conversion: MediaConversionView()
         case .bluetooth: BluetoothView()
@@ -144,7 +140,6 @@ extension Tool {
         [
             FileRow(DriveView.canTransfer ? "下载与传输" : "下载", .download, DriveView.canTransfer ? .drive : nil),
             FileRow("文档处理", .pdf, .notes),
-            FileRow("文档转换", .toPDF, .fromPDF),
             FileRow("文字与表格", .imageText, .table),
             FileRow("扫描与证件", .scan, .cards),
             FileRow("文件管理", .copies, .flows)
@@ -162,21 +157,30 @@ extension Tool {
 
     static func owner(of action: DocumentTool) -> Tool {
         switch action {
-        case .compose: return .toPDF
-        case .jpg, .png, .long: return .fromPDF
         case .ocr: return .imageText
         case .table: return .table
         case .filter: return .scan
         case .cards: return .cards
         case .rename, .zip, .unzip, .store: return .copies
-        case .compress, .merge, .split, .extractText, .word, .searchable, .pages, .crop, .watermark, .sign, .ink: return .pdf
+        case .compose, .jpg, .png, .long, .compress, .merge, .split, .extractText, .word, .searchable, .pages, .crop, .watermark, .sign, .ink: return .pdf
         }
     }
 
     func matches(_ query: String) -> Bool {
         let titles = DocumentTool.allCases.filter { Tool.owner(of: $0) == self }
             .map { $0.info.0 + " " + $0.info.1 }
-        let terms = [info.name, info.detail] + titles + (self == .table ? ["表格转 Word", "表格转 DOCX"] : [])
+        let aliases: [String]
+        switch self {
+        case .pdf:
+            aliases = [MediaJob.toPDF.rawValue, MediaJob.fromPDF.rawValue, "文档转换", "PDF 转 TXT", "PDF 转 DOCX",
+                       "图片合成 PDF", "PDF 转 JPEG", "PDF 转照片", "拆分 PDF", "压缩 PDF", "PDF 压缩",
+                       "删除页面", "旋转页面", "页面排序", "PDF 识字", "扫描版 PDF", "PDF 水印", "PDF 签名"]
+        case .table: aliases = ["表格转 Word", "表格转 DOCX", "PDF 转 Excel", "图片转 Excel", "PDF 转表格", "XLSX"]
+        case .imageText: aliases = ["OCR", "图片转文字", "文字识别"]
+        case .copies: aliases = ["文件管理", "历史记录", "解压缩"]
+        default: aliases = []
+        }
+        let terms = [info.name, info.detail] + titles + aliases
         let key = query.filter { !$0.isWhitespace }
         return terms.contains { $0.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(key) }
     }
@@ -184,7 +188,8 @@ extension Tool {
     static func favorites(_ stored: String) -> [Self] {
         var result: [Self] = []
         for key in stored.split(separator: ",").map(String.init) {
-            let destination = DocumentTool(rawValue: key).map { owner(of: $0) } ?? Self(rawValue: key)
+            let destination: Tool? = (key == "toPDF" || key == "fromPDF")
+                ? .pdf : DocumentTool(rawValue: key).map { owner(of: $0) } ?? Self(rawValue: key)
             if let destination, !result.contains(destination) { result.append(destination) }
         }
         return result

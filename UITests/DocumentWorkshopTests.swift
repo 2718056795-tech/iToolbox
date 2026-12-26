@@ -28,14 +28,19 @@
             XCTAssertTrue(elements["tool-PDF 工具"].firstMatch.waitForExistence(timeout: 10))
             XCTAssertFalse(elements["tool-文档工坊"].firstMatch.exists)
             XCTAssertFalse(app.staticTexts["本机处理"].firstMatch.exists)
+            XCTAssertFalse(elements["tool-PDF 转图片"].firstMatch.exists)
+            XCTAssertFalse(elements["tool-多图转 PDF"].firstMatch.exists)
+            XCTAssertFalse(app.staticTexts["文档转换"].firstMatch.exists)
             capture("Home")
             tap("tool-PDF 工具")
             XCTAssertTrue(elements["pdf-action-compress"].firstMatch.waitForExistence(timeout: 8))
-            XCTAssertFalse(elements["pdf-多图转 PDF"].firstMatch.exists)
-            XCTAssertFalse(elements["pdf-PDF 转图片"].firstMatch.exists)
+            for id in ["pdf-toPDF", "pdf-fromPDF", "pdf-action-word", "pdf-action-extractText",
+                       "pdf-action-searchable", "pdf-table-source", "pdf-action-split", "pdf-action-crop",
+                       "pdf-action-watermark", "pdf-action-sign", "pdf-action-ink"] {
+                XCTAssertEqual(elements.matching(identifier: id).count, 1, id)
+            }
             capture("PDF")
-            app.navigationBars["PDF 工具"].buttons.element(boundBy: 0).tap()
-            tap("tool-多图转 PDF")
+            tap("pdf-toPDF")
             tap("media-arrange")
             tap("up")
             capture("Order")
@@ -51,6 +56,7 @@
             tap("done")
             XCTAssertTrue(app.navigationBars["多图转 PDF"].waitForExistence(timeout: 8))
             app.navigationBars["多图转 PDF"].buttons.element(boundBy: 0).tap()
+            app.navigationBars["PDF 工具"].buttons.firstMatch.tap()
             tap("tool-工作流")
             XCTAssertTrue(app.navigationBars["工作流"].waitForExistence(timeout: 10))
             capture("Flows")
@@ -75,6 +81,14 @@
             touch(all["document-folder"].firstMatch)
             touch(all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.pdf")).firstMatch)
             touch(app.buttons["导入已选的 1 项"].firstMatch)
+            let mode = all["word-mode"].firstMatch
+            XCTAssertTrue(mode.waitForExistence(timeout: 15))
+            XCTAssertTrue(mode.label.contains("图文混排") || (mode.value as? String)?.contains("图文混排") == true
+                          || app.staticTexts["图文混排"].firstMatch.exists)
+            let options = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            options.name = "iToolbox-Workshop-WordOptions"
+            options.lifetime = .keepAlways
+            add(options)
             touch(all["process"].firstMatch)
             let file = all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.docx")).firstMatch
             XCTAssertTrue(file.waitForExistence(timeout:20))

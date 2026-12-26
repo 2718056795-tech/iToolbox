@@ -2,6 +2,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension DocumentTool {
+    static let stepGroups: [(title: String, tools: [DocumentTool])] = [
+        ("PDF 格式转换", [.compose, .png, .jpg, .long, .word, .extractText, .searchable]),
+        ("页面与压缩", [.merge, .split, .pages, .crop, .compress]),
+        ("文字与表格", [.ocr, .table]),
+        ("扫描与证件", [.filter, .cards]),
+        ("水印与签名", [.watermark, .ink]),
+        ("文件管理", [.rename, .zip, .unzip])
+    ]
+
     var output: UTType? {
         switch self {
         case .compose, .compress, .merge, .split, .searchable, .pages, .crop, .watermark, .sign: return .pdf
@@ -209,12 +218,17 @@ struct RecipeEditor: View {
                     }
                 }
                 Menu {
-                    ForEach(DocumentTool.allCases.filter { $0 != .sign && $0 != .store }) { tool in
-                        Button(tool.name, systemImage: tool.symbol) {
-                            recipe.steps.append(
-                                DocumentStep(
-                                    tool: tool, target: tool == .compress ? 2_000_000 : 0,
-                                    style: tool == .filter ? .enhance : .original))
+                    ForEach(DocumentTool.stepGroups, id: \.title) { group in
+                        Section(group.title) {
+                            ForEach(group.tools) { tool in
+                                Button(tool.name, systemImage: tool.symbol) {
+                                    recipe.steps.append(
+                                        DocumentStep(
+                                            tool: tool, target: tool == .compress ? 2_000_000 : 0,
+                                            style: tool == .filter ? .enhance : .original,
+                                            wordMode: tool == .word ? .mixed : nil))
+                                }
+                            }
                         }
                     }
                 } label: {

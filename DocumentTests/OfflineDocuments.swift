@@ -36,8 +36,8 @@ final class OfflineDocuments: XCTestCase {
         let files = Tool.files
         XCTAssertEqual(Set(files).count, files.count)
         XCTAssertEqual(files.filter { $0.matches("合并 PDF") }, [.pdf])
-        XCTAssertEqual(files.filter { $0.matches("PDF 转 JPG") }, [.fromPDF])
-        XCTAssertEqual(files.filter { $0.matches("图片转PDF") }, [.toPDF])
+        XCTAssertEqual(files.filter { $0.matches("PDF 转 JPG") }, [.pdf])
+        XCTAssertEqual(files.filter { $0.matches("图片转PDF") }, [.pdf])
         XCTAssertEqual(files.filter { $0.matches("表格转 Excel") }, [.table])
         XCTAssertEqual(files.filter { $0.matches("表格转 Word") }, [.table])
         XCTAssertEqual(files.filter { $0.matches("图片识字") }, [.imageText])
@@ -45,7 +45,15 @@ final class OfflineDocuments: XCTestCase {
             XCTAssertEqual(files.filter { $0 == Tool.owner(of: action) }.count, 1)
         }
         XCTAssertEqual(Tool.favorites("compose,png,jpg,long,ocr,merge,split,crop,zip,unzip"),
-                       [.toPDF, .fromPDF, .imageText, .pdf, .copies])
+                       [.pdf, .imageText, .copies])
+        XCTAssertEqual(Tool.favorites("fromPDF,pdf,toPDF,png,word,notes"), [.pdf, .notes])
+        for key in ["PDF 转图片", "多图转 PDF", "PDF 转长图", "PDF 转 Word", "PDF 转 TXT", "压缩 PDF", "页面排序"] {
+            XCTAssertEqual(files.filter { $0.matches(key) }, [.pdf], key)
+        }
+        XCTAssertEqual(files.filter { $0.matches("PDF 转 Excel") }, [.table])
+        let steps = DocumentTool.stepGroups.flatMap { $0.tools }
+        XCTAssertEqual(Set(steps).count, steps.count)
+        XCTAssertEqual(Set(steps), Set(DocumentTool.allCases).subtracting([.sign, .store]))
     }
 
     func testOrderBudgetAndOriginal() async throws {

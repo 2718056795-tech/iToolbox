@@ -4,7 +4,7 @@
 
 编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步
 ---|---|---|---|---|---|---|---|---|---|---
-01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument|可本地|—|17+|正文、整页图与可编辑表格分别导出，复杂原版式不保真|SDK|Swift 读回、LibreOffice 文字、表格及横竖版面检查|图文融合、段落及多栏阅读顺序
+01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument|可本地|—|17+|图文混排开发中，复杂原版式不保真|SDK|Swift 读回、LibreOffice 文字、表格及横竖版面检查|校正字号、图形分割、段落及多栏阅读顺序
 02 ★|PDF 转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限|SDK|XLSX / CSV 复读及 DOCX 单元格复读|真实票据与混合语言验证
 03|PDF 转 PPT|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|难恢复独立对象。可选整页图像并说明无法逐元素编辑|候选待审|未测|原型验证
 04 ★|PDF 转 JPG/PNG|扩展|PDFRaster 及 JPG 转码|可本地|—|17+|旋转、裁框和透明底|SDK|模拟器重开 JPG、PNG|补 JPG 画质与跨应用验证

@@ -282,12 +282,19 @@ struct ExtraOptions: View {
                     ForEach(WordMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
                 }.accessibilityIdentifier("word-mode")
             } footer: {
-                if step.wordMode == .layout {
-                    Text(tr("按页嵌入图片，保留可见版面。文字不可单独编辑，批注和表单可能不显示。",
-                            "Embed page images. Text is not editable. Annotations and forms may be omitted."))
-                } else {
-                    Text(tr("正文按原页分页，扫描页本机识字。缺字可选整页识字。分栏和字体可能变化。要编辑单元格，请用「提取表格 → Word」。",
-                            "Editable text with local OCR for scans. Try OCR for missing characters. For editable cells, use Extract Tables → Word."))
+                switch step.wordMode ?? .text {
+                case .mixed:
+                    Text(tr("保留图形和可编辑文字。扫描页和复杂区域按图片保留。表格列和字体可能变化。",
+                            "Keep artwork and editable text. Scans and complex areas remain images. Columns and fonts may shift."))
+                case .layout:
+                    Text(tr("按页嵌入图片，文字不可单独编辑。批注和表单可能不显示。",
+                            "Embed page images without editable text. Annotations and forms may be omitted."))
+                case .text:
+                    Text(tr("只导出文字，扫描页自动识字。不含图片和原版式。",
+                            "Export text with local OCR for scans. Images and formatting are omitted."))
+                case .ocr:
+                    Text(tr("逐页重新识别文字，不保留图片。请核对数字和字序。",
+                            "Recognize text on every page without images. Check numbers and reading order."))
                 }
             }
         }

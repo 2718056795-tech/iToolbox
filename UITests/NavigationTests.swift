@@ -125,7 +125,14 @@ final class NavigationTests: XCTestCase {
                 #endif
                 capture("Tools")
             }
-            tap("tool-" + title)
+            if title == "多图转 PDF" || title == "PDF 转图片" {
+                XCTAssertFalse(app.descendants(matching: .any)["tool-" + title].firstMatch.exists)
+                tap("tool-PDF 工具")
+                checkPage("PDF 工具")
+                tap(title == "多图转 PDF" ? "pdf-toPDF" : "pdf-fromPDF")
+            } else {
+                tap("tool-" + title)
+            }
             checkPage(title)
             if title == "3D 文件" || title == "光学文件" {
                 let entry = title == "3D 文件" ? "cad-open" : "optics-import"
@@ -186,6 +193,10 @@ final class NavigationTests: XCTestCase {
                 capture("Notes")
             }
             goBack(title)
+            if title == "多图转 PDF" || title == "PDF 转图片" {
+                checkPage("PDF 工具")
+                goBack("PDF 工具")
+            }
             checkPage(parent)
         }
         tabs["充电"].firstMatch.tap()

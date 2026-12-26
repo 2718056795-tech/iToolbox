@@ -131,7 +131,8 @@ struct Composer: View {
         _step = State(
             initialValue: DocumentStep(
                 tool: launch.tool, target: launch.tool == .compress ? 2_000_000 : 0,
-                style: launch.tool == .filter ? .enhance : .original))
+                style: launch.tool == .filter ? .enhance : .original,
+                wordMode: launch.tool == .word ? .mixed : nil))
     }
     var tool: DocumentTool { step.tool }
     var defaultName: String {

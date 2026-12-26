@@ -2,10 +2,11 @@ import PDFKit
 import UIKit
 
 enum WordMode: String, Codable, CaseIterable {
-    case text, ocr, layout
+    case mixed, text, ocr, layout
     var title: String {
         switch self {
-        case .text: return tr("可编辑正文", "Editable text")
+        case .mixed: return tr("图文混排", "Text and graphics")
+        case .text: return tr("仅文字", "Text only")
         case .ocr: return tr("整页识字", "OCR all pages")
         case .layout: return tr("整页图片", "Page images")
         }
@@ -18,6 +19,9 @@ enum WordExport {
         var outputs = [URL]()
         var recognized = 0
         var blank = 0
+        var imagePages = 0
+        var partialPages = 0
+        var editablePages = 0
         for source in inputs {
             try PDFProcessor.check(progress)
             let url = try DocumentDisk.available(folder, source.stem, "docx")
@@ -25,7 +29,23 @@ enum WordExport {
                 try PDFProcessor.forEachTextPage(source, progress: progress) { index, page in
                     try autoreleasepool {
                         try PDFProcessor.check(progress)
-                        if mode == .layout {
+                        if mode == .mixed {
+                            guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref) else {
+                                throw PDFProcessor.Failure.render(index + 1)
+                            }
+                            let points = try PageEngine.dimensions(page)
+                            let lines = try PDFWordLines.read(page, points: points) ?? []
+                            try PDFProcessor.check(progress)
+                            let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines)
+                            if mixed.lines.isEmpty {
+                                imagePages += 1
+                            } else {
+                                editablePages += 1
+                                if mixed.lines.count < lines.count { partialPages += 1 }
+                            }
+                            try PDFProcessor.check(progress)
+                            try writer.append(mixed: mixed)
+                        } else if mode == .layout {
                             guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref),
                                 let data = UIImage(cgImage: raster).jpegData(compressionQuality: 0.92)
                             else { throw PDFProcessor.Failure.render(index + 1) }
@@ -60,7 +80,18 @@ enum WordExport {
             outputs.append(url)
         }
         var result = DocumentProduct(files: outputs)
-        if mode == .layout {
+        if mode == .mixed {
+            var note = tr("可编辑文字 \(editablePages) 页，整页图片 \(imagePages) 页。",
+                          "Pages with editable text: \(editablePages). Image-only pages: \(imagePages).")
+            if partialPages > 0 {
+                note += tr("其中 \(partialPages) 页的部分文字保留在图片中。",
+                           "Some text remains in graphics on \(partialPages) pages.")
+            }
+            note += imagePages > 0
+                ? tr("需要编辑扫描件文字时请选择「整页识字」。", "Use OCR all pages to edit scanned text.")
+                : tr("请核对图文位置、列对齐和数字。", "Check placement, columns and numbers.")
+            result.notice = note
+        } else if mode == .layout {
             result.notice = tr("每页为一张图片，无法逐字编辑。", "Pages are images without editable text.")
         } else {
             result.notice = tr(

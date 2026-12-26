@@ -7,15 +7,15 @@ enum WordDocument {
     private static let rels = "http://schemas.openxmlformats.org/package/2006/relationships"
     private static let word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private static let drawing = "http://schemas.openxmlformats.org/drawingml/2006"
-    private static let xmlLimit = 8 * 1024 * 1024
+    static let xmlLimit = 8 * 1024 * 1024
     private static let pageWidth = 12_240 // twips
     private static let margin = 1_440
-    private struct Failure: LocalizedError {
+    struct Failure: LocalizedError {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
     }
-    private static let large = Failure("正文过长，请分段提取页面后再转 Word。")
-    private static let invalid = Failure("无法写出完整 Word 文档，请检查所选页面和可用空间。")
+    static let large = Failure("正文过长，请分段提取页面后再转 Word。")
+    static let invalid = Failure("无法写出完整 Word 文档，请检查所选页面和可用空间。")
 
     struct Writer {
         fileprivate var archive: OfficeArchive
@@ -23,10 +23,12 @@ enum WordDocument {
         fileprivate var hasEditableContent = false
         fileprivate var sizes: [CGSize] = []
         fileprivate var count = 0
+        fileprivate var mixedSection: String?
+        fileprivate var graphicCount = 0
 
         mutating func append(text input: String) throws {
             try Task.checkCancellation()
-            guard sizes.isEmpty, input.utf8.count <= xmlLimit else { throw large }
+            guard sizes.isEmpty, mixedSection == nil, input.utf8.count <= xmlLimit else { throw large }
             let lines = input.replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
             guard lines.count < 60_000 else { throw large }
@@ -150,9 +152,166 @@ enum WordDocument {
             count += 1
         }
 
+        /// Hold back only the last section properties. Earlier sections end
+        /// inside a paragraph, the final one is a direct child of w:body.
+        mutating func append(mixed page: WordPage) throws {
+            try Task.checkCancellation()
+            guard count == 0 || mixedSection != nil else { throw invalid }
+            guard page.lines.count <= 16_384, page.graphics.count <= 4092 - graphicCount else { throw large }
+            let layout = try WordLayout(page)
+            if let section = mixedSection {
+                text += spacer(20, section: section)
+            }
+            let orientation = layout.width > layout.height ? "landscape" : "portrait"
+            mixedSection = """
+                <w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
+                <w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>
+                """
+            count += 1
+            // One page-relative anchor per crop, independent of the text flow.
+            text += paragraphStart(20)
+            for image in page.graphics {
+                try Task.checkCancellation()
+                graphicCount += 1
+                let id = graphicCount
+                try archive.add("word/media/image\(id).png", image.png)
+                let unit = layout.scale * 12_700
+                let x = Int((image.rect.minX * unit).rounded())
+                let y = Int((image.rect.minY * unit).rounded())
+                let cx = max(1, Int((image.rect.width * unit).rounded()))
+                let cy = max(1, Int((image.rect.height * unit).rounded()))
+                text += """
+                    <w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="\(id)" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">
+                    <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>\(x)</wp:posOffset></wp:positionH>
+                    <wp:positionV relativeFrom="page"><wp:posOffset>\(y)</wp:posOffset></wp:positionV>
+                    <wp:extent cx="\(cx)" cy="\(cy)"/><wp:wrapNone/><wp:docPr id="\(id)" name="Image \(id)"/>
+                    <a:graphic><a:graphicData uri="\(drawing)/picture"><pic:pic>
+                    <pic:nvPicPr><pic:cNvPr id="\(id)" name="image\(id).png"/><pic:cNvPicPr/></pic:nvPicPr>
+                    <pic:blipFill><a:blip r:embed="rId\(id)"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+                    <pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="\(cx)" cy="\(cy)"/></a:xfrm>
+                    <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>
+                    </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>
+                    """
+                guard text.utf8.count <= xmlLimit else { throw large }
+            }
+            text += "</w:p>"
+            var cursor = 20
+            var index = 0
+            while index < layout.rows.count {
+                try Task.checkCancellation()
+                let row = layout.rows[index]
+                if row.top > cursor { text += spacer(row.top - cursor) }
+                if row.cells.count == 1 {
+                    try paragraph(row.cells[0], height: row.height, left: 0, right: layout.width, scale: layout.scale)
+                    index += 1
+                } else {
+                    let table = layout.table(at: index)
+                    try appendRows(layout, range: index..<table.end, edges: table.edges)
+                    index = table.end
+                }
+                let last = layout.rows[index - 1]
+                cursor = last.top + last.height
+                guard text.utf8.count <= xmlLimit else { throw large }
+            }
+            guard text.utf8.count <= xmlLimit else { throw large }
+        }
+
+        private func paragraphStart(_ height: Int, alignment: String = "", section: String = "") -> String {
+            """
+            <w:p><w:pPr><w:widowControl w:val="0"/><w:snapToGrid w:val="0"/>
+            <w:spacing w:before="0" w:after="0" w:line="\(height)" w:lineRule="exact"/>
+            \(alignment)<w:rPr><w:sz w:val="2"/></w:rPr>\(section)</w:pPr>
+            """
+        }
+
+        private func spacer(_ height: Int, section: String = "") -> String {
+            paragraphStart(height, section: section) + "</w:p>"
+        }
+
+        private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int]) throws {
+            text += """
+                <w:tbl><w:tblPr><w:tblW w:w="\(layout.width)" w:type="dxa"/><w:tblBorders>
+                """
+            for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+                text += "<w:\(edge) w:val=\"nil\"/>"
+            }
+            text += "</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar>"
+            for edge in ["top", "left", "bottom", "right"] {
+                text += "<w:\(edge) w:w=\"0\" w:type=\"dxa\"/>"
+            }
+            text += "</w:tblCellMar></w:tblPr><w:tblGrid>"
+            for (left, right) in zip(edges, edges.dropFirst()) {
+                text += "<w:gridCol w:w=\"\(right - left)\"/>"
+            }
+            text += "</w:tblGrid>"
+            for i in range {
+                try Task.checkCancellation()
+                let row = layout.rows[i]
+                let height = i + 1 < range.upperBound ? layout.rows[i + 1].top - row.top : row.height
+                text += """
+                    <w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="\(height)" w:hRule="exact"/></w:trPr>
+                    """
+                var column = 0
+                for cell in row.cells {
+                    while column + 2 < edges.count, edges[column + 1] <= cell.left {
+                        text += cellStart(edges[column + 1] - edges[column], span: 1) + spacer(20) + "</w:tc>"
+                        column += 1
+                    }
+                    let first = column
+                    while column + 2 < edges.count, edges[column + 1] < cell.right { column += 1 }
+                    let left = edges[first], right = edges[column + 1]
+                    text += cellStart(right - left, span: column - first + 1)
+                    try paragraph(cell, height: row.height, left: left, right: right, scale: layout.scale)
+                    text += "</w:tc>"
+                    column += 1
+                }
+                while column + 1 < edges.count {
+                    text += cellStart(edges[column + 1] - edges[column], span: 1) + spacer(20) + "</w:tc>"
+                    column += 1
+                }
+                text += "</w:tr>"
+                guard text.utf8.count <= xmlLimit else { throw large }
+            }
+            text += "</w:tbl>"
+        }
+
+        private func cellStart(_ width: Int, span: Int) -> String {
+            let merge = span > 1 ? "<w:gridSpan w:val=\"\(span)\"/>" : ""
+            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)</w:tcPr>"
+        }
+
+        private mutating func paragraph(
+            _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat
+        ) throws {
+            let amount = left > 0 && cell.runs.last?.text.last?.isNumber == true
+            let indent = amount ? max(0, right - cell.right) : max(0, cell.left - left)
+            let alignment = amount ? "right" : "left"
+            text += paragraphStart(height, alignment: """
+                <w:ind w:\(alignment)="\(indent)"/><w:jc w:val="\(alignment)"/>
+                """)
+            let percent = try cell.widthPercent(available: right - left - indent, height: height, scale: scale)
+            let stretch = percent < 100 ? "<w:w w:val=\"\(percent)\"/>" : ""
+            var previous: WordLine?
+            for line in cell.runs {
+                let halfPoints = cell.halfPoints(line, height: height, scale: scale)
+                let color = String(format: "%06X", line.color & 0xffffff)
+                let bold = line.bold ? "<w:b/>" : ""
+                text += """
+                    <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>\(bold)<w:color w:val="\(color)"/>
+                    \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
+                    """
+                if let previous, line.rect.minX - previous.rect.maxX > line.fontSize * 0.12,
+                    previous.text.last?.isWhitespace == false, line.text.first?.isWhitespace == false { text += " " }
+                try appendRunText(line.text)
+                text += "</w:t></w:r>"
+                previous = line
+            }
+            text += "</w:p>"
+        }
+
         mutating func append(jpeg: Data, points: CGSize) throws {
             try Task.checkCancellation()
-            guard text.isEmpty, jpeg.starts(with: [0xff, 0xd8]), jpeg.suffix(2).elementsEqual([0xff, 0xd9]),
+            guard mixedSection == nil, text.isEmpty, jpeg.starts(with: [0xff, 0xd8]), jpeg.suffix(2).elementsEqual([0xff, 0xd9]),
                 points.width.isFinite, points.height.isFinite, min(points.width, points.height) > 0,
                 max(points.width, points.height) < 30000
             else { throw invalid }
@@ -199,15 +358,15 @@ enum WordDocument {
 
         fileprivate mutating func finish() throws -> Data {
             guard count > 0 else { throw invalid }
-            guard hasEditableContent || !sizes.isEmpty else {
+            guard hasEditableContent || !sizes.isEmpty || mixedSection != nil else {
                 throw Failure("所选页面没有可识别的正文。可改选「整页图片」保留可见内容。")
             }
             let body =
                 sizes.isEmpty
-                ? text + """
+                ? text + (mixedSection ?? """
                     <w:sectPr><w:pgSz w:w="\(pageWidth)" w:h="15840"/>
                     <w:pgMar w:top="\(margin)" w:right="\(margin)" w:bottom="\(margin)" w:left="\(margin)" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
-                    """ : imageBody()
+                    """) : imageBody()
             let xml = """
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
                 <w:document xmlns:w="\(word)" xmlns:r="\(office)" xmlns:wp="\(drawing)/wordprocessingDrawing" xmlns:a="\(drawing)/main" xmlns:pic="\(drawing)/picture"><w:body>
@@ -220,6 +379,7 @@ enum WordDocument {
                 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
                 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
                 <Default Extension="xml" ContentType="application/xml"/>
+                <Default Extension="png" ContentType="image/png"/>
                 <Default Extension="jpg" ContentType="image/jpeg"/>
                 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
                 </Types>
@@ -229,11 +389,12 @@ enum WordDocument {
                 """
                 <Relationships xmlns="\(rels)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="word/document.xml"/></Relationships>
                 """)
-            if !sizes.isEmpty {
+            if !sizes.isEmpty || graphicCount > 0 {
                 var links = "<Relationships xmlns=\"\(rels)\">"
-                for number in 1...count {
+                for number in 1...(graphicCount > 0 ? graphicCount : count) {
+                    let file = graphicCount > 0 ? "image\(number).png" : "page\(number).jpg"
                     links += """
-                        <Relationship Id="rId\(number)" Type="\(office)/image" Target="media/page\(number).jpg"/>
+                        <Relationship Id="rId\(number)" Type="\(office)/image" Target="media/\(file)"/>
                         """
                 }
                 try archive.add("word/_rels/document.xml.rels", links + "</Relationships>")

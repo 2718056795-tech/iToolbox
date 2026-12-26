@@ -232,6 +232,26 @@ def saved_photos():
 
 @check
 def word_output():
+    if "--before-mixed" not in sys.argv:
+        path = root/"mixed.docx"
+        with ZipFile(path) as z:
+            assert z.testzip() is None
+            pngs = [np.asarray(Image.open(BytesIO(z.read(k))).convert("RGB"))
+                    for k in z.namelist() if k.startswith("word/media/") and k.endswith(".png")]
+        assert len(pngs) >= 4
+        assert any(im.shape[0] < 200 and (im[:, :, 0] > 240).mean() > .9
+                   and (im[:, :, 2] < 20).mean() > .9 for im in pngs), "Logo not separate"
+        assert any((im[:, :, 2] > 230).mean() > .9 and (im[:, :, 0] < 25).mean() > .9
+                   and im.shape[0] > 50 for im in pngs), "Blue banner missing"
+        doc = Document(path)
+        assert len(doc.sections) == 2 and doc.sections[1].page_width > doc.sections[1].page_height
+        cells = [cell for t in doc.tables for row in t.rows for cell in row.cells]
+        assert any(c.text == "17.25" for c in cells)
+        cell = next(c for c in cells if c.text == "A001")
+        cell.text = "B002"
+        saved = BytesIO()
+        doc.save(saved)
+        assert any(c.text == "B002" for t in Document(saved).tables for row in t.rows for c in row.cells)
     for name in ["editable", "layout", "scan", "photos"]:
         path = root/f"{name}.docx"
         with ZipFile(path) as z:

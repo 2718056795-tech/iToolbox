@@ -1,0 +1,158 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+import XCTest
+@testable import ToolboxCore
+
+final class WordLayoutTests: XCTestCase {
+    private let portrait = CGSize(width: 612, height: 792)
+    private let blue = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGMU8VzBQAgwEVQxqmgAFAEA2KkBHQF5VL0AAAAASUVORK5CYII=")!
+    private let orange = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGP8UavGQAgwEVQxqmgAFAEA3RoBswPVpggAAAAASUVORK5CYII=")!
+
+    private func destination() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        return folder.appendingPathComponent("sample.docx")
+    }
+
+    private func line(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat = 60) -> WordLine {
+        WordLine(text: text, rect: CGRect(x: x, y: y, width: width, height: 14),
+                 fontSize: 12, bold: false, color: 0x10203A)
+    }
+
+    private func xml(_ data: Data, _ part: String = "word/document.xml") throws -> String {
+        let bytes = try OfficeText.archiveMember(data, name: part)
+        let parser = XMLParser(data: bytes)
+        XCTAssertTrue(parser.parse(), parser.parserError?.localizedDescription ?? part)
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    func testIndependentArtworkAndPageSections() throws {
+        let url = try destination()
+        let banner = WordGraphic(png: blue, rect: CGRect(x: 0, y: 40, width: 612, height: 40))
+        let logo = WordGraphic(png: orange, rect: CGRect(x: 24, y: 45, width: 30, height: 30))
+        let rule = WordGraphic(png: blue, rect: CGRect(x: 3, y: 8, width: 700, height: 0.5))
+        let title = WordLine(text: "Order <A> & B", rect: CGRect(x: 70, y: 48, width: 180, height: 24),
+                             fontSize: 20, bold: true, color: 0xFFFFFF)
+        try WordDocument.write(to: url) { writer in
+            try writer.append(mixed: WordPage(points: portrait, lines: [title], graphics: [banner, logo]))
+            try writer.append(mixed: WordPage(points: CGSize(width: 792, height: 612), lines: [], graphics: [rule]))
+            try writer.append(mixed: WordPage(points: portrait, lines: [], graphics: []))
+            try writer.append(mixed: WordPage(points: portrait, lines: [line("Body", 40, 80)], graphics: []))
+        }
+        let bytes = try Data(contentsOf: url)
+        let doc = try xml(bytes)
+        let rels = try xml(bytes, "word/_rels/document.xml.rels")
+        XCTAssertTrue(try xml(bytes, "[Content_Types].xml").contains("image/png"))
+        for (i, item) in [banner, logo, rule].enumerated() {
+            let path = "media/image\(i + 1).png"
+            XCTAssertEqual(try OfficeText.archiveMember(bytes, name: "word/" + path), item.png)
+            XCTAssertTrue(rels.contains("Target=\"\(path)\""))
+            XCTAssertTrue(doc.contains("r:embed=\"rId\(i + 1)\""))
+            XCTAssertTrue(doc.contains("<wp:docPr id=\"\(i + 1)\""))
+        }
+        XCTAssertEqual(doc.components(separatedBy: "<wp:anchor ").count - 1, 3)
+        XCTAssertEqual(doc.components(separatedBy: #"behindDoc="1""#).count - 1, 3)
+        XCTAssertEqual(doc.components(separatedBy: #"relativeFrom="page""#).count - 1, 6)
+        XCTAssertTrue(doc.contains("<wp:posOffset>508000</wp:posOffset>"))
+        XCTAssertTrue(doc.contains(#"<wp:extent cx="8890000" cy="6350"/>"#))
+        XCTAssertFalse(doc.contains("wp:inline"))
+        XCTAssertFalse(doc.contains("txbxContent"))
+        XCTAssertTrue(doc.contains("Order &lt;A&gt; &amp; B"))
+        XCTAssertTrue(doc.contains(#"<w:b/><w:color w:val="FFFFFF"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:sz w:val="40"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: "</w:sectPr></w:pPr>").count - 1, 3)
+        XCTAssertTrue(doc.hasSuffix("</w:sectPr></w:body></w:document>"))
+        XCTAssertTrue(doc.contains(#"<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: #"w:orient="portrait""#).count - 1, 3)
+    }
+
+    func testEditableTableReadingOrderGapsAndAmounts() throws {
+        let url = try destination()
+        let page = WordPage(points: portrait, lines: [
+            line("2.00", 530, 120, 25), line("1,250.00", 505, 100.5, 50), line("Qty", 340, 80),
+            line("Item", 50, 80), line("3", 350, 100), line("Amount", 495, 80),
+            line("A long description that needs condensing", 50, 100, 170),
+            line("Extra", 50, 120), line("Notes", 50, 180), line("Invoice", 50, 20)
+        ], graphics: [])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertEqual(doc.components(separatedBy: "<w:tbl>").count - 1, 1)
+        XCTAssertEqual(doc.components(separatedBy: "<w:tr>").count - 1, 3)
+        XCTAssertEqual(doc.components(separatedBy: "<w:tc>").count - 1, 9)
+        XCTAssertTrue(doc.contains(#"<w:tblLayout w:type="fixed"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:insideH w:val="nil"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:trHeight w:val="400" w:hRule="exact"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:color w:val="10203A"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:w w:val=""#))
+        XCTAssertEqual(doc.components(separatedBy: #"<w:ind w:right="1140"/><w:jc w:val="right"/>"#).count - 1, 2)
+        var rest = doc[...]
+        for token in ["Invoice", "<w:tbl>", "Item", "Qty", "Amount", "A long", ">3</w:t>", "1,250.00",
+                      "Extra", "2.00", "</w:tbl>", "Notes"] {
+            let range = try XCTUnwrap(rest.range(of: token), token)
+            rest = rest[range.upperBound...]
+        }
+    }
+
+    func testLargeSheetScalesAllCoordinatesAndSmallRunsStayTogether() throws {
+        let size = CGSize(width: 3160, height: 2000)
+        let page = WordPage(points: size, lines: [line("two", 203, 150), line("one", 100, 150, 100)],
+                            graphics: [WordGraphic(png: blue, rect: CGRect(x: 100, y: 100, width: 200, height: 50))])
+        let url = try destination()
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains(#"w:w="31600" w:h="20000""#))
+        XCTAssertTrue(doc.contains(#"<wp:extent cx="1270000" cy="317500"/>"#))
+        XCTAssertTrue(doc.contains("<wp:posOffset>635000</wp:posOffset>"))
+        XCTAssertTrue(doc.contains(#"<w:ind w:left="1000"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:sz w:val="12"/>"#))
+        XCTAssertFalse(doc.contains("<w:tbl>"))
+        XCTAssertTrue(doc.contains("> two</w:t>"))
+    }
+
+    func testInvalidGeometryMediaAndLimitsLeaveNoFiles() throws {
+        let url = try destination()
+        let box = CGRect(x: 0, y: 0, width: 12, height: 12)
+        let normal = line("ok", 10, 10)
+        for page in [
+            WordPage(points: .zero, lines: [normal], graphics: []),
+            WordPage(points: CGSize(width: CGFloat.infinity, height: 500), lines: [], graphics: []),
+            WordPage(points: portrait, lines: [line("bad", .nan, 100)], graphics: []),
+            WordPage(points: portrait, lines: [line("bad", 10, 0, -.infinity)], graphics: []),
+            WordPage(points: portrait, lines: [WordLine(text: "!", rect: box, fontSize: .nan, bold: false, color: 0)], graphics: []),
+            WordPage(points: portrait, lines: [], graphics: [WordGraphic(png: Data(), rect: box)]),
+            WordPage(points: portrait, lines: [], graphics: [WordGraphic(png: blue, rect: .infinite)]),
+            WordPage(points: portrait, lines: Array(repeating: normal, count: 70_000), graphics: []),
+            WordPage(points: portrait, lines: [line(String(repeating: "&", count: 1_700_000), 20, 80)], graphics: [])
+        ] {
+            XCTAssertThrowsError(try WordDocument.write(to: url) { writer in
+                try writer.append(mixed: WordPage(points: portrait, lines: [normal], graphics: []))
+                try writer.append(mixed: page)
+            })
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), [])
+    }
+
+    func testCancellationBetweenPagesCleansUpArchive() async throws {
+        let url = try destination()
+        let page = WordPage(points: portrait, lines: [], graphics: [
+            WordGraphic(png: blue, rect: CGRect(origin: .zero, size: portrait))
+        ])
+        let task = Task {
+            try WordDocument.write(to: url) { writer in
+                try writer.append(mixed: page)
+                withUnsafeCurrentTask { $0?.cancel() }
+                try writer.append(mixed: page)
+            }
+        }
+        do {
+            try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), [])
+    }
+}
