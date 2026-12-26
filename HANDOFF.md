@@ -15,6 +15,7 @@
 | 4 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0155d29f51ebab6fb745a089c4cf86d7d2d72e0d](https://github.com/2718056795-tech/iToolbox/commit/0155d29f51ebab6fb745a089c4cf86d7d2d72e0d) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 4 轮审核记录与历史链接索引 |
 | 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
 | 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字样式、细线线宽和涂黑脱敏 |
+| 6 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d9e0eea7008ff745539de9fc8bb13c1bba186d0e](https://github.com/2718056795-tech/iToolbox/commit/d9e0eea7008ff745539de9fc8bb13c1bba186d0e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 白字采样顺序、DOCX 搜索和独立页脚 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -62,12 +63,18 @@
 - 图文混排保留加粗、斜体和文字颜色。矢量细线按 PDF 里的 `sc`/`SC` 颜色和源线宽写出。
 - PDF 工具新增「涂黑脱敏」。匹配文字从页面上去掉，被涂黑的页变成图片。原有水印、压缩和页面整理都还在。
 
+## Round 6 已改
+
+- 图文混排先测量文字，再清除色带。深底白字不再让整页退回图片。
+- 搜索 `DOCX` 只进入 PDF 工具。
+- 页底文字写入独立 footer。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。没有 Xcode、模拟器、soffice。
 
-- `swift test`：**487 项通过，0 失败**。
-- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽和透明 PNG。`SKIP PDF rendering (soffice not found)`。
+- `swift test`：**489 项通过，0 失败**。
+- `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
 - Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
 - 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、UI 测试、第 51 版 IPA、`dev-latest` 发布。
 

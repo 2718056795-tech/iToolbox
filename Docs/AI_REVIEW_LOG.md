@@ -17,6 +17,7 @@
 | 4 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0155d29f51ebab6fb745a089c4cf86d7d2d72e0d](https://github.com/2718056795-tech/iToolbox/commit/0155d29f51ebab6fb745a089c4cf86d7d2d72e0d) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 4 轮根因、实测和历史链接索引 |
 | 4 索引 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [8d32cf440671582f8f8923409a0abf01452469a7](https://github.com/2718056795-tech/iToolbox/commit/8d32cf440671582f8f8923409a0abf01452469a7) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 把审核记录提交补进索引 |
 | 5 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [6bdb62ec7268f00a011b521810eccb8b21e62f6e](https://github.com/2718056795-tech/iToolbox/commit/6bdb62ec7268f00a011b521810eccb8b21e62f6e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 文字加粗、斜体和颜色，细线按源线宽，新增涂黑脱敏 |
+| 6 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d9e0eea7008ff745539de9fc8bb13c1bba186d0e](https://github.com/2718056795-tech/iToolbox/commit/d9e0eea7008ff745539de9fc8bb13c1bba186d0e) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 修复深底白字被提前清除、DOCX 搜索误入表格，页脚改为独立 footer |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -327,6 +328,37 @@
 1. 在 macOS 上用合成 PDF 核对加粗、白字和 0.2 pt 细线是否从 PDFKit 进入 DOCX。
 2. 涂黑一份带可检索文字的合成 PDF，确认导出后搜不到原文，未涂黑页仍可复制。
 3. 继续看 PR 的模拟器结果。
+
+## 13. Round 6 记录
+
+对照样例仍只做本地统计，没有写入原文。本轮统计：1 页 A4，25 处加粗，0 处斜体，3 种文字颜色，1 张图，底部区域内 1 处文字。
+
+### 13.1 macOS DocumentTests 的两个失败
+
+`testWordGraphicsAndEditableCells` 在 `4774737` 和 `f356fd7` 上都失败，断言没有改。合成 PDF 的蓝条上有白字 `REPORT`。第 2 轮起，`PDFWordArtwork.compose` 会先把识别出的色带和原图涂成白色，再判断文字墨色。白字和白底没有对比，墨色采样失败。失败的行超过三分之一后，整页退回图片，所以 `<w:tbl>`、`REPORT`、`A001`、`17.25` 一起消失，PNG 关系也变少。
+
+修复：先在原页面上测量文字，再清除色带和原图，最后擦掉已经写成可编辑文字的墨迹。`WordPageAssembly` 用 Linux 测试锁住这个顺序：深底白字在清除前可见，清除后不可见。
+
+`testFilesRoutesAndLegacyPins` 要求搜索 `DOCX` 只进入 PDF 工具。表格别名里有「表格转 DOCX」，子串匹配把表格工具也算进去。已去掉这条别名。搜「表格转 Word」仍进入提取表格。
+
+### 13.2 页脚
+
+靠近页底 36 pt 内的文字写入 `word/footer1.xml`，节属性引用该页脚，并留出底边距。正文不再把页脚排在最后一行。`check-word.sh` 会同时读正文和页脚。
+
+没有做 `vMerge`。双语标签仍是上下两行，合并单元格要改表格网格，这轮没有动。
+
+### 13.3 实测
+
+- `swift test`：**489 项通过，0 失败**。
+- `bash scripts/check-word.sh`：tables / editable / layout / mixed 通过。mixed 的页脚在 footer 中。仍跳过 soffice。
+- Python 校验脚本语法检查通过。
+- 修复后的 macOS DocumentTests 要等本提交的 CI。Linux 不能跑 PDFKit。
+
+### 13.4 下一轮
+
+1. 确认 documents 任务里这两条测试通过。
+2. 用合成 PDF 在模拟器上再转一次带白字蓝条的页面。
+3. 双语标签的纵向合并单元格。
 
 ## 10. 下一轮优先级
 
