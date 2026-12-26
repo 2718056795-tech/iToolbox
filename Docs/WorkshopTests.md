@@ -8,9 +8,22 @@
 
 [未签名兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/0c00f665d3a53e66eeb0895e7795d963df625eb2/Downloads/iToolbox-compatible.ipa) 为 iPhone arm64、iOS 17.0 起，Xcode 26.3（17C529）、iPhoneOS 26.2 SDK。9,020,452 字节，SHA-256 为 `b5fd386b28608f53c07fc5aef5ef1e1874b183a8222afd3e41d7159c2d7a8a48`。完成包内检查、Mach-O 和版本核对。dev 与固定直链分别下载，比对结果与 Actions 产物逐字节一致。
 
+[独立版，登录 GitHub 下载并解开外层 ZIP](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987137/artifacts/17903538821) 为 9,196,282 字节，SHA-256 为 `aae8f0d9bf001ce547f297420288163cfc71673f4e8eced0e0b0d4d268aa91c0`。同一 SDK 构建，iPhone arm64，未签名。下载后通过脚本、包版本和架构检查，包含 Receive 和 ToolboxWidget，主应用与扩展的 SharedGroup 一致。真机需另行配置签名与 App Group。
+
+- [设备打包与测试](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987137/job/160540827307)完成。macOS 核心测试 503 项通过，0 失败，另通过无线 U 盘本机回环测试。核心测试在各平台有重叠，不把 Linux 和 Mac 项数相加。
 - Linux Swift 6.3.1 调试配置 454 项通过。新增旋转页和已有裁边、大小不变及小于 0.1% 的差异、表格跨页标记和整行拆分标记。重新用 openpyxl 和 CSV 独立读取器检查输出，原数值和前导零保留。
 - Xcode 26.6，iOS 26.5，iPhone 15 Pro Max 模拟器。工坊 7 项处理测试和 1 项界面测试全部通过。新增同一工作流处理两份 PDF，核对左边 25%、上边 10% 的裁边结果和未修改的源文件。
 - 界面测试重新生成两页 PDF。原图中 Page 2 已移至第一项，预览顶部只显示 68 KB，保存后出现系统分享按钮。对比第 42 版的「−0%」已消失。核对以下 5 张截图的主要内容、顺序和主操作。相机、真实票据与跨应用收发仍待真机验证。
+
+### 常规回归
+
+[GitHub Actions 实时结果](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087) · [导航复测](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160565240403) · [排版复测](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160565240117)
+
+- iOS 26.2 的[媒体组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160540827105) 8 项通过。[导入与摘要组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160540827154) 14 项通过，包括全部 12 项文件导入。系统未生成设备摘要，跳过 1 项，已验证本机摘录和恢复原文。
+- 首次调度的导航和排版任务因 macOS 托管机器容量不足被取消，未开始测试。换用 iOS 26.5 的[导航组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160554524149) 19 项通过、1 项跳过、1 项失败。工坊排序、预览、保存和工作流通过。系统英语语音包不可用，跳过语音用例。笔记思维导图的折叠按钮存在，但滑动后仍不可点击。
+- 同轮[排版组](https://github.com/2718056795-tech/iToolbox/actions/runs/51924987087/job/160554523845) 11 项通过、2 项失败。3D 图层恢复「全部显示」等待超时，下一项启动系统文件选择器前未能终止上一进程。不能据此确认是运行环境还是应用问题。上述两组用同一应用提交在另一批机器复测，最终状态见上方实时结果。未修改这三条测试或对应的原有功能。
+
+### 工坊专项原始画面
 
 |文档工坊|顺序和纸型|预览|
 |:---:|:---:|:---:|
