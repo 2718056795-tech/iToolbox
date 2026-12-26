@@ -21,26 +21,27 @@ jobs:
       fail-fast: false
       matrix:
         # An appearance-only check covers dark and light pages, large type,
-        # segmented controls and media selections. Normal dev pushes run all four.
+        # PDF sheets, segmented controls and media selections. Normal dev pushes run all four.
         suite: >-
           ${{ fromJSON(
-            contains(github.event.head_commit.message, '[ui-appearance]') && '["layout","media"]' ||
+            contains(github.event.head_commit.message, '[ui-appearance]') && '["layout","navigation","media"]' ||
             contains(github.event.head_commit.message, '[ui-media]') && '["media"]' ||
             contains(github.event.head_commit.message, '[ui-imports]') && '["imports"]' ||
             '["layout","navigation","imports","media"]') }}
     concurrency:
       group: itoolbox-${{ matrix.suite == 'navigation' && 'workspaces' || matrix.suite }}-macos-15-${{ github.ref }}
       cancel-in-progress: false
-    # An explicit marker lets file-import tests use Intel during Arm queue outages.
+    # The explicit Intel fallback also covers the PDF and appearance suites.
     # Use the alternate standard pool for appearance checks without waiting
     # for unrelated jobs to finish when the macos-15 queue is at capacity.
     runs-on: >-
       ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') &&
-        matrix.suite == 'imports' && 'macos-15-intel' ||
+        (matrix.suite == 'imports' || contains(github.event.head_commit.message, '[ui-appearance]')) &&
+        'macos-15-intel' ||
         (github.run_attempt == 2 || github.run_attempt == 4 ||
         (github.run_attempt == 1 && contains(github.event.head_commit.message, '[ui-appearance]'))) &&
         'macos-26' || 'macos-15' }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || 60 }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       ITB_SAMPLE_CREATION: ${{ contains(github.event.head_commit.message, '[individual-files]') && 'individual' || 'folder' }}
@@ -56,7 +57,7 @@ jobs:
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
         # Includes cold boot, the Files picker and both document workspaces.
-        timeout-minutes: 50
+        timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || 50 }}
         run: ./scripts/navigation.sh "${{ matrix.suite }}"
       - name: Export simulator screenshots
         if: ${{ !cancelled() }}
