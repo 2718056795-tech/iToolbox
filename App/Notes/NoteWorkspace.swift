@@ -36,6 +36,7 @@ struct NoteWorkspace: View {
 
     private var locale: Locale { resources.locale }
     private var inlineNotice: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
+    private var openedFromDownload: Bool { movie != nil || !(images ?? []).isEmpty }
     private var stage: Stage {
         if session.title.isEmpty { return .source }
         return session.unfinished == nil ? .editor : .recovery
@@ -108,11 +109,22 @@ struct NoteWorkspace: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(images == nil ? "笔记与转写" : "批量识字")
         .navigationBarTitleDisplayMode(.inline)
-        .loadedWorkspace(active: stage != .source, trashTitle: "清除当前笔记",
+        .loadedWorkspace(active: stage != .source && !openedFromDownload, trashTitle: "清除当前笔记",
                          trashIdentifier: "notes-trash",
                          back: { clearing = true },
                          trash: { clearing = true })
         .toolbar {
+            if openedFromDownload && stage != .source {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { clearing = true } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .disabled(session.busy)
+                    .accessibilityLabel("清除当前笔记")
+                    .accessibilityIdentifier("notes-trash")
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !session.title.isEmpty {
                     Button {
@@ -123,6 +135,7 @@ struct NoteWorkspace: View {
                     }
                     .disabled(session.busy)
                     .accessibilityIdentifier("notes-resources")
+                    Button("新建") { clearing = true }.disabled(session.busy)
                 }
             }
             ToolbarItemGroup(placement: .keyboard) {

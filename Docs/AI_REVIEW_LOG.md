@@ -559,6 +559,8 @@ Linux `swift test` 691 项通过。`bash scripts/check-word.sh` 通过，其中 
 
 Linux `swift test` 691 项通过。`bash scripts/check-word.sh` 通过，PDF 渲染因本机没有 soffice 而跳过。本机没有 iOS 模拟器，界面测试需在 macOS 上重跑。
 
+`ab83307` 的媒体界面测试失败两处：转写页去掉了「新建」，下载后的字幕页返回没有回到链接结果。已恢复「新建」。从链接下载进入的笔记、GIF 和无线 U 盘保留系统返回，回到下载结果。
+
 ## 10. 下一轮优先级
 
 1. P0：macOS 跑通 workshop 与导入 UI 测试，并用脱敏合成 PDF 验证原图提取和单页打印。

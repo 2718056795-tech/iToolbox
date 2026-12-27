@@ -255,10 +255,22 @@ struct DriveView: View {
         }
         .toolboxList()
         .navigationTitle("无线 U 盘")
-        .loadedWorkspace(active: drive.server != nil || !drive.sending.isEmpty || !drive.received.isEmpty,
+        .loadedWorkspace(active: downloads.isEmpty && (drive.server != nil || !drive.sending.isEmpty || !drive.received.isEmpty),
                          trashTitle: "清除本次传输", trashIdentifier: "drive-trash",
                          back: { drive.clearSession() },
                          trash: { drive.clearSession() })
+        .toolbar {
+            if !downloads.isEmpty && (drive.server != nil || !drive.sending.isEmpty || !drive.received.isEmpty) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { drive.clearSession() } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .accessibilityLabel("清除本次传输")
+                    .accessibilityIdentifier("drive-trash")
+                }
+            }
+        }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             FileImportSample.preparePasteIfRequested()

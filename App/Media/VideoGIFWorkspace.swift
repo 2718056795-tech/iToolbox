@@ -145,11 +145,22 @@ struct VideoGIFWorkspace: View {
         .background(ToolboxBackdrop())
         .tint(.toolboxTint)
         .navigationBarTitleDisplayMode(.inline)
-        .loadedWorkspace(active: session.input != nil, trashTitle: "清除当前视频",
+        .loadedWorkspace(active: session.input != nil && download == nil, trashTitle: "清除当前视频",
                          trashIdentifier: "gif-trash",
                          back: { session.clear() },
                          trash: { session.clear() })
         .toolbar {
+            if download != nil && session.input != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { session.clear() } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .disabled(session.busy)
+                    .accessibilityLabel("清除当前视频")
+                    .accessibilityIdentifier("gif-trash")
+                }
+            }
             if session.input != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("更换视频") {
