@@ -157,7 +157,13 @@ final class CADAndOpticsTests: XCTestCase {
         func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
             viewport.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
         }
-        let initial = sample()
+        var initial = sample()
+        // The web view and ray count can appear before the canvas has painted.
+        let painted = Date().addingTimeInterval(12)
+        while Int(initial.max() ?? 0) - Int(initial.min() ?? 0) <= 30, Date() < painted {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            initial = sample()
+        }
         XCTAssertGreaterThan(Int(initial.max() ?? 0) - Int(initial.min() ?? 0), 30)
         capture("CAD-Beam")
         point(0.36, 0.5).press(forDuration: 0.1, thenDragTo: point(0.68, 0.5))
