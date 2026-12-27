@@ -143,6 +143,34 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertFalse(row("第001页.png", in: app).exists)
         XCTAssertFalse(row("第002页.png", in: app).exists)
         XCTAssertTrue(app.buttons["media-generate"].firstMatch.isEnabled)
+        // All three formats consume the same original selection, in place.
+        // No second file picker or additional process button is permitted.
+        generateCopy(in: app)
+        XCTAssertTrue(share.waitForExistence(timeout: 25))
+        if !row("长图.png", in: app).exists { app.swipeUp() }
+        XCTAssertTrue(waitForRow("长图.png", in: app, timeout: 10).exists)
+        XCTAssertFalse(app.buttons["document-files"].firstMatch.exists)
+        let store = app.buttons["pdf-images-store"].firstMatch
+        if !store.isHittable { app.swipeUp() }
+        XCTAssertTrue(store.waitForExistence(timeout: 10) && store.isHittable)
+        store.tap()
+        XCTAssertTrue(waitForRow("已存入本地副本", in: app, timeout: 15).exists)
+        capture("LongImage")
+        let jpg = app.segmentedControls["media-pdf-format"].buttons["JPG"].firstMatch
+        for _ in 0..<3 where !jpg.isHittable { app.swipeDown() }
+        XCTAssertTrue(jpg.waitForExistence(timeout: 10) && jpg.isHittable)
+        jpg.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: share)
+        wait(for: [gone], timeout: 12)
+        generateCopy(in: app)
+        XCTAssertTrue(share.waitForExistence(timeout: 25))
+        if !row("第002页.jpg", in: app).exists { app.swipeUp() }
+        XCTAssertTrue(waitForRow("第002页.jpg", in: app, timeout: 10).exists)
+        XCTAssertTrue(row("第001页.jpg", in: app).exists)
+        XCTAssertFalse(row("长图.png", in: app).exists)
+        XCTAssertFalse(app.buttons["document-files"].firstMatch.exists)
+        capture("JPEG")
+
     }
 
     @MainActor

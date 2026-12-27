@@ -30,7 +30,7 @@ struct FilesSource: App {
             catch { preconditionFailure("Cannot stage synthetic documents") }
         }
         for name in ["01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
-                     "05-Zemax.zmx", "06-CodeV.seq"] {
+                     "05-Zemax.zmx", "06-CodeV.seq", "07-Transparent.png"] {
             let file = documents.appendingPathComponent(name)
             guard let source = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ImportSamples")
                     ?? Bundle.main.url(forResource: name, withExtension: nil),

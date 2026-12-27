@@ -94,9 +94,36 @@ enum PDFSearch {
     }()
 
     /// Sources have passed PDFProcessor's edit and copy permission checks.
-    /// Run OCR on one page at a time, never on the already searchable pages.
+    /// Only retain a text layer when it can be used without bypassing the
+    /// visible crop or restoring hidden words.
     static func page(_ source: PDFPage, rotation: Int, position: Int,
                      in folder: URL, progress: Progress) throws -> (PDFPage, Probe?, PDFDocument?) {
+        guard try PDFTextVisibility.isUncovered(source) else { throw Failure.covered(position) }
+        if try !PDFTextVisibility.mayIndex(source) {
+            try PDFProcessor.check(progress)
+            // Start a fresh page from the visible pixels. Replaying the
+            // original stream would put the old searchable words back.
+            guard let ref = source.pageRef, let image = PDFRaster.png.render(ref) else { throw Failure.render(position) }
+            let crop = ref.getBoxRect(.cropBox).intersection(ref.getBoxRect(.mediaBox))
+            let sideways = Int(ref.rotationAngle) % 180 != 0
+            var box = CGRect(origin: .zero, size: sideways ? CGSize(width: crop.height, height: crop.width) : crop.size)
+            let url = folder.appendingPathComponent("visible-\(position).pdf")
+            guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { throw Failure.write }
+            pdf.beginPDFPage(nil)
+            pdf.draw(image, in: box)
+            pdf.endPDFPage()
+            pdf.closePDF()
+            try PDFProcessor.check(progress)
+            guard let clean = PDFDocument(url: url), let page = clean.page(at: 0) else { throw Failure.write }
+            let (result, probe, layer) = try recognize(page, rotation: rotation, position: position,
+                                                       in: folder, progress: progress)
+            return (result, probe, layer ?? clean)
+        }
+        return try recognize(source, rotation: rotation, position: position, in: folder, progress: progress)
+    }
+
+    private static func recognize(_ source: PDFPage, rotation: Int, position: Int,
+                                  in folder: URL, progress: Progress) throws -> (PDFPage, Probe?, PDFDocument?) {
         guard let copy = source.copy() as? PDFPage else { throw Failure.missingPage(position) }
         let angle = (source.rotation + rotation + 360) % 360
         copy.rotation = angle

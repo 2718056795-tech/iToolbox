@@ -16,7 +16,7 @@ import PDFKit
 enum PDFProcessor {
     enum Failure: LocalizedError {
         case invalid, locked, copyRestricted, encrypted, assemblyRestricted, changesRestricted
-        case empty, limit, missingPage(Int), render(Int), noText, recognition, textLayer(Int), write
+        case empty, limit, covered(Int), missingPage(Int), render(Int), noText, recognition, textLayer(Int), write
 
         var errorDescription: String? {
             switch self {
@@ -28,6 +28,7 @@ enum PDFProcessor {
             case .changesRestricted: return "此 PDF 不允许修改文档内容，无法编辑。"
             case .empty: return "请至少选择一页 PDF。"
             case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
+            case .covered(let page): return "第 \(page) 页含批注或表单。为避免露出被遮挡的内容，请使用已扁平化并核对过的副本。"
             case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
             case .render(let page): return "无法将第 \(page) 页转为图片，请检查页面尺寸或可用内存。"
             case .noText: return "所选页面没有可提取的文字层，本机文字识别也没有找到清晰的文字。"
@@ -121,6 +122,8 @@ enum PDFProcessor {
     private static func build(_ pages: [PDFLeaf], mode: PDFOutput, in folder: URL, progress: Progress) throws -> [URL] {
         var sources = [URL: PDFDocument]()
         let combined = PDFDocument()
+        var compressionSource: URL?
+        var preserveOriginal = false
         var results: [URL] = []
         var text = ""
         var foundText = false
@@ -140,6 +143,7 @@ enum PDFProcessor {
                 throw Failure.missingPage(position + 1)
             }
             if mode == .images {
+                guard try PDFTextVisibility.isUncovered(source) else { throw Failure.covered(position + 1) }
                 let file = folder.appendingPathComponent(String(format: "第%03d页.png", position + 1))
                 try autoreleasepool {
                     guard let ref = source.pageRef,
@@ -153,7 +157,7 @@ enum PDFProcessor {
                 results.append(file)
             } else if mode == .text {
                 if position > 0 { text += "\n\n" }
-                switch try PDFPageText.read(source, rotation: leaf.rotation) {
+                switch try PDFPageText.read(source, rotation: leaf.rotation, pageNumber: position + 1) {
                 case let .text(body, recognized):
                     if recognized { text += "（第 \(position + 1) 页，\(PDFPageText.notice)）\n" }
                     text += body
@@ -173,6 +177,19 @@ enum PDFProcessor {
                 combined.insert(page, at: combined.pageCount)
                 searchSamples.append(sample)
             } else {
+                if position == 0, mode == .compressed, document.pageCount == pages.count,
+                   pages.enumerated().allSatisfy({
+                       $0.element.file == leaf.file && $0.element.index == $0.offset && $0.element.rotation == 0
+                   }) {
+                    compressionSource = leaf.file
+                }
+                // A PDFPage copy or a PDFKit rewrite can lose an annotation's appearance.
+                // Check the source before either operation, including for staged workflow inputs.
+                if try !PDFTextVisibility.isUncovered(source) {
+                    guard compressionSource != nil else { throw Failure.covered(position + 1) }
+                    preserveOriginal = true
+                }
+                if preserveOriginal { continue }
                 // A new page per occurrence keeps independently rotated duplicates independent.
                 guard let page = source.copy() as? PDFPage else { throw Failure.missingPage(position + 1) }
                 page.rotation = ((source.rotation % 360) + leaf.rotation + 360) % 360
@@ -213,11 +230,12 @@ enum PDFProcessor {
             try PDFSearch.verify(file, samples: searchSamples, progress: progress)
             return [file]
         case .compressed:
-            let original = pages[0].file
-            let intact = sources[original]?.pageCount == pages.count && pages.enumerated().allSatisfy {
-                $0.element.file == original && $0.element.index == $0.offset && $0.element.rotation == 0
+            if preserveOriginal, let original = compressionSource {
+                let file = folder.appendingPathComponent("优化.pdf")
+                try FileManager.default.copyItem(at: original, to: file)
+                return [file]
             }
-            return [try compress(combined, original: intact ? original : nil, in: folder, progress: progress)]
+            return [try compress(combined, original: compressionSource, in: folder, progress: progress)]
         }
     }
 

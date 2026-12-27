@@ -4,7 +4,7 @@ import ImageIO
 enum MediaProcessor {
     static func run(_ job: MediaJob, _ inputs: [MediaFile], _ limit: Int64?,
                     _ name: String, _ folder: URL, background: SubjectBackground = .clear,
-                    clip: VideoGIF? = nil, progress: Progress? = nil) async throws -> [URL] {
+                    clip: VideoGIF? = nil, progress: Progress? = nil, pdfFormat: DocumentTool = .png) async throws -> [URL] {
         guard let input = inputs.first else { throw MediaFailure("请选择原件。") }
         try Task.checkCancellation()
         let source = input.url
@@ -52,7 +52,8 @@ enum MediaProcessor {
             try createPDF(inputs, at: url)
             return [url]
         case .fromPDF:
-            return try pages(source, in: folder)
+            return try PDFImageExport.run(inputs.map(\.url), format: pdfFormat, in: folder,
+                                          progress: progress ?? Progress(totalUnitCount: 1))
         case .rename:
             guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else {
                 throw MediaFailure("请输入有效的文件名前缀。")
@@ -94,7 +95,7 @@ enum MediaProcessor {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: edge
         ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let source = ImageFileSource.open(url),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             throw MediaFailure("图片损坏，或系统无法解码此格式。")
         }
@@ -171,29 +172,5 @@ enum MediaProcessor {
             }
         }
         if let failure { throw failure }
-    }
-
-    private static func pages(_ source: URL, in folder: URL) throws -> [URL] {
-        guard let pdf = CGPDFDocument(source as CFURL), pdf.isUnlocked, pdf.numberOfPages > 0 else {
-            throw MediaFailure("无法读取 PDF，请检查是否有密码、空白文档或损坏。")
-        }
-        guard pdf.allowsCopying else { throw MediaFailure("此 PDF 禁止复制内容。") }
-        return try (1...pdf.numberOfPages).map { number in
-            try Task.checkCancellation()
-            return try autoreleasepool {
-                guard let page = pdf.page(at: number) else { throw MediaFailure("无法读取第 \(number) 页。") }
-                try Task.checkCancellation()
-                guard let image = PDFRaster.png.render(page) else {
-                    throw MediaFailure("无法渲染第 \(number) 页，请检查页面尺寸。")
-                }
-                try Task.checkCancellation()
-                let url = folder.appendingPathComponent(String(format: "第%03d页.png", number))
-                guard PDFRaster.writePNG(image, to: url) else {
-                    throw MediaFailure("无法导出第 \(number) 页，请检查可用空间。")
-                }
-                try Task.checkCancellation()
-                return url
-            }
-        }
     }
 }

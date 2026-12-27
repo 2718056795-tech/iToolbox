@@ -186,13 +186,13 @@ private struct ImportPicker: UIViewControllerRepresentable {
                 return
             }
             ImportTrace.mark("picked")
+            transfer.finish(receivedURL: !urls.isEmpty)
             guard !urls.isEmpty else {
                 finish(.invalid(configuration.format.usesOnlySingleFilePicker
                     ? "系统没有返回文件，请重新选择。"
                     : "系统没有返回文件，请重新选择或从「文件」拷贝后粘贴。"))
                 return
             }
-            transfer.receivedFile()
             if configuration.route?.isFolder == true {
                 guard urls.count == 1, let first = urls.first, first.isFileURL else {
                     finish(.invalid("请一次选择一个文件夹。"))
@@ -211,7 +211,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
 
         func cancel(_ id: UUID) {
             guard configuration?.route?.id == id else { return }
-            transfer.cancelled()
+            transfer.finish(receivedURL: false)
             ImportTrace.mark("cancel")
             finish(.cancelled)
         }
@@ -397,7 +397,7 @@ struct ImportAlternatives: View {
         .alert("导入帮助", isPresented: $help) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("先在「文件」中下载云端原件。选取后未返回，可关闭选择器并重选一次。仍未成功时，用本工具的文件夹入口选择原目录，再点需要的文件。应用只处理本机副本。\n\n容器可能放宽格式限制。按文件夹筛选只列出当前目录中的\(format.label)。旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
+            Text("先在「文件」中下载云端原件。点「打开」后没有返回，请取消并重选一次。\(format.requestDocumentCopy ? "重选时会尝试只读访问，再创建本机副本。" : "")仍未成功时，可从原目录筛选，或在「文件」拷贝后粘贴。\n\n容器可能放宽格式限制。按文件夹筛选只列出当前目录中的\(format.label)。旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
         }
         .onDrop(of: format.contentTypes, isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }

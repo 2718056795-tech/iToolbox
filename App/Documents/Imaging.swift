@@ -29,6 +29,8 @@ struct DocumentProduct {
     var book: PDFBook?
     var notice: String?
     var quality: WordQualityReport?
+    var barcodes: BarcodeReport?
+    var archiveFolder: URL?
     var missed: Bool { misses > 0 || (files.count == 1 && target > 0 && after > target) }
 }
 
@@ -38,7 +40,7 @@ enum Imaging {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: edge,
         ]
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let src = ImageFileSource.open(url),
             let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
         else { throw DocumentIssue.invalid }
         return UIImage(cgImage: cg)

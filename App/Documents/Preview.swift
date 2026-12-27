@@ -5,10 +5,28 @@ import SwiftUI
 struct ResultPDFView: View {
     let url: URL
     @State private var pdf: PDFDocument?
+    @State private var failed = false
     var body: some View {
         Group {
-            if let pdf { DocumentView(pdf: pdf) } else { ProgressView() }
-        }.task(id: url) { pdf = await Task.detached { PDFDocument(url: url) }.value }
+            if let pdf {
+                DocumentView(pdf: pdf)
+            } else if failed {
+                ContentUnavailableView(tr("无法预览此 PDF", "Cannot preview PDF"), systemImage: "doc",
+                    description: Text(tr("文件可能已移动、锁定或损坏。", "The file may be missing, locked or damaged.")))
+            } else { ProgressView() }
+        }
+        .task(id: url) {
+            let file = url
+            failed = false
+            pdf = nil
+            let value = await Task.detached(priority: .userInitiated) { () -> PDFDocument? in
+                guard let document = PDFDocument(url: file), !document.isLocked, document.pageCount > 0 else { return nil }
+                return document
+            }.value
+            guard !Task.isCancelled else { return }
+            pdf = value
+            failed = value == nil
+        }
     }
     struct DocumentView: UIViewRepresentable {
         let pdf: PDFDocument
@@ -25,37 +43,60 @@ struct ResultPDFView: View {
 struct Thumbnail: View {
     let url: URL
     var page = 0
-    @State private var image: UIImage?
+    @State private var image: (id: ThumbnailID, value: UIImage)?
+    @State private var protectedPage: ThumbnailID?
     var body: some View {
+        let id = ThumbnailID(url: url, page: page)
+        let covered = protectedPage == id
         ZStack {
             RoundedRectangle(cornerRadius: 6).fill(.quaternary)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFit()
+            if covered {
+                Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                    .accessibilityLabel(tr("含批注或表单，已隐藏预览", "Preview hidden for annotations or forms"))
+            } else if let image, image.id == id {
+                Image(uiImage: image.value).resizable().scaledToFit().privacySensitive()
             } else {
                 Image(systemName: url.isPDF ? "doc.richtext" : "doc").foregroundStyle(.tint)
             }
         }.frame(width: 42, height: 54).clipShape(.rect(cornerRadius: 6))
-            .accessibilityHidden(true)
-            .task(id: url) {
-                let file = url
-                let number = page
-                image = await Task.detached(priority: .utility) {
-                    if file.isPDF, let pdf = CGPDFDocument(file as CFURL), let ref = pdf.page(at: number + 1),
-                        let cg = PDFRaster.thumbnail.render(ref)
-                    {
-                        return UIImage(cgImage: cg)
+            .accessibilityHidden(!covered)
+            .task(id: id) {
+                image = nil
+                protectedPage = nil
+                let file = id.url
+                if file.isPDF {
+                    let leaf = PDFLeaf(file: file, name: file.lastPathComponent, index: id.page)
+                    do {
+                        let bitmap = try await PDFPageRenderer.thumbnails.render(leaf)
+                        guard !Task.isCancelled else { return }
+                        image = (id, UIImage(cgImage: bitmap))
+                    } catch PDFProcessor.Failure.covered {
+                        guard !Task.isCancelled else { return }
+                        protectedPage = id
+                    } catch {
+                        // Leave the document icon in place for unreadable files.
+                        return
                     }
-                    return file.isPhoto ? try? Imaging.decode(file, edge: 170) : nil
-                }.value
+                } else if file.isPhoto {
+                    let value = await Task.detached(priority: .utility) {
+                        try? Imaging.decode(file, edge: 170)
+                    }.value
+                    if let value, !Task.isCancelled { image = (id, value) }
+                }
             }
     }
+    private struct ThumbnailID: Equatable { let url: URL; let page: Int }
 }
 struct ResultPreview: View {
     var product: DocumentProduct
     var saved: DocumentRecord?
     var commit: ((String?) async throws -> DocumentRecord)?
     @State var name: String
+    var sequenceStart = 1
     @State private var original = false
+    @State private var inspectingQuality = false
+    @State private var exportingTree = false
+    @State private var treeSaved = false
     @State private var quick: URL?
     @State private var published: DocumentRecord?
     @State private var saving = false
@@ -72,28 +113,41 @@ struct ResultPreview: View {
         }
     }
     var files: [URL] { (published ?? saved)?.files ?? product.files }
+    private func displayPath(_ url: URL) -> String {
+        guard let folder = product.archiveFolder, published == nil, saved == nil else { return url.lastPathComponent }
+        return url.pathComponents.dropFirst(folder.pathComponents.count).joined(separator: "/")
+    }
     var body: some View {
         VStack(spacing: 10) {
             if let quality = product.quality {
-                WordQualityCard(report: quality)
-            } else if let notice = product.notice {
-                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
-            }
-            if let baseline = product.baseline, baseline.isPDF, product.files.first?.pathExtension.lowercased() == "docx" {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(tr("原 PDF 对照", "Original PDF")).font(.subheadline.weight(.semibold))
+                Button { inspectingQuality = true } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: quality.overflowWarnings.isEmpty && quality.scannedPages == 0
+                              ? "info.circle" : "exclamationmark.triangle")
+                        Text(tr("\(quality.pages) 页 · \(quality.editableParagraphs) 段可编辑文字",
+                                "\(quality.pages) pages · \(quality.editableParagraphs) editable paragraphs"))
                         Spacer()
-                        if let result = files.first {
-                            Button(tr("预览 Word", "Preview Word")) { quick = result }
-                                .frame(minHeight: 44)
-                                .accessibilityIdentifier("word-open-export")
-                        }
-                    }
-                    ResultPDFView(url: baseline).frame(minHeight: 110, maxHeight: 220)
+                        Text(tr("结构", "Details"))
+                        Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+                    }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .padding(.horizontal)
-                .accessibilityIdentifier("word-original-preview")
+                .accessibilityIdentifier("word-quality")
+                .sheet(isPresented: $inspectingQuality) {
+                    NavigationStack {
+                        ScrollView {
+                            WordQualityCard(report: quality)
+                            if let notice = product.notice {
+                                Text(verbatim: notice).font(.footnote).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding()
+                            }
+                        }
+                        .navigationTitle(tr("文档结构", "Document structure")).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button(tr("完成", "Done")) { inspectingQuality = false } }
+                    }.presentationDetents([.medium, .large])
+                }
+            } else if let notice = product.notice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
             }
             if product.missed && product.before == 0 { Text("前序压缩未达到目标").foregroundStyle(.orange) }
             if product.before > 0 {
@@ -122,20 +176,42 @@ struct ResultPreview: View {
                     }
                 }.padding(.horizontal)
             }
-            if files.count == 1, let file = files.first, file.isPDF {
+            if files.count == 1, let source = product.baseline, source.isPDF, let file = files.first,
+               file.pathExtension.lowercased() == "docx" {
+                WordComparison(source: source, output: file, quick: $quick)
+            } else if let report = product.barcodes {
+                BarcodeResults(report: report)
+            } else if files.count == 1, let file = files.first, file.isPDF {
                 let url = original ? (product.baseline ?? file) : file
                 ResultPDFView(url: url).id(url)
             } else {
                 List(files, id: \.self) { file in
                     Button {
-                        quick = file
+                        if QLPreviewController.canPreview(file as NSURL) {
+                            quick = file
+                        } else {
+                            error = tr("系统无法预览此格式，可保存副本后分享。", "Preview unavailable. Save and share a copy.")
+                        }
                     } label: {
                         HStack {
                             Thumbnail(url: file)
-                            Text(file.lastPathComponent).foregroundStyle(.primary)
+                            Text(verbatim: displayPath(file)).lineLimit(3).truncationMode(.middle).foregroundStyle(.primary)
                         }
                     }
                 }.listStyle(.plain)
+            }
+            if let folder = product.archiveFolder {
+                Button { exportingTree = true } label: {
+                    Label(treeSaved ? tr("再次导出文件夹", "Export Folder Again") : tr("按原目录导出到文件", "Export Folder to Files"),
+                          systemImage: "folder").frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("archive-export-folder")
+                .sheet(isPresented: $exportingTree) {
+                    LocalExportPicker(url: folder) { completed in
+                        if completed { treeSaved = true }
+                        exportingTree = false
+                    }
+                }
             }
             if let commit, published == nil {
                 VStack {
@@ -147,7 +223,9 @@ struct ResultPreview: View {
                         }
                     }
                     if files.count > 1 && !name.isEmpty {
-                        Text(tr("按顺序编号", "Numbered in order") + " · \(name)-001…").font(.caption)
+                        Text(tr("按顺序编号", "Numbered in order") + " · \(name)-" + String(format: "%03d", sequenceStart) + "…")
+                            .font(.caption).lineLimit(2).truncationMode(.middle)
+                            .accessibilityIdentifier("output-sequence")
                     }
                     Button {
                         saving = true
@@ -159,7 +237,9 @@ struct ResultPreview: View {
                             } catch { self.error = error.localizedDescription }
                         }
                     } label: {
-                        Label(tr("保存副本", "Save copy"), systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
+                        Label(product.archiveFolder == nil ? tr("保存副本", "Save copy")
+                              : tr("逐个保存到本地副本", "Save Individual Copies"),
+                              systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
                     }.toolboxProminent().controlSize(.large).disabled(saving || original)
                         .accessibilityIdentifier("save")
                 }.padding(.horizontal)
@@ -175,6 +255,13 @@ struct ResultPreview: View {
         )
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(saving)
+        .toolbar {
+            if files.count == 1, let file = files.first, file.isPDF, !original {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PrintAction(url: file, compact: true).disabled(saving)
+                }
+            }
+        }
         .quickLookPreview($quick)
         .problem($error)
     }
@@ -186,15 +273,14 @@ private struct WordQualityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(tr("文档结构", "Document structure")).font(.subheadline.weight(.semibold))
             qualityRow(tr("页数", "Pages"), "\(report.pages)")
             qualityRow(tr("图像块", "Image regions"), "\(report.nativeImages)")
             qualityRow(tr("矢量图形", "Vector shapes"), "\(report.vectorShapes)")
             qualityRow(tr("可编辑段落", "Editable paragraphs"), "\(report.editableParagraphs)")
             qualityRow(tr("表格", "Tables"), "\(report.tables)")
             if report.scannedPages > 0 {
-                Label(tr("有 \(report.scannedPages) 页没有可提取文字，需要整页识字。",
-                         "\(report.scannedPages) pages have no extractable text. Use OCR to edit them."),
+                Label(tr("有 \(report.scannedPages) 页按图片保留。需要编辑时请改用整页识字。",
+                         "\(report.scannedPages) pages are images. Use OCR to edit them."),
                       systemImage: "text.viewfinder")
                     .font(.footnote)
                     .foregroundStyle(.orange)
@@ -210,7 +296,7 @@ private struct WordQualityCard: View {
         .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.horizontal)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("word-quality")
+        .accessibilityIdentifier("word-quality-details")
     }
 
     private func qualityRow(_ title: String, _ value: String) -> some View {

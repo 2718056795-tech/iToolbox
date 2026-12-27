@@ -75,6 +75,9 @@ enum PDFWordLines {
             }
             let fontSize = style.size ?? 12
             let measured = layout.bounds(page, range: offset..<(offset + length))
+            // Never "repair" an off-crop character by appending it to the
+            // visible word. A cropped PDF can still contain the complete run.
+            if measured == nil && layout.cropped { return nil }
             let box: CGRect
             let onBaseline = previous.isNull || measured.map {
                 abs($0.midY - previous.midY) <= max(previous.height, fontSize) * 0.6
@@ -198,6 +201,7 @@ enum PDFWordLines {
     private struct Layout {
         let crop: CGRect
         let rotation: Int
+        let cropped: Bool
 
         init?(_ page: PDFPage, points: CGSize) {
             let angle = (page.rotation % 360 + 360) % 360
@@ -207,6 +211,7 @@ enum PDFWordLines {
                                                      cropBox: ref.getBoxRect(.cropBox),
                                                      sourceRotation: angle, rotation: 0) else { return nil }
             crop = layout.crop
+            cropped = layout.crop != ref.getBoxRect(.mediaBox)
             rotation = angle
             let size = angle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
             guard min(points.width, points.height) > 0, max(points.width, points.height) < 30_000,
@@ -225,7 +230,8 @@ enum PDFWordLines {
                 rect = rect.union(box)
             }
             // Avoid exposing cropped text or silently losing a visible letter.
-            guard !rect.isNull, crop.insetBy(dx: -1, dy: -1).contains(rect) else { return nil }
+            let allowed = cropped ? crop : crop.insetBy(dx: -1, dy: -1)
+            guard !rect.isNull, allowed.contains(rect) else { return nil }
             let box = rect.intersection(crop)
             guard !box.isEmpty else { return nil }
             // PDF page space is bottom-left, unrotated. Rotate clockwise

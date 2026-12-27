@@ -11,10 +11,13 @@ struct PDFPageTile: View {
     private struct Thumbnail {
         let leaf: PDFLeaf
         let image: CGImage?
+        let covered: Bool
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let covered = result?.leaf == leaf && result?.covered == true
+        let hiddenReason = tr("含批注或表单，已隐藏预览", "Preview hidden for annotations or forms")
         VStack(spacing: 7) {
             Color.toolboxWell
                 .aspectRatio(0.79, contentMode: .fit)
@@ -27,9 +30,11 @@ struct PDFPageTile: View {
                                 .privacySensitive()
                         } else {
                             VStack(spacing: 5) {
-                                Image(systemName: "doc.badge.ellipsis").font(.title3)
-                                Text("暂无预览").font(.caption2)
+                                Image(systemName: covered ? "lock.fill" : "doc.badge.ellipsis").font(.title3)
+                                Text(covered ? hiddenReason : tr("暂无预览", "No preview"))
+                                    .font(.caption2).multilineTextAlignment(.center)
                             }
+                            .padding(.horizontal, 8)
                             .foregroundStyle(.secondary)
                         }
                     } else {
@@ -70,11 +75,22 @@ struct PDFPageTile: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("第 \(number) 页，原文档第 \(leaf.index + 1) 页")
         .accessibilityValue(selected ? "已选" : "未选")
+        .accessibilityHint(covered ? hiddenReason : "")
         .task(id: leaf) {
             guard result?.leaf != leaf else { return }
-            let image = try? await PDFPageRenderer.thumbnails.render(leaf)
+            let thumbnail: Thumbnail
+            do {
+                let image = try await PDFPageRenderer.thumbnails.render(leaf)
+                thumbnail = Thumbnail(leaf: leaf, image: image, covered: false)
+            } catch is CancellationError {
+                return
+            } catch PDFProcessor.Failure.covered {
+                thumbnail = Thumbnail(leaf: leaf, image: nil, covered: true)
+            } catch {
+                thumbnail = Thumbnail(leaf: leaf, image: nil, covered: false)
+            }
             guard !Task.isCancelled else { return }
-            result = Thumbnail(leaf: leaf, image: image)
+            result = thumbnail
         }
         .onDisappear { result = nil }
     }
@@ -99,11 +115,17 @@ actor PDFPageRenderer {
                 throw MediaFailure("文档已锁定，请先解锁再添加。")
             }
             guard leaf.index >= 0, leaf.index < document.pageCount,
-                  let page = document.page(at: leaf.index)?.pageRef else {
+                  let page = document.page(at: leaf.index) else {
                 throw MediaFailure("无法读取此页，请检查原始 PDF。")
             }
             try Task.checkCancellation()
-            guard let image = raster.render(page, rotation: leaf.rotation) else {
+            // Quartz omits annotations. The bitmap could reveal the content
+            // under a mask even when the original looks fully covered.
+            guard try PDFTextVisibility.isUncovered(page) else {
+                throw PDFProcessor.Failure.covered(leaf.index + 1)
+            }
+            try Task.checkCancellation()
+            guard let ref = page.pageRef, let image = raster.render(ref, rotation: leaf.rotation) else {
                 throw MediaFailure("无法生成预览，请检查页面尺寸或可用内存。")
             }
             try Task.checkCancellation()

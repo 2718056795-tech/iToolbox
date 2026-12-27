@@ -1,133 +1,283 @@
+import QuickLook
 import SwiftUI
-import UniformTypeIdentifiers
+
+enum LibraryDestination: Hashable {
+    case all, search, duplicates, tags, favorites, recent, history
+}
 
 struct LocalCopiesView: View {
     @Environment(\.scenePhase) private var phase
     @State private var library = DocumentLibrary()
+    @AppStorage("library.rememberSearches") private var rememberSearches = false
     @State private var query = ""
-    @State private var removing: DocumentRecord?
-    @State private var clear = false
+    @State private var search = LibraryJob<LibrarySearch.Report>()
+    @State private var scope = LibrarySearch.Scope.all
+    @State private var filter: LibraryFile.Filter
+    @State private var tag: String?
+    @State private var searching: Bool
+    @State private var comparing: Bool
+    @State private var choosingTag: Bool
+    @State private var showingHistory: Bool
     @State private var grid = false
-    private var filtered: [DocumentRecord] {
-        library.records.filter { record in
-            query.isEmpty || record.names.contains { $0.localizedCaseInsensitiveContains(query) }
-        }
+    @State private var clearRecent = false
+    @State private var loaded = false
+
+    init(startingAt destination: LibraryDestination = .all) {
+        _filter = State(initialValue: destination == .favorites ? .favorites : destination == .recent ? .recent : .all)
+        _searching = State(initialValue: destination == .search)
+        _comparing = State(initialValue: destination == .duplicates)
+        _choosingTag = State(initialValue: destination == .tags)
+        _showingHistory = State(initialValue: destination == .history)
     }
+
     var body: some View {
         @Bindable var library = library
-        List {
-            if query.isEmpty {
+        Group {
+            if !loaded {
+                ProgressView()
+            } else if comparing {
+                LibraryDuplicateList()
+            } else {
+                browser
+            }
+        }
+        .navigationTitle(comparing ? tr("重复文件", "Duplicate Files") : tr("本地副本", "Local Copies"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if comparing {
+                    Button(tr("完成", "Done")) { comparing = false }
+                } else {
+                    Button(tr("导入", "Import"), systemImage: "plus") { library.selection = DocumentLaunch(tool: .store) }
+                        .accessibilityIdentifier("library-import")
+                    options
+                }
+            }
+        }
+        .sheet(item: $library.selection) { request in Composer(launch: request).environment(library) }
+        .sheet(item: $library.viewing) { batch in LibraryBatchPreview(batch: batch) }
+        .sheet(item: $library.preview) { hit in LibraryPDFPreview(hit: hit) }
+        .quickLookPreview($library.quick)
+        .sheet(item: $library.editing) { file in LibraryTagEditor(file: file) }
+        .sheet(isPresented: $choosingTag) { tagPicker }
+        .sheet(isPresented: $showingHistory) { history }
+        .confirmationDialog(
+            library.removal?.title ?? "", isPresented: Binding(
+                get: { library.removal != nil }, set: { if !$0 { library.removal = nil } }
+            ), titleVisibility: .visible, presenting: library.removal
+        ) { target in
+            Button(tr("永久删除", "Delete Permanently"), role: .destructive) { library.erase(target) }
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+        }
+        .confirmationDialog(tr("清空最近打开的记录？所有文件和标签都会保留。", "Clear recent activity? Files and tags will be kept."),
+                            isPresented: $clearRecent, titleVisibility: .visible) {
+            Button(tr("清空最近打开", "Clear Recents"), role: .destructive) { library.clearRecent() }
+        }
+        .problem($library.error)
+        .environment(library)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            #if STANDALONE
+            do { try await Repository.shared.receive() } catch { library.error = error.localizedDescription }
+            #endif
+            await library.reload()
+            loaded = true
+        }
+        .onChange(of: library.tags) {
+            if let tag, !library.tags.contains(where: { LibraryLabels.key($0) == LibraryLabels.key(tag) }) {
+                self.tag = nil
+            }
+        }
+    }
+
+    private var options: some View {
+        Menu {
+            Button(grid ? tr("列表", "List") : tr("网格", "Grid"),
+                   systemImage: grid ? "list.bullet" : "square.grid.2x2") { grid.toggle() }
+            Divider()
+            if library.files.contains(where: { $0.labels.lastOpened != nil }) {
+                Button(tr("清空最近打开", "Clear Recents"), systemImage: "clock.badge.xmark") { clearRecent = true }
+            }
+            Button(tr("清除本地副本和签名", "Clear Copies and Signatures"), systemImage: "trash", role: .destructive) {
+                library.removal = .all
+            }
+        } label: { Label(tr("更多", "More"), systemImage: "ellipsis.circle") }
+        .accessibilityIdentifier("library-options")
+    }
+
+    private var browser: some View {
+        let files = LibraryFile.filtered(library.files, by: filter, tag: tag)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return List {
+            filters
+            if term.isEmpty && !searching && filter == .all && tag == nil {
                 Section {
                     ForEach([DocumentTool.rename, .zip, .unzip]) { tool in
-                        Button {
-                            library.selection = DocumentLaunch(tool: tool)
-                        } label: {
+                        Button { library.selection = DocumentLaunch(tool: tool) } label: {
                             Label(tool.name, systemImage: tool.symbol)
                         }.accessibilityIdentifier("document-" + tool.rawValue)
                     }
+                    Button { comparing = true } label: {
+                        Label(tr("查找重复文件", "Find Duplicates"), systemImage: "doc.on.doc")
+                    }.accessibilityIdentifier("library-duplicates")
                 }
             }
-            if library.records.isEmpty {
-                ContentUnavailableView("还没有副本", systemImage: "folder",
-                    description: Text("点右上角导入，或在处理后选择保存副本。"))
-            } else if filtered.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else {
-                Section("处理记录") {
-                    if grid {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))], spacing: 16) {
-                            ForEach(filtered) { record in row(record) }
-                        }
-                    } else {
-                        ForEach(filtered) { record in
-                            row(record).swipeActions {
-                                Button("删除", role: .destructive) { removing = record }
-                            }
-                        }
-                    }
+            if library.files.isEmpty {
+                ContentUnavailableView(tr("还没有副本", "No Local Copies"), systemImage: "folder",
+                    description: Text(tr("点右上角导入，或在处理后选择保存副本。", "Import a file or save a copy after processing.")))
+            } else if files.isEmpty {
+                ContentUnavailableView(tr("此范围内没有文件", "No Files in This View"), systemImage: "line.3.horizontal.decrease.circle",
+                    description: Text(tr("长按文件即可收藏或添加标签。打开文件后会出现在最近打开中。",
+                                         "Touch and hold a file to add tags or mark it as a favorite. Preview a file to add it to Recents.")))
+            } else if term.isEmpty {
+                Section {
+                    LibraryRows(hits: files.map { LibrarySearch.Hit(file: $0, match: .name) },
+                                grid: grid, recent: filter == .recent)
+                } header: {
+                    Text((filter == .recent ? tr("最近打开", "Recently Opened") : tr("处理记录", "Processing History"))
+                         + " · \(files.count)")
                 }
+            } else {
+                LibrarySearchResults(job: search, scope: scope, grid: grid, recent: filter == .recent)
             }
         }
         .scrollContentBackground(.hidden)
         .background(ToolboxBackdrop())
-        .navigationTitle("本地副本")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "搜索文件")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("导入", systemImage: "plus") { library.selection = DocumentLaunch(tool: .store) }
-                Menu {
-                    Button(grid ? "列表" : "网格", systemImage: grid ? "list.bullet" : "square.grid.2x2") { grid.toggle() }
-                    Button("清除本地副本和签名", systemImage: "trash", role: .destructive) { clear = true }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
+        .searchable(text: $query, isPresented: $searching, prompt: tr("文件名、标签、处理记录或正文", "Name, tag, history or text"))
+        .searchScopes($scope) {
+            Text(tr("全部", "All")).tag(LibrarySearch.Scope.all)
+            Text(tr("文件与记录", "Details")).tag(LibrarySearch.Scope.details)
+            Text(tr("正文", "Text")).tag(LibrarySearch.Scope.contents)
+        }
+        .task(id: SearchKey(term: term, scope: scope, files: term.isEmpty ? [] : files.map(\.id),
+                            tagRevision: library.tagRevision, attempt: search.attempt)) {
+            let selected = scope
+            await search.run(count: term.isEmpty ? 0 : files.count) { progress in
+                try await Task.sleep(for: .milliseconds(250))
+                return try await LibraryReader.shared.search(files, query: term, scope: selected, progress: progress)
             }
         }
-        .sheet(item: $library.selection) { request in
-            Composer(launch: request).environment(library)
-        }
-        .sheet(item: $library.viewing) { record in
-            NavigationStack {
-                ResultPreview(product: DocumentProduct(files: record.files), saved: record, name: "")
-                    .toolbar { Button("完成") { library.viewing = nil } }
-            }
-        }
-        .confirmationDialog(
-            "永久移除本次处理的所有副本？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible, presenting: removing
-        ) { item in
-            Button("删除副本", role: .destructive) { library.erase(item) }
-        }
-        .confirmationDialog("清除全部本地副本、处理记录和常用签名？此操作无法撤销。", isPresented: $clear, titleVisibility: .visible) {
-            Button("全部清除", role: .destructive) { library.erase(nil) }
-        }
-        .problem($library.error)
-        .task(id: phase) {
-            guard phase == .active else { return }
-            #if STANDALONE
-                do { try await Repository.shared.receive() } catch { library.error = error.localizedDescription }
-            #endif
-            await library.reload()
+        .onSubmit(of: .search) {
+            if rememberSearches, !term.isEmpty { library.changeHistory(.submit(term)) }
         }
     }
-    private func row(_ record: DocumentRecord) -> some View {
-        Button {
-            library.viewing = record
-        } label: {
+
+    private struct SearchKey: Equatable {
+        let term: String
+        let scope: LibrarySearch.Scope
+        let files: [LibraryFile.ID]
+        let tagRevision: Int
+        let attempt: Int
+    }
+
+    private var filters: some View {
+        Section {
+            Picker(tr("筛选本地副本", "Filter Local Copies"), selection: $filter) {
+                Text(tr("全部", "All")).tag(LibraryFile.Filter.all)
+                Text(tr("收藏", "Favorites")).tag(LibraryFile.Filter.favorites)
+                Text(tr("最近打开", "Recent")).tag(LibraryFile.Filter.recent)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("library-filter")
             HStack {
-                if let first = record.files.first { Thumbnail(url: first) }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(record.names.first ?? "").lineLimit(2).truncationMode(.middle)
-                    Text(
-                        (DocumentTool(rawValue: record.operation)?.name ?? "工作流") + " · "
-                            + record.date.formatted(date: .numeric, time: .shortened)
-                    )
-                    .font(.caption).foregroundStyle(.secondary)
+                Button { choosingTag = true } label: {
+                    Label(tag ?? tr("所有标签", "All Tags"), systemImage: "tag")
+                }
+                .accessibilityIdentifier("library-tags")
+                if tag != nil {
+                    Button { tag = nil } label: { Label(tr("取消标签筛选", "Clear Tag"), systemImage: "xmark.circle.fill") }
+                        .labelStyle(.iconOnly)
                 }
                 Spacer()
-                if record.names.count > 1 { Text("×\(record.names.count)") }
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
-            .contextMenu {
-                ForEach(
-                    DocumentTool.allCases.filter { tool in
-                        tool != .store && record.files.allSatisfy { tool.accepts($0) }
-                    }
-                ) { tool in
-                    Button(tool.name, systemImage: tool.symbol) {
-                        library.selection = DocumentLaunch(tool: tool, files: record.files)
+                Button { showingHistory = true } label: {
+                    Label(tr("搜索历史", "Search History"), systemImage: "clock.arrow.circlepath")
+                }.accessibilityIdentifier("library-history")
+            }
+            .buttonStyle(.borderless)
+            .font(.subheadline)
+        } footer: {
+            if searching || !query.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tr("只搜索当前筛选的副本。可按处理名称和保存日期（年-月-日）查找。正文按需读取，不保存索引。",
+                            "Searches the filtered copies, including operation and saved date (YYYY-MM-DD). Text is read on demand without a stored index."))
+                    Text(rememberSearches
+                         ? tr("已开启搜索历史，按键盘“搜索”会保存关键词。", "History is on. Submitting a search saves the term.")
+                         : tr("不记录关键词。可在“搜索历史”中开启。", "Searches are not saved. Enable this in Search History."))
+                }
+            }
+        }
+    }
+
+    private var tagPicker: some View {
+        NavigationStack {
+            List {
+                Button(tr("所有标签", "All Tags")) { tag = nil; choosingTag = false }
+                ForEach(library.tags, id: \.self) { value in
+                    Button {
+                        tag = value
+                        choosingTag = false
+                    } label: {
+                        HStack {
+                            Text(value).foregroundStyle(.primary)
+                            Spacer()
+                            if let tag, LibraryLabels.key(tag) == LibraryLabels.key(value) { Image(systemName: "checkmark") }
+                        }
                     }
                 }
-                Button("删除副本", systemImage: "trash", role: .destructive) { removing = record }
+                Text(tr("长按文件，选择“编辑标签”来添加或移除标签。", "Touch and hold a file and choose Edit Tags to add or remove tags."))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
+            .navigationTitle(tr("按标签筛选", "Filter by Tag"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(tr("完成", "Done")) { choosingTag = false } }
+        }
+    }
+
+    private var history: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle(tr("记住提交的搜索词", "Remember Submitted Searches"), isOn: $rememberSearches)
+                        .accessibilityIdentifier("library-remember-searches")
+                } footer: {
+                    Text(tr("默认关闭。开启后仅在本机保留最近 12 条按键盘“搜索”提交的关键词。关闭后不再新增，已有记录可手动清除。",
+                            "Off by default. When on, the last 12 submitted terms are saved on this device. Turn it off to stop recording. You can clear saved terms below."))
+                }
+                Section {
+                    ForEach(library.history.terms, id: \.self) { term in
+                        Button {
+                            query = term
+                            searching = true
+                            showingHistory = false
+                        } label: { Label(term, systemImage: "magnifyingglass") }
+                        .swipeActions {
+                            Button(tr("移除", "Remove"), role: .destructive) { library.changeHistory(.remove(term)) }
+                        }
+                    }
+                    if library.history.terms.isEmpty {
+                        Text(tr("尚未提交过搜索。", "No submitted searches.")).foregroundStyle(.secondary)
+                    } else {
+                        Button(tr("清除搜索历史", "Clear Search History"), role: .destructive) {
+                            library.changeHistory(.clear)
+                        }
+                    }
+                } footer: {
+                    if !library.history.terms.isEmpty {
+                        Text(tr("点按可在当前范围内再次搜索，左滑可移除单条记录。",
+                                "Tap to search the current view or swipe to remove a term."))
+                    }
+                }
+            }
+            .privacySensitive()
+            .navigationTitle(tr("搜索历史", "Search History"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(tr("完成", "Done")) { showingHistory = false } }
+        }
     }
 }
 
 extension DocumentTool {
     func accepts(_ file: URL) -> Bool {
-        if types.contains(.data) { return true }
-        guard let type = UTType(filenameExtension: file.pathExtension) else { return false }
-        return types.contains { type.conforms(to: $0) }
+        importFormat.accepts(file)
     }
 }

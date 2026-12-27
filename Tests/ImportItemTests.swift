@@ -19,7 +19,7 @@ final class ImportItemTests: XCTestCase {
             XCTAssertTrue(picker.begin(format, folder: false))
             XCTAssertFalse(picker.begin(format, folder: false))
             XCTAssertTrue(picker.begin(format, folder: false))
-            picker.receivedFile()
+            picker.finish(receivedURL: true)
             XCTAssertTrue(picker.begin(format, folder: false))
         }
         XCTAssertFalse(picker.begin(.cad, folder: true))
@@ -45,19 +45,33 @@ final class ImportItemTests: XCTestCase {
                        .localFiles, .zipArchive, .tableSources] {
             XCTAssertFalse(format.showsOpenButton(folder: true, multiple: true, singleTap: false))
             XCTAssertFalse(format.showsOpenButton(folder: false, multiple: true, singleTap: true))
-            XCTAssertEqual(format.showsOpenButton(folder: false, multiple: false, singleTap: false), format == .documents)
+            XCTAssertEqual(format.showsOpenButton(folder: false, multiple: false, singleTap: false),
+                           format == .documents || format == .pdf)
             XCTAssertTrue(format.showsOpenButton(folder: false, multiple: true, singleTap: false))
         }
     }
 
-    func testCancellingNotesKeepsCopyAndDoesNotChangePDFRecovery() {
+    func testDismissingAStalledCopyAllowsExplicitReadOnlyRetryAndResetsOnSuccess() {
+        var transfer = PickerTransfer()
+        for format in [ImportFormat.documents, .drive, .pdf] {
+            XCTAssertTrue(transfer.begin(format, folder: false))
+            transfer.finish(receivedURL: false)
+            XCTAssertFalse(transfer.begin(format, folder: false))
+            transfer.finish(receivedURL: false)
+            XCTAssertTrue(transfer.begin(format, folder: false))
+            transfer.finish(receivedURL: true)
+            XCTAssertTrue(transfer.begin(format, folder: false))
+        }
+    }
+
+    func testUnansweredNotesDoesNotAffectAnotherToolOrFolder() {
         var transfer = PickerTransfer()
         XCTAssertTrue(transfer.begin(.documents, folder: false))
-        transfer.cancelled()
-        XCTAssertTrue(transfer.begin(.documents, folder: false))
+        transfer.finish(receivedURL: false)
         XCTAssertTrue(transfer.begin(.pdf, folder: false))
-        transfer.cancelled()
-        XCTAssertFalse(transfer.begin(.pdf, folder: false))
+        transfer.finish(receivedURL: false)
+        XCTAssertFalse(transfer.begin(.pdf, folder: true))
+        XCTAssertTrue(transfer.begin(.pdf, folder: false))
     }
 
     func testNotesOnlyTriesInPlaceAfterMissingResponse() {
@@ -65,7 +79,7 @@ final class ImportItemTests: XCTestCase {
         XCTAssertTrue(transfer.begin(.documents, folder: false))
         XCTAssertFalse(transfer.begin(.documents, folder: false))
         XCTAssertTrue(transfer.begin(.documents, folder: false))
-        transfer.receivedFile()
+        transfer.finish(receivedURL: true)
         XCTAssertTrue(transfer.begin(.documents, folder: false))
         XCTAssertFalse(transfer.begin(.documents, folder: true))
         XCTAssertTrue(transfer.begin(.documents, folder: false))

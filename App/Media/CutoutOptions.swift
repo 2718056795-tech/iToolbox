@@ -146,7 +146,7 @@ private actor CutoutPreviews {
 
     func thumbnail(_ file: URL) -> CGImage? {
         autoreleasepool {
-            guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+            guard !Task.isCancelled, let source = ImageFileSource.open(file),
                   CGImageSourceGetCount(source) > 0 else { return nil }
             let index = CGImageSourceGetPrimaryImageIndex(source)
             guard let info = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],

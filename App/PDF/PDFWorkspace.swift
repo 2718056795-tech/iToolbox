@@ -124,6 +124,17 @@ struct PDFWorkspace: View {
         .sheet(item: $session.action) { request in
             Composer(launch: request).environment(DocumentLibrary())
         }
+        .sheet(item: $session.toolLaunch) { launch in
+            NavigationStack {
+                launch.destination
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(tr("关闭", "Close")) { session.toolLaunch = nil }
+                                .accessibilityIdentifier("pdf-tool-close")
+                        }
+                    }
+            }
+        }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             PDFSample.startIfRequested(session)
@@ -360,6 +371,9 @@ struct PDFWorkspace: View {
                                 Label(PDFOutput.searchable.rawValue, systemImage: "doc.text.magnifyingglass")
                             }
                             .accessibilityIdentifier("pdf-export-searchable")
+                            Button(DocumentTool.barcodes.name, systemImage: DocumentTool.barcodes.symbol) {
+                                session.prepare(.barcodes)
+                            }.accessibilityIdentifier("pdf-read-codes")
                             Button {
                                 if count > TableReader.limit {
                                     session.failure = "一次最多提取 \(TableReader.limit) 页。请先勾选需要的页面，或点「按页码」选择范围。"
@@ -369,12 +383,35 @@ struct PDFWorkspace: View {
                             } label: { Label("提取表格", systemImage: "tablecells") }
                                 .accessibilityIdentifier("pdf-table")
                         }
+                        Menu {
+                            ForEach(DocumentTool.pageLayoutTools) { tool in
+                                Button(tool.name, systemImage: tool.symbol) { session.prepare(tool) }
+                                    .accessibilityIdentifier("pdf-layout-" + tool.rawValue)
+                            }
+                        } label: { Label("排版与打印", systemImage: "printer") }
                         Section("标注与签署") {
+                            Button(tr("PDF 专业页码", "PDF page numbers"), systemImage: Tool.pdfNumber.info.symbol) {
+                                session.prepare(.number)
+                            }.accessibilityIdentifier("pdf-export-number")
+                            Button(tr("PDF 矢量印章", "PDF stamp"), systemImage: Tool.pdfStamp.info.symbol) {
+                                session.prepare(.stamp)
+                            }.accessibilityIdentifier("pdf-export-stamp")
                             ForEach([DocumentTool.watermark, .sign]) { tool in
                                 Button(tool.name, systemImage: tool.symbol) { session.prepare(tool) }
                             }
                         }
                         Section("核对与隐私") {
+                            Button(tr("差异对比 · 用作原版", "Compare · Use as Original"), systemImage: Tool.pdfDiff.info.symbol) {
+                                session.prepare(.diff)
+                            }.accessibilityIdentifier("pdf-export-diff")
+                            Button(session.canInspectOriginal
+                                   ? tr("隐私体检 · 完整原件", "Privacy Check · Full Original")
+                                   : tr("隐私体检需要单份未调整的完整原件", "Privacy Check Requires One Unedited Original"),
+                                   systemImage: Tool.pdfPrivacy.info.symbol) {
+                                session.prepare(.privacy)
+                            }
+                            .disabled(!session.canInspectOriginal)
+                            .accessibilityIdentifier("pdf-export-privacy")
                             Button(DocumentTool.redact.name, systemImage: DocumentTool.redact.symbol) { session.prepare(.redact) }
                         }
                     } label: {
@@ -452,6 +489,9 @@ private struct PDFOutputView: View {
                     }
                     .toolboxProminent().controlSize(.large)
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
+                    if export.files.count == 1, let file = export.files.first, file.url.isPDF {
+                        PrintAction(url: file.url)
+                    }
                     if !export.files.isEmpty && export.files.allSatisfy({ $0.url.isPDF }) {
                         Menu {
                             ForEach([DocumentTool.compress,.crop,.watermark,.sign,.long,.jpg,.store]) { tool in

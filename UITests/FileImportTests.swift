@@ -94,6 +94,11 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testTransparentPNGThroughFilesProducesPDF() {
+        checkImport("07-Transparent", in: .image)
+    }
+
+    @MainActor
     func testZemaxThroughFiles() {
         checkImport("05-Zemax", in: .zemax)
     }
@@ -104,7 +109,7 @@ final class FileImportTests: XCTestCase {
     }
 
     private enum Destination: Equatable {
-        case pdf, notes([String]), drive, zemax, codeV
+        case pdf, notes([String]), drive, image, zemax, codeV
     }
 
     @MainActor
@@ -117,6 +122,7 @@ final class FileImportTests: XCTestCase {
         case .notes: (name, tool, importID) = (hosted ? "HostedNotes" : "Notes", "笔记与转写",
                                               "notes-import")
         case .drive: (name, tool, importID) = ("Drive", "无线 U 盘", "drive-import")
+        case .image: (name, tool, importID) = ("PNG", "PDF 工具", "media-files")
         case .zemax: (name, tool, importID) = ("Zemax", "光学文件", "optics-import")
         case .codeV: (name, tool, importID) = ("CODE V", "光学文件", "optics-import")
         }
@@ -151,6 +157,7 @@ final class FileImportTests: XCTestCase {
 
         tap(app.tabBars.buttons[optics ? "工具" : "文件"].firstMatch)
         tap(element("tool-" + tool))
+        if destination == .image { tap(element("pdf-toPDF")) }
         if optics {
             let segment = destination == .zemax ? "optics-zemax" : "optics-codev"
             tap(app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", segment, name)).firstMatch)
@@ -165,10 +172,15 @@ final class FileImportTests: XCTestCase {
         case .pdf: result = element("pdf-page-2")
         case .notes: result = element("notes-editor")
         case .drive: result = outgoing.firstMatch
+        case .image: result = element("media-file-count")
         case .zemax, .codeV: result = element("optics-summary")
         }
         XCTAssertFalse(result.exists, "导入前工作区必须为空")
         let importer = element(selectDirectory ? "import-folder" : importID)
+        if destination == .image {
+            XCTAssertTrue(importer.waitForExistence(timeout: 12))
+            XCTAssertEqual(importer.value as? String, "图片")
+        }
         let error = element("import-error")
         let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
         let kit = NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")
@@ -179,7 +191,8 @@ final class FileImportTests: XCTestCase {
             .firstMatch
 
         func ready(_ item: XCUIElement, timeout: TimeInterval) -> Bool {
-            let predicate = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
+            let predicate = NSPredicate(format: item === result && destination == .image
+                ? "exists == true" : "exists == true AND isEnabled == true AND isHittable == true")
             let expectation = XCTNSPredicateExpectation(predicate: predicate, object: item)
             return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
         }
@@ -213,7 +226,15 @@ final class FileImportTests: XCTestCase {
                     samples.tap()
                 }
                 if selectDirectory { return currentFolder.waitForExistence(timeout: 12) }
-                return visible(file, timeout: 20)
+                if visible(file, timeout: 12), app.frame.contains(file.frame.centerForImport) { return true }
+                // The seventh item can be below the fold in list mode.
+                // Only scroll inside the external test directory.
+                for _ in 0..<2 where currentFolder.exists {
+                    if file.exists && file.frame.midY < app.frame.midY { app.swipeDown() }
+                    else { app.swipeUp() }
+                    if visible(file, timeout: 4), app.frame.contains(file.frame.centerForImport) { return true }
+                }
+                return false
             }
             if samples.exists { return enterSamples() }
             if selectDirectory && currentFolder.waitForExistence(timeout: 4) { return true }
@@ -281,7 +302,7 @@ final class FileImportTests: XCTestCase {
             let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
                                 : CGVector(dx: 0.50, dy: filenameOnly ? 0.70 : 0.28)
             let coordinate = item.coordinate(withNormalizedOffset: point)
-            guard frame.contains(coordinate.screenPoint) else { return false }
+            guard frame.contains(coordinate.screenPoint), app.frame.contains(coordinate.screenPoint) else { return false }
             print("Files \(listRow ? "list" : "grid") tap \(coordinate.screenPoint)")
             coordinate.tap()
             return true
@@ -299,6 +320,19 @@ final class FileImportTests: XCTestCase {
                 XCTAssertTrue(result.label.contains(name) && result.label.contains("4 个面"), result.label)
             case .drive:
                 break // The outgoing list is checked separately.
+            case .image:
+                XCTAssertFalse(currentFolder.exists || file.exists)
+                XCTAssertTrue(result.label.contains("已选 1 个文件"), result.label)
+                let generate = element("media-generate")
+                if generate.exists && !generate.isHittable { app.swipeUp() }
+                guard ready(generate, timeout: 12) else { return fail("图片副本没有就绪") }
+                generate.tap()
+                let output = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "label CONTAINS %@", "图片合集.pdf")).firstMatch
+                if !output.waitForExistence(timeout: 8) { app.swipeUp() }
+                XCTAssertTrue(output.waitForExistence(timeout: 20), "透明 PNG 未能转成 PDF")
+                XCTAssertTrue(element("media-share").exists)
+                capture("Generated")
             }
         }
 
@@ -349,6 +383,7 @@ final class FileImportTests: XCTestCase {
             XCTAssertEqual(row("04-Windows.txt").exists, notes)
             XCTAssertFalse(row("05-Zemax.zmx").exists)
             XCTAssertFalse(row("06-CodeV.seq").exists)
+            XCTAssertFalse(row("07-Transparent.png").exists)
             capture("Filtered")
             document.tap()
             if destination == .pdf { tap(app.buttons["导入已选的 1 项"].firstMatch) }
@@ -381,14 +416,14 @@ final class FileImportTests: XCTestCase {
             capture("Filtered")
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
-        if notesSelection || destination == .pdf {
+        if !optics {
             guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
             // Record the initial selection. The editor must still show the decoded body.
             if notesSelection && !cancelBeforeSelection { capture("Tapped") }
         } else {
             file.tap()
         }
-        let singleSelection = destination != .pdf && !notesSelection
+        let singleSelection = optics
         do {
             if ready(open, timeout: singleSelection ? 3 : 20) {
                 capture("Selected")
@@ -400,6 +435,8 @@ final class FileImportTests: XCTestCase {
 
         // A visible document in the system sheet is never an import result.
         // Retry the actual user action only if that sheet is still active.
+        var extraConfirmations = 0
+        var selections = 1
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if notesSelection {
@@ -411,8 +448,9 @@ final class FileImportTests: XCTestCase {
                 // bookmark. Select the same synthetic file once more. The
                 // editor and its decoded body are still required below.
                 if shown, currentFolder.exists {
-                    if confirm { open.tap() }
+                    if confirm { extraConfirmations += 1; open.tap() }
                     if !ready(result, timeout: 12), file.exists {
+                        selections += 1
                         guard reopenPicker(), tapDocument(file) else {
                             return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
                                         : "点选 \(filename) 后未收到系统直选的导入结果")
@@ -430,14 +468,16 @@ final class FileImportTests: XCTestCase {
                     // A stale Files bookmark can survive another tap on Open.
                     // Cancel this system picker and select the original item
                     // again. Never grant directory access for a single file.
-                    guard reopenPicker(), ready(file, timeout: 10) else {
+                    guard reopenPicker(), visible(file, timeout: 10) else {
                         return fail("重新打开系统选取器后未能定位文档")
                     }
                     capture("Reopened")
-                    file.tap()
+                    selections += 1
+                    guard tapDocument(file) else { return fail("重选时目标文件不在可点击范围内") }
                     guard ready(open, timeout: 15) else { return fail("重新选择后无法确认打开") }
                     open.tap()
                 } else if ready(open, timeout: 5) {
+                    extraConfirmations += 1
                     open.tap()
                 } else {
                     // In single-select Files a stalled icon can ignore both a
@@ -445,6 +485,7 @@ final class FileImportTests: XCTestCase {
                     // locate the same named document again before retrying.
                     guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
                     capture("Reopened")
+                    selections += 1
                     guard tapDocument(file, filenameOnly: true) else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
                     if ready(open, timeout: 5) { open.tap() }
                 }
@@ -455,6 +496,7 @@ final class FileImportTests: XCTestCase {
                 return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
             }
         }
+        print("Synthetic Files result: selections=\(selections) extraConfirmations=\(extraConfirmations)")
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         if notesSelection {
             XCTAssertFalse(file.exists, "正文出现后系统文件选择器应已关闭")
@@ -478,5 +520,8 @@ final class FileImportTests: XCTestCase {
             verifyDocument()
         }
     }
+}
+private extension CGRect {
+    var centerForImport: CGPoint { CGPoint(x: midX, y: midY) }
 }
 #endif

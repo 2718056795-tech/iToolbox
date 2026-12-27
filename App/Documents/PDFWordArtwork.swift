@@ -36,6 +36,10 @@ enum PDFWordArtwork {
             budget -= box.x.count * box.y.count
             guard budget >= 0 else { return try original() }
             guard let paint = bitmap.palette(in: box) else { continue }
+            // A fill can obscure just part of one otherwise readable PDF
+            // text object. Do not restore the entire string from the parts
+            // still visible on either side of a solid patch.
+            if line.text.count >= 3, bitmap.hasFlatSpan(in: box, size: line.fontSize) { continue }
             // PDFKit sometimes shifts the first reported glyph right by a
             // character for each synthetic line break. Match the visible run,
             // including disconnected leading digits, before splitting pictures.
@@ -48,6 +52,8 @@ enum PDFWordArtwork {
             }
             let inkBox = fullWidth ? box : bitmap.coverage(box, paint: paint, size: line.fontSize,
                                                            characters: line.text.count)
+            guard bitmap.hasVisibleEnding(line, in: box, recovered: inkBox, paint: paint,
+                                          fullWidth: fullWidth) else { continue }
             edits.append((inkBox, paint))
             let left = min(line.rect.minX, CGFloat(inkBox.x.lowerBound) / bitmap.sx)
             let aligned = CGRect(x: left, y: line.rect.minY, width: line.rect.maxX - left, height: line.rect.height)
@@ -124,6 +130,80 @@ enum PDFWordArtwork {
             let right = min(width, Int(ceil(rect.maxX * sx))), bottom = min(height, Int(ceil(rect.maxY * sy)))
             guard left < right, top < bottom else { return nil }
             return Box(x: left..<right, y: top..<bottom)
+        }
+
+        /// A single covered digit is much narrower than the long gaps checked
+        /// by hasFlatSpan. Require both paper and ink within the last advance.
+        /// A failed check leaves the entire run in the original artwork.
+        func hasVisibleEnding(_ line: WordLine, in box: Box, recovered: Box,
+                              paint: Palette, fullWidth: Bool) -> Bool {
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = text.count
+            guard count > 1, let last = text.last else { return true }
+            let mean = CGFloat(box.x.count) / CGFloat(count)
+            let em = line.fontSize * sx
+            guard em.isFinite, em > 0 else { return false }
+            // Cap the estimate for proportional fonts. A wide predecessor
+            // must not supply the contrast missing from a narrow last digit.
+            let narrow = "Iiljtfr!|:;.,'".contains(last)
+            let cap: CGFloat = narrow ? 0.28 : 0.56
+            let advance = min(mean, em * (fullWidth ? 1 : cap))
+            let span = Int(ceil(advance * 0.8))
+            guard span >= 2 else { return false }
+            let trim = last.isPunctuation ? 0 : box.y.count / 6
+            let rows = (box.y.lowerBound + trim)..<(box.y.upperBound - trim)
+            // A mask that only covers the glyph can leave the ascender and
+            // descender margins clear. Check for solid ink across its body.
+            let body = (box.y.lowerBound + box.y.count / 3)..<(box.y.upperBound - box.y.count / 4)
+            let contrast = paint.ink.distance(to: paint.paper)
+            func visible(endingAt end: Int) -> Bool? {
+                var paper = false, ink = false
+                var solidColumns = 0
+                for x in (end - span)..<end {
+                    var solid = true
+                    for y in rows {
+                        let delta = pixels[y * width + x].distance(to: paint.paper)
+                        if delta * 4 <= contrast { paper = true }
+                        if delta * 2 >= contrast { ink = true }
+                        if body.contains(y), delta * 4 < contrast * 3 { solid = false }
+                    }
+                    // A mask can leave narrow side bearings uncovered. A
+                    // genuine full-height stem still occupies only a fraction
+                    // of the advance, even when the box hugs the cap height.
+                    solidColumns = solid ? solidColumns + 1 : 0
+                    if solidColumns * 3 >= span * 2, CGFloat(solidColumns) >= em * 0.2 { return false }
+                }
+                return ink ? paper : nil
+            }
+            if let result = visible(endingAt: box.x.upperBound) { return result }
+            // A displaced PDFKit box leaves blank paper on the right even
+            // when the entire word is present. Use only the displacement
+            // actually recovered on the left, never search into the next run.
+            let shift = box.x.lowerBound - recovered.x.lowerBound
+            return shift > 0 && CGFloat(shift) <= mean && visible(endingAt: box.x.upperBound - shift) == true
+        }
+
+        func hasFlatSpan(in box: Box, size: CGFloat) -> Bool {
+            let em = size * sx
+            guard em.isFinite, em > 0, em <= CGFloat(width) else { return false }
+            let threshold = max(8, Int(ceil(em * 1.55)))
+            guard box.x.count >= threshold, box.y.count >= 6 else { return false }
+            let trim = box.y.count / 6
+            let rows = (box.y.lowerBound + trim)..<(box.y.upperBound - trim)
+            var span = 0
+            var last: Pixel?
+            for x in box.x {
+                let color = pixels[rows.lowerBound * width + x]
+                guard rows.allSatisfy({ pixels[$0 * width + x].distance(to: color) <= 2 }) else {
+                    span = 0
+                    last = nil
+                    continue
+                }
+                span = color == last ? span + 1 : 1
+                if span >= threshold { return true }
+                last = color
+            }
+            return false
         }
 
         /// A flat fill and one ink produce a narrow range of antialias blends.
@@ -246,10 +326,24 @@ enum PDFWordArtwork {
                   let region = box(shape.rect), region.x.count * region.y.count <= 2_000_000 else { return false }
             let ink = Pixel(UInt8((color >> 16) & 255), UInt8((color >> 8) & 255), UInt8(color & 255), 255)
             let paper = Pixel(repeating: 255)
-            guard ink.distance(to: paper) > 4 else { return false }
+            let contrast = ink.distance(to: paper)
+            guard contrast > 8 else { return false }
+            // Only fractional boundary pixels may be antialiased. Even a
+            // one-pixel white seam inside a logo must survive conversion.
+            let left = Int(ceil(shape.rect.minX * sx)), right = Int(floor(shape.rect.maxX * sx))
+            let top = Int(ceil(shape.rect.minY * sy)), bottom = Int(floor(shape.rect.maxY * sy))
             var matches = 0
             for y in region.y {
-                for x in region.x where pixels[y * width + x].distance(to: ink) <= 8 { matches += 1 }
+                for x in region.x {
+                    let pixel = pixels[y * width + x]
+                    if pixel.distance(to: ink) <= 8 {
+                        matches += 1
+                    } else {
+                        guard x < left || x >= right || y < top || y >= bottom,
+                              pixel.isBlend(paper, ink, fraction: pixel.distance(to: paper),
+                                            scale: contrast) else { return false }
+                    }
+                }
             }
             guard matches * 10 >= region.x.count * region.y.count * 8 else { return false }
             for y in region.y {

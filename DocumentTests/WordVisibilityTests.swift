@@ -1,0 +1,210 @@
+#if targetEnvironment(simulator)
+import PDFKit
+import UIKit
+import XCTest
+
+@testable import iToolbox
+
+/// A hand-built, synthetic one-page PDF gives independent control over
+/// modes that UIGraphicsPDFRenderer normally optimizes away.
+final class WordVisibilityTests: XCTestCase {
+    private var root: URL!
+    override func setUpWithError() throws { root = try DocumentDisk.job() }
+    override func tearDownWithError() throws { if let root { DocumentDisk.clean(root) } }
+
+    private func file(_ name: String, _ commands: String, crop: String = "", form: String = "") throws -> URL {
+        let resources = "/Font << /F1 4 0 R >>"
+        let base = "BT /F1 18 Tf 24 120 Td (VISIBLE) Tj ET\n"
+        let page = base + commands
+        func stream(_ content: String, attrs: String = "") -> String {
+            "<< \(attrs) /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
+        }
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 160] \(crop) /Resources << \(resources) /ExtGState << /Off 6 0 R >> /XObject << /Part 7 0 R /Cover 8 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            stream(page),
+            "<< /Type /ExtGState /ca 0 /CA 0 >>",
+            stream(form, attrs: "/Type /XObject /Subtype /Form /BBox [0 0 320 160] /Resources << \(resources) >>"),
+            stream("00>", attrs: "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /ASCIIHexDecode")
+        ]
+        var document = "%PDF-1.5\n"
+        var xref = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for (i, body) in objects.enumerated() {
+            xref += String(format: "%010d 00000 n \n", document.utf8.count)
+            document += "\(i + 1) 0 obj\n\(body)\nendobj\n"
+        }
+        let position = document.utf8.count
+        document += "\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(position)\n%%EOF\n"
+        let url = root.appending(path: name + ".pdf")
+        try Data(document.utf8).write(to: url)
+        return url
+    }
+
+    private func mixed(_ input: URL, keep: String? = nil) throws -> String {
+        let product = try WordExport.convert([input], mode: .mixed, into: root, progress: Progress(totalUnitCount: 1))
+        let data = try Data(contentsOf: XCTUnwrap(product.files.first))
+        if let keep {
+            let result = XCTAttachment(data: data, uniformTypeIdentifier: "public.data")
+            result.name = "proof--" + keep + ".docx--"
+            result.lifetime = .keepAlways
+            add(result)
+        }
+        let xml = try OfficeText.archiveMember(data, name: "word/document.xml")
+        return String(decoding: xml, as: UTF8.self)
+    }
+
+    func testHiddenTextOverVisibleInkIsNeverRestoredToWord() throws {
+        let secret = "BT /F1 18 Tf 3 Tr 24 120 Td (SECRET) Tj ET"
+        let normal = try file("normal", "")
+        let ordinary = try XCTUnwrap(PDFDocument(url: normal))
+        XCTAssertTrue(try PDFTextVisibility.useNativeText(XCTUnwrap(ordinary.page(at: 0))))
+        for (name, input) in [
+            ("hidden", try file("hidden", secret)),
+            ("zero", try file("zero", "q /Off gs BT /F1 18 Tf 24 120 Td (SECRET) Tj ET Q")),
+            ("nested", try file("nested", "/Part Do", form: secret))
+        ] {
+            let doc = try XCTUnwrap(PDFDocument(url: input))
+            XCTAssertFalse(try PDFTextVisibility.useNativeText(XCTUnwrap(doc.page(at: 0))), name)
+            let xml = try mixed(input, keep: "visibility-" + name)
+            XCTAssertFalse(xml.contains("SECRET"))
+            XCTAssertTrue(xml.contains("pic:pic"), name)
+        }
+    }
+
+    func testVisibleOnlyTextAndSearchablePDFNeverCopyAnOldInvisibleLayer() throws {
+        let source = try file("invisible", "BT /F1 18 Tf 3 Tr 24 46 Td (SECRET) Tj ET")
+        let bytes = try Data(contentsOf: source)
+        let stage = try DocumentDisk.directory(root.appending(path: "rebuild"))
+        let leaves = try PDFProcessor.inspect(source, name: "invisible")
+        let output = try PDFProcessor.export(leaves, as: .searchable, to: stage, progress: Progress(totalUnitCount: 1))
+        let file = try XCTUnwrap(output.first)
+        let text = try XCTUnwrap(PDFDocument(url: file)?.string)
+        XCTAssertFalse(text.contains("SECRET"))
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("VISIBLE"))
+        let result = XCTAttachment(data: try Data(contentsOf: file), uniformTypeIdentifier: "public.data")
+        result.name = "proof--visible-only.pdf--"
+        result.lifetime = .keepAlways
+        add(result)
+        let converted = try PDFProcessor.export(leaves, as: .text, to: stage, progress: Progress(totalUnitCount: 1))
+        let words = try String(contentsOf: XCTUnwrap(converted.first), encoding: .utf8)
+        XCTAssertFalse(words.contains("SECRET"))
+        XCTAssertTrue(words.localizedCaseInsensitiveContains("VISIBLE"))
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testWhiteTextOnPaperDoesNotBecomeSearchable() throws {
+        for (i, color) in ["1 g", "1 1 1 rg", "0 0 0 0 k", "/DeviceRGB cs 1 1 1 scn"].enumerated() {
+            let source = try file("white-ink-\(i)", "\(color) BT /F1 18 Tf 24 48 Td (SECRET) Tj ET")
+            let doc = try XCTUnwrap(PDFDocument(url: source))
+            XCTAssertFalse(try PDFTextVisibility.mayIndex(XCTUnwrap(doc.page(at: 0))))
+            XCTAssertFalse(try mixed(source).contains("SECRET"))
+        }
+    }
+
+    func testPageFallbackIsOpaqueButVisibleLogoEdgesKeepTransparency() throws {
+        let box = CGRect(x: 0, y: 0, width: 3, height: 1)
+        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        func context() throws -> CGContext {
+            try XCTUnwrap(CGContext(data: nil, width: 3, height: 1, bitsPerComponent: 8,
+                                    bytesPerRow: 12, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format))
+        }
+        let ctx = try context()
+        ctx.clear(box)
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 1, y: 0, width: 1, height: 1))
+        ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+        ctx.fill(CGRect(x: 2, y: 0, width: 1, height: 1))
+        let input = try XCTUnwrap(ctx.makeImage())
+        func pixels(_ bytes: Data) throws -> [UInt8] {
+            let canvas = try context()
+            canvas.clear(box)
+            canvas.draw(try XCTUnwrap(UIImage(data: bytes)?.cgImage), in: box)
+            let data = try XCTUnwrap(canvas.data)
+            return withExtendedLifetime(canvas) { Array(UnsafeRawBufferPointer(start: data, count: 12)) }
+        }
+        let flat = try pixels(PDFWordImages.png(input))
+        XCTAssertEqual([flat[3], flat[7], flat[11]], [255, 255, 255])
+        let white = SIMD4<UInt8>(repeating: 255)
+        var edited = [white, white, SIMD4<UInt8>(255, 127, 127, 255)]
+        let bytes = try edited.withUnsafeMutableBufferPointer {
+            try PDFWordImages.crop(input, rect: box, edited: $0)
+        }
+        let tile = try pixels(bytes)
+        XCTAssertEqual(tile[3], tile[7])
+        XCTAssertTrue((126...129).contains(Int(tile[11])))
+    }
+
+    func testCroppedAndPaintedOverTextCannotReturnAsEditableWords() throws {
+        let cropped = try file("edge", "BT /F1 18 Tf 48 56 Td (SHOWSECRET) Tj ET", crop: "/CropBox [0 0 100 160]")
+        XCTAssertFalse(try mixed(cropped).contains("SECRET"))
+        for (name, gray) in [("black", "0"), ("white", "1")] {
+            let commands = "BT /F1 18 Tf 22 56 Td (SHOWSECRET) Tj ET \(gray) g 78 48 126 34 re f"
+            let input = try file(name, commands)
+            let doc = try XCTUnwrap(PDFDocument(url: input))
+            XCTAssertFalse(try PDFTextVisibility.mayIndex(XCTUnwrap(doc.page(at: 0))))
+            let xml = try mixed(input, keep: "visibility-" + name)
+            XCTAssertFalse(xml.contains("SECRET"), name)
+        }
+    }
+
+    func testLatePathsAndImagesUseOnlyVisiblePixels() throws {
+        let label = "BT /F1 18 Tf 24 46 Td (SECRET) Tj ET "
+        let covers = [
+            "polygon": "0 g 16 32 m 164 33 l 164 75 l 16 76 l h f",
+            "line": "0 G 42 w 16 53 m 164 53 l S",
+            "scaled": "q 148 0 0 44 16 32 cm 0 0 1 1 re f Q",
+            "image": "q 148 0 0 44 16 32 cm /Cover Do Q"
+        ]
+        for (name, paint) in covers {
+            let source = try file(name, label + paint)
+            let doc = try XCTUnwrap(PDFDocument(url: source))
+            let page = try XCTUnwrap(doc.page(at: 0))
+            XCTAssertFalse(try PDFTextVisibility.mayIndex(page), name)
+            guard case .text(let visible, let recognized) = try PDFPageText.read(page) else {
+                return XCTFail("Missing visible text on \(name)")
+            }
+            XCTAssertTrue(recognized, name)
+            XCTAssertTrue(visible.localizedCaseInsensitiveContains("VISIBLE"), name)
+            XCTAssertFalse(visible.localizedCaseInsensitiveContains("SECRET"), name)
+            XCTAssertFalse(try mixed(source).contains("SECRET"), name)
+        }
+        // An unpainted path does not hide earlier text.
+        let plain = try file("outline", "16 32 148 44 re n")
+        let clear = try XCTUnwrap(PDFDocument(url: plain))
+        XCTAssertTrue(try PDFTextVisibility.mayIndex(XCTUnwrap(clear.page(at: 0))))
+    }
+
+    func testCoveredAnnotationStopsAllModesAndRollsBackEarlierFiles() throws {
+        let plain = try file("plain", "")
+        let doc = try XCTUnwrap(PDFDocument(url: plain))
+        let mask = PDFAnnotation(bounds: CGRect(x: 10, y: 108, width: 200, height: 40), forType: .square,
+                                 withProperties: nil)
+        mask.interiorColor = .black
+        try XCTUnwrap(doc.page(at: 0)).addAnnotation(mask)
+        let covered = root.appending(path: "covered.pdf")
+        XCTAssertTrue(doc.write(to: covered))
+        let original = try Data(contentsOf: covered)
+        let stage = try DocumentDisk.directory(root.appending(path: "stage"))
+        let privacy = stage.appending(path: "uncovered.pdf")
+        XCTAssertThrowsError(try PDFPrivacyFile.scrub(covered, removeAnnotations: true, to: privacy))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: privacy.path))
+        XCTAssertThrowsError(try PDFDiffView.pages(in: covered))
+        XCTAssertThrowsError(try PDFPageText.read(XCTUnwrap(PDFDocument(url: covered)?.page(at: 0))))
+        XCTAssertThrowsError(try DocumentMarkdown.convert(covered, title: "Protected"))
+        let pages = try PDFProcessor.inspect(covered, name: "Covered")
+        for mode in [PDFOutput.text, .searchable, .images] {
+            XCTAssertThrowsError(try PDFProcessor.export(pages, as: mode, to: stage, progress: Progress(totalUnitCount: 1)))
+        }
+        for mode in WordMode.allCases {
+            XCTAssertThrowsError(try WordExport.convert([plain, covered], mode: mode, into: stage,
+                                                        progress: Progress(totalUnitCount: 1))) { error in
+                XCTAssertTrue(error is DocumentIssue)
+            }
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: stage.path).isEmpty)
+        }
+        XCTAssertEqual(try Data(contentsOf: covered), original)
+    }
+}
+#endif

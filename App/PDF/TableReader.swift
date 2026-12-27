@@ -48,16 +48,19 @@ actor TableReader {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 2560
             ]
-            guard let decoder = CGImageSourceCreateWithURL(file as CFURL, nil),
+            // ImageIO can also decode a PDF supplied under an image filename.
+            guard let decoder = ImageFileSource.open(file),
                   let image = CGImageSourceCreateThumbnailAtIndex(decoder, 0, options as CFDictionary) else {
                 throw MediaFailure("无法读取图片，请换用 JPG、PNG 或 HEIC 原图。")
             }
             return image
-        case .page(let leaf, _):
+        case .page(let leaf, let number):
             let document = try open(leaf.file)
-            guard let page = document.page(at: leaf.index), let ref = page.pageRef,
-                  let image = PDFRaster.recognition.render(ref, rotation: leaf.rotation) else {
-                throw PDFProcessor.Failure.render(leaf.index + 1)
+            guard let page = document.page(at: leaf.index) else { throw PDFProcessor.Failure.missingPage(number) }
+            // The base raster omits annotations, including opaque masks over cells.
+            guard try PDFTextVisibility.isUncovered(page) else { throw PDFProcessor.Failure.covered(number) }
+            guard let ref = page.pageRef, let image = PDFRaster.recognition.render(ref, rotation: leaf.rotation) else {
+                throw PDFProcessor.Failure.render(number)
             }
             return image
         }

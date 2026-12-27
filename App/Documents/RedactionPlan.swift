@@ -39,6 +39,7 @@ struct RedactionPlan {
                 throw DocumentIssue("无法核对第 \(index + 1) 页的尺寸或旋转方向。",
                                     "Cannot verify the size or rotation of page \(index + 1).")
             }
+            try PDFWordVisibility.checkOverlays(page, index: index)
             guard page.annotations.isEmpty else {
                 throw DocumentIssue("文档含批注或表单，请先提供扁平化副本。", "Flatten annotations and forms before redacting.")
             }

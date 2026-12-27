@@ -37,6 +37,8 @@ enum PDFWordVectors {
         var result = [WordShape]()
         var index = 0
         while index < tokens.count {
+            guard stack.count <= 256, result.count < 4096,
+                  state.rects.count < 4096, state.segments.count < 4096, !Task.isCancelled else { return [] }
             let token = tokens[index]
             switch token {
             case "q":
@@ -210,12 +212,17 @@ enum PDFWordVectors {
         return byte(r) << 16 | byte(g) << 8 | byte(b)
     }
 
+    // Bitmap artwork is already retained. Give up optional vector recovery
+    // on very large streams rather than allocating millions of Swift tokens.
+    private static let contentLimit = 2 * 1024 * 1024
     private static func content(_ page: CGPDFPage) -> Data? {
         guard let dictionary = page.dictionary else { return nil }
         var stream: CGPDFStreamRef?
         if CGPDFDictionaryGetStream(dictionary, "Contents", &stream), let stream {
             var format = CGPDFDataFormat.raw
-            return CGPDFStreamCopyData(stream, &format) as Data?
+            guard let data = CGPDFStreamCopyData(stream, &format) as Data?,
+                  data.count <= contentLimit else { return nil }
+            return data
         }
         var array: CGPDFArrayRef?
         guard CGPDFDictionaryGetArray(dictionary, "Contents", &array), let array else { return nil }
@@ -225,6 +232,7 @@ enum PDFWordVectors {
             guard CGPDFArrayGetStream(array, i, &item), let item else { continue }
             var format = CGPDFDataFormat.raw
             if let part = CGPDFStreamCopyData(item, &format) {
+                guard CFDataGetLength(part) < contentLimit - data.count, !Task.isCancelled else { return nil }
                 data.append(part as Data)
                 data.append(0x0a)
             }

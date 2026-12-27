@@ -85,7 +85,9 @@ enum PageEngine {
         var heights = [CGFloat]()
         let width: CGFloat = 1200
         for i in 0..<doc.pageCount {
+            try PDFProcessor.check(progress)
             guard let page = doc.page(at: i) else { throw DocumentIssue.invalid }
+            try PDFWordVisibility.checkOverlays(page, index: i)
             let size = try dimensions(page)
             heights.append(ceil(width * size.height / size.width))
         }
@@ -116,6 +118,15 @@ enum PageEngine {
         guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: url) else { throw DocumentIssue.write }
     }
     static func modify(_ doc: PDFDocument, step: DocumentStep, to url: URL, progress: Progress) throws {
+        // Validate every original page before changing even the first crop box.
+        for i in 0..<doc.pageCount {
+            try PDFProcessor.check(progress)
+            guard let page = doc.page(at: i) else { throw DocumentIssue.invalid }
+            try PDFWordVisibility.checkOverlays(page, index: i)
+            if step.tool != .crop && !page.annotations.isEmpty {
+                throw DocumentIssue("文档含批注或表单，为避免丢失内容，请先提供扁平化副本。", "Flatten annotations and forms before marking.")
+            }
+        }
         if step.tool == .crop {
             for i in 0..<doc.pageCount {
                 try PDFProcessor.check(progress)
@@ -130,9 +141,6 @@ enum PageEngine {
             }
             guard doc.write(to: url) else { throw DocumentIssue.write }
         } else {
-            guard (0..<doc.pageCount).allSatisfy({ doc.page(at: $0)?.annotations.isEmpty == true }) else {
-                throw DocumentIssue("文档含批注或表单，为避免丢失内容，请先提供扁平化副本。", "Flatten annotations and forms before marking.")
-            }
             let ink = step.ink.flatMap { UIImage(data: $0) }
             guard ink != nil || !step.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw DocumentIssue("请输入水印或签名。", "Enter a watermark or add a signature.")
@@ -187,7 +195,8 @@ enum PageEngine {
         guard target > 0, try initial.bytes() > target, let doc = PDFDocument(url: source) else { return initial }
         for index in 0..<doc.pageCount {
             try PDFProcessor.check(progress)
-            guard let page = doc.page(at: index), page.numberOfCharacters == 0, page.annotations.isEmpty,
+            guard let page = doc.page(at: index), try PDFTextVisibility.isUncovered(page),
+                page.numberOfCharacters == 0, page.annotations.isEmpty,
                 page.rotation == 0, page.bounds(for: .cropBox) == page.bounds(for: .mediaBox)
             else { return initial }
         }

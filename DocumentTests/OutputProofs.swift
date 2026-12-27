@@ -311,6 +311,8 @@
             mark.placement = .footer
             mark.fontSize = 16
             let footer = try await run(.init(tool: .watermark, text: "页脚标记", mark: mark), [input])
+            try keep(file, "mark-tiled.pdf")
+            try keep(XCTUnwrap(footer.files.first), "mark-footer.pdf")
             let footerDoc = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(footer.files.first)))
             XCTAssertEqual(footerDoc.pageCount, 2)
             XCTAssertTrue((footerDoc.page(at: 1)?.string ?? "").contains("SECONDPAGE"))
@@ -355,6 +357,7 @@
             options.ink = .dark
             let output = root.appending(path: "numbered.pdf")
             try PDFPageNumberFile.stamp(input, options: options, to: output)
+            try keep(output, "numbered.pdf")
             let document = try XCTUnwrap(PDFDocument(url: output))
             XCTAssertEqual(document.pageCount, 3)
             let cover = document.page(at: 0)?.string ?? ""
@@ -428,6 +431,8 @@
             blue.scope = .first
             let blueOut = root.appending(path: "stamp-blue.pdf")
             try PDFStampFile.stamp(input, options: blue, to: blueOut)
+            try keep(redOut, "stamp-red.pdf")
+            try keep(blueOut, "stamp-blue.pdf")
             let blueDoc = try XCTUnwrap(PDFDocument(url: blueOut))
             XCTAssertEqual(blueDoc.pageCount, 2)
             XCTAssertTrue((blueDoc.page(at: 0)?.string ?? "").contains("机密"))

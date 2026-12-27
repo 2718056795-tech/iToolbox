@@ -36,7 +36,11 @@
             XCTAssertTrue(elements["pdf-action-compress"].firstMatch.waitForExistence(timeout: 8))
             for id in ["pdf-toPDF", "pdf-fromPDF", "pdf-action-word", "pdf-action-extractText",
                        "pdf-action-searchable", "pdf-table-source", "pdf-action-split", "pdf-action-crop",
-                       "pdf-action-watermark", "pdf-action-sign", "pdf-action-ink"] {
+                       "pdf-action-watermark", "pdf-action-sign", "pdf-action-ink",
+                       "pdf-action-insertBlank", "pdf-action-runningTitle", "pdf-action-nUp",
+                       "pdf-action-uniformPaper", "pdf-action-monochrome", "pdf-action-oddEven",
+                       "pdf-action-barcodes", "pdf-number", "pdf-stamp", "pdf-diff", "pdf-privacy",
+                       "pdf-action-redact"] {
                 XCTAssertEqual(elements.matching(identifier: id).count, 1, id)
             }
             capture("PDF")
@@ -92,6 +96,12 @@
             touch(all["process"].firstMatch)
             let file = all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.docx")).firstMatch
             XCTAssertTrue(file.waitForExistence(timeout:20))
+            XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
+            touch(all["word-source"].firstMatch)
+            XCTAssertTrue(all["word-open-source"].firstMatch.waitForExistence(timeout: 10))
+            snapshot("WordSource")
+            touch(all["word-result"].firstMatch)
+            XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
             touch(app.buttons["save"].firstMatch)
             XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout:20))
             XCTAssertTrue(file.exists)
@@ -99,6 +109,118 @@
             shot.name = "iToolbox-Workshop-Word"
             shot.lifetime = .keepAlways
             add(shot)
+        }
+
+        @MainActor private func snapshot(_ name: String) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "iToolbox-Workshop-" + name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        @MainActor private func tap(_ item: XCUIElement, in app: XCUIApplication) {
+            XCTAssertTrue(item.waitForExistence(timeout: 18))
+            for _ in 0..<5 where !item.isHittable {
+                if item.frame.midY < app.frame.midY {
+                    app.swipeDown(velocity: .slow)
+                } else {
+                    app.swipeUp(velocity: .slow)
+                }
+            }
+            XCTAssertTrue(item.isEnabled && item.isHittable)
+            item.tap()
+        }
+
+        @MainActor private func openFiles(_ app: XCUIApplication, codes: Bool = false) {
+            continueAfterFailure = false
+            app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                                   "-itb-picker-fixture", "-itb-folder-fixture"]
+            if codes { app.launchArguments.append("-itb-codes-fixture") }
+            app.launch()
+            tap(app.tabBars.buttons["文件"].firstMatch, in: app)
+        }
+
+        @MainActor private func pick(_ name: String, in app: XCUIApplication) {
+            let all = app.descendants(matching: .any)
+            tap(all["document-folder"].firstMatch, in: app)
+            tap(all.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch, in: app)
+            tap(app.buttons["导入已选的 1 项"].firstMatch, in: app)
+        }
+
+        @MainActor func testBarcodeSheetAndCopy() {
+            let app = XCUIApplication()
+            openFiles(app, codes: true)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-识别二维码与条码"].firstMatch, in: app)
+            pick("ITBPickerLabel.png", in: app)
+            tap(all["process"].firstMatch, in: app)
+            XCTAssertTrue(app.staticTexts["ITB-QR-00042"].firstMatch.waitForExistence(timeout: 25))
+            snapshot("Codes")
+            tap(all["save"].firstMatch, in: app)
+            XCTAssertTrue(all["share"].firstMatch.waitForExistence(timeout: 12))
+        }
+
+        @MainActor func testDiffLoadsBothSlotsFromSameFolderAndCompares() {
+            let app = XCUIApplication()
+            openFiles(app)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-PDF 工具"].firstMatch, in: app)
+            tap(all["pdf-diff"].firstMatch, in: app)
+            let run = app.buttons["pdf-diff-run"].firstMatch
+            XCTAssertTrue(run.waitForExistence(timeout: 10))
+            XCTAssertFalse(run.isEnabled)
+            for id in ["pdf-diff-before", "pdf-diff-after"] {
+                tap(app.buttons[id + "-folder"].firstMatch, in: app)
+                let file = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "ITBPickerPages.pdf")).firstMatch
+                tap(file, in: app)
+                let loaded = NSPredicate(format: "label CONTAINS %@ AND enabled == true", "ITBPickerPages.pdf")
+                wait(for: [XCTNSPredicateExpectation(predicate: loaded, object: app.buttons[id].firstMatch)], timeout: 16)
+                if id == "pdf-diff-before" { XCTAssertFalse(run.isEnabled) }
+            }
+            tap(run, in: app)
+            XCTAssertTrue(all["pdf-diff-filter"].firstMatch.waitForExistence(timeout: 20))
+            snapshot("Difference")
+            tap(app.buttons["pdf-diff-copy"].firstMatch, in: app)
+            XCTAssertTrue(app.buttons["pdf-diff-export"].firstMatch.exists)
+        }
+
+        @MainActor func testLayoutSaveAndOpenTextResultInLibrary() {
+            let app = XCUIApplication()
+            openFiles(app)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-PDF 工具"].firstMatch, in: app)
+            tap(all["pdf-action-nUp"].firstMatch, in: app)
+            pick("ITBPickerPages.pdf", in: app)
+            XCTAssertTrue(all["process"].firstMatch.waitForExistence(timeout: 16))
+            XCTAssertTrue(all["layout-n-up"].firstMatch.exists)
+            snapshot("Layout")
+            tap(all["process"].firstMatch, in: app)
+            XCTAssertTrue(all["document-print-preview"].firstMatch.waitForExistence(timeout: 20))
+            tap(all["save"].firstMatch, in: app)
+            XCTAssertTrue(all["share"].firstMatch.waitForExistence(timeout: 12))
+            snapshot("Sheet")
+            tap(all["done"].firstMatch, in: app)
+            tap(app.navigationBars["PDF 工具"].buttons.firstMatch, in: app)
+            tap(all["tool-本地副本"].firstMatch, in: app)
+            let match = all["library-open-多页合一.pdf"].firstMatch
+            XCTAssertTrue(match.waitForExistence(timeout: 20))
+            snapshot("Library")
+            let search = app.searchFields.firstMatch
+            if !search.isHittable { app.swipeDown() }
+            tap(search, in: app)
+            search.typeText("ITBPDFSECOND")
+            let snippet = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ITBPDFSECOND"))
+            let matchText = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ITBPDFSECOND"))
+            let found = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                snippet.firstMatch.exists || matchText.firstMatch.exists
+            }, object: app)
+            wait(for: [found], timeout: 18)
+            snapshot("LibrarySearch")
+            tap(match, in: app)
+            XCTAssertTrue(app.navigationBars["多页合一.pdf"].firstMatch.waitForExistence(timeout: 12))
+            XCTAssertTrue(all["document-print-preview"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertTrue(all["share"].firstMatch.exists)
+            snapshot("Reopened")
         }
     }
 #endif

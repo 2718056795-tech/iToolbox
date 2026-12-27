@@ -34,9 +34,22 @@ struct ImageTextBatch {
     }
 }
 
-#if canImport(Vision) && canImport(PDFKit)
+#if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
 import ImageIO
+import UniformTypeIdentifiers
 
+/// ImageIO can thumbnail PDFs too. Validate the detected type on the same
+/// source used to decode, regardless of the filename or the number of frames.
+enum ImageFileSource {
+    static func open(_ file: URL) -> CGImageSource? {
+        guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let identifier = CGImageSourceGetType(source), let type = UTType(identifier as String),
+              type.conforms(to: .image), !type.conforms(to: .pdf) else { return nil }
+        return source
+    }
+}
+
+#if canImport(Vision) && canImport(PDFKit)
 extension ImageTextBatch {
     /// Downsample while decoding and apply EXIF orientation before OCR. Work
     /// off the main actor and release each raster before opening the next.
@@ -49,7 +62,7 @@ extension ImageTextBatch {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 3072
             ]
-            guard file.isFileURL, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+            guard let source = ImageFileSource.open(file),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
                 throw ImportFailure.message("图片损坏，或系统不支持此格式")
             }
@@ -58,4 +71,5 @@ extension ImageTextBatch {
         }
     }
 }
+#endif
 #endif

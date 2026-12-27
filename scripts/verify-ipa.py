@@ -1,15 +1,36 @@
 """Check the packaged app rather than just the build products."""
+import hashlib
+from pathlib import Path
 import plistlib
 import re
+import struct
 import sys
 import zipfile
 
+if not __debug__:
+    raise SystemExit("Use Python without -O to run the checks.")
 archive, variant = sys.argv[1:]
+assert variant in ("standalone", "compatible")
 standalone = variant == "standalone"
+project = (Path(__file__).resolve().parents[1] / "project.yml").read_text(encoding="utf-8")
+expected = dict(re.findall(r'^\s*(MARKETING_VERSION|CURRENT_PROJECT_VERSION):\s*"([0-9.]+)"\s*$', project, re.M))
+
+
+def verify_binary(package, path, info):
+    assert info["CFBundleShortVersionString"] == expected["MARKETING_VERSION"], path
+    assert info["CFBundleVersion"] == expected["CURRENT_PROJECT_VERSION"], path
+    assert info.get("DTPlatformName") == "iphoneos", "Expected a device build"
+    binary = package.read(path + info["CFBundleExecutable"])
+    magic, cpu, _, kind = struct.unpack_from("<IIII", binary)
+    assert (magic, cpu, kind) == (0xfeedfacf, 0x0100000c, 2), f"Expected a thin arm64 executable in {path}"
+    return binary
+
+
 with zipfile.ZipFile(archive) as package:
     assert package.testzip() is None
     root = "Payload/iToolbox.app/"
     files = package.namelist()
+    assert len(files) == len(set(files)), "Duplicate files in app archive"
     assert all(f.startswith(root) or f == "Payload/" for f in files)
     assert not any("_CodeSignature/" in f or f.endswith(".mobileprovision") for f in files)
     assert not any(f.lower().endswith((".bin", ".gguf", ".ggml", ".a", ".m4a", ".mp4")) for f in files)
@@ -32,6 +53,7 @@ with zipfile.ZipFile(archive) as package:
     assert any(row.startswith("SCHOTT\tN-BK7\t") for row in glass)
     assert any(row.startswith("CDGM\tH-K9L\t") for row in glass)
     assert not any(f.lower().endswith((".stp", ".step", ".seq", ".zmx")) for f in files)
+    assert not any("/ImportSamples/" in f or f.endswith("/07-Transparent.png") for f in files)
     app = plistlib.loads(package.read(root + "Info.plist"))
     assert app["NSCameraUsageDescription"].strip()
     assert package.getinfo(root + "ZIPFoundation-LICENSE.txt").file_size > 0
@@ -50,7 +72,9 @@ with zipfile.ZipFile(archive) as package:
     for key in ["NSPhotoLibraryAddUsageDescription", "NSSpeechRecognitionUsageDescription",
                 "NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription"]:
         assert app.get(key, "").strip(), f"Missing permission description: {key}"
-    executable = package.read(root + app["CFBundleExecutable"])
+    executable = verify_binary(package, root, app)
+    for intent in (b"MergePDFsIntent", b"ImagesToPDFIntent", b"ExtractPDFTextIntent"):
+        assert (intent in executable) == standalone, f"Wrong Shortcuts configuration for {variant}: {intent}"
     for symbol in [b"WhisperEngine", b"ggml-small-q5_1.bin", b"WhisperAssets"]:
         assert symbol in executable, f"Missing local speech support: {symbol}"
     for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF",
@@ -72,13 +96,16 @@ with zipfile.ZipFile(archive) as package:
     if standalone:
         share = root + "PlugIns/Receive.appex/"
         receive = plistlib.loads(package.read(share + "Info.plist"))
-        assert package.getinfo(share + receive["CFBundleExecutable"]).file_size > 0
+        verify_binary(package, share, receive)
+        assert receive["CFBundleIdentifier"] == app["CFBundleIdentifier"] + ".receive"
         assert receive["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.share-services"
         assert receive["SharedGroup"] == app["SharedGroup"]
         widget = root + "PlugIns/ToolboxWidget.appex/"
         info = plistlib.loads(package.read(widget + "Info.plist"))
-        assert package.getinfo(widget + info["CFBundleExecutable"]).file_size > 0
+        verify_binary(package, widget, info)
         assert info["CFBundleIdentifier"] == app["CFBundleIdentifier"] + ".widget"
         assert info["SharedGroup"] == app["SharedGroup"] == "group." + app["CFBundleIdentifier"]
         assert info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
-    print("Verified", variant, app["CFBundleIdentifier"], app["MinimumOSVersion"], "extension:", standalone)
+    print("Verified", variant, app["CFBundleIdentifier"], app["MinimumOSVersion"], "extension:", standalone,
+          "arm64", app["CFBundleShortVersionString"], app["CFBundleVersion"])
+print("IPA bytes", Path(archive).stat().st_size, "SHA256", hashlib.sha256(Path(archive).read_bytes()).hexdigest())

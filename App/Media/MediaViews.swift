@@ -164,6 +164,40 @@ private struct MediaResult: Identifiable {
     var id: URL { folder.url }
 }
 
+private struct SavePDFImagesLocally: View {
+    let batch: MediaResult
+    let format: DocumentTool
+    @State private var saving = false
+    @State private var saved = false
+    @State private var failure: String?
+
+    var body: some View {
+        if saved {
+            Label(tr("已存入本地副本", "Saved in Local Copies"), systemImage: "checkmark")
+                .accessibilityIdentifier("pdf-images-stored")
+        } else {
+            Button {
+                guard !saving else { return }
+                saving = true
+                Task { [batch, format] in
+                    // The user may change formats before the copy completes.
+                    defer { withExtendedLifetime(batch.folder) {}; saving = false }
+                    do {
+                        _ = try await Repository.shared.publish(batch.files.map(\.url), name: nil, operation: format.rawValue)
+                        saved = true
+                    } catch { failure = error.localizedDescription }
+                }
+            } label: {
+                if saving { ProgressView() } else {
+                    Label(tr("保存到本地副本", "Save in Local Copies"), systemImage: "folder.badge.plus")
+                }
+            }
+            .disabled(saving).accessibilityIdentifier("pdf-images-store")
+            .problem($failure)
+        }
+    }
+}
+
 @MainActor
 private final class MediaSession: ObservableObject {
     @Published var inputs = [MediaFile]()
@@ -173,6 +207,7 @@ private final class MediaSession: ObservableObject {
     @Published var busy = false
     @Published var failure: String?
     @Published var status = "正在处理…"
+    @Published private(set) var progress: Progress?
     @Published var importIssues = [String]()
     @Published var outputIssues = [String]()
     private var originals: MediaFolder?
@@ -220,6 +255,7 @@ private final class MediaSession: ObservableObject {
     }
 
     func perform(importing: Bool, individually count: Int? = nil, background: SubjectBackground? = nil,
+                 progress: Progress? = nil, clearOnImport: Bool = false,
                  operation: @escaping (URL, Item?) async throws -> [URL]) {
         guard !busy else { return }
         // Keep the current source and completed outputs until a replacement is ready.
@@ -227,9 +263,11 @@ private final class MediaSession: ObservableObject {
         outputIssues = []
         if importing { importIssues = [] }
         status = importing ? "正在导入原件…" : "正在处理…"
+        self.progress = progress
         busy = true
         work = Task {
             defer {
+                self.progress = nil
                 busy = false
                 work = nil
             }
@@ -283,6 +321,9 @@ private final class MediaSession: ObservableObject {
                 if importing {
                     inputs = files
                     originals = folder
+                    // Keep a previous export on failure or cancellation, never
+                    // show it as a result for a newly imported document.
+                    if clearOnImport { results = [] }
                     latestResultID = nil
                 } else {
                     let result = MediaResult(folder: folder, inputDirectory: originals?.url,
@@ -299,7 +340,7 @@ private final class MediaSession: ObservableObject {
         }
     }
 
-    func cancel() { work?.cancel() }
+    func cancel() { progress?.cancel(); work?.cancel() }
 }
 
 #if DEBUG && targetEnvironment(simulator)
@@ -403,6 +444,8 @@ struct MediaWorkbench: View {
                 if !session.inputs.isEmpty {
                     LabeledContent("已选 \(session.inputs.count) 个文件",
                                    value: ByteCountFormatter.string(fromByteCount: session.inputs.reduce(0) { $0 + $1.bytes }, countStyle: .decimal))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("media-file-count")
                 }
             } header: {
                 Text("导入原件")
@@ -426,8 +469,11 @@ struct MediaWorkbench: View {
             }
             Section {
                 if session.busy {
-                    ProgressView(session.status)
-                        .monospacedDigit()
+                    if let progress = session.progress {
+                        ProgressView(progress).monospacedDigit()
+                    } else {
+                        ProgressView(session.status).monospacedDigit()
+                    }
                     Button("取消") { session.cancel() }
                 } else {
                     Button(mode.compresses ? "开始压缩" : mode == .cutout ? "开始抠图" : "生成副本", action: generate)
@@ -481,7 +527,6 @@ struct MediaWorkbench: View {
         .onChange(of: session.size) { session.settingsChanged() }
         .onChange(of: session.multiplier) { session.settingsChanged() }
         .onChange(of: prefix) { session.settingsChanged() }
-        .onChange(of: pageImage) { _, _ in session.resetResults() }
         .sheet(isPresented: $photos) {
             MediaPicker(mode: mode, onSelection: receivePhotos).ignoresSafeArea()
         }
@@ -518,6 +563,9 @@ struct MediaWorkbench: View {
                     .contentShape(Rectangle())
             }
             .accessibilityIdentifier("media-share")
+            if mode == .fromPDF {
+                SavePDFImagesLocally(batch: batch, format: pageImage).id(batch.id)
+            }
             ForEach(batch.files) { output in
                 ShareLink(item: output.url) {
                     ResponsiveRow {
@@ -545,18 +593,17 @@ struct MediaWorkbench: View {
     private func generate() {
         editing = false
         let files = session.inputs
-        if mode == .fromPDF, pageImage != .png || files.count > 1 {
-            layoutRequest = DocumentLaunch(tool: pageImage, files: files.map(\.url))
-            return
-        }
+        let format = pageImage
+        let progress = mode == .fromPDF ? Progress(totalUnitCount: 1) : nil
         let budget = bytes
         let name = safeName
         let job = mode
         let fill = background
         session.perform(importing: false, individually: job == .cutout ? files.count : nil,
-                        background: job == .cutout ? fill : nil) { folder, item in
+                        background: job == .cutout ? fill : nil, progress: progress) { folder, item in
             let selection = item.map { [files[$0.index]] } ?? files
-            return try await MediaProcessor.run(job, selection, budget, name, folder, background: fill)
+            return try await MediaProcessor.run(job, selection, budget, name, folder, background: fill,
+                                                progress: progress, pdfFormat: format)
         }
     }
 
@@ -575,7 +622,8 @@ struct MediaWorkbench: View {
             session.failure = items.isEmpty ? "没有收到文件，请重新选择。" : "请一次选择一份文件。"
             return
         }
-        session.perform(importing: true, individually: mode == .cutout ? items.count : nil) { folder, item in
+        session.perform(importing: true, individually: mode == .cutout ? items.count : nil,
+                        clearOnImport: mode == .fromPDF) { folder, item in
             try await MediaSources.documents(item.map { [items[$0.index]] } ?? items, in: folder)
         }
     }

@@ -59,8 +59,10 @@ struct ToolsView: View {
 
 enum Tool: String {
     case scan, cards, copies, flows
+    case copySearch, copyDuplicates, copyTags, copyFavorites, copyRecent, copyRename, copyZip, copyUnzip
     case pdfPages, pdfSplit, pdfCrop, pdfCompress, pdfWord, pdfImages, pdfText, imagesPDF, pdfSearchable
     case pdfNumber, pdfStamp, pdfWatermark, pdfSign, pdfInk, pdfDiff, pdfPrivacy, pdfRedact
+    case pdfBlank, pdfTitle, pdfNUp, pdfPaper, pdfMono, pdfParity, readCodes
     case download, drive, pdf, notes, imageText, table, compression, conversion, bluetooth, cad, optics
     #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
     case nfc
@@ -89,11 +91,26 @@ enum Tool: String {
         case .scan: return .init("扫描文稿", "连续扫描、去灰底与增强", "doc.viewfinder", editor: .filter)
         case .cards: return .init("证件排版", "正反面排到 A4，添加用途水印", "person.text.rectangle", editor: .cards)
         case .flows: return .init("工作流", "组合步骤，重复处理文件", "square.stack.3d.up")
-        case .copies: return .init("本地副本", "处理记录、批量重命名与 ZIP", "folder")
+        case .copySearch: return .init(tr("全文搜索", "Full-text search"), "搜索本地副本正文", "doc.text.magnifyingglass")
+        case .copyDuplicates: return .init(tr("查找重复文件", "Find duplicates"), "逐份校验内容", "doc.on.doc")
+        case .copyTags: return .init(tr("文件标签", "File tags"), "按标签筛选副本", "tag")
+        case .copyFavorites: return .init(tr("文件收藏", "Favorite files"), "查看收藏的副本", "star")
+        case .copyRecent: return .init(tr("最近打开", "Recently opened"), "按打开时间查看副本", "clock")
+        case .copyRename: return .init(.rename, "前缀与起始序号")
+        case .copyZip: return .init(.zip, "创建压缩包")
+        case .copyUnzip: return .init(.unzip, "解压为本地副本")
+        case .copies: return .init("本地副本", "全文搜索、查重、标签、重命名与 ZIP", "folder")
         case .download: return .init("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle")
         case .drive: return .init("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below")
         case .pdf: return .init("PDF 工具", "图片互转、转 Word、整理、压缩与签名", "doc.on.doc")
         case .pdfPages: return .init("整理与合并 PDF", "排序、旋转、删除或提取页面", "rectangle.grid.2x2")
+        case .pdfBlank: return .init(.insertBlank, tr("指定位置", "Choose a position"))
+        case .pdfTitle: return .init(.runningTitle, tr("自定义文字", "Custom text"))
+        case .pdfNUp: return .init(.nUp, tr("多页排到一张纸上", "Fit on one sheet"))
+        case .pdfPaper: return .init(.uniformPaper, tr("纸张与打印预览", "Paper and print preview"))
+        case .pdfMono: return .init(.monochrome, tr("生成黑白副本", "Make a grayscale copy"))
+        case .pdfParity: return .init(.oddEven, tr("分开保存", "Save separately"))
+        case .readCodes: return .init(.barcodes, tr("从图片或 PDF 读取，批量导出文字", "Read images and PDFs, export text"))
         case .pdfImages: return .init(MediaJob.fromPDF.rawValue, "PNG、JPG、长图", "photo")
         case .imagesPDF: return .init(MediaJob.toPDF.rawValue, "排序、纸张、大小", "photo.stack")
         case .pdfNumber: return .init(tr("PDF 专业页码", "PDF page numbers"), "格式与位置", "number")
@@ -106,7 +123,7 @@ enum Tool: String {
         case .pdfSplit: return .init(.split, "每页一个 PDF")
         case .pdfCrop: return .init(.crop, "调整页面边距")
         case .pdfCompress: return .init(.compress, "设定文件大小上限")
-        case .pdfWatermark: return .init(.watermark, "平铺或页眉页脚")
+        case .pdfWatermark: return .init(.watermark, "斜向平铺或单行")
         case .pdfSign: return .init(.sign, "在 PDF 上签字")
         case .pdfInk: return .init(.ink, "从图片提取")
         case .pdfRedact: return .init(.redact, "遮盖敏感内容")
@@ -127,6 +144,11 @@ enum Tool: String {
     @MainActor @ViewBuilder var destination: some View {
         switch self {
         case .copies: LocalCopiesView()
+        case .copySearch: LocalCopiesView(startingAt: .search)
+        case .copyDuplicates: LocalCopiesView(startingAt: .duplicates)
+        case .copyTags: LocalCopiesView(startingAt: .tags)
+        case .copyFavorites: LocalCopiesView(startingAt: .favorites)
+        case .copyRecent: LocalCopiesView(startingAt: .recent)
         case .flows: WorkflowShelf()
         case .pdfPages: PDFWorkspace(pagesOnly: true)
         case .pdfImages: MediaJob.fromPDF.destination
@@ -135,7 +157,8 @@ enum Tool: String {
         case .pdfStamp: PDFStampView()
         case .pdfDiff: PDFDiffView()
         case .pdfPrivacy: PDFPrivacyView()
-        case .scan, .cards, .pdfSplit, .pdfCrop, .pdfCompress, .pdfWord, .pdfText, .pdfSearchable,
+        case .scan, .cards, .copyRename, .copyZip, .copyUnzip, .pdfSplit, .pdfCrop, .pdfCompress, .pdfWord, .pdfText, .pdfSearchable,
+             .pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity, .readCodes,
              .pdfWatermark, .pdfSign, .pdfInk, .pdfRedact:
             if let request { Composer(launch: request).environment(DocumentLibrary()) }
         case .download: LinkDownloadView()
@@ -172,10 +195,15 @@ extension Tool {
         }
     }
 
+    static let copyTools: [Tool] = [
+        .copySearch, .copyDuplicates, .copyTags, .copyFavorites, .copyRecent, .copyRename, .copyZip, .copyUnzip
+    ]
+
     static let pdfGroups = [
         FileRow("页面与压缩", tools: [.pdfPages, .pdfSplit, .pdfCrop, .pdfCompress]),
         FileRow("格式转换", tools: [.pdfWord, .pdfImages, .pdfText, .imagesPDF]),
-        FileRow("识别与表格", tools: [.pdfSearchable, .table]),
+        FileRow("识别与表格", tools: [.pdfSearchable, .table, .readCodes]),
+        FileRow("排版与打印", tools: [.pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity]),
         FileRow("标注与签署", tools: [.pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk]),
         FileRow("核对与隐私", tools: [.pdfDiff, .pdfPrivacy, .pdfRedact])
     ]
@@ -184,7 +212,7 @@ extension Tool {
         [
             FileRow(DriveView.canTransfer ? "下载与传输" : "下载", .download, DriveView.canTransfer ? .drive : nil),
             FileRow("文档处理", .pdf, .notes),
-            FileRow("文字与表格", .imageText, .table),
+            FileRow("文字与表格", tools: [.imageText, .table, .readCodes]),
             FileRow("扫描与证件", .scan, .cards),
             FileRow("文件管理", .copies, .flows)
         ]
@@ -192,12 +220,13 @@ extension Tool {
     @MainActor static var files: [Self] { fileRows.flatMap(\.tools) }
 
     @MainActor var canPin: Bool {
-        Tool.files.contains(self) || Tool.pdfGroups.contains { $0.tools.contains(self) }
+        Tool.files.contains(self) || Tool.copyTools.contains(self) || Tool.pdfGroups.contains { $0.tools.contains(self) }
     }
 
     @MainActor static func fileRows(matching query: String) -> [FileRow] {
         let key = query.filter { !$0.isWhitespace }
         guard !key.isEmpty else { return fileRows }
+        if key.lowercased() == "pdf" { return [FileRow("文档处理", tools: [.pdf])] }
         if let group = pdfGroups.first(where: { $0.title == key }) { return [group] }
         return fileRows.compactMap { row in
             if row.title.localizedCaseInsensitiveContains(key) { return row }
@@ -213,6 +242,8 @@ extension Tool {
     static func owner(of action: DocumentTool) -> Tool {
         switch action {
         case .ocr: return .imageText
+        case .barcodes: return .readCodes
+        case .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven: return .pdf
         case .table: return .table
         case .filter: return .scan
         case .cards: return .cards
@@ -226,10 +257,17 @@ extension Tool {
     }
 
     private func results(for key: String) -> [Tool] {
+        if self == .copies {
+            if key == "本地副本" || key == "副本" { return [.copies] }
+            let children = Tool.copyTools.filter { $0.matchesTerm(key) }
+            if !children.isEmpty { return children }
+        }
         if self == .pdf {
             if key.lowercased() == "pdf" { return [.pdf] }
-            // The table extractor already has a Files entry. Keep only one hit.
-            let children = Tool.pdfGroups.flatMap(\.tools).filter { $0 != .table && $0.matchesTerm(key) }
+            // Actions shared with the recognition group have one canonical search result.
+            let children = Tool.pdfGroups.flatMap(\.tools).filter {
+                $0 != .table && $0 != .readCodes && $0.matchesTerm(key)
+            }
             if !children.isEmpty { return children }
         }
         return matchesTerm(key) ? [self] : []
@@ -243,6 +281,13 @@ extension Tool {
             aliases = ["PDF 合并", "删除页面", "旋转页面", "页面排序", "页面提取", "提取页面", "整理页面"]
         case .pdfSplit: aliases = ["拆分 PDF", "PDF 拆分"]
         case .pdfCrop: aliases = ["裁剪 PDF", "PDF 裁剪"]
+        case .pdfBlank: aliases = ["空白纸", "PDF 插页", "PDF 加页"]
+        case .pdfTitle: aliases = ["页眉页脚", "页头", "页尾"]
+        case .pdfNUp: aliases = ["两页合一", "二合一", "四合一", "拼版", "N-up", "2-up", "4-up"]
+        case .pdfPaper: aliases = ["打印 PDF", "打印预览", "Print Preview", "缩放页面", "统一纸张", "A4", "AirPrint"]
+        case .pdfMono: aliases = ["灰度", "黑白 PDF", "去色", "Grayscale"]
+        case .pdfParity: aliases = ["单数页", "双数页", "奇数页", "偶数页"]
+        case .readCodes: aliases = ["条形码", "扫码", "条码识别", "二维码识别", "QR code", "Code 128"]
         case .pdfCompress: aliases = ["压缩 PDF", "PDF 压缩"]
         case .pdfImages: aliases = ["PDF 转 JPEG", "PDF 转照片", "PDF to JPEG", "PDF to images"]
         case .imagesPDF: aliases = ["图片合成 PDF"]
@@ -264,7 +309,15 @@ extension Tool {
                        "PDF 转表格", "PDF 转 XLSX", "PDF to Excel", "PDF to CSV"]
         case .imageText: aliases = ["OCR", "图片转文字", "文字识别"]
         case .notes: aliases = ["文档识字", "转写", "摘要", "字幕"]
-        case .copies: aliases = ["文件管理", "历史记录", "解压缩", "文件重命名"]
+        case .flows: aliases = ["自动化", "快捷指令", "Shortcuts", "批处理步骤"]
+        case .copies: aliases = ["文件管理", "历史记录", "处理记录"]
+        case .copySearch: aliases = ["全文搜索", "全文检索", "正文搜索", "全文查找", "检索文件"]
+        case .copyDuplicates: aliases = ["查重", "重复文件", "重复检测"]
+        case .copyTags: aliases = ["文件标签", "标签筛选"]
+        case .copyFavorites: aliases = ["文件收藏", "收藏文件", "星标"]
+        case .copyRecent: aliases = ["最近打开", "最近使用的文件"]
+        case .copyRename: aliases = ["文件重命名", "批量改名"]
+        case .copyUnzip: aliases = ["解压缩"]
         case .compression: aliases = ["图片压缩", "视频压缩", "按大小压缩"]
         default: aliases = []
         }

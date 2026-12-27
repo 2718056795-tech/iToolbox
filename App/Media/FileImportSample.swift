@@ -1,5 +1,6 @@
 #if DEBUG && targetEnvironment(simulator)
 import AVFoundation
+import CoreImage
 import UIKit
 import UniformTypeIdentifiers
 
@@ -20,9 +21,27 @@ enum FileImportSample {
     static func directoryIfRequested() -> URL? {
         guard ProcessInfo.processInfo.arguments.contains("-itb-picker-fixture"),
               Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true else { return nil }
-        let directory = URL.documentsDirectory
+        let codes = ProcessInfo.processInfo.arguments.contains("-itb-codes-fixture")
+        let directory = codes ? URL.documentsDirectory.appending(path: "Codes", directoryHint: .isDirectory)
+                              : URL.documentsDirectory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if codes {
+                let file = directory.appending(path: "ITBPickerLabel.png")
+                guard let filter = CIFilter(name: "CIQRCodeGenerator") else { throw CocoaError(.fileReadCorruptFile) }
+                filter.setValue(Data("ITB-QR-00042".utf8), forKey: "inputMessage")
+                guard let raw = filter.outputImage,
+                      let mark = CIContext(options: [.useSoftwareRenderer: true]).createCGImage(raw, from: raw.extent)
+                else { throw CocoaError(.fileReadCorruptFile) }
+                let length = CGFloat(mark.width * 16)
+                let picture = Imaging.canvas(CGSize(width: length + 160, height: length + 160)) { ctx in
+                    ctx.interpolationQuality = .none
+                    UIImage(cgImage: mark).draw(in: CGRect(x: 80, y: 80, width: length, height: length))
+                }
+                guard let data = picture.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                try data.write(to: file, options: .atomic)
+                return directory
+            }
             let text = directory.appendingPathComponent("ITBPickerText.txt")
             if !FileManager.default.fileExists(atPath: text.path) {
                 try Data("ITBTEXTPROOF\n中文文档导入成功。".utf8).write(to: text, options: .withoutOverwriting)

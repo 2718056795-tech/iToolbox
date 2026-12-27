@@ -19,9 +19,10 @@ enum ImportFormat: Sendable, Equatable {
     }
 
     // A single tap may leave Files visible with no delegate callback.
-    // Offer explicit confirmation in both transfer modes. Notes still accepts one file.
+    // Offer explicit confirmation in both transfer modes. Single-file tools
+    // still validate the delegate result before replacing their current file.
     func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
-        !folder && !singleTap && (multiple || self == .documents)
+        !folder && !singleTap && (multiple || self == .documents || self == .pdf)
     }
 
     var label: String {
@@ -185,13 +186,12 @@ struct PickerTransfer {
         return !retry
     }
 
-    // Opening Notes and cancelling before choosing anything is routine. Don't
-    // silently change its next selection to a bookmark request after a cancel.
-    mutating func cancelled() {
-        if unanswered == .documents { unanswered = nil }
+    // Files reports the same cancellation when a user dismisses an empty
+    // picker or a stuck copy. On their next explicit selection, try the
+    // other transfer, including in Notes. Both paths create a private copy.
+    mutating func finish(receivedURL: Bool) {
+        if receivedURL { unanswered = nil }
     }
-
-    mutating func receivedFile() { unanswered = nil }
 }
 
 enum ImportFailure: LocalizedError {

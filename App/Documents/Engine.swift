@@ -5,12 +5,24 @@ import UniformTypeIdentifiers
 
 enum DocumentTool: String, CaseIterable, Identifiable, Codable {
     case compose, compress, merge, split, png, jpg, extractText, word, searchable, ocr, rename, store, zip, unzip, long,
-        pages, crop, watermark, sign, redact, cards, ink, filter, table
+        pages, crop, watermark, sign, redact, cards, ink, filter, table,
+        insertBlank, runningTitle, nUp, uniformPaper, monochrome, oddEven, barcodes
+
+    static let pageLayoutTools: [DocumentTool] = [
+        .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven
+    ]
     var id: String { rawValue }
     var info: (String, String, String) {
         switch self {
         case .long: return ("PDF 转长图", "PDF to long image", "rectangle.portrait")
         case .pages: return ("整理与提取页面", "Organize pages", "rectangle.grid.2x2")
+        case .insertBlank: return ("插入空白页", "Insert blank pages", "doc.badge.plus")
+        case .runningTitle: return ("页眉与页脚", "Headers and footers", "rectangle.topthird.inset.filled")
+        case .nUp: return ("多页合一", "Multiple pages per sheet", "rectangle.split.2x2")
+        case .uniformPaper: return ("统一页面尺寸", "Resize pages", "arrow.up.left.and.arrow.down.right")
+        case .monochrome: return ("PDF 黑白化", "Black and white PDF", "circle.lefthalf.filled")
+        case .oddEven: return ("奇偶页分离", "Split odd and even pages", "rectangle.split.2x1")
+        case .barcodes: return ("识别二维码与条码", "Read QR codes and barcodes", "qrcode.viewfinder")
         case .crop: return ("裁剪页边", "Crop margins", "crop")
         case .watermark: return ("添加水印", "Watermark", "drop")
         case .redact: return ("涂黑脱敏", "Redact PDF", "eye.slash")
@@ -40,7 +52,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
     var importFormat: ImportFormat {
         switch self {
         case .compose, .ocr, .cards, .filter, .ink: return .images
-        case .table: return .tableSources
+        case .table, .barcodes: return .tableSources
         case .store, .rename, .zip: return .localFiles
         case .unzip: return .zipArchive
         default: return .pdf
@@ -69,11 +81,14 @@ struct DocumentStep: Codable, Identifiable {
     var style: ScanStyle = .original
     var range = ""
     var wordMode: WordMode?
+    var layout = PrintLayoutSettings()
+    var sequenceStart = 1
 
     init(tool: DocumentTool, paper: Paper = .a4, horizontal: Bool = false, target: Int = 0, text: String = "",
          mark: Mark = Mark(), margin: Double = 0.05, crop: DocumentCrop? = nil, redactManual: Bool = false,
          redactX: Double = 0.12, redactY: Double = 0.18, redactW: Double = 0.42, redactH: Double = 0.06,
-         page: Int = 1, ink: Data? = nil, style: ScanStyle = .original, range: String = "", wordMode: WordMode? = nil) {
+         page: Int = 1, ink: Data? = nil, style: ScanStyle = .original, range: String = "", wordMode: WordMode? = nil,
+         layout: PrintLayoutSettings = .init(), sequenceStart: Int = 1) {
         self.tool = tool
         self.paper = paper
         self.horizontal = horizontal
@@ -92,6 +107,8 @@ struct DocumentStep: Codable, Identifiable {
         self.style = style
         self.range = range
         self.wordMode = wordMode
+        self.layout = layout
+        self.sequenceStart = sequenceStart
     }
 
     init(from decoder: Decoder) throws {
@@ -115,6 +132,8 @@ struct DocumentStep: Codable, Identifiable {
         style = try box.decodeIfPresent(ScanStyle.self, forKey: .style) ?? .original
         range = try box.decodeIfPresent(String.self, forKey: .range) ?? ""
         wordMode = try box.decodeIfPresent(WordMode.self, forKey: .wordMode)
+        layout = try box.decodeIfPresent(PrintLayoutSettings.self, forKey: .layout) ?? .init()
+        sequenceStart = try box.decodeIfPresent(Int.self, forKey: .sequenceStart) ?? 1
     }
 }
 protocol ProcessingNode {
@@ -126,6 +145,10 @@ extension DocumentStep: ProcessingNode {
         try PDFProcessor.check(progress)
         guard !files.isEmpty else { throw DocumentIssue.invalid }
         switch tool {
+        case .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven:
+            return try PrintLayoutEngine.run(files, step: self, in: folder, progress: progress)
+        case .barcodes:
+            return try BarcodeReader.run(files, in: folder, progress: progress)
         case .word:
             var product = try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress)
             product.baseline = files.count == 1 ? files[0] : nil
@@ -143,17 +166,17 @@ extension DocumentStep: ProcessingNode {
             for file in files { try book.append(PDFProcessor.inspect(file, name: file.lastPathComponent)) }
             if !range.isEmpty { try book.select(range) }
             return DocumentProduct(files: [], book: book)
-        case .long, .crop, .watermark, .sign, .redact:
+        case .long, .png, .jpg:
+            return DocumentProduct(files: try PDFImageExport.run(files, format: tool, in: folder, progress: progress))
+        case .crop, .watermark, .sign, .redact:
             var results = [URL]()
             for (i, file) in files.enumerated() {
                 _ = try PDFProcessor.inspect(file, name: file.lastPathComponent)
                 guard let doc = PDFDocument(url: file) else { throw DocumentIssue.invalid }
-                let target = folder.appending(path: "Output-\(i+1)." + (tool == .long ? "png" : "pdf"))
+                let target = folder.appending(path: "Output-\(i+1).pdf")
                 progress.totalUnitCount = Int64(doc.pageCount)
                 progress.completedUnitCount = 0
-                if tool == .long {
-                    try PageEngine.longImage(doc, to: target, progress: progress)
-                } else if tool == .redact {
+                if tool == .redact {
                     try PageEngine.redact(doc, step: self, to: target, progress: progress)
                 } else {
                     try PageEngine.modify(doc, step: self, to: target, progress: progress)
@@ -161,9 +184,11 @@ extension DocumentStep: ProcessingNode {
                 results.append(target)
             }
             return DocumentProduct(files: results)
-        case .zip, .unzip:
+        case .unzip:
+            return try ArchiveEngine.unpack(files, into: folder, progress: progress)
+        case .zip:
             return DocumentProduct(
-                files: try ArchiveEngine.run(files, into: folder, extract: tool == .unzip, progress: progress))
+                files: try ArchiveEngine.run(files, into: folder, extract: false, progress: progress))
         case .store, .rename:
             for file in files { try DocumentDisk.verify(file) }
             return DocumentProduct(files: files)
@@ -207,7 +232,6 @@ extension DocumentStep: ProcessingNode {
                 let mode: PDFOutput
                 switch tool {
                 case .split: mode = .split
-                case .png, .jpg: mode = .images
                 case .extractText: mode = .text
                 case .searchable: mode = .searchable
                 case .compress: mode = .compressed
@@ -218,20 +242,7 @@ extension DocumentStep: ProcessingNode {
                     results[0] = try PageEngine.optimize(file, initial: results[0], target: target, progress: progress)
                     if target > 0, try results[0].bytes() > target { misses += 1 }
                 }
-                if tool == .jpg {
-                    for png in results {
-                        try PDFProcessor.check(progress)
-                        try autoreleasepool {
-                            let url = png.deletingPathExtension().appendingPathExtension("jpg")
-                            guard let bytes = try Imaging.decode(png, edge: 2400).jpegData(compressionQuality: 0.9)
-                            else { throw DocumentIssue.write }
-                            try bytes.write(to: url)
-                            output.append(url)
-                        }
-                    }
-                } else {
-                    output += results
-                }
+                output += results
                 before += try file.bytes()
                 for url in results { after += try url.bytes() }
             }

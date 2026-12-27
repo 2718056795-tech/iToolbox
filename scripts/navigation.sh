@@ -16,6 +16,8 @@ for file in 01-Pages.pdf 02-Scan.pdf 03-Word.docx 04-Windows.txt; do
 done
 unzip -p Docs/Check0312.zip 02-Coast.zmx > build/ImportSamples/05-Zemax.zmx
 unzip -p Docs/Check0312.zip 03-Coast.seq > build/ImportSamples/06-CodeV.seq
+unzip -p Docs/WorkshopCheck.zip 05-transparent.png > build/ImportSamples/07-Transparent.png
+test -s build/ImportSamples/07-Transparent.png
 test -s build/ImportSamples/05-Zemax.zmx
 test -s build/ImportSamples/06-CodeV.seq
 cp Config/App.plist build/FilesSource.plist
@@ -30,6 +32,7 @@ xcodegen generate --spec ui-tests.yml
 
 # A dedicated phone avoids stale Files locations, existing documents and other
 # apps with the same display name. Delete only the simulator created here.
+xcodebuild -version
 runtime=$(xcrun simctl list runtimes -j | python3 -c '
 import json,sys
 available = [r for r in json.load(sys.stdin)["runtimes"]
@@ -40,6 +43,7 @@ def priority(runtime):
     return version[0] == 26, version
 print(max(available, key=priority)["identifier"])
 ')
+echo "Simulator runtime: $runtime"
 phone=$(xcrun simctl create "iPhone 15 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max "$runtime")
 trap 'xcrun simctl delete "$phone" || true' EXIT
 xcrun simctl list devices | grep "$phone"
@@ -50,6 +54,7 @@ test_args=(-project iToolbox.xcodeproj -scheme Navigation -configuration Debug
 xcodebuild "${test_args[@]}" build-for-testing
 python3 - <<'PYTHON'
 import plistlib
+from pathlib import Path
 with open("build/navigation/Build/Products/Debug-iphonesimulator/iToolbox.app/Info.plist", "rb") as source:
     app = plistlib.load(source)
 assert app["CFBundleIdentifier"].endswith(".picker"), "Expected a separate test container"
@@ -59,6 +64,10 @@ with open("build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app/In
 assert publisher["CFBundleIdentifier"].endswith(".fixtures")
 assert publisher["UIFileSharingEnabled"] and publisher["LSSupportsOpeningDocumentsInPlace"]
 assert app["UTImportedTypeDeclarations"] and not publisher.get("UTImportedTypeDeclarations")
+bundled = Path("build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app/ImportSamples")
+for sample in Path("build/ImportSamples").iterdir():
+    if not sample.name.startswith("."):
+        assert (bundled / sample.name).read_bytes() == sample.read_bytes(), "Publisher bundle sample mismatch"
 PYTHON
 xcrun simctl bootstatus "$phone" -b
 # Grant add-only Photos access solely to this test bundle on the fresh phone.
@@ -74,7 +83,7 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
     providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
     [[ "$providerID" == *.fixtures ]]
     xcrun simctl install "$phone" "$provider"
-    if [[ "${ITB_SAMPLE_CREATION:-}" == individual ]]; then
+    if [[ "${ITB_SAMPLE_CREATION:-individual}" == individual ]]; then
         echo 'Independent provider writes each file at its final URL'
         xcrun simctl launch "$phone" "$providerID" -publish-at-destination
     else
@@ -91,17 +100,17 @@ directory = container / "Documents" / "ImportCheck"
 ready = container / "tmp" / "import-ready"
 files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
 assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
-                      "05-Zemax.zmx", "06-CodeV.seq"}
+                      "05-Zemax.zmx", "06-CodeV.seq", "07-Transparent.png"}
 for attempt in range(120):
     try:
         if ready.read_bytes() == b"ready" and all((directory / key).read_bytes() == data for key, data in files.items()):
-            print("Independent Files provider published six verified documents")
+            print("Independent Files provider published seven verified documents")
             break
     except FileNotFoundError:
         pass
     time.sleep(.5)
 else:
-    raise SystemExit("The sample publisher did not confirm all six documents")
+    raise SystemExit("The sample publisher did not confirm all seven documents")
 PYTHON
     # System Files vends these documents independently of the source app.
     xcrun simctl terminate "$phone" "$providerID" || true

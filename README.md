@@ -1,6 +1,6 @@
 # iToolbox · iPhone 开发版
 
-**[第 52 版验证说明](Docs/Build52.md)** · [第 51 版交接](HANDOFF.md) · [审核改动日志](Docs/AI_REVIEW_LOG.md) · dev 已包含 PDF 工具归类和 Word 图文混排修正。iOS 编译、模拟器与真机验收待完成。下方下载区仍是旧版。
+**[第 53 版候选与验收方法](Docs/Build53.md)** · [接手清单](HANDOFF.md) · [开发记录](Docs/AI_REVIEW_LOG.md) · PR #1 中的改动尚未合入 dev。下方旧下载链接对应各自标出的版本。
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
@@ -288,7 +288,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 若已选中的文件只剩临时后缀，例如 `笔记.docx.tmp`，会尝试恢复原来的扩展名。对于缺少扩展名或仅有 `.tmp`、`.temp` 的文件，只有 PDF 工具和文档模式会检查 PDF 文件头，再由 PDFKit 确认页数及权限。不会为了识别文件类型而打开目录中的其他文件。
 
 - **只看支持的格式**　授权一个文件夹后，列表只显示该层中符合格式的普通文件，可以搜索和排序。PDF 工具只列 PDF，「笔记与转写」的文档、字幕和音视频模式分别筛选。不搜索子目录，也不保存长期授权。多选按勾选顺序导入。
-- **选完没反应**　在「文件」里确认云端原件已下载，再长按文件并点「拷贝」，回到工具里点「粘贴」。来源需要提供文件内容，只有链接时不能粘贴导入。应用不会主动读取剪贴板。
+- **选完没反应**　先确认原件已下载。可取消后重选一次，PDF、笔记文档和无线 U 盘会尝试只读访问再生成副本。还未返回时，可从所在文件夹选择，或在「文件」长按文件并点「拷贝」，回到工具里点「粘贴」。来源需要提供文件内容，只有链接时不能粘贴导入。应用不会主动读取剪贴板。
 - **LiveContainer**　若点「打开」无反应，请在 LiveContainer 的 iToolbox 单独设置里打开[「修复文件导入」](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/Resources/Localizable.xcstrings#L6927)后重新启动 iToolbox。该开关处理选取后的文件交接，系统格式限制仍受容器影响。
 
 导入流程对照了 [LiveContainer](https://github.com/LiveContainer/LiveContainer/blob/8db91242de6e8aba139bbb97dcd897dc7ea6294b/LiveContainerSwiftUI/Utilities/ViewExtensions.swift#L77-L134) 和 [AltStore](https://github.com/altstoreio/AltStore/blob/56854e66fef2eac32dad88dcbad1dc131d430e60/AltStore/My%20Apps/MyAppsViewController.swift#L933-L938) 的系统副本选择器。按扩展名查询可用的类型标识，ZMX 与 SEQ 在两种安装包中分别声明。选取后结合文件类型和实际内容做检查，参考 [BentoPDF](https://github.com/alam00000/bentopdf/blob/6436bf48791fd260d28735ed357ca5aed1d4aba5/src/js/logic/organize-pdf-page.ts#L156-L189) 与 [MarkItDown](https://github.com/microsoft/markitdown/blob/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown/src/markitdown/_markitdown.py#L805-L895)。这些流程以系统框架独立实现，文件不上传转换服务。
@@ -317,7 +317,7 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 
 ## 无线 U 盘
 
-1. 打开「文件 → 无线 U 盘」，在「允许浏览器下载」下点「选择文件」。默认选一份，批量传输点右侧「多选」。如果系统显示「打开」，勾选后再点它确认。
+1. 打开「文件 → 无线 U 盘」，在「允许浏览器下载」下点「选择文件」。勾选一份或多份文件，再点「打开」确认。
 2. 等待「已选」数量和文件名出现。选取会准备临时副本，多个文件分别处理，失败项在本区显示原因。单个文件最多 64 MiB，每方向最多 32 个、共 256 MiB。
 3. 确认列表再点「开启临时会话」。把电脑和手机连到同一受信任的 Wi-Fi，在浏览器打开手机显示的地址并输入访问码。只下载列表内的文件。切换标签、离开此页或进入后台会停止共享。
 4. 从电脑发送时，确认浏览器中所选文件的数量和总大小。iPhone 收到的是临时文件，请点「保存」选择保存位置，看到「已保存副本」后再离开。丢弃临时文件前会二次确认。浏览器提示断线时，先核对手机端已收文件再重试。

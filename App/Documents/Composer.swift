@@ -5,13 +5,30 @@ import SwiftUI
 import UniformTypeIdentifiers
 import VisionKit
 
+/// A Quick Look window, camera or system picker can cover the entire
+/// composer without ending its session. Do not invalidate its file URLs
+/// merely because SwiftUI temporarily stopped displaying the editor.
+private final class DocumentJobs {
+    var locations = [URL]()
+    func dispose(after work: Task<Void, Never>? = nil) {
+        let paths = locations
+        locations.removeAll()
+        guard !paths.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            await work?.value
+            for path in paths { DocumentDisk.clean(path) }
+        }
+    }
+    deinit { dispose() }
+}
+
 @MainActor @Observable final class DocumentSession {
     var files: [URL] = []
     var preview: DocumentProduct?
     var failure: String?
     var progress = Progress(totalUnitCount: 1)
     var work: Task<Void, Never>?
-    var folders: [URL] = []
+    private let jobs = DocumentJobs()
     func start(_ operation: @escaping (URL, Progress) async throws -> Void) {
         guard work == nil else { return }
         progress = Progress(totalUnitCount: 1)
@@ -19,7 +36,7 @@ import VisionKit
             defer { work = nil }
             do {
                 let folder = try DocumentDisk.job()
-                folders.append(folder)
+                jobs.locations.append(folder)
                 try await operation(folder, progress)
             } catch is CancellationError {} catch { failure = error.localizedDescription }
         }
@@ -80,12 +97,7 @@ import VisionKit
     func finish() {
         work?.cancel()
         progress.cancel()
-        let paths = folders
-        let pending = work
-        Task.detached {
-            await pending?.value
-            for path in paths { DocumentDisk.clean(path) }
-        }
+        jobs.dispose(after: work)
     }
     func loadPhotos(_ items: [PhotosPickerItem]) {
         start { folder, progress in
@@ -124,6 +136,8 @@ struct Composer: View {
     @State var showOutput = false
     @State var review = false
     @State private var pendingTableOutput: DocumentProduct?
+    @State private var failedStep: Recipe.Interruption?
+    @State private var retry: (Recipe.Interruption, DocumentStep)?
     @Environment(DocumentLibrary.self) var library
     @Environment(\.dismiss) var dismiss
     init(launch: DocumentLaunch) {
@@ -135,13 +149,18 @@ struct Composer: View {
                 wordMode: launch.tool == .word ? .mixed : nil))
     }
     var tool: DocumentTool { step.tool }
+    private var sequenceStart: Int {
+        if let last = launch.recipe?.steps.last, last.tool == .rename { return last.sequenceStart }
+        return tool == .rename ? step.sequenceStart : 1
+    }
     var defaultName: String {
         if let recipe = launch.recipe {
             if let last = recipe.steps.last, last.tool == .rename { return last.text }
+            if let last = recipe.steps.last, [.oddEven, .unzip].contains(last.tool) { return "" }
             return recipe.name
         }
         if launch.scan { return "扫描文稿" }
-        if tool == .unzip || tool == .store || tool == .word { return "" }
+        if [.unzip, .store, .word, .oddEven].contains(tool) { return "" }
         return tool == .rename ? "iToolbox" : tool.name
     }
     var target: Int {
@@ -180,7 +199,7 @@ struct Composer: View {
                                             session.files.swapAt(index, index - 1)
                                         }
                                     } label: {
-                                        Image(systemName: "arrow.up").frame(width: 36, height: 44)
+                                        Image(systemName: "arrow.up").frame(width: 44, height: 44).contentShape(Rectangle())
                                     }
                                     .buttonStyle(.borderless).accessibilityLabel(tr("上移", "Move up"))
                                     .accessibilityIdentifier("up")
@@ -230,12 +249,18 @@ struct Composer: View {
                             commit: { name in
                                 let record = try await Repository.shared.publish(
                                     preview.files, name: name,
-                                    operation: launch.recipe == nil ? tool.rawValue : "workflow")
+                                    operation: launch.recipe == nil ? tool.rawValue : "workflow", start: sequenceStart)
                                 await library.reload()
                                 return record
-                            }, name: defaultName
+                            }, name: defaultName, sequenceStart: sequenceStart
                         )
                         .toolbar { Button(tr("完成", "Done")) { dismiss() }.accessibilityIdentifier("done") }
+                    }
+                }
+                .sheet(item: $failedStep, onDismiss: resumeWorkflow) { problem in
+                    WorkflowRecovery(failure: problem) { changed in
+                        retry = (problem, changed)
+                        failedStep = nil
                     }
                 }
                 .sheet(isPresented: $review, onDismiss: presentTableOutput) {
@@ -265,7 +290,6 @@ struct Composer: View {
                 .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
         .interactiveDismissDisabled(session.work != nil)
-        .onDisappear { if !scanning { session.finish() } }
         .task {
             guard !didStart else { return }
             didStart = true
@@ -355,12 +379,13 @@ struct Composer: View {
                 }
             }.padding().background(.regularMaterial)
         } else if !session.files.isEmpty {
-            Button(action: run) {
+            Button { run() } label: {
                 Text(
                     launch.recipe != nil
                         ? "运行工作流" : (tool == .compose ? tr("生成 PDF", "Create PDF") : tr("处理并预览", "Process and preview"))
                 ).frame(maxWidth: .infinity)
-            }.prominent().padding().disabled(target < 0).accessibilityIdentifier("process")
+            }.prominent().padding().disabled(target < 0 || !(1...999_999).contains(sequenceStart))
+                .accessibilityIdentifier("process")
         }
     }
     nonisolated static func extract(_ pages: [PDFLeaf], _ folder: URL, _ progress: Progress) async throws
@@ -390,16 +415,28 @@ struct Composer: View {
     {
         DocumentProduct(files: try await TableReader().export(tables, as: format, into: folder))
     }
-    func run() {
+    private func resumeWorkflow() {
+        guard let retry else { return }
+        self.retry = nil
+        run(retry: retry)
+    }
+    private func run(retry: (Recipe.Interruption, DocumentStep)? = nil) {
         var action = step
         if launch.scan { action.tool = scanPDF ? .compose : .filter }
         action.target = target
         let files = session.files
         session.start { folder, progress in
-            if let recipe = launch.recipe {
-                session.preview = try await recipe.run(files, folder: folder, progress: progress)
-            } else {
-                session.preview = try await action.run(files, in: folder, progress: progress)
+            do {
+                if let (failure, replacement) = retry {
+                    session.preview = try await failure.resume(replacement, folder: folder, progress: progress)
+                } else if let recipe = launch.recipe {
+                    session.preview = try await recipe.run(files, folder: folder, progress: progress)
+                } else {
+                    session.preview = try await action.run(files, in: folder, progress: progress)
+                }
+            } catch let failure as Recipe.Interruption {
+                failedStep = failure
+                return
             }
             try Task.checkCancellation()
             if session.preview?.files.isEmpty == true { review = true } else { showOutput = true }

@@ -15,7 +15,13 @@ enum PDFOverlay {
             guard let page = document.page(at: i), let ref = page.pageRef else {
                 throw PDFProcessor.Failure.missingPage(i + 1)
             }
-            if strippingAnnotations { continue }
+            if strippingAnnotations {
+                guard try PDFAnnotationRemoval.canRemove(from: page) else {
+                    throw DocumentIssue("第 \(i + 1) 页的批注可能遮挡内容，请保留批注，或先在副本中完成脱敏并核对。",
+                                        "Annotations on page \(i + 1) may conceal content. Keep them or redact and verify a copy first.")
+                }
+                continue
+            }
             var annotations: CGPDFArrayRef?
             if !page.annotations.isEmpty || (ref.dictionary.map {
                 CGPDFDictionaryGetArray($0, "Annots", &annotations)

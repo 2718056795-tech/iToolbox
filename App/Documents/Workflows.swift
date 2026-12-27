@@ -5,7 +5,8 @@ extension DocumentTool {
     static let stepGroups: [(title: String, tools: [DocumentTool])] = [
         ("PDF 格式转换", [.compose, .png, .jpg, .long, .word, .extractText, .searchable]),
         ("页面与压缩", [.merge, .split, .pages, .crop, .compress]),
-        ("文字与表格", [.ocr, .table]),
+        ("排版与打印", DocumentTool.pageLayoutTools),
+        ("文字与表格", [.ocr, .table, .barcodes]),
         ("扫描与证件", [.filter, .cards]),
         ("水印与签名", [.watermark, .redact, .ink]),
         ("文件管理", [.rename, .zip, .unzip])
@@ -13,10 +14,11 @@ extension DocumentTool {
 
     var output: UTType? {
         switch self {
-        case .compose, .compress, .merge, .split, .searchable, .pages, .crop, .watermark, .sign, .redact: return .pdf
+        case .compose, .compress, .merge, .split, .searchable, .pages, .crop, .watermark, .sign, .redact,
+             .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven: return .pdf
         case .png, .long, .ink, .filter: return .png
         case .jpg: return .jpeg
-        case .ocr, .extractText: return .plainText
+        case .ocr, .extractText, .barcodes: return .plainText
         case .zip: return .zip
         case .word: return UTType(filenameExtension: "docx") ?? .data
         case .table: return .spreadsheet
@@ -24,6 +26,36 @@ extension DocumentTool {
         }
     }
     var terminal: Bool { [.pages, .table, .rename, .store, .cards].contains(self) }
+}
+
+extension DocumentStep {
+    /// Only check parameters that are independent of the selected input.
+    /// Page counts and the actual fit of each title are checked by the engine.
+    var recipeIssue: String? {
+        switch tool {
+        case .compress:
+            if target <= 0 { return tr("请设置压缩大小。", "Choose a positive target size.") }
+        case .watermark:
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return tr("请填写水印。", "Enter watermark text.")
+            }
+        case .rename:
+            if (try? DocumentDisk.safe(text)) == nil { return tr("请填写有效的文件名前缀。", "Enter a valid filename prefix.") }
+            if !(1...999_999).contains(sequenceStart) {
+                return tr("请设置 1 至 999999 之间的起始序号。", "Choose a start number between 1 and 999999.")
+            }
+        case .runningTitle:
+            do { _ = try PrintLayout.titles(layout) }
+            catch let problem as PrintLayout.Issue { return problem.message }
+            catch { return error.localizedDescription }
+        case .redact:
+            if !redactManual && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return tr("请输入要涂黑的文字，或选用手动框选。", "Enter text to redact or select a manual area.")
+            }
+        default: break
+        }
+        return nil
+    }
 }
 
 struct Recipe: Identifiable, Codable {
@@ -57,38 +89,83 @@ struct Recipe: Identifiable, Codable {
                     return "第 \(i+1) 步无法接收上一步的结果。"
                 }
             }
-            if step.tool == .compress && step.target <= 0 { return "请设置压缩大小。" }
-            if step.tool == .watermark && step.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "请填写水印。"
-            }
-            if step.tool == .rename && (try? DocumentDisk.safe(step.text)) == nil { return "请填写有效的文件名前缀。" }
+            if let issue = step.recipeIssue { return issue }
         }
         return nil
     }
     var summary: String { steps.map { $0.tool.name }.joined(separator: " → ") }
 
+    /// Kept only in the presenting editor, never serialized in a recipe.
+    /// Previous outputs are protected by the same session as the input copies.
+    struct Interruption: Identifiable, LocalizedError {
+        let id = UUID()
+        let recipe: Recipe
+        let index: Int
+        let inputs: [URL]
+        let earlierMiss: Bool
+        let reason: String
+        var step: DocumentStep { recipe.steps[index] }
+        var errorDescription: String? {
+            tr("第 \(index + 1) 步「\(step.tool.name)」未完成。", "Step \(index + 1) failed (\(step.tool.name)).")
+                + " " + reason
+        }
+
+        func resume(_ replacement: DocumentStep, folder: URL, progress: Progress) async throws -> DocumentProduct {
+            guard step.id == replacement.id, step.tool == replacement.tool else { throw DocumentIssue.invalid }
+            var updated = recipe
+            updated.steps[index] = replacement
+            return try await updated.run(inputs, folder: folder, progress: progress, from: index, missed: earlierMiss)
+        }
+    }
+
     func run(_ input: [URL], folder: URL, progress: Progress) async throws -> DocumentProduct {
+        try await run(input, folder: folder, progress: progress, from: 0, missed: false)
+    }
+
+    private func run(_ input: [URL], folder: URL, progress: Progress, from start: Int, missed: Bool) async throws
+        -> DocumentProduct {
         if let failure { throw DocumentIssue(failure, "Invalid workflow") }
-        var result = DocumentProduct(files: input)
-        for (i, step) in steps.enumerated() {
+        guard !input.isEmpty, steps.indices.contains(start) else { throw DocumentIssue.invalid }
+        try PDFProcessor.check(progress)
+        var result = DocumentProduct(files: input, misses: missed ? 1 : 0)
+        progress.totalUnitCount = Int64(steps.count)
+        progress.completedUnitCount = Int64(start)
+        for i in start..<steps.count {
             try PDFProcessor.check(progress)
-            if step.tool == .rename { continue }
-            guard result.files.allSatisfy({ step.tool.accepts($0) }) else { throw DocumentIssue.invalid }
-            let out = try DocumentDisk.directory(folder.appending(path: "stage-\(i)"))
-            progress.completedUnitCount = 0
-            let previous = result
-            if step.tool == .compress, i > 0, steps[i - 1].tool == .compose {
-                // The preceding composer already used this byte limit, preserving source quality.
+            let step = steps[i]
+            if step.tool == .rename || (step.tool == .compress && i > 0 && steps[i - 1].tool == .compose) {
+                // Naming happens on publish. A composer immediately followed by
+                // compression has already applied the requested byte limit.
+                progress.completedUnitCount += 1
                 continue
             }
-            var configured = step
-            if step.tool == .compose, i + 1 < steps.count, steps[i + 1].tool == .compress {
-                configured.target = steps[i + 1].target
+            let stage = folder.appending(path: "stage-\(i)-\(UUID().uuidString)")
+            let previous = result
+            do {
+                guard previous.files.allSatisfy({ step.tool.accepts($0) }) else { throw DocumentIssue.invalid }
+                let out = try DocumentDisk.directory(stage)
+                var configured = step
+                if step.tool == .compose, i + 1 < steps.count, steps[i + 1].tool == .compress {
+                    configured.target = steps[i + 1].target
+                }
+                let child = Progress(totalUnitCount: 1)
+                progress.addChild(child, withPendingUnitCount: 1)
+                result = try await configured.run(previous.files, in: out, progress: child)
+                if previous.missed { result.misses = max(1, result.misses) }
+                for file in result.files { try DocumentDisk.verify(file) }
+                try PDFProcessor.check(progress)
+                if child.completedUnitCount < child.totalUnitCount {
+                    child.completedUnitCount = child.totalUnitCount
+                }
+            } catch {
+                DocumentDisk.clean(stage)
+                if error is CancellationError || progress.isCancelled || Task.isCancelled { throw CancellationError() }
+                throw Interruption(recipe: self, index: i, inputs: previous.files, earlierMiss: previous.missed,
+                                   reason: error.localizedDescription)
             }
-            result = try await configured.run(previous.files, in: out, progress: progress)
-            if previous.missed && result.target == 0 { result.misses = 1 }
-            for file in result.files { try DocumentDisk.verify(file) }
         }
+        try PDFProcessor.check(progress)
+        progress.completedUnitCount = progress.totalUnitCount
         return result
     }
 }
@@ -115,6 +192,7 @@ struct WorkflowShelf: View {
             Section("从模板开始") {
                 ForEach(Recipe.examples) { recipe in entry(recipe) }
             }
+            Section { DocumentIntentsHelp() }
         }
         .navigationTitle("工作流")
         .sheet(item: $library.selection) { request in
@@ -190,19 +268,7 @@ struct RecipeEditor: View {
                     ForEach($recipe.steps) { $step in
                         NavigationLink {
                             Form {
-                                LabeledContent("输出", value: step.tool.output?.localizedDescription ?? "取决于内容")
-                                if step.tool == .compose {
-                                    Picker("纸张", selection: $step.paper) {
-                                        ForEach(Paper.allCases, id: \.self) { Text($0.label).tag($0) }
-                                    }
-                                    if step.paper != .fit { Toggle("横向", isOn: $step.horizontal) }
-                                }
-                                if step.tool == .compress {
-                                    TextField("目标字节数", value: $step.target, format: .number).keyboardType(.numberPad)
-                                    Text("单位为字节，1 MB = 1,000,000 字节。").font(.caption)
-                                }
-                                if step.tool == .rename { TextField("前缀", text: $step.text) }
-                                ExtraOptions(step: $step)
+                                RecipeStepOptions(step: $step)
                             }.navigationTitle(step.tool.name)
                         } label: {
                             Label(step.tool.name, systemImage: step.tool.symbol)
@@ -245,6 +311,72 @@ struct RecipeEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save(recipe) }.disabled(recipe.failure != nil)
+                }
+            }
+        }
+    }
+}
+
+struct RecipeStepOptions: View {
+    @Binding var step: DocumentStep
+    var files: [URL] = []
+
+    var body: some View {
+        LabeledContent("输出", value: step.tool.output?.localizedDescription ?? "取决于内容")
+        if step.tool == .compose {
+            Picker("纸张", selection: $step.paper) {
+                ForEach(Paper.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            if step.paper != .fit { Toggle("横向", isOn: $step.horizontal) }
+        }
+        if step.tool == .compress {
+            TextField("目标字节数", value: $step.target, format: .number).keyboardType(.numberPad)
+            Text("单位为字节，1 MB = 1,000,000 字节。").font(.caption)
+        }
+        if step.tool == .rename { TextField("前缀", text: $step.text) }
+        ExtraOptions(step: $step, files: files)
+    }
+}
+
+/// Changes made here apply to this run only. Closing leaves the selected
+/// source files in place so a different file can be chosen instead.
+struct WorkflowRecovery: View {
+    let failure: Recipe.Interruption
+    @State private var step: DocumentStep
+    let resume: (DocumentStep) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(failure: Recipe.Interruption, resume: @escaping (DocumentStep) -> Void) {
+        self.failure = failure
+        _step = State(initialValue: failure.step)
+        self.resume = resume
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(verbatim: failure.reason)
+                    Label(tr("已完成 \(failure.index) 步，本次重试沿用这些结果。",
+                             "\(failure.index) steps complete. Retry reuses their outputs."),
+                          systemImage: "arrow.clockwise")
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+                RecipeStepOptions(step: $step, files: failure.inputs)
+                if let issue = step.recipeIssue {
+                    Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                }
+                Text(tr("调整仅用于本次运行。需要换文件时，请返回重新选择。",
+                        "Changes apply to this run only. Go back to choose different files."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .navigationTitle(tr("第 \(failure.index + 1) 步 · ", "Step \(failure.index + 1) · ") + step.tool.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("返回", "Back")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("重试", "Retry")) { resume(step) }.disabled(step.recipeIssue != nil)
+                        .accessibilityIdentifier("workflow-retry")
                 }
             }
         }

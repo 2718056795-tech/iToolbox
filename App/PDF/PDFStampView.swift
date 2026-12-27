@@ -59,7 +59,7 @@ enum PDFStampFile {
 }
 
 struct PDFStampView: View {
-    @StateObject private var job = PDFToolSession()
+    @StateObject private var job: PDFToolSession
     @State private var preset = PDFStamp.Preset.reviewed
     @State private var custom = ""
     @State private var options = PDFStamp.Options()
@@ -69,20 +69,14 @@ struct PDFStampView: View {
         return typed.isEmpty ? preset.rawValue : typed
     }
 
+    init(input: PDFToolFile? = nil) {
+        _job = StateObject(wrappedValue: PDFToolSession(input: input))
+    }
+
     var body: some View {
         List {
             Section {
-                Button { job.pick() } label: {
-                    HStack {
-                        Text("PDF")
-                        Spacer()
-                        Text(job.first?.name ?? tr("选择 PDF", "Choose PDF"))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("pdf-stamp-pick")
+                PDFToolInput(job: job, identifier: "pdf-stamp-pick")
                 Picker(tr("印章", "Stamp"), selection: $preset) {
                     ForEach(PDFStamp.Preset.allCases, id: \.self) { item in
                         Text(item.rawValue).tag(item)

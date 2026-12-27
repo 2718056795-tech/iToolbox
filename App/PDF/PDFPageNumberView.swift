@@ -35,23 +35,17 @@ enum PDFPageNumberFile {
 }
 
 struct PDFPageNumberView: View {
-    @StateObject private var job = PDFToolSession()
+    @StateObject private var job: PDFToolSession
     @State private var options = PDFPageNumber.Options()
+
+    init(input: PDFToolFile? = nil) {
+        _job = StateObject(wrappedValue: PDFToolSession(input: input))
+    }
 
     var body: some View {
         List {
             Section {
-                Button { job.pick() } label: {
-                    HStack {
-                        Text("PDF")
-                        Spacer()
-                        Text(job.first?.name ?? tr("选择 PDF", "Choose PDF"))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("pdf-number-pick")
+                PDFToolInput(job: job, identifier: "pdf-number-pick")
                 Picker(tr("格式", "Format"), selection: $options.format) {
                     Text("1 / N").tag(PDFPageNumber.Format.slash)
                     Text("第 1 页 / 共 N 页").tag(PDFPageNumber.Format.chineseTotal)

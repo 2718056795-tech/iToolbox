@@ -1,29 +1,35 @@
 import PDFKit
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Read privacy fields from one local PDF, then export a cleaned copy.
 struct PDFPrivacyView: View {
-    @StateObject private var job = PDFToolSession()
+    @StateObject private var job: PDFToolSession
     @State private var removeAnnotations = false
     @State private var cleaned: PDFToolFile?
+    @State private var preview: URL?
     @State private var report: PDFPrivacyAudit.Report?
     @State private var summary: PDFPrivacyAudit.ScrubSummary?
+
+    init(input: PDFToolFile? = nil) {
+        _job = StateObject(wrappedValue: PDFToolSession(input: input))
+    }
+
+    private var original: PDFToolFile? {
+        guard let input = job.first, !input.isSelection else { return nil }
+        return input
+    }
 
     var body: some View {
         List {
             Section {
-                Button { job.pick() } label: {
-                    HStack {
-                        Text("PDF")
-                        Spacer()
-                        Text(job.first?.name ?? "选择 PDF")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
+                PDFToolInput(job: job, identifier: "pdf-privacy-pick")
+                if job.first?.isSelection == true {
+                    Text(tr("已整理的页面无法代表完整原件，请选择原始 PDF。",
+                            "Organized pages cannot represent the full original. Choose the source PDF."))
+                        .foregroundStyle(.secondary)
                 }
-                .accessibilityIdentifier("pdf-privacy-pick")
                 Toggle("同时移除批注、链接和表单", isOn: $removeAnnotations)
                     .disabled(job.busy)
                     .onChange(of: removeAnnotations) { _, _ in
@@ -33,11 +39,13 @@ struct PDFPrivacyView: View {
                     .frame(minHeight: 44)
                 Button(job.busy ? "正在处理…" : "开始体检") { inspect() }
                     .toolboxProminent()
-                    .disabled(job.first == nil || job.busy)
+                    .disabled(original == nil || job.busy)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-privacy-run")
             } footer: {
-                Text("只在本机读取元数据、批注、链接和表单。导出的是副本，原文件不变。")
+                Text(removeAnnotations
+                     ? "仅移除无外观的链接和空白处的墨迹、文本框表单。批注可能挡住内容时会停止。导出后请逐页核对副本。"
+                     : "只在本机读取元数据、批注、链接和表单。导出的是副本，原文件不变。")
             }
             if let report {
                 Section {
@@ -84,6 +92,8 @@ struct PDFPrivacyView: View {
             if let summary {
                 Section("清除结果") {
                     if let cleaned {
+                        Button("预览已清理的副本") { preview = cleaned.url }
+                            .accessibilityIdentifier("pdf-privacy-preview")
                         Button("分享已清理的副本") { job.share = cleaned }
                     }
                     ForEach(summary.after.findings.filter(\.exposed)) { finding in
@@ -102,6 +112,7 @@ struct PDFPrivacyView: View {
         }
         .navigationTitle("PDF 隐私体检")
         .navigationBarTitleDisplayMode(.inline)
+        .quickLookPreview($preview)
         .pdfToolSession(job) { report = nil; summary = nil; cleaned = nil }
     }
 
@@ -114,14 +125,14 @@ struct PDFPrivacyView: View {
     }
 
     private func inspect() {
-        guard let source = job.first else { return }
+        guard let source = original else { return }
         cleaned = nil
         summary = nil
         job.run({ PDFPrivacyAudit.audit(try PDFPrivacyFile.snapshot(at: source.url)) }) { report = $0 }
     }
 
     private func scrub() {
-        guard let source = job.first else { return }
+        guard let source = original else { return }
         let drop = removeAnnotations
         cleaned = nil
         summary = nil

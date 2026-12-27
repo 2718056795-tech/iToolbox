@@ -118,17 +118,17 @@ struct GridReview: View {
         }.navigationTitle(tr("核对表格", "Review tables")).padding(.bottom)
             .task(id: index) {
                 let item = items[index]
-                let image: UIImage? = await Task.detached {
-                    if item.source.isPDF, let d = CGPDFDocument(item.source as CFURL),
-                        let page = d.page(at: item.index + 1),
-                        let cg = PDFRaster.recognition.render(page)
-                    {
-                        return UIImage(cgImage: cg)
-                    }
-                    return try? Imaging.decode(item.source, edge: 1800)
-                }.value
+                source = nil
+                let input: TableReader.Source
+                if item.source.isPhoto {
+                    input = .image(item.source)
+                } else {
+                    let leaf = PDFLeaf(file: item.source, name: item.source.lastPathComponent, index: item.index)
+                    input = .page(leaf, number: item.index + 1)
+                }
+                let image = try? await TableReader().preview(input)
                 if !Task.isCancelled {
-                    source = image
+                    source = image.map { UIImage(cgImage: $0) }
                     zoom = 1
                 }
             }
@@ -271,6 +271,25 @@ struct ExtraOptions: View {
     var files: [URL] = []
     var body: some View {
         let tool = step.tool
+        if DocumentTool.pageLayoutTools.contains(tool) {
+            PrintLayoutOptions(tool: tool, layout: $step.layout)
+        }
+        if tool == .rename {
+            Section {
+                LabeledContent(tr("起始序号", "Start numbering at")) {
+                    TextField("1", value: $step.sequenceStart, format: .number.grouping(.never))
+                        .multilineTextAlignment(.trailing).keyboardType(.numberPad)
+                        .accessibilityIdentifier("rename-start")
+                }
+            } footer: {
+                Text(tr("仅批量命名时编号，可从 1 至 999999 开始。", "Numbering applies to batches. Choose 1 to 999999."))
+            }
+        }
+        if tool == .barcodes {
+            Text(tr("从图片或 PDF 读取，结果保存为文字。不会自动打开链接。",
+                    "Reads images and PDFs and saves text. Links never open automatically."))
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         if tool == .compose || tool == .filter {
             Picker(tr("滤镜", "Filter"), selection: $step.style) {
                 ForEach(ScanStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
@@ -288,8 +307,8 @@ struct ExtraOptions: View {
                     Text(tr("保留图形和可编辑文字。扫描页和复杂区域按图片保留。表格列和字体可能变化。",
                             "Keep artwork and editable text. Scans and complex areas remain images. Columns and fonts may shift."))
                 case .layout:
-                    Text(tr("按页嵌入图片，文字不可单独编辑。批注和表单可能不显示。",
-                            "Embed page images without editable text. Annotations and forms may be omitted."))
+                    Text(tr("按页嵌入图片，文字不可单独编辑。遇到遮挡批注或表单时停止。",
+                            "Embed page images without editable text. Covering annotations or forms stop conversion."))
                 case .text:
                     Text(tr("只导出文字，扫描页自动识字。不含图片和原版式。",
                             "Export text with local OCR for scans. Images and formatting are omitted."))

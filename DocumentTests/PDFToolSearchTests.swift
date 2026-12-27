@@ -30,13 +30,14 @@ final class PDFToolSearchTests: XCTestCase {
     }
 
     @MainActor
-    func testSearchUsesTheSameChildrenAsTheFiveWorkspaceGroups() {
+    func testSearchUsesTheSameChildrenAsTheWorkspaceGroups() {
         let groups = Tool.pdfGroups
-        XCTAssertEqual(groups.map(\.title), ["页面与压缩", "格式转换", "识别与表格", "标注与签署", "核对与隐私"])
+        XCTAssertEqual(groups.map(\.title), ["页面与压缩", "格式转换", "识别与表格", "排版与打印", "标注与签署", "核对与隐私"])
         XCTAssertEqual(groups.map(\.tools), [
             [.pdfPages, .pdfSplit, .pdfCrop, .pdfCompress],
             [.pdfWord, .pdfImages, .pdfText, .imagesPDF],
-            [.pdfSearchable, .table],
+            [.pdfSearchable, .table, .readCodes],
+            [.pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity],
             [.pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk],
             [.pdfDiff, .pdfPrivacy, .pdfRedact]
         ])
@@ -56,7 +57,9 @@ final class PDFToolSearchTests: XCTestCase {
         let editors: [(Tool, DocumentTool)] = [
             (.pdfSplit, .split), (.pdfCrop, .crop), (.pdfCompress, .compress), (.pdfWord, .word),
             (.pdfText, .extractText), (.pdfSearchable, .searchable), (.pdfWatermark, .watermark),
-            (.pdfSign, .sign), (.pdfInk, .ink), (.pdfRedact, .redact)
+            (.pdfSign, .sign), (.pdfInk, .ink), (.pdfRedact, .redact),
+            (.pdfBlank, .insertBlank), (.pdfTitle, .runningTitle), (.pdfNUp, .nUp), (.pdfPaper, .uniformPaper),
+            (.pdfMono, .monochrome), (.pdfParity, .oddEven), (.readCodes, .barcodes)
         ]
         for (tool, editor) in editors {
             XCTAssertEqual(results(editor.name).first?.request?.tool, editor)
@@ -75,10 +78,21 @@ final class PDFToolSearchTests: XCTestCase {
             ("PDF 转 JPEG", .pdfImages), ("PDF 转长图", .pdfImages), ("图片转 PDF", .imagesPDF),
             ("TXT", .pdfText), ("可搜索 PDF", .pdfSearchable), ("page number", .pdfNumber),
             ("签章", .pdfStamp), ("watermark", .pdfWatermark), ("手写签名", .pdfSign),
-            ("提取签名", .pdfInk), ("合同对比", .pdfDiff), ("metadata", .pdfPrivacy), ("脱敏", .pdfRedact)
+            ("提取签名", .pdfInk), ("合同对比", .pdfDiff), ("metadata", .pdfPrivacy), ("脱敏", .pdfRedact),
+            ("插页", .pdfBlank), ("页眉页脚", .pdfTitle), ("两页合一", .pdfNUp), ("打印预览", .pdfPaper), ("Print Preview", .pdfPaper),
+            ("奇数页", .pdfParity), ("灰度", .pdfMono), ("二维码", .readCodes), ("条形码", .readCodes),
+            ("全文搜索", .copySearch), ("重复文件", .copyDuplicates), ("文件收藏", .copyFavorites),
+            ("文件标签", .copyTags), ("最近打开", .copyRecent), ("文件重命名", .copyRename),
+            ("解压缩", .copyUnzip), ("PDF", .pdf), ("快捷指令", .flows)
         ]
         for (text, tool) in cases {
             XCTAssertEqual(results(text), [tool], text)
+        }
+        XCTAssertEqual(results("ZIP"), [.copyZip, .copyUnzip])
+        for item in Tool.copyTools {
+            XCTAssertEqual(Tool.favorites(item.rawValue), [item])
+            XCTAssertTrue(item.canPin)
+            XCTAssertEqual(results(item.info.name), [item])
         }
         XCTAssertEqual(results("体检"), [.pdfWord, .pdfPrivacy])
         XCTAssertEqual(results("PDF 转"), [.pdfWord, .pdfImages, .pdfText, .table])

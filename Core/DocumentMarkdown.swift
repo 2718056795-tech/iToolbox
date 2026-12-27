@@ -167,7 +167,7 @@ enum DocumentMarkdown {
         try PDFProcessor.forEachTextPage(url, progress: progress) { index, page in
             guard page.numberOfCharacters <= outputLimit else { throw tooLarge }
             try writer.append("## 第 \(index + 1) 页\n\n")
-            switch try PDFPageText.read(page) {
+            switch try PDFPageText.read(page, pageNumber: index + 1) {
             case let .text(text, recognized):
                 if recognized { try writer.append("> \(PDFPageText.notice)\n\n") }
                 try writer.append(escape(text.trimmingCharacters(in: .whitespacesAndNewlines)))

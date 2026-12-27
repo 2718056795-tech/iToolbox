@@ -100,31 +100,65 @@ struct DocumentRecord: Codable, Identifiable {
     var date = Date()
     var operation: String
     var names: [String]
-    var folder: URL { DocumentDisk.root.appending(path: id.uuidString) }
+    // Build 52 and older records contain only id, date, operation and names.
+    var labels: [String: LibraryLabels]?
+    var root = DocumentDisk.root
+    private enum CodingKeys: String, CodingKey { case id, date, operation, names, labels }
+
+    var folder: URL { root.appending(path: id.uuidString) }
     var files: [URL] { names.map { folder.appendingPathComponent($0) } }
+    var entries: [LibraryFile] {
+        let title = DocumentTool(rawValue: operation)?.name ?? tr("工作流", "Workflow")
+        return names.map { name in
+            LibraryFile(id: .init(batch: id, name: name), url: folder.appendingPathComponent(name),
+                        saved: date, operation: title, labels: labels?[name] ?? LibraryLabels())
+        }
+    }
 }
+
 actor Repository {
     static let shared = Repository()
+    private let root: URL
+    init(root: URL = DocumentDisk.root) { self.root = root }
+
+    private func read(_ id: UUID) throws -> DocumentRecord {
+        let folder = root.appending(path: id.uuidString)
+        let manifest = folder.appending(path: ".record")
+        guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
+              try manifest.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
+        else { throw DocumentIssue.invalid }
+        var item = try JSONDecoder().decode(DocumentRecord.self, from: Data(contentsOf: manifest))
+        guard item.id == id, !item.names.isEmpty, item.names.allSatisfy(LibraryFile.validName),
+              Set(item.names).count == item.names.count else { throw DocumentIssue.invalid }
+        item.root = root
+        return item
+    }
+
     func records() throws -> [DocumentRecord] {
         let folders = try DocumentDisk.fm.contentsOfDirectory(
-            at: DocumentDisk.directory(DocumentDisk.root), includingPropertiesForKeys: nil)
-        return folders.compactMap { f -> DocumentRecord? in
-            guard let data = try? Data(contentsOf: f.appending(path: ".record")),
-                let item = try? JSONDecoder().decode(DocumentRecord.self, from: data),
-                item.id.uuidString == f.lastPathComponent
+            at: DocumentDisk.directory(root), includingPropertiesForKeys: nil)
+        return folders.compactMap { folder -> DocumentRecord? in
+            guard let id = UUID(uuidString: folder.lastPathComponent), folder.lastPathComponent == id.uuidString
             else { return nil }
-            return item
+            return try? read(id)
         }.sorted { $0.date > $1.date }
     }
-    func publish(_ urls: [URL], name: String?, operation: String) throws -> DocumentRecord {
+
+    private func write(_ record: DocumentRecord, in folder: URL) throws {
+        try JSONEncoder().encode(record).write(
+            to: folder.appending(path: ".record"), options: [.atomic, .completeFileProtection])
+    }
+
+    func publish(_ urls: [URL], name: String?, operation: String, start: Int = 1) throws -> DocumentRecord {
+        guard (1...999_999).contains(start) else { throw DocumentIssue.invalid }
         guard !urls.isEmpty else { throw DocumentIssue.invalid }
-        _ = try DocumentDisk.directory(DocumentDisk.root)
+        _ = try DocumentDisk.directory(root)
         let tmp = try DocumentDisk.job()
         defer { DocumentDisk.clean(tmp) }
-        var record = DocumentRecord(operation: operation, names: [])
+        var record = DocumentRecord(operation: operation, names: [], root: root)
         for (i, url) in urls.enumerated() {
             try Task.checkCancellation()
-            let base = name.map { $0 + (urls.count > 1 ? String(format: "-%03d", i + 1) : "") } ?? url.stem
+            let base = name.map { $0 + (urls.count > 1 ? String(format: "-%03d", i + start) : "") } ?? url.stem
             let dst = try DocumentDisk.available(tmp, base, url.pathExtension)
             try DocumentDisk.fm.copyItem(at: url, to: dst)
             try DocumentDisk.fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dst.path)
@@ -132,46 +166,201 @@ actor Repository {
             try DocumentDisk.verify(dst)
             record.names.append(dst.lastPathComponent)
         }
-        try JSONEncoder().encode(record).write(
-            to: tmp.appending(path: ".record"), options: [.atomic, .completeFileProtection])
+        try write(record, in: tmp)
         try Task.checkCancellation()
         try DocumentDisk.fm.moveItem(at: tmp, to: record.folder)
         return record
     }
-    func remove(_ record: DocumentRecord) throws { try DocumentDisk.fm.removeItem(at: record.folder) }
+
+    enum Edit {
+        case toggleFavorite, tags([String]), opened(Date), forget
+    }
+
+    // Always edit the latest manifest inside the actor. A stale row must never
+    // bring back a removed sibling or overwrite another file's labels.
+    func update(_ id: LibraryFile.ID, _ edit: Edit) throws {
+        var batch = try read(id.batch)
+        guard batch.names.contains(id.name) else { throw DocumentIssue.invalid }
+        var labels = batch.labels ?? [:]
+        var item = labels[id.name] ?? LibraryLabels()
+        switch edit {
+        case .toggleFavorite: item.favorite.toggle()
+        case .tags(let tags):
+            let clean = LibraryLabels.unique(tags)
+            guard LibraryLabels.valid(clean) else {
+                throw DocumentIssue("标签过长、过多或包含无效字符。", "Too many tags, invalid characters or a tag is too long.")
+            }
+            item.tags = clean
+        case .opened(let date):
+            let file = batch.folder.appendingPathComponent(id.name)
+            _ = try file.bytes()
+            item.lastOpened = date
+        case .forget: item.lastOpened = nil
+        }
+        labels[id.name] = item == LibraryLabels() ? nil : item
+        batch.labels = labels.isEmpty ? nil : labels
+        try write(batch, in: batch.folder)
+    }
+
+    func clearRecent() throws {
+        for var batch in try records() {
+            guard var labels = batch.labels, labels.values.contains(where: { $0.lastOpened != nil }) else { continue }
+            for key in labels.keys { labels[key]?.lastOpened = nil }
+            labels = labels.filter { $0.value != LibraryLabels() }
+            batch.labels = labels.isEmpty ? nil : labels
+            try write(batch, in: batch.folder)
+        }
+    }
+
+    private var historyURL: URL { root.appending(path: ".searches") }
+
+    func history() throws -> LibrarySearchHistory {
+        guard DocumentDisk.fm.fileExists(atPath: historyURL.path) else { return LibrarySearchHistory() }
+        guard try historyURL.bytes() <= 64 * 1024 else { throw DocumentIssue.invalid }
+        return try JSONDecoder().decode(LibrarySearchHistory.self, from: Data(contentsOf: historyURL))
+    }
+
+    enum HistoryEdit { case submit(String), remove(String), clear }
+
+    @discardableResult
+    func changeHistory(_ edit: HistoryEdit) throws -> LibrarySearchHistory {
+        if case .clear = edit {
+            if DocumentDisk.fm.fileExists(atPath: historyURL.path) { try DocumentDisk.fm.removeItem(at: historyURL) }
+            return LibrarySearchHistory()
+        }
+        let previous = try history()
+        var state = previous
+        switch edit {
+        case .submit(let query): state.submit(query)
+        case .remove(let term): state.remove(term)
+        case .clear: break
+        }
+        guard state != previous else { return state }
+        _ = try DocumentDisk.directory(root)
+        try JSONEncoder().encode(state).write(to: historyURL, options: [.atomic, .completeFileProtection])
+        return state
+    }
+
+    func remove(_ id: LibraryFile.ID) throws {
+        let current = try read(id.batch)
+        guard current.names.contains(id.name) else { throw DocumentIssue.invalid }
+        if current.names.count == 1 { return try remove(current) }
+        var remaining = current
+        remaining.names.removeAll { $0 == id.name }
+        remaining.labels?[id.name] = nil
+        let url = current.folder.appendingPathComponent(id.name)
+        try write(remaining, in: current.folder)
+        do {
+            if DocumentDisk.fm.fileExists(atPath: url.path) { try DocumentDisk.fm.removeItem(at: url) }
+        } catch {
+            try write(current, in: current.folder)
+            throw error
+        }
+    }
+
+    func remove(_ record: DocumentRecord) throws {
+        let current = try read(record.id)
+        try DocumentDisk.fm.removeItem(at: current.folder)
+    }
+
     func clear() throws {
-        let signatures = SignatureStore.local.folder
-        if DocumentDisk.fm.fileExists(atPath: signatures.path) {
-            try DocumentDisk.fm.removeItem(at: signatures)
+        if root == DocumentDisk.root {
+            let signatures = SignatureStore.local.folder
+            if DocumentDisk.fm.fileExists(atPath: signatures.path) {
+                try DocumentDisk.fm.removeItem(at: signatures)
+            }
         }
-        if DocumentDisk.fm.fileExists(atPath: DocumentDisk.root.path) {
-            try DocumentDisk.fm.removeItem(at: DocumentDisk.root)
+        if DocumentDisk.fm.fileExists(atPath: root.path) {
+            try DocumentDisk.fm.removeItem(at: root)
         }
-        DocumentDisk.clean(DocumentDisk.scratch)
+        if root == DocumentDisk.root { DocumentDisk.clean(DocumentDisk.scratch) }
     }
 }
 
 @MainActor @Observable final class DocumentLibrary {
-    var records: [DocumentRecord] = []
+    private(set) var records: [DocumentRecord] = []
+    private(set) var files: [LibraryFile] = []
+    private(set) var tags: [String] = []
+    private(set) var fileRevision = 0
+    private(set) var byID: [LibraryFile.ID: LibraryFile] = [:]
+    private(set) var batches: [UUID: DocumentRecord] = [:]
+    private(set) var history = LibrarySearchHistory()
+    private(set) var tagRevision = 0
+    private var loadID = UUID()
     var error: String?
     var selection: DocumentLaunch?
     var viewing: DocumentRecord?
-    func reload() async {
-        do { records = try await Repository.shared.records() } catch { self.error = error.localizedDescription }
+    var preview: LibrarySearch.Hit?
+    var quick: URL?
+    var editing: LibraryFile?
+    var removal: Removal?
+
+    enum Removal {
+        case file(LibraryFile), batch(DocumentRecord), all
+
+        var title: String {
+            switch self {
+            case .file(let file):
+                return tr("永久删除“\(file.id.name)”这一份本地副本？", "Permanently delete the local copy “\(file.id.name)”?")
+            case .batch(let batch):
+                return tr("永久删除本批全部 \(batch.names.count) 份副本？", "Permanently delete all \(batch.names.count) copies in this batch?")
+            case .all:
+                return tr("清除全部本地副本、处理记录、搜索记录和常用签名？此操作无法撤销。",
+                          "Permanently clear local copies, processing and search history, and saved signatures?")
+            }
+        }
     }
-    func erase(_ record: DocumentRecord?) {
+
+    func reload() async {
+        let token = UUID()
+        loadID = token
+        do {
+            let items = try await Repository.shared.records()
+            guard loadID == token else { return }
+            let entries = items.flatMap(\.entries)
+            if files.map(\.id) != entries.map(\.id) { fileRevision += 1 }
+            if !files.elementsEqual(entries, by: { $0.labels.tags == $1.labels.tags }) { tagRevision += 1 }
+            records = items
+            batches = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            files = entries
+            byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+            tags = LibraryLabels.unique(files.flatMap { $0.labels.tags }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            let searches = try await Repository.shared.history()
+            if loadID == token { history = searches }
+        } catch { if loadID == token { self.error = error.localizedDescription } }
+    }
+
+    func changeHistory(_ edit: Repository.HistoryEdit) {
         Task {
-            do {
-                if let record {
-                    try await Repository.shared.remove(record)
-                } else {
-                    try await Repository.shared.clear()
-                }
-            } catch { self.error = error.localizedDescription }
+            do { history = try await Repository.shared.changeHistory(edit) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func change(_ id: LibraryFile.ID, _ edit: Repository.Edit) {
+        perform { try await $0.update(id, edit) }
+    }
+
+    func clearRecent() { perform { try await $0.clearRecent() } }
+
+    func erase(_ target: Removal) {
+        perform { store in
+            switch target {
+            case .file(let file): try await store.remove(file.id)
+            case .batch(let batch): try await store.remove(batch)
+            case .all: try await store.clear()
+            }
+        }
+    }
+
+    private func perform(_ operation: @escaping (Repository) async throws -> Void) {
+        Task {
+            do { try await operation(.shared) } catch { self.error = error.localizedDescription }
             await reload()
         }
     }
 }
+
 struct DocumentLaunch: Identifiable {
     let id = UUID()
     var tool: DocumentTool

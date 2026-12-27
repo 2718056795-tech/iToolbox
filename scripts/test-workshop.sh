@@ -42,6 +42,8 @@ proof = root/"proof"
 proof.mkdir()
 # A filtered or renamed test must not silently drop the appearance evidence.
 required = {"iToolbox-Dark-" + name for name in ("Files", "Tools", "PDFTools", "Share")}
+required.update("iToolbox-Workshop-" + name for name in (
+    "Word", "WordSource", "Codes", "Difference", "Layout", "Sheet", "Library", "LibrarySearch", "Reopened"))
 for test in json.loads((root/"manifest.json").read_text()):
     for item in test["attachments"]:
         if item["exportedFileName"].lower().endswith((".png", ".jpeg", ".jpg")):
@@ -58,6 +60,6 @@ for i, photo in enumerate(sorted(p for p in dcim.glob("*/IMG_*") if p.suffix.low
     shutil.copyfile(photo, proof/("album-%d%s" % (i+1, photo.suffix.lower())))
 print("Exported simulator fixtures:", sorted(p.name for p in proof.iterdir()))
 if sys.argv[2] == "0" and required:
-    raise SystemExit("Missing dark-mode screenshots: " + ", ".join(sorted(required)))
+    raise SystemExit("Missing simulator screenshots: " + ", ".join(sorted(required)))
 PYTHON
 exit "$result"

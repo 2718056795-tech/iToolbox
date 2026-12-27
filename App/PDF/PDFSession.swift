@@ -66,11 +66,17 @@ final class PDFSession: ObservableObject {
     @Published var importIssue: String?
     @Published var output: PDFExport?
     @Published var action: DocumentLaunch?
+    @Published var toolLaunch: PDFToolLaunch?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
     @Published private(set) var isCancelling = false
-    private var inputs = [MediaFolder]()
-    private var counts: [URL: Int] = [:]
+    private struct Source {
+        let folder: MediaFolder
+        var pages = [UUID]()
+    }
+
+    // Keep the original occurrences even after edits, for undo and provenance checks.
+    private var sources = [URL: Source]()
     private var task: Task<Void, Never>?
     private let worker = DocumentWorker()
 
@@ -79,9 +85,10 @@ final class PDFSession: ObservableObject {
     func reset() {
         guard !busy else { return }
         book = PDFBook()
-        inputs.removeAll()
-        counts.removeAll()
+        sources.removeAll()
         output = nil
+        action = nil
+        toolLaunch = nil
         failure = nil
         importIssue = nil
     }
@@ -103,40 +110,79 @@ final class PDFSession: ObservableObject {
             guard !result.pages.isEmpty else { return }
             try book.append(result.pages)
             ImportTrace.mark("pdf-ready")
-            inputs.append(folder)
-            for page in result.pages { counts[page.file, default: 0] += 1 }
+            for page in result.pages {
+                sources[page.file, default: Source(folder: folder)].pages.append(page.id)
+            }
         }
     }
 
-    // A comparison against the whole source would misrepresent an extraction as compression.
-    private func fullSourceSize(_ pages: [PDFLeaf]) -> Int64? {
-        guard let first = pages.first, pages.count == counts[first.file],
+    private var currentPages: [PDFLeaf] {
+        book.selected.isEmpty ? book.pages : book.selectedPages
+    }
+
+    // Repeated or reordered occurrences cannot establish that an entire original
+    // is selected. Privacy checks must use the untouched import, including its catalog.
+    private func originalFolder(for pages: [PDFLeaf]) -> MediaFolder? {
+        guard let first = pages.first, let source = sources[first.file],
+              pages.count == source.pages.count,
               pages.enumerated().allSatisfy({ index, page in
                   page.file == first.file && page.index == index && page.rotation == 0
+                      && page.id == source.pages[index]
               }) else { return nil }
+        return source.folder
+    }
+
+    var canInspectOriginal: Bool { originalFolder(for: currentPages) != nil }
+
+    private func fullSourceSize(_ pages: [PDFLeaf]) -> Int64? {
+        guard let first = pages.first, originalFolder(for: pages) != nil else { return nil }
         return try? MediaFile(first.file).bytes
     }
 
-    // A tool opened on selected pages must see edits, rotations and their current order.
     func prepare(_ tool: DocumentTool) {
-        let pages = book.selected.isEmpty ? book.pages : book.selectedPages
-        guard !pages.isEmpty, !busy else { return }
-        if let first = pages.first, fullSourceSize(pages) != nil {
-            action = DocumentLaunch(tool: tool, files: [first.file])
+        prepareSource(originalOnly: false) { [weak self] url, folder, _ in
+            self?.action = DocumentLaunch(tool: tool, files: [url], sourceFolder: folder)
+        }
+    }
+
+    func prepare(_ kind: PDFToolLaunch.Kind) {
+        prepareSource(originalOnly: kind == .privacy) { [weak self] url, folder, pages in
+            guard let first = pages.first else { return }
+            let original = url == first.file
+            let name = original ? first.name : tr("整理后的页面.pdf", "Organized pages.pdf")
+            let input = PDFToolFile(workspaceURL: url, folder: folder, pages: pages.count,
+                                    name: name, isSelection: !original)
+            self?.toolLaunch = PDFToolLaunch(kind: kind, input: input)
+        }
+    }
+
+    // Both the composer and dedicated tools see one snapshot in workspace order.
+    private func prepareSource(originalOnly: Bool, deliver: @escaping (URL, MediaFolder, [PDFLeaf]) -> Void) {
+        let pages = currentPages
+        guard let first = pages.first, !busy else { return }
+        failure = nil
+        if let folder = originalFolder(for: pages) {
+            deliver(first.file, folder, pages)
             return
         }
-        run("正在整理 \(pages.count) 页…") { [self] in
+        guard !originalOnly else {
+            failure = tr("隐私体检需要同一份完整、未调整的原始 PDF。请按原顺序选中它的全部页面。",
+                         "Privacy checks require one complete, unedited PDF. Select all its pages in their original order.")
+            return
+        }
+        run(tr("正在整理 \(pages.count) 页…", "Preparing \(pages.count) pages…")) { [self] in
             let folder = try MediaFolder()
             let tracker = Progress(totalUnitCount: Int64(pages.count))
             progress = tracker
             let files = try await worker.write(pages, mode: .combined, directory: folder.url, progress: tracker)
-            try Task.checkCancellation()
-            action = DocumentLaunch(tool: tool, files: files.map(\.url), sourceFolder: folder)
+            try PDFProcessor.check(tracker)
+            guard files.count == 1, let file = files.first else { throw DocumentIssue.write }
+            deliver(file.url, folder, pages)
         }
     }
 
     func export(_ mode: PDFOutput) {
-        let pages = book.selected.isEmpty ? book.pages : book.selectedPages
+        let pages = currentPages
         guard !pages.isEmpty else { return }
         run("正在导出 \(pages.count) 页…") { [self] in
             let folder = try MediaFolder()

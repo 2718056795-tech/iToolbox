@@ -5,16 +5,20 @@ import UniformTypeIdentifiers
 
 /// Compare two local PDFs. Text stays on device. The report can be copied or shared.
 struct PDFDiffView: View {
-    @StateObject private var job = PDFToolSession()
+    @StateObject private var job: PDFToolSession
     @State private var ignoreWhitespace = true
     @State private var onlyChanges = true
     @State private var report: PDFDiff.Report?
 
+    init(input: PDFToolFile? = nil) {
+        _job = StateObject(wrappedValue: PDFToolSession(input: input))
+    }
+
     var body: some View {
         List {
             Section {
-                fileRow("原版", name: job.first?.name, side: .first)
-                fileRow("新版", name: job.second?.name, side: .second)
+                PDFToolInput(job: job, slot: .first, title: tr("原版", "Original"), identifier: "pdf-diff-before")
+                PDFToolInput(job: job, slot: .second, title: tr("新版", "Revision"), identifier: "pdf-diff-after")
                 Toggle("忽略多余空白", isOn: $ignoreWhitespace)
                     .onChange(of: ignoreWhitespace) { _, _ in report = nil }
                     .frame(minHeight: 44)
@@ -55,7 +59,8 @@ struct PDFDiffView: View {
                 }
                 Section {
                     Button("复制差异报告") {
-                        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: report.markdown]], options: [.localOnly: true])
+                        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: report.markdown]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                     }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("pdf-diff-copy")
@@ -71,20 +76,6 @@ struct PDFDiffView: View {
         .navigationTitle("PDF 差异对比")
         .navigationBarTitleDisplayMode(.inline)
         .pdfToolSession(job) { report = nil }
-    }
-
-    private func fileRow(_ title: String, name: String?, side: PDFToolSession.Slot) -> some View {
-        Button { job.pick(side) } label: {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(name ?? "选择 PDF")
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(minHeight: 44)
-        }
-        .accessibilityIdentifier(side == .first ? "pdf-diff-before" : "pdf-diff-after")
     }
 
     private func stat(_ title: String, _ count: Int, _ color: Color) -> some View {
@@ -135,7 +126,18 @@ struct PDFDiffView: View {
         return try (0..<document.pageCount).map { index in
             try Task.checkCancellation()
             guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
-            let text = page.string ?? ""
+            guard try PDFTextVisibility.isUncovered(page) else { throw PDFProcessor.Failure.covered(index + 1) }
+            let text: String
+            if try PDFTextVisibility.mayIndex(page) {
+                text = page.string ?? ""
+            } else {
+                // Never place cropped or invisible strings from the original
+                // stream in a diff, clipboard item or shared Markdown report.
+                guard case .text(let visible, _) = try PDFPageText.read(page, pageNumber: index + 1) else {
+                    throw PDFProcessor.Failure.recognition
+                }
+                text = visible
+            }
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw DocumentIssue("第 \(index + 1) 页缺少文字，无法可靠对比。请先识别扫描件。",
                                     "Page \(index + 1) has no text. Run OCR first.")

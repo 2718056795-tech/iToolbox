@@ -1,0 +1,159 @@
+import PDFKit
+import SwiftUI
+import Vision
+
+enum BarcodeReader {
+    private static var limit: DocumentIssue {
+        DocumentIssue(
+            "一次最多读取 200 页、2048 个码或 4 MB 内容，请分批处理。",
+            "Process up to 200 pages, 2048 codes or 4 MB of payloads per batch.")
+    }
+
+    static func run(_ files: [URL], in folder: URL, progress: Progress) throws -> DocumentProduct {
+        try PDFProcessor.check(progress)
+        guard !files.isEmpty else { throw DocumentIssue.invalid }
+        guard files.count <= BarcodeReport.maxSheets else { throw limit }
+        // Only hold one image and one PDF at a time. Count pages first so progress
+        // cannot appear complete while another multipage file is still being decoded.
+        var total = 0
+        for file in files {
+            try PDFProcessor.check(progress)
+            let pages: Int
+            if file.isPDF {
+                pages = try PDFProcessor.openForCopying(file).pageCount
+            } else {
+                guard file.isPhoto else { throw DocumentIssue.invalid }
+                pages = 1
+            }
+            guard pages <= BarcodeReport.maxSheets - total else { throw limit }
+            total += pages
+        }
+        progress.totalUnitCount = Int64(total + 1)
+        progress.completedUnitCount = 0
+        var report = BarcodeReport()
+        for file in files {
+            try PDFProcessor.check(progress)
+            let document = file.isPDF ? try PDFProcessor.openForCopying(file) : nil
+            for index in 0..<(document?.pageCount ?? 1) {
+                try PDFProcessor.check(progress)
+                try autoreleasepool {
+                    let image: CGImage
+                    if let document {
+                        guard let source = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
+                        try PDFWordVisibility.checkOverlays(source, index: index)
+                        guard let ref = source.pageRef,
+                              let page = PDFRaster.preview.render(ref)
+                        else { throw PDFProcessor.Failure.render(index + 1) }
+                        image = page
+                    } else {
+                        guard let photo = try Imaging.decode(file, edge: 3200).cgImage else {
+                            throw DocumentIssue.invalid
+                        }
+                        image = photo
+                    }
+                    let request = VNDetectBarcodesRequest()
+                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                    try PDFProcessor.check(progress)
+                    // Vision uses a normalized lower-left origin. Keep repeats on the same sheet.
+                    let found = (request.results ?? []).sorted { a, b in
+                        if a.boundingBox.maxY == b.boundingBox.maxY {
+                            return a.boundingBox.minX < b.boundingBox.minX
+                        }
+                        return a.boundingBox.maxY > b.boundingBox.maxY
+                    }
+                    let codes = found.compactMap { item in
+                        BarcodeReport.Code(format: name(item.symbology), text: item.payloadStringValue,
+                                           data: item.payloadData)
+                    }
+                    do {
+                        try report.append(source: file.lastPathComponent, page: file.isPDF ? index + 1 : nil,
+                                          codes: codes, unreadable: found.count - codes.count)
+                    } catch { throw limit }
+                }
+                progress.completedUnitCount += 1
+            }
+        }
+        guard report.count > 0 else {
+            throw DocumentIssue("未读到二维码或条码。请裁出清晰、完整的码并保留周围白边。",
+                                "No readable codes. Crop around a clear, complete code and keep the white border.")
+        }
+        try PDFProcessor.check(progress)
+        let output = try DocumentDisk.available(folder, "Codes", "txt")
+        let content = report.text(empty: tr("未检测到码", "No code detected"),
+                                  unreadable: tr("无法解码", "Unreadable"))
+        let bytes = Data(content.utf8)
+        try bytes.write(to: output, options: [.withoutOverwriting, .completeFileProtection])
+        do {
+            guard try Data(contentsOf: output) == bytes else { throw DocumentIssue.write }
+            try PDFProcessor.check(progress)
+        } catch {
+            DocumentDisk.clean(output)
+            throw error
+        }
+        progress.completedUnitCount += 1
+        return DocumentProduct(files: [output], barcodes: report)
+    }
+
+    private static func name(_ symbology: VNBarcodeSymbology) -> String {
+        switch symbology {
+        case .qr: return "QR"
+        case .microQR: return "Micro QR"
+        case .code128: return "Code 128"
+        case .code39: return "Code 39"
+        case .code93: return "Code 93"
+        case .ean13: return "EAN-13"
+        case .ean8: return "EAN-8"
+        case .upce: return "UPC-E"
+        case .pdf417: return "PDF417"
+        case .dataMatrix: return "Data Matrix"
+        case .aztec: return "Aztec"
+        default: return symbology.rawValue.replacingOccurrences(of: "VNBarcodeSymbology", with: "")
+        }
+    }
+}
+
+struct BarcodeResults: View {
+    let report: BarcodeReport
+    @State private var copied: String?
+
+    var body: some View {
+        List {
+            ForEach(report.sheets.indices, id: \.self) { index in
+                let sheet = report.sheets[index]
+                Section(sheet.title) {
+                    if sheet.codes.isEmpty && sheet.unreadable == 0 {
+                        Text(tr("未检测到码", "No code detected")).foregroundStyle(.secondary)
+                    }
+                    ForEach(sheet.codes.indices, id: \.self) { offset in
+                        row(sheet.codes[offset], key: "\(index)-\(offset)")
+                    }
+                    if sheet.unreadable > 0 {
+                        Label(tr("无法解码", "Unreadable") + " × \(sheet.unreadable)",
+                              systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("codes-results")
+    }
+
+    private func row(_ code: BarcodeReport.Code, key: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(code.label).font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    // Codes may contain private links, passwords or identifiers.
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": code.payload]],
+                                                  options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                    copied = key
+                } label: {
+                    Label(copied == key ? tr("已复制", "Copied") : tr("复制", "Copy"),
+                          systemImage: copied == key ? "checkmark" : "doc.on.doc")
+                        .frame(minHeight: 44)
+                }.buttonStyle(.borderless)
+            }
+            Text(verbatim: code.payload).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

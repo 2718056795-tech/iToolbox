@@ -11,6 +11,19 @@ on:
   pull_request:
     branches: [dev]
   workflow_dispatch:
+    inputs:
+      imports_only:
+        description: Run the system Files suite alone on a new device
+        type: boolean
+        default: false
+      publish_folder:
+        description: Move the entire sample directory into place for comparison
+        type: boolean
+        default: false
+      newer_runtime:
+        description: Use the standard macOS 26 image for the Files suite
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -28,6 +41,7 @@ jobs:
         # PDF sheets, segmented controls and media selections. Normal dev pushes run all five.
         suite: >-
           ${{ fromJSON(
+            inputs.imports_only && '["imports"]' ||
             contains(github.event.head_commit.message, '[ui-appearance]') && '["layout","navigation","media"]' ||
             contains(github.event.head_commit.message, '[ui-media]') && '["media"]' ||
             contains(github.event.head_commit.message, '[ui-imports]') && '["imports"]' ||
@@ -42,14 +56,17 @@ jobs:
       ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') &&
         (matrix.suite == 'imports' || contains(github.event.head_commit.message, '[ui-appearance]')) &&
         'macos-15-intel' ||
-        (github.run_attempt == 2 || github.run_attempt == 4 ||
+        ((inputs.newer_runtime && matrix.suite == 'imports') ||
+        github.run_attempt == 2 || github.run_attempt == 4 ||
         (github.run_attempt == 1 && (matrix.suite == 'navigation' || matrix.suite == 'documents' ||
         contains(github.event.head_commit.message, '[ui-appearance]')))) &&
         'macos-26' || 'macos-15' }}
     timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || 60 }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
-      ITB_SAMPLE_CREATION: ${{ contains(github.event.head_commit.message, '[individual-files]') && 'individual' || 'folder' }}
+      # Publish each item at its final URL through NSFileCoordinator. Retain
+      # directory moves as a separate stress case on the same source bytes.
+      ITB_SAMPLE_CREATION: ${{ inputs.publish_folder && 'folder' || 'individual' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,16 +82,17 @@ jobs:
         timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || 50 }}
         run: ./scripts/navigation.sh "${{ matrix.suite }}"
       - name: Export simulator screenshots
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           if ! compgen -G 'build/navigation/Logs/Test/*.xcresult' >/dev/null; then exit 0; fi
           result=$(ls -dt build/navigation/Logs/Test/*.xcresult | head -1)
           xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
       - name: Upload simulator screenshots
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.suite == 'navigation' && 'simulator' || matrix.suite }}-screens
+          retention-days: 7
           path: |
             ${{ runner.temp }}/screens/*.png
             ${{ runner.temp }}/screens/*.jpg

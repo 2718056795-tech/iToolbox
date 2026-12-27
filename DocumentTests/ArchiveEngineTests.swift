@@ -1,0 +1,196 @@
+#if targetEnvironment(simulator)
+import Foundation
+import XCTest
+@testable import iToolbox
+
+final class ArchiveEngineTests: XCTestCase {
+    private final class CancelAfterFirst: Progress, @unchecked Sendable {
+        override var completedUnitCount: Int64 {
+            didSet { if completedUnitCount == 1 { cancel() } }
+        }
+    }
+
+    private func archive(_ entries: [(String, String)], in folder: URL, name: String = "Items.zip") throws -> URL {
+        let file = folder.appending(path: name)
+        try Data().write(to: file, options: .withoutOverwriting)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        var zip = OfficeArchive(file: handle)
+        for (path, body) in entries { try zip.add(path, body) }
+        try zip.finish()
+        return file
+    }
+
+    private func unpack(_ urls: [URL], _ folder: URL) throws -> DocumentProduct {
+        try ArchiveEngine.unpack(urls, into: folder, progress: Progress(totalUnitCount: 1))
+    }
+
+    private func names(_ folder: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    }
+
+    func testTreeContainsOnlyExtractedItemsAndLegacyCallStillFlattens() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let zip = try archive([("one/a.txt", "first"), ("two/inner/a.txt", "second"), ("empty/", ""),
+                               ("one/", ""), ("root #%.txt", "third")], in: job)
+        let result = try unpack([zip], job)
+        let root = try XCTUnwrap(result.archiveFolder)
+        XCTAssertEqual(root.lastPathComponent, "Items")
+        XCTAssertEqual(try names(root), ["empty", "one", "root #%.txt", "two"])
+        XCTAssertEqual(try names(root.appending(path: "empty")), [])
+        XCTAssertEqual(result.files.map(\.path), ["one/a.txt", "two/inner/a.txt", "root #%.txt"].map {
+            root.appending(path: $0).path
+        })
+        XCTAssertEqual(try result.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["first", "second", "third"])
+        let flat = try ArchiveEngine.run([zip], into: job, extract: true, progress: Progress(totalUnitCount: 1))
+        XCTAssertEqual(flat.map(\.lastPathComponent), ["a.txt", "a (2).txt", "root #%.txt"])
+        XCTAssertEqual(try flat.map { try Data(contentsOf: $0) }, try result.files.map { try Data(contentsOf: $0) })
+    }
+
+    func testMultipleArchivesHaveDistinctFoldersAndNoSharedStage() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let other = try DocumentDisk.directory(job.appending(path: "second"))
+        let first = try archive([("x.txt", "first")], in: job, name: "A.v2.zip")
+        let second = try archive([("x.txt", "second")], in: other, name: "a.v2.zip")
+        let result = try unpack([first, second], job)
+        let root = try XCTUnwrap(result.archiveFolder)
+        XCTAssertEqual(try names(root), ["A.v2", "a.v2 (2)"])
+        XCTAssertEqual(result.files.map { $0.deletingLastPathComponent().lastPathComponent }, ["A.v2", "a.v2 (2)"])
+        let next = try unpack([first, second], job)
+        XCTAssertNotEqual(next.archiveFolder, root)
+        XCTAssertEqual(try result.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["first", "second"])
+    }
+
+    func testFlatNumberingAndDeflateRoundTrip() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let inputs = try ["A.txt", "a (2).txt", "a.txt"].enumerated().map { index, name in
+            let folder = try DocumentDisk.directory(job.appending(path: "\(index)"))
+            let file = folder.appending(path: name)
+            try Data(repeating: UInt8(index), count: 100_000).write(to: file)
+            return file
+        }
+        let zip = try ArchiveEngine.run(inputs, into: job, extract: false, progress: Progress(totalUnitCount: 1))
+        let result = try unpack(zip, job)
+        XCTAssertNil(result.archiveFolder)
+        XCTAssertEqual(result.files.map(\.lastPathComponent), ["A.txt", "a (2).txt", "a (3).txt"])
+        XCTAssertEqual(try result.files.map { try Data(contentsOf: $0) }, try inputs.map { try Data(contentsOf: $0) })
+        let repeated = try archive([("sub/x", "first"), ("sub/x", "second")], in: job)
+        let numbered = try unpack([repeated], job)
+        XCTAssertEqual(numbered.files.map(\.lastPathComponent), ["x", "x (2)"])
+        XCTAssertEqual(try numbered.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["first", "second"])
+    }
+
+    func testUTF8DirectoriesAndCaseCollisionsRemainSeparate() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let zip = try archive([("资料/Report/明细.txt", "one"), ("资料/report/明细.txt", "two"),
+                               ("资料/Report/other.txt", "three")], in: job)
+        let result = try unpack([zip], job)
+        let root = try XCTUnwrap(result.archiveFolder)
+        XCTAssertEqual(result.files.map(\.path), ["资料/Report/明细.txt", "资料/report (2)/明细.txt",
+                                                   "资料/Report/other.txt"].map { root.appending(path: $0).path })
+        XCTAssertEqual(try result.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["one", "two", "three"])
+    }
+
+    func testDeflateCannotWritePastDeclaredSize() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let target = try DocumentDisk.directory(job.appending(path: "out"))
+        let input = job.appending(path: "test.bin")
+        try Data(repeating: 81, count: 100_000).write(to: input)
+        let zip = try XCTUnwrap(ArchiveEngine.run([input], into: job, extract: false,
+                                                  progress: Progress(totalUnitCount: 1)).first)
+        var data = try Data(contentsOf: zip)
+        let header = try XCTUnwrap(data.range(of: Data([0x50, 0x4b, 1, 2]), options: .backwards)?.lowerBound)
+        // Both headers agree, but the actual stream yields more than one byte.
+        for position in [22, header + 24] {
+            data.replaceSubrange(position..<(position + 4), with: [1, 0, 0, 0])
+        }
+        try data.write(to: zip)
+        var directory = ArchiveDirectory()
+        XCTAssertEqual(try directory.inspect(zip) {}.first?.size, 1)
+        XCTAssertThrowsError(try unpack([zip], target))
+        XCTAssertEqual(try names(target), [])
+    }
+
+    func testInvalidPathsAndConflictingKindsLeaveNoOutput() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let target = try DocumentDisk.directory(job.appending(path: "out"))
+        let sentinel = target.appending(path: "keep")
+        try Data([13]).write(to: sentinel)
+        let bad = ["/absolute", "../escape", "dir/../../x", "dir//x", "dir/./x", "x\\y", "C:/x",
+                   "dir/../", "bad\u{0}file", "a.txt/child", "x\u{01}y", String(repeating: "a/", count: 33) + "f"]
+        for (i, path) in bad.enumerated() {
+            let zip = try archive([("a.txt", "good"), (path, path.hasSuffix("/") ? "" : "bad")],
+                                  in: job, name: "\(i).zip")
+            XCTAssertThrowsError(try unpack([zip], target), "Accepted path at index \(i)")
+            XCTAssertEqual(try names(target), ["keep"])
+        }
+        let empty = try archive([("dir/", ""), ("empty.txt", "")], in: job)
+        XCTAssertThrowsError(try unpack([empty], target))
+        XCTAssertEqual(try names(target), ["keep"])
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data([13]))
+    }
+
+    func testCorruptPayloadEncryptedTailAndSymlinkRejectWholeBatch() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let target = try DocumentDisk.directory(job.appending(path: "out"))
+        let good = try archive([("first.txt", "good")], in: job)
+        let bad = try archive([("valid.txt", "still good"), ("link", "bad-payload")], in: job, name: "bad.zip")
+        let original = try Data(contentsOf: bad)
+        let header = try XCTUnwrap(original.range(of: Data([0x50, 0x4b, 1, 2]), options: .backwards)?.lowerBound)
+        let payload = try XCTUnwrap(original.range(of: Data("bad-payload".utf8))?.lowerBound)
+        for index in [payload, header, header + 8, header + 41] {
+            var data = original
+            if index == header + 41 {
+                data[header + 5] = 3
+                data[index] = 0xa0  // Unix S_IFLNK.
+            } else {
+                data[index] ^= 1
+            }
+            try data.write(to: bad)
+            XCTAssertThrowsError(try unpack([good, bad], target))
+            XCTAssertEqual(try names(target), [])
+        }
+    }
+
+    func testSymlinksCannotRedirectInputOrDestination() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let target = try DocumentDisk.directory(job.appending(path: "target"))
+        let zip = try archive([("nested/test.txt", "sample")], in: job)
+        let alias = job.appending(path: "alias.zip")
+        let destination = job.appending(path: "alias-folder")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: zip)
+        try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: target)
+        XCTAssertThrowsError(try unpack([alias], target))
+        XCTAssertThrowsError(try unpack([zip], destination))
+        XCTAssertEqual(try names(target), [])
+    }
+
+    func testCancelAfterFirstArchiveAndCompressionFailurePreserveExistingFiles() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let target = try DocumentDisk.directory(job.appending(path: "out"))
+        let zip = try archive([("one/a.txt", "good")], in: job)
+        let progress = CancelAfterFirst(totalUnitCount: 2)
+        XCTAssertThrowsError(try ArchiveEngine.unpack([zip, zip], into: target, progress: progress)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(try names(target), [])
+        let missing = job.appending(path: "missing")
+        XCTAssertThrowsError(try ArchiveEngine.run([zip, missing], into: target, extract: false,
+                                                   progress: Progress(totalUnitCount: 2)))
+        XCTAssertEqual(try names(target), [])
+        let existing = target.appending(path: "Archive.zip")
+        try Data([77]).write(to: existing)
+        XCTAssertThrowsError(try ArchiveEngine.run([zip], into: target, extract: false, progress: Progress(totalUnitCount: 1)))
+        XCTAssertEqual(try Data(contentsOf: existing), Data([77]))
+    }
+}
+#endif

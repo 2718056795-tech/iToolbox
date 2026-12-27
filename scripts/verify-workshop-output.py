@@ -266,6 +266,174 @@ def mask_rotations():
             assert nearby(kept)[ink].mean() >= .98 and nearby(ink)[kept].mean() >= .98, ("retained text", page.rotation)
 
 
+def upright(rgb, name):
+    red, blue = rgb[:, :, 0], rgb[:, :, 2]
+    top = (red > 190) & (blue < 70)
+    bottom = (blue > 190) & (red < 70)
+    assert top.mean() > .025 and bottom.mean() > .025, name
+    assert np.where(top)[0].mean() < np.where(bottom)[0].mean(), name
+
+
+@check
+def layout_outputs():
+    words = ["ALPHA", "BRAVO", "CHARLIE"]
+    for variant, pages in {
+        "a4": words, "titles": words, "blank": ["ALPHA", "", "BRAVO", "CHARLIE"],
+        "odd": ["ALPHA", "CHARLIE"], "even": ["BRAVO"], "two": ["ALPHA BRAVO", "CHARLIE"]
+    }.items():
+        name = f"print-{variant}.pdf"
+        doc = pdf(name, len(pages))
+        for i, target in enumerate(pages):
+            page = doc[i]
+            raw = page.get_text()
+            labels = re.findall("ALPHA|BRAVO|CHARLIE", raw)
+            assert labels == target.split(), (name, i, labels)
+            rgb = raster(doc, i)
+            if not target:
+                assert not raw.strip() and rgb.min() == 255, name
+                continue
+            if variant in ("a4", "two"):
+                w, h = (842, 595) if variant == "two" else (595, 842)
+                assert abs(page.rect.width - w) < 1 and abs(page.rect.height - h) < 1, name
+            if variant == "two":
+                left, right = np.array_split(rgb, 2, axis=1)
+                upright(left, name)
+                if i == 0:
+                    upright(right, name)
+                    assert page.search_for("ALPHA")[0].x1 < page.search_for("BRAVO")[0].x0
+                else:
+                    assert right.min() == 255, "Unexpected duplicate on last sheet"
+            else:
+                upright(rgb, name)
+            if variant == "titles":
+                flat = re.sub(r"\s+", "", raw)
+                assert "ITB-HEAD" in flat and f"FOOT{i+1}/3" in flat, flat
+                assert page.search_for("ITB-HEAD")[0].y1 < page.search_for(target)[0].y0
+                assert page.search_for("FOOT")[0].y0 > page.search_for(target)[0].y1
+
+
+@check
+def grayscale_and_binary():
+    for mode in ("gray", "binary"):
+        doc = pdf(f"print-{mode}.pdf", 3)
+        for i, page in enumerate(doc):
+            assert not page.get_text().strip()
+            rgb = raster(doc, i)
+            assert np.ptp(rgb, axis=2).max() <= 2 and rgb.min() < 60 and rgb.max() > 248, mode
+            images = page.get_images(full=True)
+            assert len(images) == 1, (mode, i)
+            pix = fitz.Pixmap(doc, images[0][0])
+            assert pix.n == 1
+            shades = np.unique(np.frombuffer(pix.samples, dtype=np.uint8))
+            if mode == "binary":
+                assert shades.tolist() == [0, 255], shades
+            else:
+                assert len(shades) > 2
+
+
+@check
+def reused_pdf_selection():
+    for mode in ("png", "jpg", "long"):
+        ext = "jpg" if mode == "jpg" else "png"
+        for i in range(2 if mode == "long" else 3):
+            name = f"batch-{mode}-{i}.{ext}"
+            with Image.open(root/name) as result:
+                assert result.format == ("JPEG" if mode == "jpg" else "PNG")
+                rgb = np.asarray(result.convert("RGB"))
+            count = 2 if mode == "long" and i == 0 else 1
+            h, w = rgb.shape[:2]
+            assert abs(h / w - 1.5 * count) < .01, name
+            for part in np.array_split(rgb, count, axis=0):
+                upright(part, name)
+            if mode == "png":
+                assert ["ALPHA", "BRAVO", "CHARLIE"][i] in text(rgb[h // 3: 2*h // 3]), name
+
+
+@check
+def stamps_numbers_and_watermarks():
+    def ink(rgb, channel):
+        v = rgb.astype(np.int16)
+        return v[:, :, channel] > np.maximum(v[:, :, 1], v[:, :, 2 - channel]) + 25
+    for mode, channel in (("red", 0), ("blue", 2)):
+        doc = pdf(f"stamp-{mode}.pdf", 2)
+        for i, marker in enumerate(("FIRSTMARK", "SECONDMARK")):
+            assert marker in doc[i].get_text()
+            pixels = ink(raster(doc, i), channel)
+            if mode == "blue" and i == 1:
+                assert not pixels.any()
+            else:
+                assert pixels.sum() > 60
+    doc = pdf("numbered.pdf", 3)
+    for i, marker in enumerate(("COVERMARK", "SECONDMARK", "THIRDMARK")):
+        assert marker in doc[i].get_text()
+        page_num = raster(doc, i)[-90:, 210:]
+        if i == 0:
+            assert page_num.min() == 255
+        else:
+            assert (page_num < 200).sum() > 40
+            assert str(i) in doc[i].get_text()
+    for mode in ("tiled", "footer"):
+        doc = pdf(f"mark-{mode}.pdf", 2)
+        for i, marker in enumerate(("WATERMARKSOURCE", "SECONDPAGE")):
+            assert marker in doc[i].get_text()
+            pixels = ink(raster(doc, i), 0)
+            assert pixels.sum() > 40
+            if mode == "footer":
+                assert np.where(pixels)[0].min() > pixels.shape[0] * .6
+            else:
+                assert pixels[:pixels.shape[0] // 2].any() and pixels[pixels.shape[0] // 2:].any()
+
+
+@check
+def privacy_and_difference():
+    report = (root/"changed.md").read_text(encoding="utf-8")
+    assert "17.25" in report and "18.25" in report
+    doc = pdf("no-annotations.pdf", 2)
+    assert all(not doc.metadata.get(k) for k in ("author", "title", "keywords", "subject"))
+    assert not doc.is_form_pdf
+    for i, page in enumerate(doc):
+        assert not page.first_annot and not page.first_widget and not page.get_links()
+        assert "KEEP-FORM" not in page.get_text() and f"PAGE {i+1}" in page.get_text()
+
+
+@check
+def barcode_contents():
+    lines = (root/"barcodes.txt").read_text(encoding="utf-8").split("\n\n")
+    assert len(lines) == 4
+    assert lines[0].splitlines() == ["[1] label.png", "QR", "ITB-QR-00042"]
+    assert lines[1].startswith("[2] pages.pdf · 1\n") and "ITB" not in lines[1]
+    assert lines[2].splitlines() == ["[3] pages.pdf · 2", "Code 128", "ITB-128-0017"]
+    assert lines[3].splitlines() == ["[4] pages.pdf · 3", "QR", "ITB-QR-00042"]
+
+
+@check
+def word_visibility():
+    rebuilt = pdf("visible-only.pdf", 1)
+    text_layer = re.sub(r"\s+", "", rebuilt[0].get_text().upper())
+    assert "VISIBLE" in text_layer and "SECRET" not in text_layer
+    assert "VISIBLE" in text(raster(rebuilt, scale=3))
+    for mode in ("hidden", "zero", "nested", "black", "white"):
+        name = f"visibility-{mode}.docx"
+        Document(root/name)
+        with ZipFile(root/name) as doc:
+            assert doc.testzip() is None
+            xml = b"".join(doc.read(k) for k in doc.namelist() if k.endswith((".xml", ".rels")))
+            flat = re.sub(rb"<[^>]+>|\s+", b"", xml)
+            assert b"SECRET" not in flat, name
+            assert not any(k.lower().endswith(".pdf") for k in doc.namelist()), name
+            media = [k for k in doc.namelist() if k.startswith("word/media/")]
+            if mode in ("hidden", "zero", "nested"):
+                assert media and b"pic:pic" in xml, name
+                with Image.open(BytesIO(doc.read(media[0]))) as original:
+                    img = original.convert("RGBA")
+                    assert img.getchannel("A").getextrema() == (255, 255)
+                    white = Image.new("RGBA", img.size, "white")
+                    gray = np.asarray(Image.alpha_composite(white, img).convert("L"))
+                assert (gray < 128).sum() > 100, name
+            else:
+                assert b"VISIBLE" in flat or media, name
+
+
 @check
 def word_output():
     if "--before-mixed" not in sys.argv:

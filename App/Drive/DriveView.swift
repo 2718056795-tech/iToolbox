@@ -257,7 +257,7 @@ struct DriveView: View {
         .modifier(DocumentImport(route: $importing, format: .drive, multiple: true,
                                  issue: $drive.importIssue, receive: drive.add))
         .sheet(item: $exporting) { file in
-            DriveExport(file: file) { completed in
+            LocalExportPicker(url: file.url) { completed in
                 if completed { saved.insert(file.id) }
                 exporting = nil
             }
@@ -269,24 +269,20 @@ struct DriveView: View {
     }
 
     @ViewBuilder private var selectionControls: some View {
-        ResponsiveRow {
-            Button {
-                drive.importIssue = nil
-                importing = .singleFile
-            } label: {
+        Button {
+            drive.importIssue = nil
+            importing = .files
+        } label: {
+            ResponsiveRow {
                 Label("选择文件", systemImage: "plus.circle")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                Spacer(minLength: 0)
+                Text("可多选").font(.subheadline).foregroundStyle(.secondary)
             }
-            .accessibilityIdentifier("drive-import")
-            Button("多选") {
-                drive.importIssue = nil
-                importing = .files
-            }
-            .frame(minWidth: 44, minHeight: 44)
-            .accessibilityIdentifier("drive-multiple")
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .accessibilityIdentifier("drive-import")
         if let route = importing {
             Text(route.isFolder ? "请选中目录，再勾选需要的文件。" :
                  "正在等待系统返回文件。若有「打开」按钮，请点它确认。未返回时可重选或粘贴原件。")
@@ -318,28 +314,4 @@ struct DriveView: View {
         }
         .buttonStyle(.borderless)
     }
-}
-
-private struct DriveExport: UIViewControllerRepresentable {
-    let file: DriveFile
-    let finish: (Bool) -> Void
-
-    @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let finish: (Bool) -> Void
-        init(_ finish: @escaping (Bool) -> Void) { self.finish = finish }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            finish(!urls.isEmpty)
-        }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(finish) }
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
