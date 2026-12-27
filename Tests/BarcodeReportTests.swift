@@ -18,8 +18,12 @@ final class BarcodeReportTests: XCTestCase {
         let qr = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: "A", data: nil))
         let row = stripe, white = [UInt8](repeating: 255, count: row.count)
         // Two labels side by side, then a third just one white row below.
-        let rows = Array(repeating: row + row, count: 30) + [white + white]
-            + Array(repeating: row + white, count: 30)
+        let pair: [UInt8] = row + row
+        let blank: [UInt8] = white + white
+        let single: [UInt8] = row + white
+        var rows = Array(repeating: pair, count: 30)
+        rows.append(blank)
+        rows.append(contentsOf: Array(repeating: single, count: 30))
         let pixels = Array(rows.joined())
         func scans(_ x: Int, _ y: Int, _ count: Int) -> [Reading] {
             (0..<count).map { i in
