@@ -57,7 +57,7 @@ final class WordVisibleRecoveryTests: XCTestCase {
             /CMapName /Test def /CMapType 2 def
             1 begincodespacerange <00> <FF> endcodespacerange
             endcmap CMapName currentdict /CMap defineresource pop end end
-            """)
+            """),
             stream
         ]
         var data = "%PDF-1.4\n"
