@@ -5,7 +5,11 @@ struct FilteredFileList: View {
     let format: ImportFormat
     let multiple: Bool
     var changeFolder: (() -> Void)? = nil
-    let onSelection: ([URL]) -> Void
+    let onSelection: ([ImportItem]) -> Void
+
+    private enum Action: Equatable {
+        case check(URL), confirm
+    }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -14,7 +18,8 @@ struct FilteredFileList: View {
     @State private var attempt = 0
     @State private var query = ""
     @State private var descending = false
-    @State private var selection = [URL]()
+    @State private var selection = [FilteredFolder.Choice]()
+    @State private var action: Action?
     @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 26
     private var limit: Int { format == .drive ? DriveRequest.countLimit : 500 }
 
@@ -37,15 +42,20 @@ struct FilteredFileList: View {
                     ProgressView("正在读取文件夹…")
                 }
             }
+            .disabled(action != nil)
             .navigationTitle(format.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        action = nil
+                        dismiss()
+                    }
                 }
                 if let changeFolder {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("换文件夹", action: changeFolder)
+                            .disabled(action != nil)
                             .accessibilityIdentifier("import-change-folder")
                     }
                 }
@@ -64,6 +74,10 @@ struct FilteredFileList: View {
             }
         }
         .task(id: attempt) { await load() }
+        .task(id: action) {
+            guard let action else { return }
+            await perform(action)
+        }
         .tint(Color.toolboxTint)
     }
 
@@ -74,7 +88,7 @@ struct FilteredFileList: View {
         return List {
             Section {
                 ForEach(rows, id: \.self) { url in
-                    row(url, position: selection.firstIndex(of: url))
+                    row(url, position: selection.firstIndex { $0.url == url })
                         .listRowBackground(Color.toolboxSurface)
                 }
             } header: {
@@ -102,12 +116,11 @@ struct FilteredFileList: View {
     private func row(_ url: URL, position: Int?) -> some View {
         let blocked = position == nil && selection.count >= limit
         return Button {
-            if !multiple {
-                finish([url])
-            } else if let index = selection.firstIndex(of: url) {
+            guard action == nil else { return }
+            if let index = selection.firstIndex(where: { $0.url == url }) {
                 selection.remove(at: index)
             } else if selection.count < limit {
-                selection.append(url)
+                action = .check(url)
             }
         } label: {
             HStack(spacing: 12) {
@@ -120,7 +133,9 @@ struct FilteredFileList: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                     .truncationMode(.middle).privacySensitive()
                 Spacer(minLength: 0)
-                if multiple {
+                if action == .check(url) {
+                    ProgressView().frame(width: badgeSize, height: badgeSize)
+                } else if multiple {
                     if let position {
                         Text(verbatim: String(position + 1))
                             .font(.footnote.bold().monospacedDigit())
@@ -168,10 +183,16 @@ struct FilteredFileList: View {
                     .fixedSize().frame(minHeight: 44).disabled(selection.isEmpty)
             }
             .font(.subheadline)
-            Button { finish(selection) } label: {
-                Text(selection.isEmpty ? "导入" : "导入已选的 \(selection.count) 项")
-                    .font(.body.weight(.semibold)).monospacedDigit()
-                    .frame(maxWidth: .infinity, minHeight: 24)
+            Button {
+                guard action == nil, !selection.isEmpty else { return }
+                action = .confirm
+            } label: {
+                HStack {
+                    if action == .confirm { ProgressView() }
+                    Text(selection.isEmpty ? "导入" : "导入已选的 \(selection.count) 项")
+                        .font(.body.weight(.semibold)).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, minHeight: 24)
             }
             .toolboxProminent().buttonBorderShape(.capsule)
             .controlSize(.large)
@@ -191,8 +212,28 @@ struct FilteredFileList: View {
         }
     }
 
-    private func finish(_ urls: [URL]) {
-        onSelection(urls)
+    // Publish a checkmark only after capturing its metadata. The sheet
+    // stays alive until any temporary handles are pinned. Cancellation or
+    // switching folders must not deliver a late selection.
+    private func perform(_ request: Action) async {
+        let files: [FilteredFolder.Choice]
+        switch request {
+        case .check(let url):
+            let file = await folder.check(url)
+            guard !Task.isCancelled, action == request else { return }
+            if multiple {
+                selection.append(file)
+                action = nil
+                return
+            }
+            files = [file]
+        case .confirm:
+            files = selection
+        }
+        let items = await ImportItem.checked(files, format: format, in: folder)
+        guard !Task.isCancelled, action == request else { return }
+        action = nil
+        onSelection(items)
         dismiss()
     }
 

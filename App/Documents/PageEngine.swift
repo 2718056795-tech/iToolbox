@@ -190,23 +190,26 @@ enum PageEngine {
         try DocumentDisk.verify(url, pages: doc.pageCount)
     }
 
-    // Keep embedded text, form fields and annotations. Only rebuild image-only PDFs.
     /// Publish one verified copy per input. Only the chosen candidate leaves
     /// the private working folder, including on errors in a later batch item.
     static func compress(_ sources: [URL], target: Int, in folder: URL, progress: Progress) throws -> DocumentProduct {
         guard !sources.isEmpty, target >= 0 else { throw DocumentIssue.invalid }
-        var before = 0, after = 0, misses = 0
+        var before = 0, after = 0
+        var measured = [DocumentProduct.CompressionFile]()
+        var reserved = Set<String>()
         progress.totalUnitCount = Int64(sources.count)
         progress.completedUnitCount = 0
         let files = try PhotoEngine.stagedOutputs(in: folder, progress: progress) { stage in
-            try sources.enumerated().map { index, source in
+            try sources.map { source in
                 try autoreleasepool {
                     try PDFProcessor.check(progress)
-                    let pages = try PDFProcessor.inspect(source, name: source.lastPathComponent)
+                    let pages = try autoreleasepool { try PDFProcessor.inspect(source, name: source.lastPathComponent) }
                     let size = try source.bytes()
                     let child = Progress(totalUnitCount: 2)
                     progress.addChild(child, withPendingUnitCount: 1)
-                    let copy = stage.appending(path: "Output-\(index + 1).pdf")
+                    let ext = source.isPDF ? source.pathExtension : "pdf"
+                    let copy = try DocumentDisk.available(stage, source.stem, ext, excluding: reserved, generated: true)
+                    reserved.insert(copy.lastPathComponent.lowercased())
                     if size <= target {
                         // Already within budget. Keep every byte of the approved original.
                         try DocumentDisk.fm.copyItem(at: source, to: copy)
@@ -215,8 +218,12 @@ enum PageEngine {
                         defer { DocumentDisk.clean(part) }
                         let rewrite = Progress(totalUnitCount: 1)
                         child.addChild(rewrite, withPendingUnitCount: 1)
-                        let initial = try PDFProcessor.export(pages, as: .compressed, to: part,
-                                                              progress: rewrite, compressionTarget: target)
+                        // Release PDFKit's rewrite and verification documents
+                        // before allocating a bitmap for any scan candidates.
+                        let initial = try autoreleasepool {
+                            try PDFProcessor.export(pages, as: .compressed, to: part,
+                                                    progress: rewrite, compressionTarget: target)
+                        }
                         guard let first = initial.first else { throw DocumentIssue.write }
                         try PDFProcessor.check(progress)
                         let render = Progress(totalUnitCount: 1)
@@ -229,7 +236,7 @@ enum PageEngine {
                     try DocumentDisk.verify(copy, pages: pages.count)
                     let bytes = try copy.bytes()
                     guard bytes <= size, size > target || bytes == size else { throw DocumentIssue.write }
-                    if target > 0, bytes > target { misses += 1 }
+                    measured.append(.init(sourceName: source.lastPathComponent, bytes: bytes))
                     before += size
                     after += bytes
                     if size <= target { child.completedUnitCount = child.totalUnitCount }
@@ -238,20 +245,21 @@ enum PageEngine {
             }
         }
         return DocumentProduct(files: files, baseline: sources.count == 1 ? sources.first : nil,
-                               before: before, after: after, target: target, misses: misses)
+                               before: before, after: after, target: target, compressionFiles: measured)
     }
 
     private static func optimize(_ source: URL, initial: URL, target: Int, progress: Progress) throws -> URL {
         guard target > 0, try initial.bytes() > target, let doc = PDFDocument(url: source) else { return initial }
+        var nativeEdges = [Int]()
         for index in 0..<doc.pageCount {
             try PDFProcessor.check(progress)
-            guard let page = doc.page(at: index), try PDFTextVisibility.isUncovered(page),
-                page.numberOfCharacters == 0, page.annotations.isEmpty,
-                page.rotation == 0, page.bounds(for: .cropBox) == page.bounds(for: .mediaBox)
-            else { return initial }
+            let eligible = try autoreleasepool {
+                guard let page = doc.page(at: index) else { return false }
+                return try PDFTextVisibility.permitsRasterCompression(page) { nativeEdges.append($0) }
+            }
+            guard eligible, nativeEdges.count == index + 1 else { return initial }
         }
-        var best = initial
-        let options: [(Int, CGFloat)] = [(2000, 0.76), (1560, 0.63), (1220, 0.53), (960, 0.44)]
+        let options = CompressionPolicy.scans
         progress.totalUnitCount = Int64(doc.pageCount * options.count)
         progress.completedUnitCount = 0
         for (edge, quality) in options {
@@ -264,16 +272,15 @@ enum PageEngine {
                 for i in 0..<doc.pageCount {
                     try autoreleasepool {
                         try PDFProcessor.check(progress)
-                        guard let page = doc.page(at: i), let ref = page.pageRef, let cg = PDFRaster.png.render(ref)
+                        guard let page = doc.page(at: i), let ref = page.pageRef,
+                              let cg = PDFRaster.compression.render(ref, maximumEdge: min(edge, nativeEdges[i]))
                         else { throw DocumentIssue.invalid }
                         var box = CGRect(origin: .zero, size: try dimensions(page))
-                        let scale = min(1, CGFloat(edge) / CGFloat(max(cg.width, cg.height)))
-                        let sz = CGSize(
-                            width: max(1, CGFloat(cg.width) * scale), height: max(1, CGFloat(cg.height) * scale))
-                        let image = Imaging.canvas(sz) { _ in
-                            UIImage(cgImage: cg).draw(in: CGRect(origin: .zero, size: sz))
-                        }
-                        guard let jpeg = image.jpegData(compressionQuality: quality),
+                        // Render once at the candidate size. Holding a 2400 px
+                        // raster and drawing a second bitmap for each pass
+                        // wastes memory on every page of a large scan.
+                        let adjusted = CompressionPolicy.quality(quality, pixels: nativeEdges[i])
+                        guard let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: adjusted),
                             let provider = CGDataProvider(data: jpeg as CFData),
                             let encoded = CGImage(
                                 jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true,
@@ -286,16 +293,13 @@ enum PageEngine {
                     }
                 }
             }
+            try PDFProcessor.check(progress)
             try DocumentDisk.verify(candidate, pages: doc.pageCount)
-            if try candidate.bytes() < best.bytes() {
-                DocumentDisk.clean(best)
-                best = candidate
-            } else {
-                DocumentDisk.clean(candidate)
-            }
-            if try best.bytes() <= target { break }
+            if try candidate.bytes() <= target { return candidate }
+            DocumentDisk.clean(candidate)
+            if CompressionPolicy.atQualityFloor(quality, pixels: nativeEdges.max() ?? 0) { break }
         }
-        return best
+        return initial
     }
 
     static func redact(_ doc: PDFDocument, step: DocumentStep, to url: URL, progress: Progress) throws {

@@ -27,8 +27,10 @@ struct FileToolsView: View {
                             Button(tool.info.name, systemImage: tool.info.symbol) {
                                 if let request = tool.request { launch = request } else { shortcut = tool }
                             }
+                            .accessibilityIdentifier("favorite-" + tool.rawValue)
                         }
                     } label: { Label("常用工具", systemImage: "star.fill") }
+                    .accessibilityIdentifier("file-favorites")
                 }
             }
         }

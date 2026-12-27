@@ -21,8 +21,10 @@ enum PDFWordArtwork {
         // white lettering into blank paper, and the page then falls back to a picture.
         var edits = [(Box, Palette)]()
         var editable = [WordLine]()
+        var protectedAmounts = [CGRect]()
+        var protectedFragment: Int?
         var budget = width * height * 3
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             try Task.checkCancellation()
             // A lone decimal point covers only a few pixels. Sample the em box
             // above the baseline so the amount keeps the digits' ink.
@@ -35,6 +37,11 @@ enum PDFWordArtwork {
             guard let box = bitmap.box(sample) else { return try original() }
             budget -= box.x.count * box.y.count
             guard budget >= 0 else { return try original() }
+            if index == protectedFragment {
+                protectedAmounts.append(box.rect)
+                protectedFragment = nextFragment(in: lines, after: index)
+                continue
+            }
             guard let paint = bitmap.palette(in: box) else { continue }
             // A fill can obscure just part of one otherwise readable PDF
             // text object. Do not restore the entire string from the parts
@@ -50,14 +57,37 @@ enum PDFWordArtwork {
                 $0.properties.isIdeographic || (0x3000...0x30ff).contains($0.value)
                     || (0xac00...0xd7af).contains($0.value) || (0xff01...0xff60).contains($0.value)
             }
-            let inkBox: Box
-            if fullWidth {
-                inkBox = box
-            } else {
-                guard let recovered = bitmap.coverage(box, paint: paint, line: line) else { continue }
-                inkBox = recovered
+            let recovered = fullWidth ? box : bitmap.coverage(box, paint: paint, line: line)
+            // A connected minus can be absorbed by a separately typeset
+            // currency or prevent recovery entirely. Inspect the gutter
+            // before visiting its amount, but never erase the gutter.
+            var probe = recovered ?? box
+            let currency = isCurrency(line.text)
+            var paired = false
+            if let recovered, line.text.first?.isNumber == true {
+                let prior = index > 0 && line.sharesBand(with: lines[index - 1]) ? lines[index - 1] : nil
+                probe = bitmap.includingLeadingMark(recovered, line: line, paint: paint, after: prior)
+            } else if currency, index + 1 < lines.count {
+                let next = lines[index + 1]
+                // Without an attributed font the size estimate is only 85%
+                // of the reported bounds. Use the measured height as well.
+                let unit = max(line.fontSize, next.fontSize, line.rect.height, next.rect.height)
+                if next.looksLikeAmount, line.sharesBand(with: next),
+                   next.rect.minX - line.rect.maxX <= 2 * unit,
+                   let number = bitmap.box(next.rect) {
+                    let end = max(probe.x.upperBound, number.x.lowerBound)
+                    probe = Box(x: probe.x.lowerBound..<end, y: probe.y)
+                    paired = true
+                }
             }
-            guard bitmap.hasVisibleEnding(line, in: box, recovered: inkBox, paint: paint,
+            if (currency || line.text.contains(where: \.isNumber)),
+               bitmap.hasUnexplainedSign(in: probe, line: line, paint: paint) {
+                protectedAmounts.append(probe.rect)
+                protectedFragment = paired ? index + 1 : nextFragment(in: lines, after: index)
+                continue
+            }
+            guard let inkBox = recovered,
+                  bitmap.hasVisibleEnding(line, in: box, recovered: inkBox, paint: paint,
                                           fullWidth: fullWidth) else { continue }
             edits.append((inkBox, paint))
             let left = min(line.rect.minX, CGFloat(inkBox.x.lowerBound) / bitmap.sx)
@@ -72,14 +102,38 @@ enum PDFWordArtwork {
         }
         for (box, paint) in edits {
             try Task.checkCancellation()
+            if protectedAmounts.contains(where: { $0.intersects(box.rect) }) { return try original() }
             try bitmap.erase(box, paint: paint)
         }
         var vectors = [WordShape]()
         for shape in shapes {
             try Task.checkCancellation()
+            if !protectedAmounts.isEmpty, let area = bitmap.box(shape.rect),
+               protectedAmounts.contains(where: { $0.intersects(area.rect) }) { continue }
             if bitmap.removeVerifiedShape(shape) { vectors.append(shape) }
         }
         return WordPage(points: points, lines: editable, graphics: try bitmap.graphics(from: image), shapes: vectors)
+    }
+
+    /// PDFKit can split "49.81" into "49", "." and "81". A protected
+    /// amount must not leave a positive fraction in the editable layer.
+    private static func nextFragment(in lines: [WordLine], after index: Int) -> Int? {
+        guard index + 1 < lines.count else { return nil }
+        let current = lines[index], next = lines[index + 1]
+        guard let first = next.text.first, WordAmount.continues(current.text, first),
+              next.text.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }),
+              current.sharesBand(with: next),
+              next.rect.minX - current.rect.maxX < WordAmount.columnGap(current, next) else { return nil }
+        return index + 1
+    }
+
+    private static func isCurrency(_ text: String) -> Bool {
+        let token = text.trimmingCharacters(in: .whitespaces)
+        if token.unicodeScalars.count == 1 {
+            return token.unicodeScalars.first?.properties.generalCategory == .currencySymbol
+        }
+        return token.utf8.count == 3 && token.utf8.allSatisfy { (65...90).contains($0) }
+            && Locale.Currency(token).isISOCurrency
     }
 
     private struct Box {
@@ -285,6 +339,104 @@ enum PDFWordArtwork {
                 }
             }
             return result
+        }
+
+        /// A narrow strip of paper can separate a drawn sign from the first
+        /// digit. Inspect only the nearest whole mark, never a clipped arrow
+        /// shaft, another text fragment or a rule extending into the gutter.
+        func includingLeadingMark(_ box: Box, line: WordLine, paint: Palette, after prior: WordLine?) -> Box {
+            let em = min(CGFloat(width), max(1, line.fontSize * sx))
+            let threshold = max(24, paint.ink.distance(to: paint.paper) / 3)
+            let start = box.x.lowerBound
+            var left = start, right = start
+            var top = box.y.upperBound, bottom = box.y.lowerBound
+            while left > 0 {
+                let x = left - 1
+                var ink = false
+                for y in box.y where pixels[y * width + x].distance(to: paint.paper) >= threshold {
+                    top = min(top, y)
+                    bottom = max(bottom, y + 1)
+                    ink = true
+                }
+                if !ink {
+                    if right > left { break }
+                    guard CGFloat(start - x) <= 0.4 * em else { return box }
+                    right = x
+                } else if CGFloat(right - x) > 0.95 * em { return box }
+                left = x
+            }
+            let w = right - left, h = bottom - top
+            guard h > 0, CGFloat(left) > (prior?.rect.maxX ?? 0) * sx,
+                  CGFloat(h) <= 0.18 * em || abs(w - h) <= max(w, h) / 4 else { return box }
+            return Box(x: left..<box.x.upperBound, y: box.y)
+        }
+
+        /// Count signs on the original pixels. Compare each pass separately
+        /// with the text layer, so a typeset sign is never counted twice.
+        func hasUnexplainedSign(in box: Box, line: WordLine, paint: Palette) -> Bool {
+            let minus = line.text.filter { "-‐‑‒–—−﹣－一".contains($0) }.count
+            let plus = line.text.filter { "+＋﹢".contains($0) }.count
+            let em = min(CGFloat(width), max(1, line.fontSize * sx))
+            let contrast = paint.ink.distance(to: paint.paper)
+
+            func extraStroke(compact: Bool) -> Bool {
+                // A plus can have two separate arms in the short-stroke pass.
+                var dashes = minus + (compact ? 2 * plus : 0)
+                var crosses = plus
+                let threshold = compact ? max(24, contrast / 3) : (contrast + 1) / 2
+                var first = 0, top = 0, bottom = 0
+                func unclaimed(before x: Int) -> Bool {
+                    let w = x - first, h = bottom - top
+                    let mid = (top + bottom) / 2 - box.y.lowerBound
+                    guard h > 0, CGFloat(w) >= (compact ? 0.22 : 0.15) * em, CGFloat(w) <= 0.95 * em,
+                          mid * 5 >= box.y.count, mid * 5 <= 4 * box.y.count else { return false }
+                    if w >= 2 * h {
+                        dashes -= 1
+                        return dashes < 0
+                    }
+                    // A drawn plus has two crossing stems and clear corners.
+                    // Exclude full-height figures and small punctuation.
+                    guard !compact, min(w, h) >= 5, abs(w - h) <= max(w, h) / 4,
+                          CGFloat(h) >= 0.25 * em, CGFloat(h) <= 0.65 * em else { return false }
+                    func marked(_ dx: Int, _ dy: Int) -> Bool {
+                        pixels[(top + dy) * width + first + dx].distance(to: paint.paper) >= threshold
+                    }
+                    for dx in [w / 6, w - 1 - w / 6] {
+                        guard marked(dx, h / 2) else { return false }
+                        for dy in [h / 6, h - 1 - h / 6] {
+                            guard !marked(dx, dy), marked(w / 2, dy) else { return false }
+                        }
+                    }
+                    crosses -= 1
+                    return crosses < 0
+                }
+                var active = false
+                for x in box.x {
+                    var lo = box.y.upperBound, hi = box.y.lowerBound
+                    for y in box.y where pixels[y * width + x].distance(to: paint.paper) >= threshold {
+                        lo = min(lo, y)
+                        hi = y + 1
+                    }
+                    // A touching digit can join the sign's projection.
+                    // Recheck only thin, level strokes near the midline.
+                    // Descender space and pixel rounding can place a minus
+                    // above 40% of the reported character height.
+                    let mid = (lo + hi) / 2 - box.y.lowerBound
+                    let ink = hi > lo && (!compact || (CGFloat(hi - lo) <= 0.18 * em
+                        && mid * 3 >= box.y.count && mid * 10 <= 7 * box.y.count))
+                    if active && (!ink || (compact && (abs(lo - top) > 2 || abs(hi - bottom) > 2))) {
+                        if unclaimed(before: x) { return true }
+                        active = false
+                    }
+                    if ink {
+                        if !active { first = x; top = lo; bottom = hi; active = true }
+                        top = min(top, lo)
+                        bottom = max(bottom, hi)
+                    }
+                }
+                return active && unclaimed(before: box.x.upperBound)
+            }
+            return extraStroke(compact: false) || extraStroke(compact: true)
         }
 
         /// Count separate projections of strong ink. Antialiasing alone can

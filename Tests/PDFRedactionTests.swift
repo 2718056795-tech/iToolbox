@@ -3,6 +3,27 @@ import XCTest
 @testable import ToolboxCore
 
 final class PDFRedactionTests: XCTestCase {
+    func testPDFKitSearchUsesOnlySpellingsPresentAndStopsOnVariantOverflow() throws {
+        var input = SearchIdeographs.Spellings(["第52页", "⾦额", "ABC", "车牌"], budget: 3)
+        XCTAssertTrue(try input.collect(in: "🧾 第52⻚ 第52页 金额 第 52 页 abc ⻋牌"))
+        XCTAssertTrue(try input.collect(in: "第52⻚ 第52页"))
+        XCTAssertEqual(input.variants, [["第52页", "第52⻚"], ["⾦额", "金额"], ["ABC"], ["车牌", "⻋牌"]])
+        var limited = SearchIdeographs.Spellings(["日期"], budget: 0)
+        XCTAssertTrue(try limited.collect(in: "时间 日期"))
+        XCTAssertFalse(try limited.collect(in: "⽇期"))
+        XCTAssertEqual(limited.variants, [["日期"]])
+    }
+
+    func testPostflightRecognizesRadicalsInCJKWordsWithoutReplacingOtherSymbols() {
+        let check = PDFRedaction.KeywordCheck(["签署日期", "金额17.25", "第52页", "车牌", "号①"])
+        for text in ["签署⽇期", "⾦ 额17.25", "第 52 ⻚", "⻋牌"] {
+            XCTAssertFalse(check.permits(text, allowEmpty: true), text)
+        }
+        for text in ["金额1725", "第53页", "号1", "车辆"] {
+            XCTAssertTrue(check.permits(text, allowEmpty: false), text)
+        }
+    }
+
     func testRetainedPageMustPassAnIndependentKeywordRead() {
         let check = PDFRedaction.KeywordCheck(["Confidential", "账户 123.45"])
         XCTAssertFalse(check.permits("header\nCONFI\u{200B}DEN TIAL", allowEmpty: false))

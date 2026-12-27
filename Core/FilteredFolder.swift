@@ -29,6 +29,20 @@ final class FilteredFolder: Identifiable, Sendable {
 
     init(url: URL) { access = FileAccess(url: url) }
 
+    /// One checkmark identifies the version the user selected. Keep no
+    /// descriptor open while the list is being searched or rearranged.
+    struct Choice: Sendable {
+        let url: URL
+        let snapshot: OpenedImport.Selection
+    }
+
+    // Run off the UI thread. A legacy zero-byte iCloud placeholder can
+    // finish downloading between checking the row and pressing Import.
+    func check(_ file: URL) async -> Choice {
+        let snapshot = OpenedImport.Selection(at: file).checkingPlaceholder(at: file)
+        return Choice(url: file, snapshot: snapshot)
+    }
+
     // Called off the main thread. Never open a file or walk a subdirectory here.
     func files(matching format: ImportFormat) throws -> [URL] {
         try Task.checkCancellation()

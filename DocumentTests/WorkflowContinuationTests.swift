@@ -10,6 +10,122 @@ final class WorkflowContinuationTests: XCTestCase {
     override func tearDownWithError() throws { if let root { DocumentDisk.clean(root) } }
     private var progress: Progress { Progress(totalUnitCount: 1) }
 
+    private func archive(_ entries: [(String, String)], in folder: URL) throws -> URL {
+        let file = folder.appending(path: "Items.zip")
+        try Data().write(to: file, options: .withoutOverwriting)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        var zip = OfficeArchive(file: handle)
+        for (path, body) in entries { try zip.add(path, body) }
+        try zip.finish()
+        return file
+    }
+
+    func testRetryUnzipThenZipPreservesGroupedPathsAndNestedEmptyFolders() async throws {
+        let other = try DocumentDisk.directory(root.appending(path: "other"))
+        let first = try archive([("A/same.txt", "a"), ("B/inner/same.txt", "b"),
+                                 ("B/empty/sub/", ""), ("B/empty/sub/", "")], in: root)
+        let second = try archive([("A/same.txt", "c"), ("A/same.txt", "duplicate")], in: other)
+        let original = try Data(contentsOf: first)
+        let intact = try Data(contentsOf: second)
+        var damaged = intact
+        let position = try XCTUnwrap(damaged.range(of: Data("duplicate".utf8))?.lowerBound)
+        damaged[position] ^= 1
+        try damaged.write(to: second)
+        let recipe = Recipe(name: "Round trip", steps: [.init(tool: .unzip), .init(tool: .zip)])
+        XCTAssertNil(recipe.failure)
+        let folder = try DocumentDisk.directory(root.appending(path: "workflow"))
+        do {
+            _ = try await recipe.run([first, second], folder: folder, progress: progress)
+            XCTFail("A bad last member must invalidate both archives")
+        } catch let retry as Recipe.Interruption {
+            XCTAssertEqual(retry.index, 0)
+            XCTAssertEqual(retry.inputs, [first, second])
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+            try intact.write(to: second)
+            let product = try await retry.resume(retry.step, folder: folder, progress: progress)
+            XCTAssertEqual(product.files.count, 1)
+            XCTAssertNil(product.archiveFolder)
+            let opened = try ArchiveEngine.unpack(product.files, into: root, progress: progress)
+            let tree = try XCTUnwrap(opened.archiveFolder)
+            let paths = opened.files.map { $0.pathComponents.dropFirst(tree.pathComponents.count).joined(separator: "/") }
+            XCTAssertEqual(paths, ["Items/A/same.txt", "Items/B/inner/same.txt",
+                                   "Items (2)/A/same.txt", "Items (2)/A/same (2).txt"])
+            XCTAssertEqual(try opened.files.map { try String(contentsOf: $0, encoding: .utf8) },
+                           ["a", "b", "c", "duplicate"])
+            let empty = tree.appending(path: "Items/B/empty/sub")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: empty.path), [])
+            XCTAssertEqual(try Data(contentsOf: first), original)
+            XCTAssertEqual(try Data(contentsOf: second), intact)
+        }
+    }
+
+    func testZipRetryChecksSameSizeChangesAndKeepsVerifiedTreeForAnotherAttempt() async throws {
+        let input = try archive([("a/x.txt", "one"), ("b/sub/x.txt", "two"), ("空/", "")], in: root)
+        let batch = try ArchiveEngine.extractBatch([input], into: root, progress: progress)
+        let recipe = Recipe(name: "Zip again", steps: [.init(tool: .unzip), .init(tool: .zip)])
+        let checkpoint = Recipe.Interruption(recipe: recipe, index: 1, inputs: batch.product.files,
+                                             earlierMiss: true, reason: "Retry", archiveTree: batch.tree)
+        let folder = try DocumentDisk.directory(root.appending(path: "retry"))
+        let moved = root.appending(path: "moved.zip")
+        try FileManager.default.moveItem(at: input, to: moved)
+        let original = try Data(contentsOf: moved)
+        let missingTree = Recipe.Interruption(recipe: recipe, index: 1, inputs: batch.product.files,
+                                              earlierMiss: true, reason: "Incomplete")
+        do {
+            _ = try await missingTree.resume(missingTree.step, folder: folder, progress: progress)
+            XCTFail("Losing a checkpoint's directory information must not switch to flat compression")
+        } catch let failure as Recipe.Interruption {
+            XCTAssertEqual(failure.index, 1)
+        }
+        let last = try XCTUnwrap(checkpoint.inputs.last)
+        try Data("bad".utf8).write(to: last)
+        do {
+            _ = try await checkpoint.resume(checkpoint.step, folder: folder, progress: progress)
+            XCTFail("A changed member cannot be included even if its byte count matches")
+        } catch let retry as Recipe.Interruption {
+            XCTAssertEqual(retry.index, 1)
+            XCTAssertEqual(retry.inputs, checkpoint.inputs)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+            try Data("two".utf8).write(to: last)
+            let unlisted = last.deletingLastPathComponent().appending(path: "unlisted.txt")
+            try Data([77]).write(to: unlisted, options: .withoutOverwriting)
+            let product = try await retry.resume(retry.step, folder: folder, progress: progress)
+            XCTAssertTrue(product.missed)
+            let opened = try ArchiveEngine.unpack(product.files, into: root, progress: progress)
+            let tree = try XCTUnwrap(opened.archiveFolder)
+            XCTAssertEqual(opened.files.map(\.path), ["a/x.txt", "b/sub/x.txt"].map { tree.appending(path: $0).path })
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tree.appending(path: "空").path), [])
+            XCTAssertEqual(try opened.files.map { try Data(contentsOf: $0) }, [Data("one".utf8), Data("two".utf8)])
+            XCTAssertEqual(try checkpoint.inputs.map { try Data(contentsOf: $0) }, [Data("one".utf8), Data("two".utf8)])
+            XCTAssertEqual(try Data(contentsOf: unlisted), Data([77]))
+            XCTAssertEqual(try Data(contentsOf: moved), original)
+        }
+    }
+
+    func testRegroupedPathsOverDepthLimitCannotSilentlyFlattenOnRetry() async throws {
+        let deep = String(repeating: "d/", count: 31) + "leaf.txt"
+        let input = try archive([(deep, "checked")], in: root)
+        let recipe = Recipe(name: "Depth", steps: [.init(tool: .unzip), .init(tool: .zip)])
+        let stage = try DocumentDisk.directory(root.appending(path: "job"))
+        do {
+            _ = try await recipe.run([input, input], folder: stage, progress: progress)
+            XCTFail("The grouping folder would create a 33rd path component")
+        } catch let checkpoint as Recipe.Interruption {
+            XCTAssertEqual(checkpoint.index, 1)
+            XCTAssertEqual(checkpoint.inputs.count, 2)
+            do {
+                _ = try await checkpoint.resume(checkpoint.step, folder: stage, progress: progress)
+                XCTFail("Retry must enforce the same depth limit")
+            } catch let again as Recipe.Interruption {
+                XCTAssertEqual(again.index, 1)
+                XCTAssertEqual(again.inputs, checkpoint.inputs)
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stage.path).count, 1)
+                XCTAssertEqual(try again.inputs.map { try String(contentsOf: $0, encoding: .utf8) }, ["checked", "checked"])
+            }
+        }
+    }
+
     func testInvalidParametersAreExplainedBeforeSavingOrRetrying() {
         for tool in [DocumentTool.redact, .runningTitle, .watermark, .compress, .rename] {
             let step = DocumentStep(tool: tool)

@@ -9,11 +9,12 @@ enum WordGlyphBox {
     /// A wrong offset can put a covered digit on top of ink from the next row.
     /// Never default to indexed offsets when compact evidence is incomplete.
     static func indexing(_ text: String, rotated: Bool = false,
+                         fontSize: (Int) -> CGFloat? = { _ in nil },
                          bounds: (Int) -> CGRect) -> Indexing {
         let count = text.utf16.count
         guard count <= 32_000 else { return .ambiguous }
         var compact = 0
-        var boundaries = [(prior: Int, start: Int)]()
+        var boundaries = [(prior: Int, start: Int, leftOffset: Int, rightOffset: Int)]()
         var breaks = 0
         var afterBreak = false
         var indexedLast = -1
@@ -24,7 +25,7 @@ enum WordGlyphBox {
                 afterBreak = true
             } else {
                 if !character.isWhitespace {
-                    if afterBreak { boundaries.append((compactLast, compact)) }
+                    if afterBreak { boundaries.append((compactLast, compact, indexedLast, compact + breaks)) }
                     afterBreak = false
                     compactLast = compact
                     indexedLast = compact + breaks
@@ -51,6 +52,7 @@ enum WordGlyphBox {
         }
         // Every break must be accounted for, including one-character rows.
         // PDFKit can also separate two distant cells on the same baseline.
+        var hasDistinctRow = false, usedFontMetrics = false
         for (row, boundary) in boundaries.enumerated() {
             guard boundary.prior >= 0 else { return .ambiguous }
             let start = boundary.start
@@ -60,12 +62,39 @@ enum WordGlyphBox {
                 let gap = rotated ? abs(next.midY - prior.midY) - (next.height + prior.height) / 2
                                   : abs(next.midX - prior.midX) - (next.width + prior.width) / 2
                 let height = rotated ? max(prior.width, next.width) : max(prior.height, next.height)
-                guard gap > height else { return .ambiguous }
+                if gap <= height {
+                    // A glyph box can include the font's leading. A genuine
+                    // column gap can exceed one em but be shorter than that
+                    // box. Only the mixed writer, after visibility checks,
+                    // supplies the verified attributed string's point sizes.
+                    guard !rotated, prior.maxX < next.minX, gap > height * 0.85,
+                          gap > 1.5 * max(prior.width, next.width),
+                          abs(prior.midY - next.midY) < height * 0.08,
+                          let a = fontSize(boundary.leftOffset), let b = fontSize(boundary.rightOffset),
+                          a.isFinite, b.isFinite, min(a, b) > 0,
+                          gap > 1.1 * max(a, b), height < min(a, b) * 1.5
+                    else { return .ambiguous }
+                    usedFontMetrics = true
+                }
+            } else {
+                hasDistinctRow = true
             }
             let last = row + 1 < boundaries.count ? boundaries[row + 1].prior : compactLast
             if start < last {
                 let neighbor = bounds(start + 1)
                 if !neighbor.isEmpty, !sameLine(next, neighbor) { return .ambiguous }
+            }
+        }
+        if usedFontMetrics {
+            // Independently require a row change and a complete mapping.
+            // A missing digit must never be filled with the next cell's ink.
+            guard hasDistinctRow else { return .ambiguous }
+            var offset = 0
+            for character in text where !character.isNewline {
+                guard character.utf16.count == 1, character.isWhitespace || valid(bounds(offset)) else {
+                    return .ambiguous
+                }
+                offset += 1
             }
         }
         return .compact

@@ -6,24 +6,74 @@ import UniformTypeIdentifiers
 /// Single implementation for the file tab, a saved workflow and selected pages.
 /// Build into a fresh folder so failures never expose a partial batch or replace an input.
 enum PDFImageExport {
+    /// A picker copy often has a random filename. A source label is display
+    /// metadata only and must never be used to find or replace a file.
+    static func displayName(_ name: String) -> String? {
+        guard let label = DocumentFilename.sourceLabel(name), DocumentFilename.pdfStem(label) != nil else { return nil }
+        return label
+    }
+
+    static func safeError(_ error: Error, fallback: DocumentIssue) -> Error {
+        if error is PDFProcessor.Failure || error is DocumentIssue { return error }
+        return fallback
+    }
+
+    struct FileFailure: LocalizedError {
+        let index: Int
+        let name: String?
+        let reason: String
+
+        func message(using source: String?) -> String {
+            let position = tr("第 \(index + 1) 个文件", "File \(index + 1)")
+            let label = source.map { " · " + $0 } ?? ""
+            return position + label + "\n" + reason
+        }
+
+        var errorDescription: String? { message(using: name) }
+    }
+
+    // Keep the ordinal even for same-named files. Never append a provider
+    // path or an underlying system diagnostic to the user-facing message.
+    private static func withFile(_ files: [URL], at index: Int, progress: Progress,
+                                 _ body: () throws -> Void) throws {
+        try PDFProcessor.check(progress)
+        do {
+            try autoreleasepool { try body() }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try PDFProcessor.check(progress)
+            let issue = safeError(error, fallback: .write)
+            guard files.count > 1 else { throw issue }
+            throw FileFailure(index: index, name: displayName(files[index].lastPathComponent),
+                              reason: issue.localizedDescription)
+        }
+    }
+
     static func run(_ files: [URL], format: DocumentTool, in folder: URL, progress: Progress) throws -> [URL] {
         guard [.png, .jpg, .long].contains(format), !files.isEmpty else { throw DocumentIssue.invalid }
         var total = 0
-        for url in files {
-            try PDFProcessor.check(progress)
-            let pages = try PDFProcessor.openForCopying(url).pageCount
-            guard pages <= PDFBook.limit, total <= Int.max - pages else { throw PDFProcessor.Failure.limit }
-            total += pages
+        for (index, url) in files.enumerated() {
+            try withFile(files, at: index, progress: progress) {
+                let pages = try PDFProcessor.openForCopying(url).pageCount
+                guard pages <= PDFBook.limit, total <= Int.max - pages else { throw PDFProcessor.Failure.limit }
+                total += pages
+            }
         }
-        let output = try DocumentDisk.directory(folder.appending(path: UUID().uuidString))
+        let output = folder.appending(path: UUID().uuidString)
         var complete = false
         defer { if !complete { DocumentDisk.clean(output) } }
+        do { _ = try DocumentDisk.directory(output) }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            try PDFProcessor.check(progress)
+            throw DocumentIssue.write
+        }
         progress.completedUnitCount = 0
         progress.totalUnitCount = Int64(total)
         var results = [URL]()
         for (index, url) in files.enumerated() {
-            try PDFProcessor.check(progress)
-            try autoreleasepool {
+            try withFile(files, at: index, progress: progress) {
                 let document = try PDFProcessor.openForCopying(url)
                 let prefix = files.count > 1 ? String(format: "%03d-", index + 1) : ""
                 if format == .long {

@@ -95,6 +95,73 @@ final class ArchiveEngineTests: XCTestCase {
         XCTAssertEqual(try result.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["one", "two", "three"])
     }
 
+    func testEquivalentUnicodeParentsKeepTheirOwnChildrenAndEmptyDirectories() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let first = "组/caf\u{e9}"
+        let second = "组/cafe\u{301}"
+        let zip = try archive([(first + "/x.txt", "one"), (second + "/x.txt", "two"),
+                               (second + "/空/内/", ""), (first + "/more.txt", "three"),
+                               (second + "/more.txt", "four"), (first + "/x.txt", "five")], in: job)
+        let source = try Data(contentsOf: zip)
+        let batch = try ArchiveEngine.extractBatch([zip], into: job, progress: Progress(totalUnitCount: 1))
+        let output = try ArchiveEngine.pack(batch.product.files, into: job, progress: Progress(totalUnitCount: 1),
+                                            tree: batch.tree)
+        let reopened = try unpack(output, job)
+        for result in [batch.product, reopened] {
+            let root = try XCTUnwrap(result.archiveFolder)
+            let paths = result.files.map { $0.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/") }
+            XCTAssertEqual(paths, [first + "/x.txt", second + " (2)/x.txt", first + "/more.txt",
+                                   second + " (2)/more.txt", first + "/x (2).txt"])
+            XCTAssertEqual(try names(root.appending(path: second + " (2)/空/内")), [])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: first + "/空").path))
+            XCTAssertEqual(try result.files.map { try String(contentsOf: $0, encoding: .utf8) },
+                           ["one", "two", "three", "four", "five"])
+        }
+        XCTAssertEqual(try Data(contentsOf: zip), source)
+    }
+
+    func testRepackRejectsChangedInputsRedirectedParentsAndMissingDirectories() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let target = try DocumentDisk.directory(job.appending(path: "out"))
+        let zip = try archive([("a.txt", "first"), ("nested/sub/a.txt", "second"), ("empty/", "")], in: job)
+        let batch = try ArchiveEngine.extractBatch([zip], into: job, progress: Progress(totalUnitCount: 1))
+        let root = try XCTUnwrap(batch.product.archiveFolder)
+        let files = batch.product.files
+        func pack(_ input: [URL], progress: Progress = Progress(totalUnitCount: 1)) throws -> [URL] {
+            try ArchiveEngine.pack(input, into: target, progress: progress, tree: batch.tree)
+        }
+        XCTAssertThrowsError(try pack(Array(files.reversed())))
+        XCTAssertThrowsError(try pack([try XCTUnwrap(files.first)]))
+        let fm = FileManager.default
+        let alias = job.appending(path: "destination-link")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: target)
+        for destination in [alias, root, root.appending(path: "nested")] {
+            XCTAssertThrowsError(try ArchiveEngine.pack(files, into: destination, progress: Progress(totalUnitCount: 1),
+                                                        tree: batch.tree))
+        }
+        let nested = root.appending(path: "nested")
+        let moved = job.appending(path: "moved")
+        try fm.moveItem(at: nested, to: moved)
+        try fm.createSymbolicLink(at: nested, withDestinationURL: moved)
+        XCTAssertThrowsError(try pack(files))
+        try fm.removeItem(at: nested)
+        try fm.moveItem(at: moved, to: nested)
+        let empty = root.appending(path: "empty")
+        try fm.moveItem(at: empty, to: moved)
+        XCTAssertThrowsError(try pack(files))
+        try fm.moveItem(at: moved, to: empty)
+        let cancelled = CancelAfterFirst(parent: nil, userInfo: nil)
+        XCTAssertThrowsError(try pack(files, progress: cancelled)) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(try names(target), [])
+        let existing = target.appending(path: "Archive.zip")
+        try Data([42]).write(to: existing, options: .withoutOverwriting)
+        XCTAssertThrowsError(try pack(files))
+        XCTAssertEqual(try Data(contentsOf: existing), Data([42]))
+        XCTAssertEqual(try files.map { try String(contentsOf: $0, encoding: .utf8) }, ["first", "second"])
+    }
+
     func testDeflateCannotWritePastDeclaredSize() throws {
         let job = try DocumentDisk.job()
         defer { DocumentDisk.clean(job) }

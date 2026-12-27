@@ -36,12 +36,14 @@ final class InPlaceImportVersionTests: XCTestCase {
             try FileManager.default.setAttributes(attributes, ofItemAtPath: url.path)
             let direct = try XCTUnwrap(ImportItem.documents([url], format: format).first)
             let listed = ImportItem.selected(url, in: folder, format: format)
+            let checked = await folder.check(url)
             try FileManager.default.moveItem(at: url, to: root.appendingPathComponent("previous-" + name))
             // Even equal size and mtime must not allow a replacement inode.
             let replacement = format == .documents ? Data("other".utf8) : bytes
             try replacement.write(to: url)
             try FileManager.default.setAttributes(attributes, ofItemAtPath: url.path)
-            for item in [direct, listed] {
+            let confirmed = await ImportItem.checked([checked], format: format, in: folder)
+            for item in [direct, listed, try XCTUnwrap(confirmed.first)] {
                 do {
                     _ = try await item.copy(into: output)
                     XCTFail("Imported a different file from the same path")
@@ -54,7 +56,71 @@ final class InPlaceImportVersionTests: XCTestCase {
             XCTAssertEqual(fresh.name, name)
             XCTAssertEqual(try Data(contentsOf: fresh.url), replacement)
             try FileManager.default.removeItem(at: fresh.url)
+            let rechecked = await folder.check(url)
+            let retry = await ImportItem.checked([rechecked], format: format, in: folder)
+            let newCopy = try await XCTUnwrap(retry.first).copy(into: output)
+            XCTAssertEqual(try Data(contentsOf: newCopy.url), replacement)
+            try FileManager.default.removeItem(at: newCopy.url)
         }
+    }
+
+    func testNotesInPlaceFailureSwitchesOnlyOnExplicitReopen() async throws {
+        let root = try directory()
+        let output = try directory()
+        let file = root.appendingPathComponent("note.txt")
+        let bytes = Data("second choice".utf8)
+        for state in ["missing", "empty", "disappeared"] {
+            var picker = PickerTransfer()
+            XCTAssertFalse(picker.begin(.documents, folder: false))
+            if state != "missing" { try (state == "empty" ? Data() : bytes).write(to: file) }
+            let selected = try XCTUnwrap(picker.capture([file], format: .documents).first)
+            if state == "disappeared" { try FileManager.default.removeItem(at: file) }
+            do {
+                _ = try await selected.copy(into: output)
+                XCTFail("Read a missing or empty in-place document")
+            } catch ImportFailure.empty {
+                XCTAssertEqual(state, "empty")
+            } catch ImportFailure.unavailable {
+                XCTAssertNotEqual(state, "empty")
+            }
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+            try bytes.write(to: file)
+            let copying = picker.begin(.documents, folder: false)
+            XCTAssertTrue(copying)
+            XCTAssertTrue(ImportFormat.documents.showsOpenButton(
+                folder: false, multiple: false, singleTap: false, copying: copying))
+            let retry = try XCTUnwrap(picker.capture([file], format: .documents).first)
+            let result = try await retry.copy(into: output)
+            XCTAssertEqual(try Data(contentsOf: result.url), bytes)
+            XCTAssertFalse(picker.begin(.documents, folder: false))
+            try FileManager.default.removeItem(at: result.url)
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
+    func testCheckedPlaceholderCanDownloadThenRejectALaterReplacement() async throws {
+        let root = try directory()
+        let output = try directory()
+        let url = root.appendingPathComponent("download.txt")
+        let folder = FilteredFolder(url: root)
+        var info = stat()
+        info.st_flags = UInt32(SF_DATALESS)
+        info.st_size = 5
+        let pending = FilteredFolder.Choice(url: url, snapshot: .init(metadata: info))
+        let beforeDownload = await ImportItem.checked([pending], format: .documents, in: folder)
+        try Data("first".utf8).write(to: url)
+        let afterDownload = await ImportItem.checked([pending], format: .documents, in: folder)
+        let copy = try await XCTUnwrap(beforeDownload.first).copy(into: output)
+        XCTAssertEqual(try Data(contentsOf: copy.url), Data("first".utf8))
+        try FileManager.default.moveItem(at: url, to: root.appendingPathComponent("old"))
+        try Data("other".utf8).write(to: url)
+        do {
+            _ = try await XCTUnwrap(afterDownload.first).copy(into: output)
+            XCTFail("A completed download must have a pinned version")
+        } catch let error as ImportFailure {
+            XCTAssertTrue(error.localizedDescription.contains("更改"))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), [copy.url.lastPathComponent])
     }
 
     func testDatalessMetadataDoesNotPinPlaceholderInode() throws {

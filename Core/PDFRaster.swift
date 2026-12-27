@@ -8,10 +8,10 @@ import UniformTypeIdentifiers
 /// Keep the standalone converter, PDF workspace and text recognition on the
 /// same visible page bounds. The caller checks the source's permissions first.
 enum PDFRaster {
-    case png, recognition, thumbnail, preview
+    case png, recognition, thumbnail, preview, compression
 
     func layout(mediaBox: CGRect, cropBox: CGRect, sourceRotation: Int,
-                rotation: Int) -> (crop: CGRect, target: CGRect)? {
+                rotation: Int, maximumEdge: Int? = nil) -> (crop: CGRect, target: CGRect)? {
         for box in [mediaBox, cropBox] {
             guard !box.isEmpty, !box.isNull, !box.isInfinite,
                   box.origin.x.isFinite, box.origin.y.isFinite,
@@ -19,28 +19,43 @@ enum PDFRaster {
         }
         let crop = cropBox.intersection(mediaBox)
         guard !crop.isNull, !crop.isEmpty else { return nil }
-        let edge: CGFloat
+        var edge: CGFloat
         let limit: CGFloat
         switch self {
         case .png:       (edge, limit) = (2400, 3)
+        // The scan reader supplies a native pixel cap. A small physical
+        // MediaBox can still hold a detailed, high-resolution receipt.
+        case .compression: (edge, limit) = (2000, .greatestFiniteMagnitude)
         case .recognition: (edge, limit) = (2048, 4)
         case .thumbnail: (edge, limit) = (384, .greatestFiniteMagnitude)
         case .preview:   (edge, limit) = (2880, .greatestFiniteMagnitude)
         }
-        let scale = min(limit, edge / max(crop.width, crop.height))
+        if let maximumEdge {
+            guard maximumEdge > 0 else { return nil }
+            edge = min(edge, CGFloat(maximumEdge))
+        }
+        let longest = max(crop.width, crop.height)
+        let scale = min(limit, edge / longest)
         let swapped = (sourceRotation % 360 + rotation % 360) % 180 != 0
         // Clamp after rounding as e.g. 1101 * (2400 / 1101) can exceed 2400.
-        let width = min(edge, ceil((swapped ? crop.height : crop.width) * scale))
-        let height = min(edge, ceil((swapped ? crop.width : crop.height) * scale))
+        func pixels(_ side: CGFloat) -> CGFloat {
+            // Avoid adding a white row to a 2:1 scan (e.g. 60 * (2000 / 120)).
+            let length = self == .compression ? (side / longest) * edge : side * scale
+            return min(edge, ceil(length))
+        }
+        let width = pixels(swapped ? crop.height : crop.width)
+        let height = pixels(swapped ? crop.width : crop.height)
         guard width >= 1, height >= 1 else { return nil }
         return (crop, CGRect(x: 0, y: 0, width: width, height: height))
     }
 
     #if canImport(PDFKit)
-    func render(_ page: CGPDFPage, rotation: Int = 0, transparent: Bool = false) -> CGImage? {
+    func render(_ page: CGPDFPage, rotation: Int = 0, transparent: Bool = false,
+                maximumEdge: Int? = nil) -> CGImage? {
         guard let (crop, target) = layout(mediaBox: page.getBoxRect(.mediaBox),
                                           cropBox: page.getBoxRect(.cropBox),
-                                          sourceRotation: Int(page.rotationAngle), rotation: rotation),
+                                          sourceRotation: Int(page.rotationAngle), rotation: rotation,
+                                          maximumEdge: maximumEdge),
               let context = CGContext(data: nil, width: Int(target.width), height: Int(target.height),
                                       bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
@@ -68,6 +83,7 @@ enum PDFRaster {
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: -crop.midX, y: -crop.midY)
         context.clip(to: crop)
+        if maximumEdge != nil { context.interpolationQuality = .high }
         context.drawPDFPage(page)
         return context.makeImage()
     }

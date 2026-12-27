@@ -16,26 +16,57 @@ private struct ReadCancellation: @unchecked Sendable {
 }
 #endif
 
+extension PickerTransfer {
+    /// A temporary URL is usable only if the callback actually pinned it.
+    /// Keep all results, including the first error for a failed selection.
+    mutating func capture(_ urls: [URL], format: ImportFormat) -> [ImportItem] {
+        var items = ImportItem.documents(urls, format: format)
+        let captured = !items.isEmpty && !items.contains(where: \.captureUnavailable)
+        if let status = finish(receivedURL: captured) {
+            for index in items.indices { items[index].pickerRead = status }
+        }
+        return items
+    }
+}
+
 /// A file explicitly chosen in Files, the filtered folder list, or a system
 /// paste/drop action. The caller only receives the private working copy.
 struct ImportItem {
     typealias Copy = (url: URL, name: String)
     let name: String
+    fileprivate var captureUnavailable = false
+    fileprivate var pickerRead: PickerTransfer.ReadStatus?
     private let transfer: (URL) async throws -> Copy
 
     static func picked(_ url: URL, format: ImportFormat, captureNow: Bool = true, access: FileAccess? = nil) -> Self {
         let grant = access ?? FileAccess(url: url)
-        let open: () throws -> OpenedImport
         if captureNow {
-            let captured = Result { try OpenedImport(url, format: format, access: grant) }
-            open = { try captured.get() }
-        } else {
-            // Only for an explicitly deferred, stable local file.
-            let version = Result { try OpenedImport.Version(at: url) }
-            open = { try OpenedImport(url, format: format, access: grant, expected: version.get()) }
+            return pinned(url) { try OpenedImport(url, format: format, access: grant) }
+        }
+        // Only for an explicitly deferred, stable local file.
+        let version = Result { try OpenedImport.Version(at: url) }
+        return Self(name: url.lastPathComponent) { directory in
+            let input = try OpenedImport(url, format: format, access: grant, expected: version.get())
+            return (try input.copy(into: directory), input.name)
+        }
+    }
+
+    // Apply the same rule in the delegate and on the worker. A changed
+    // version, policy rejection or full disk must not switch picker modes.
+    private static func lostSource(_ error: Error) -> Bool {
+        switch error {
+        case ImportFailure.unavailable, ImportFailure.empty: return true
+        default: return false
+        }
+    }
+
+    private static func pinned(_ url: URL, open: () throws -> OpenedImport) -> Self {
+        let input: OpenedImport
+        do { input = try open() }
+        catch {
+            return Self(name: url.lastPathComponent, captureUnavailable: lostSource(error)) { _ in throw error }
         }
         return Self(name: url.lastPathComponent) { directory in
-            let input = try open()
             return (try input.copy(into: directory), input.name)
         }
     }
@@ -82,6 +113,37 @@ struct ImportItem {
     }
 
     static func documents(_ urls: [URL], format: ImportFormat, in folder: FilteredFolder? = nil) -> [Self] {
+        batch(urls) { index, temporary in
+            document(urls[index], format: format, temporary: temporary, in: folder)
+        }
+    }
+
+    /// The folder UI waits for this handoff before dismissing. Check the
+    /// descriptor itself against the checkmark, even for a host's Inbox copy.
+    static func checked(_ files: [FilteredFolder.Choice], format: ImportFormat,
+                        in folder: FilteredFolder) async -> [Self] {
+        guard !Task.isCancelled else { return [] }
+        return batch(files.map(\.url)) { index, temporary in
+            let file = files[index]
+            // A placeholder may have materialized while the user selected
+            // more files. Pin that version now. Never refresh a resident file.
+            let snapshot: OpenedImport.Selection
+            do {
+                try Task.checkCancellation()
+                snapshot = try file.snapshot.prepared(at: file.url)
+            } catch {
+                return Self(name: file.url.lastPathComponent) { _ in throw error }
+            }
+            if temporary && !snapshot.isPlaceholder {
+                return pinned(file.url) {
+                    try snapshot.open(file.url, format: format, access: folder.access)
+                }
+            }
+            return inPlace(file.url, access: folder.access, format: format, selection: snapshot)
+        }
+    }
+
+    private static func batch(_ urls: [URL], make: (Int, Bool) -> Self) -> [Self] {
         let transient = urls.map(isTransientProviderCopy)
         let needed = transient.filter { $0 }.count
         let available = captureCapacity(upTo: needed)
@@ -92,9 +154,7 @@ struct ImportItem {
                 "本次选择含 \(needed) 个临时文件，当前最多可保留 \(available) 个。请减少数量或分批选择。")
             return urls.map { url in Self(name: url.lastPathComponent) { _ in throw reason } }
         }
-        return zip(urls, transient).map { url, temporary in
-            document(url, format: format, temporary: temporary, in: folder)
-        }
+        return urls.indices.map { make($0, transient[$0]) }
     }
 
     static func document(_ url: URL, format: ImportFormat, in folder: FilteredFolder? = nil) -> Self {
@@ -121,8 +181,9 @@ struct ImportItem {
         return hasInboxComponent(url)
     }
 
-    static func inPlace(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {
-        let snapshot = OpenedImport.Selection(at: url)
+    static func inPlace(_ url: URL, access: FileAccess, format: ImportFormat,
+                        selection: OpenedImport.Selection? = nil) -> Self {
+        let snapshot = selection ?? OpenedImport.Selection(at: url)
         return Self(name: url.lastPathComponent) { directory in
             // Retain the granted URL and keep the read coordinated through
             // the last byte. iCloud only needs to fetch the chosen documents.
@@ -189,12 +250,21 @@ struct ImportItem {
     }
 
     static func pasted(_ provider: NSItemProvider, format: ImportFormat) -> Self {
-        let supplied = provider.suggestedName.flatMap { name -> URL? in
+        let suggestion = provider.suggestedName.flatMap { name -> URL? in
             guard !name.isEmpty else { return nil }
             let file = URL(fileURLWithPath: name, isDirectory: false)
             if format != .drive, ["tmp", "temp"].contains(file.pathExtension.lowercased()),
                format.accepts(file.deletingPathExtension()) { return file.deletingPathExtension() }
             return file
+        }
+        let supplied: URL?
+        if format == .documents, let suggestion {
+            // A text preview cannot turn an explicitly unsupported document
+            // into a supported one. Apply the same name rules as Files.
+            do { supplied = try format.importName(for: suggestion) }
+            catch { return Self(name: suggestion.lastPathComponent) { _ in throw error } }
+        } else {
+            supplied = suggestion
         }
         let name = supplied?.lastPathComponent ?? format.label
         // Never retag a named lens file to make it fit a different selection.
@@ -219,6 +289,7 @@ struct ImportItem {
             }
         }
         let preferred = type.preferredFilenameExtension ?? (type.conforms(to: .plainText) ? "txt" : nil)
+        let generatedNoteSuffix = format == .documents && (supplied?.pathExtension ?? "").isEmpty
         let filename: String?
         if format == .drive {
             do {
@@ -230,7 +301,7 @@ struct ImportItem {
         } else if let supplied, !supplied.pathExtension.isEmpty, format.accepts(supplied) {
             filename = supplied.lastPathComponent
         } else {
-            filename = preferred.map { name + "." + $0 }
+            filename = preferred.map { name + "." + $0 } ?? (generatedNoteSuffix ? name : nil)
         }
 
         // iOS grants a drop's access only if loading starts synchronously
@@ -242,7 +313,8 @@ struct ImportItem {
                 return
             }
             do {
-                let input = try OpenedImport(url, format: format, suggestedName: filename ?? url.lastPathComponent)
+                let input = try OpenedImport(url, format: format, suggestedName: filename ?? url.lastPathComponent,
+                                             generatedNoteSuffix: generatedNoteSuffix)
                 continuation.yield(input)
                 continuation.finish()
             } catch { continuation.finish(throwing: error) }
@@ -260,7 +332,11 @@ struct ImportItem {
 
     func copy(into folder: URL) async throws -> Copy {
         try Task.checkCancellation()
-        return try await transfer(folder)
+        do { return try await transfer(folder) }
+        catch {
+            if !Task.isCancelled, Self.lostSource(error) { pickerRead?.markFailed() }
+            throw error
+        }
     }
 
     func describe(_ error: Error) -> String {

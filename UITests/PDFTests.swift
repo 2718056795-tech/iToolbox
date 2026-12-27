@@ -71,12 +71,77 @@ extension XCTestCase {
 
 final class PDFTests: XCTestCase {
     @MainActor
-    func testRotateAndExportSecondPage() {
+    private func launchWorkspace(appearance: Int) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
-                               "-appearance", "2", "-itb-pdf-fixture"]
+                               "-appearance", String(appearance), "-itb-pdf-fixture"]
         app.launch()
+        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(filesTab.waitForExistence(timeout: 12))
+        filesTab.tap()
+        let tool = app.descendants(matching: .any)["tool-PDF 工具"].firstMatch
+        XCTAssertTrue(tool.waitForExistence(timeout: 10))
+        revealDocumentItem(tool, in: app)
+        XCTAssertTrue(tool.isHittable && tool.isEnabled)
+        tool.tap()
+        return app
+    }
+
+    @MainActor
+    private func assertCurrentPDF(_ name: String, in app: XCUIApplication) {
+        let source = app.descendants(matching: .any)["media-pdf-source"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 15))
+        XCTAssertEqual(source.label, name)
+        XCTAssertEqual(app.segmentedControls.matching(identifier: "media-pdf-format").count, 1)
+        XCTAssertFalse(app.buttons["media-files"].exists, "不得要求重新选择 PDF")
+        XCTAssertFalse(app.buttons["document-files"].exists)
+        // The page grid beneath the sheet has its own folder button.
+        XCTAssertFalse(app.buttons.matching(identifier: "import-folder").allElementsBoundByIndex.contains { $0.isHittable })
+    }
+
+    @MainActor
+    func testDirectPDFImagesFromUneditedOriginalInLightMode() {
+        let app = launchWorkspace(appearance: 1)
+        let options = app.descendants(matching: .any)["pdf-export-options"].firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 15))
+        revealDocumentItem(options, in: app)
+        options.tap()
+        let picker = app.segmentedControls["media-pdf-format"].firstMatch
+        chooseMenuAction(in: app, item: menuItem(in: app, identifier: "pdf-export-images", label: "PDF 转图片"),
+                         label: "PDF 转图片", acknowledgement: picker)
+        assertCurrentPDF("山海手记.pdf", in: app)
+        let jpg = picker.buttons["JPG"].firstMatch
+        let ready = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: jpg)], timeout: 15)
+        jpg.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: jpg)],
+             timeout: 10)
+        let make = app.buttons["media-generate"].firstMatch
+        revealDocumentItem(make, in: app)
+        XCTAssertTrue(make.isEnabled)
+        make.tap()
+        for name in ["第001页.jpg", "第002页.jpg", "第003页.jpg"] {
+            let preview = mediaPreview(name, in: app)
+            revealDocumentItem(preview, in: app, timeout: 35)
+            XCTAssertTrue(preview.isEnabled)
+        }
+        XCTAssertFalse(mediaPreview("第004页.jpg", in: app).exists)
+        XCTAssertFalse(mediaPreview("第001页.png", in: app).exists)
+        let share = app.buttons["media-share"].firstMatch
+        revealDocumentItem(share, in: app, towardTop: true)
+        XCTAssertTrue(share.isEnabled)
+        let close = app.descendants(matching: .any)["pdf-output-close"].firstMatch
+        XCTAssertTrue(close.isHittable && close.isEnabled)
+        close.tap()
+        let export = app.buttons["pdf-export"].firstMatch
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: export)], timeout: 10)
+        XCTAssertEqual(export.label, "导出全部")
+    }
+
+    @MainActor
+    func testRotateAndExportSecondPage() {
+        let app = launchWorkspace(appearance: 2)
 
         func find(_ id: String) -> XCUIElement {
             let item = app.descendants(matching: .any)[id].firstMatch
@@ -98,10 +163,6 @@ final class PDFTests: XCTestCase {
             add(attachment)
         }
 
-        let filesTab = app.tabBars.buttons["文件"].firstMatch
-        XCTAssertTrue(filesTab.waitForExistence(timeout: 12))
-        filesTab.tap()
-        tap(find("tool-PDF 工具"))
         let second = find("pdf-page-2")
         tap(second)
         tap(find("pdf-rotate"))
@@ -111,25 +172,66 @@ final class PDFTests: XCTestCase {
         let export = find("pdf-export")
         XCTAssertEqual(export.label, "导出所选")
         capture("iToolbox-PDF")
+        // No previous PDF export or output sheet may prime this handoff.
+        tap(find("pdf-export-options"))
+        let picker = app.segmentedControls["media-pdf-format"].firstMatch
+        chooseMenuAction(in: app, item: menuItem(in: app, identifier: "pdf-export-images", label: "PDF 转图片"),
+                         label: "PDF 转图片", acknowledgement: picker)
+        XCTAssertTrue(picker.waitForExistence(timeout: 15))
+        XCTAssertTrue(picker.buttons["PNG"].isSelected)
+        assertCurrentPDF("选页-山海手记.pdf", in: app)
+        let make = app.buttons["media-generate"].firstMatch
+        let enabled = NSPredicate(format: "exists == true AND isEnabled == true")
+        wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: make)], timeout: 20)
+        revealDocumentItem(make, in: app)
+        tap(make)
+        let save = app.descendants(matching: .any)["images-save"].firstMatch
+        revealDocumentItem(save, in: app, timeout: 35)
+        tap(save)
+        assertSavedMedia(["第001页.png"], receipt: .photos, in: app)
+        capture("iToolbox-PDF-PNG")
+        for (format, filename, previous) in [("JPG", "第001页.jpg", "第001页.png"), ("长图", "长图.png", "第001页.jpg")] {
+            let option = picker.buttons[format].firstMatch
+            revealDocumentItem(option, in: app, towardTop: true)
+            tap(option)
+            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: option)
+            wait(for: [selected], timeout: 12)
+            // Check the output end of the Form. Scrolling up to the picker
+            // alone can remove offscreen rows from the accessibility tree.
+            revealDocumentItem(make, in: app, towardTop: true)
+            app.swipeUp()
+            XCTAssertFalse(app.buttons["media-share"].firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["images-saved"].firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
+            XCTAssertFalse(mediaPreview(previous, in: app).exists)
+            XCTAssertEqual(app.buttons.matching(identifier: "media-preview").count, 0)
+            revealDocumentItem(make, in: app, towardTop: true)
+            tap(make)
+            let preview = mediaPreview(filename, in: app)
+            revealDocumentItem(preview, in: app, timeout: 35)
+            XCTAssertEqual(app.buttons.matching(identifier: "media-preview").count, 1)
+            XCTAssertTrue(preview.isEnabled)
+            let share = app.buttons["media-share"].firstMatch
+            revealDocumentItem(share, in: app, towardTop: true)
+            XCTAssertTrue(share.isEnabled)
+            capture("iToolbox-PDF-" + (format == "JPG" ? "JPG" : "Long"))
+        }
+        tap(find("pdf-output-close"))
+        let back = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
+        wait(for: [XCTNSPredicateExpectation(predicate: back, object: export)], timeout: 10)
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        XCTAssertTrue((second.value as? String)?.contains("90") == true, "导出不得重置旋转与选页")
+        XCTAssertTrue((second.value as? String)?.contains("已选") == true)
+        XCTAssertEqual(find("pdf-export").label, "导出所选")
+
         tap(export)
+        XCTAssertEqual(find("pdf-output-detail").label, "合并.pdf")
         XCTAssertTrue(find("pdf-share").isEnabled)
         capture("iToolbox-PDF-Export")
         tap(find("pdf-output-close"))
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                               object: app.descendants(matching: .any)["pdf-output-detail"].firstMatch)
         wait(for: [closed], timeout: 10)
-        tap(find("pdf-export-options"))
-        choosePDFExport(in: app, identifier: "pdf-export-images", label: "PDF 转图片")
-        let detail = find("pdf-output-detail")
-        XCTAssertTrue(detail.label.hasSuffix(".png"), "选中一页应只导出一张图片")
-        XCTAssertTrue(find("pdf-share").isEnabled)
-        tap(find("images-save"))
-        let saved = app.descendants(matching: .any)["images-saved"].firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 30), "导出 PNG 后相册应确认保存")
-        XCTAssertTrue(saved.label.contains("已保存 1 张图片到相册"))
-        XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
-        capture("iToolbox-PDF-PNG")
-        tap(find("pdf-output-close"))
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         XCTAssertTrue((second.value as? String)?.contains("90") == true, "导出不得重置旋转与选页")
         XCTAssertEqual(find("pdf-export").label, "导出所选")

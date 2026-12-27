@@ -28,7 +28,7 @@ class HandoffTests(unittest.TestCase):
         for name, filename in audit["DIRECT"].items():
             actions = []
             if name.endswith("AfterCancellingOpen"):
-                actions.append(shot("BeforeCancel"))
+                actions.extend([shot("BeforeCancel"), "Synthetic Files reopen: reason=cancel"])
             actions += [shot("Picker"), f"Synthetic Files selection {filename}, visible frame (0, 0)"]
             if name not in ("ZemaxThroughFiles", "CodeVThroughHostedFiles"):
                 actions += ["Files grid tap (10, 5)", shot("Selected")]
@@ -62,8 +62,8 @@ class HandoffTests(unittest.TestCase):
 
     def test_only_explicit_cancel_before_selection_is_allowed(self):
         cancel = "Synthetic Files reopen: reason=cancel\n"
-        self.bodies[CANCEL] = cancel + self.bodies[CANCEL]
         self.report(self.log(), True)
+        self.report(self.log().replace(cancel, "", 1))
         self.report(self.log().replace(cancel, cancel * 2))
         self.report(self.log().replace(shot("BeforeCancel"), "", 1))
         self.bodies[CANCEL] = self.bodies[CANCEL].replace(cancel, "") + "\n" + cancel
@@ -71,6 +71,22 @@ class HandoffTests(unittest.TestCase):
         self.bodies[CANCEL] = self.bodies[CANCEL].replace(cancel, "")
         self.bodies[NOTES] = cancel + self.bodies[NOTES]
         self.assertIn(NOTES + " RETRY reopen", self.report(self.log()))
+
+    def test_single_file_then_user_initiated_copy_in_that_order(self):
+        def trace(*events):
+            return "\n".join("ITB_PICKER " + event for event in events)
+        single = trace("present-open", "single-one", "presented")
+        alternate = trace("present-copy", "confirm-one", "presented")
+        accepted = trace("picked", "receive", "note-ready")
+        self.bodies[NOTES] += "\n" + single + "\n" + accepted
+        self.bodies[CANCEL] += "\n" + "\n".join([single, trace("cancel"), alternate, accepted])
+        log = self.log()
+        self.report(log, True)
+        self.report(log.replace(single, trace("present-copy", "single-one"), 1))
+        self.report(log.replace(alternate, single))
+        self.report(log.replace(trace("cancel") + "\n", "") + "\n")
+        self.report(log.replace(trace("cancel") + "\n", "").replace(alternate + "\n" + accepted,
+                     alternate + "\n" + accepted + "\n" + trace("cancel")))
 
     def test_repeat_selection_and_extra_open_count_even_when_recovered(self):
         self.bodies[NOTES] = self.bodies[NOTES].replace("extraConfirmations=0", "extraConfirmations=1")

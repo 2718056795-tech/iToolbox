@@ -7,15 +7,17 @@ import UIKit
 struct PrintAction: View {
     let url: URL
     let compact: Bool
+    private let label: String?
     @StateObject private var session = PrintActionSession()
 
-    init(url: URL, compact: Bool = false) {
+    init(url: URL, compact: Bool = false, label: String? = nil) {
         self.url = url
         self.compact = compact
+        self.label = label
     }
 
     private var available: Bool { UIPrintInteractionController.isPrintingAvailable }
-    private var title: String { tr("打印预览", "Print Preview") }
+    private var title: String { label ?? tr("打印预览", "Print Preview") }
     private var hint: String {
         tr("打开系统打印选项，确认后才打印。", "Opens print options. Confirm there to print.")
     }

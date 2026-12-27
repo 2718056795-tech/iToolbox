@@ -363,6 +363,13 @@ struct ExtraOptions: View {
     var session: DocumentSession? = nil
     var body: some View {
         let tool = step.tool
+        if tool == .uniformPaper, session != nil, files.count == 1, let source = files.first, source.isPDF {
+            Section {
+                PrintAction(url: source, label: tr("直接打印当前 PDF", "Print Current PDF"))
+            } footer: {
+                Text(tr("下方纸张设置只用于生成新副本。", "Paper settings below apply only to a new copy."))
+            }
+        }
         if DocumentTool.pageLayoutTools.contains(tool) {
             PrintLayoutOptions(tool: tool, layout: $step.layout)
         }

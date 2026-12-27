@@ -81,6 +81,48 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(records.count, 4)
     }
 
+    func testFlattenedEquivalentNamesKeepDistinctContentsLabelsAndHistoryAfterRemoval() async throws {
+        let job = try folder()
+        let root = job.appending(path: "library")
+        let store = Repository(root: root)
+        let prefix = String(repeating: "档", count: 68)
+        let first = prefix + "caf\u{e9}"
+        let second = prefix + "cafe\u{301}"
+        let upper = prefix + "CAFÉ"
+        let names = [first + ".txt", first + " (2).txt", second + ".txt", upper + ".txt"]
+        let inputs = try names.enumerated().map { index, name in
+            let parent = try DocumentDisk.directory(job.appending(path: "source-\(index)"))
+            let file = parent.appendingPathComponent(name)
+            try Data("body-\(index)".utf8).write(to: file, options: .withoutOverwriting)
+            return file
+        }
+        let record = try await store.publish(inputs, name: nil, operation: "unzip")
+        XCTAssertEqual(record.names, [names[0], names[1], second + " (3).txt", upper + " (4).txt"])
+        XCTAssertTrue(record.names.allSatisfy { $0.utf8.count <= DocumentFilename.limit })
+        XCTAssertEqual(Set(record.entries.map(\.id)).count, inputs.count)
+        for (index, entry) in record.entries.enumerated() {
+            try await store.update(entry.id, .tags(["tag-\(index)"]))
+            try await store.update(entry.id, .opened(Date(timeIntervalSince1970: Double(index + 1))))
+        }
+        let reopened = Repository(root: root)
+        let inventory = try await reopened.inventory()
+        XCTAssertEqual(inventory.unreadable, 0)
+        XCTAssertEqual(inventory.records.map(\.names), [record.names])
+        try await reopened.remove(try XCTUnwrap(record.entries.first).id)
+        let records = try await store.records()
+        let remaining = try XCTUnwrap(records.first)
+        XCTAssertEqual(remaining.names, Array(record.names.dropFirst()))
+        for (offset, entry) in remaining.entries.enumerated() {
+            let index = offset + 1
+            XCTAssertEqual(entry.labels.tags, ["tag-\(index)"])
+            XCTAssertEqual(entry.labels.lastOpened, Date(timeIntervalSince1970: Double(index + 1)))
+            XCTAssertEqual(try Data(contentsOf: entry.url), Data("body-\(index)".utf8))
+        }
+        for (index, input) in inputs.enumerated() {
+            XCTAssertEqual(try Data(contentsOf: input), Data("body-\(index)".utf8))
+        }
+    }
+
     func testSearchDoesNotWriteTextAndHistoryCanBeClearedIndependently() async throws {
         let root = try folder()
         let folder = root.appending(path: "copies")

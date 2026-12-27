@@ -425,9 +425,11 @@ final class FileImportTests: XCTestCase {
         } else {
             file.tap()
         }
-        let singleSelection = optics
+        let singleSelection = optics || (notesSelection && !cancelBeforeSelection)
         do {
-            if ready(open, timeout: singleSelection ? 3 : 20) {
+            // A one-tap transfer may already have replaced Files with the
+            // editor. Do not mistake the editor's Done button for Open.
+            if ready(open, timeout: singleSelection ? 3 : 20), currentFolder.exists, file.exists {
                 capture("Selected")
                 open.tap()
             } else if !singleSelection {
@@ -457,7 +459,7 @@ final class FileImportTests: XCTestCase {
                             return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
                                         : "点选 \(filename) 后未收到系统直选的导入结果")
                         }
-                        if ready(open, timeout: 15) { open.tap() }
+                        if ready(open, timeout: 15), currentFolder.exists, file.exists { open.tap() }
                     }
                 }
                 guard ready(result, timeout: 20) else {

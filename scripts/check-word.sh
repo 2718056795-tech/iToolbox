@@ -4,6 +4,7 @@
 # PyMuPDF and CJK fonts for the headless PDF checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+repo="$PWD"
 # The Swift 6.3.1 Linux driver can crash when TMPDIR contains non-ASCII bytes.
 work=$(mktemp -d /tmp/itoolbox-word.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -73,11 +74,9 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
 }
 SWIFT
 
-sources=(Core/{WordDocument,WordPage,WordAmount,WordPageAssembly,WordLayout,WordQuality,ExtractedTable,OfficeArchive,OfficeText,DocumentMarkdown}.swift)
-if [[ $OSTYPE == darwin* ]]; then
-    # OfficeText uses DocumentMarkdown, whose PDFKit branch builds on macOS.
-    sources+=(Core/{PDFBook,PDFProcessor,PDFPageText,PDFRaster,PDFSearch,PDFTextVisibility,PDFPaintCoverage,WordGlyphBox}.swift)
-fi
+python3 -B scripts/word_sources.py > "$work/sources.txt"
+sources=()
+while IFS= read -r file; do sources+=("$file"); done < "$work/sources.txt"
 swiftc -j 4 -module-cache-path "$work/modules" "${sources[@]}" "$work/main.swift" -o "$work/export"
 
 cd "$work"
@@ -299,3 +298,8 @@ for name, expected in [("layout.pdf", original), ("layout-edited.pdf", resized)]
             assert max(abs(a - b) for a, b in zip(rgb, colors[i])) < 20, (name, i + 1, rgb)
         print(f"PASS {name}: {len(pdf)} pages, one visible image per page in source order")
 PY
+
+# Also re-open, edit and print sparse amount columns and mixed footer graphics.
+if command -v soffice >/dev/null || [[ -x /Applications/LibreOffice.app/Contents/MacOS/soffice ]]; then
+    python3 -B "$repo/scripts/check-word-alignment.py"
+fi

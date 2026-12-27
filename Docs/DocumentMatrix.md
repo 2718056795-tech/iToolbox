@@ -4,10 +4,10 @@
 
 编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步
 ---|---|---|---|---|---|---|---|---|---|---
-01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument 图文混排|可本地|—|17+|复杂页可能退回图片，批注遮挡需先处理|SDK|WordLedgerTests、WordVisibilityTests、LibreOffice 修改与打印复核|真机 Word / WPS、复杂排版
+01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument 图文混排|可本地|—|17+|复杂页可能退回图片，批注遮挡需先处理|SDK|WordLedgerTests、WordVisibilityTests、WordAmountSignTests、WordAlignmentTests、PDFSourceNameTests、LibreOffice 修改与打印复核|真机 Word / WPS、复杂排版
 02 ★|PDF 转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限|SDK|TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、DOCX 复读|真实票据与混合语言验证
 03|PDF 转 PPT|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|难恢复独立对象。可选整页图像并说明无法逐元素编辑|候选待审|未测|原型验证
-04 ★|PDF 转 JPG/PNG|扩展|PDFImageExport + PDFRaster / ImageIO|可本地|—|17+|多份同名文件与格式切换，重选失败保留原结果|SDK|OutputProofTests、FilteredImportTests、MediaHandoffTests、MediaSourceValidationTests|跨应用重开和低内存设备
+04 ★|PDF 转 JPG/PNG|扩展|PDFImageExport + PDFRaster / ImageIO|可本地|—|17+|多份同名文件与格式切换，重选失败保留原结果|SDK|OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests、MediaSourceValidationTests|跨应用重开和低内存设备
 05 ★|PDF 转 TXT|已有|PDFPageText + Vision|可本地|—|17+|无文字页、混排和分栏|SDK|PDFProcessorTests|阅读顺序与低清扫描件
 06|PDF 转 Markdown|已有基础|DocumentMarkdown|可本地|—|17+|单栏文本优先|SDK|核心测试|复杂版面与跨页表格
 07|Word 转 PDF|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|字体、页眉和分页会变化。先验证指定模板|候选待审|未测|原型验证
@@ -17,11 +17,11 @@
 11|网页转 PDF|规划|WKWebView.createPDF 处理本地 HTML|仅本地 HTML|—|17+|远程网页首次加载依赖网络|SDK|未测|样本验证与断网回归
 12|Markdown 转 PDF|规划|Ink 把 Markdown 转成本地 HTML，再用 WebKit 或原生排版导出|可本地|Ink|17+|TXT 直接排版即可|候选待审|未测|样本验证与断网回归
 13|TXT 转 PDF|规划|Ink 把 Markdown 转成本地 HTML，再用 WebKit 或原生排版导出|可本地|Ink|17+|TXT 直接排版即可|候选待审|未测|样本验证与断网回归
-14 ★|PDF 转长图|扩展|PDFImageExport 逐文件拼接 PNG|可本地|—|17+|每张 1200 像素宽，上限 2400 万像素|SDK|OutputProofTests、FilteredImportTests、MediaHandoffTests|分段长图
+14 ★|PDF 转长图|扩展|PDFImageExport 逐文件拼接 PNG|可本地|—|17+|每张 1200 像素宽，上限 2400 万像素|SDK|OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests|分段长图
 15 ★|扫描版 PDF 转可搜索 PDF|已有|PDFSearch + CoreText + Vision|可本地|—|17+|保留已有文字、重开校验|SDK|PDFSearchTests|多栏、低清和倾斜原件
 16 ★|PDF 合并|扩展|PDFBook + PDFProcessor|可本地|—|17+|500 页、重排与旋转、撤销和临时文件回收|SDK|PDFBookTests、PDFProcessorTests、PDFToolIntegrityTests|大文档峰值
 17 ★|PDF 拆分|扩展|PDFBook + PDFProcessor|可本地|—|17+|500 页、重排与旋转、撤销和临时文件回收|SDK|PDFBookTests、PDFProcessorTests、PDFToolIntegrityTests|大文档峰值
-18 ★|指定大小压缩，如压至 2 MB|扩展|PDFKit 优化 + JPEG 多档重采样|可本地|—|17+|电子文档保文字优先，目标可能无法达到|SDK|OutputProofs 105 页文字、达标保留及未达标校验|混合文档选择性重采样
+18 ★|指定大小压缩，如压至 2 MB|扩展|PDFKit 优化 + 纯图片页 JPEG 多档重采样|可本地|—|17+|保留文字和图纸线条优先，目标可能无法达到|SDK|PDFRasterTests、OutputProofs 的扫描件、105 页文字、矢量细线和字节检查|混合文档选择性重采样
 19 ★|页面删除、旋转、排序|扩展|PDFBook + PDFProcessor|可本地|—|17+|500 页、重排与旋转、撤销和临时文件回收|SDK|PDFBookTests、PDFProcessorTests、PDFToolIntegrityTests|大文档峰值
 20|PDF 插入空白页|新增|PrintLayout 按位置插页|可本地|—|17+|按邻页或指定纸张尺寸，输出最多 500 页|SDK|PrintLayoutTests、PrintLayoutDocumentTests、OutputProofTests|实体纸张检查
 21 ★|PDF 提取指定页面|扩展|PDFBook + PDFProcessor|可本地|—|17+|500 页、重排与旋转、撤销和临时文件回收|SDK|PDFBookTests、PDFProcessorTests、PDFToolIntegrityTests|大文档峰值
@@ -103,4 +103,4 @@
 97|快捷指令集成|新增|App Intents 合并 PDF、PDF 提取文字、图片转 A4|可本地|—|17+|需系统识别独立安装版，大小页数有限制|SDK|IntentDocumentTests、待签名真机|快捷指令目录和文件提供方
 98|剪贴板内容生成文档|规划|Share Extension、App Intents、UIPasteboard、UIPrintInteractionController|可本地|—|17+|实际打印需要可用打印机|SDK|未测|样本验证与断网回归
 99|文件格式及编码检测|规划|UTType 判断声明类型，结合文件头和文本解码试探|可本地|—|17+|遇到歧义允许手动选编码|SDK|未测|样本验证与断网回归
-100|文档打印预览与排版|新增|PrintLayout + UIPrintInteractionController|排版本地，打印需设备|—|17+|仅 PDF，系统打印服务需可用，低清或无法确认的权限会拦截|SDK|PrintActionTests、PDFPrintPolicyTests、PrintLayoutTests|AirPrint 真机打印及比例
+100|文档打印预览与排版|新增|PrintLayout + UIPrintInteractionController|排版本地，打印需设备|—|17+|仅 PDF，系统打印服务需可用，低清或无法确认的权限会拦截|SDK|PrintActionTests、PDFPrintPolicyTests、PrintLayoutTests、DocumentWorkshopTests|AirPrint 真机打印及比例

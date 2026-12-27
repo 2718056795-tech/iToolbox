@@ -28,6 +28,13 @@ enum WordAmount {
             && abs(channel(left, 0) - channel(right, 0)) <= 28
     }
 
+    /// Keep the usual half-em threshold for styled text. A quantity in a
+    /// smaller font must not borrow the next number's larger allowance.
+    static func columnGap(_ left: WordLine, _ right: WordLine) -> CGFloat {
+        let numbers = left.text.last?.isNumber == true && right.text.first?.isNumber == true
+        return (numbers ? min(left.fontSize, right.fontSize) : right.fontSize) * 0.5
+    }
+
     /// Join neighbouring fragments of one amount so `document.xml` keeps `17.25`
     /// in a single text node. A real column gap stays split.
     static func merge(_ runs: [WordLine]) -> [WordLine] {
@@ -38,7 +45,7 @@ enum WordAmount {
                   last.bold == run.bold, last.italic == run.italic,
                   colorsMatch(last.color, run.color),
                   continues(last.text, run.text.first ?? " "),
-                  run.rect.minX - last.rect.maxX <= max(last.fontSize, run.fontSize) * 0.8
+                  run.rect.minX - last.rect.maxX < columnGap(last, run)
             else {
                 result.append(run)
                 continue

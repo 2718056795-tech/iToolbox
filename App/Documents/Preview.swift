@@ -172,6 +172,51 @@ struct ResultPreview: View {
         }
     }
     var files: [URL] { (published ?? saved)?.files ?? product.files }
+    private var targetSummary: String {
+        if product.files.count > 1 {
+            let limit = tr("每份 ≤ \(product.target) 字节", "Per file ≤ \(product.target) bytes")
+            let status = product.misses == 0
+                ? tr("全部达标", "All within target")
+                : tr("\(product.misses) 个未达标", "\(product.misses) over target")
+            return limit + " · " + status
+        }
+        let limit = tr("目标 ≤ \(product.target) 字节", "Target ≤ \(product.target) bytes")
+        let actual = tr("实际 \(product.after) 字节", "Actual \(product.after) bytes")
+        return limit + " · " + actual
+    }
+    private var targetWarning: String {
+        if product.compressionFiles.isEmpty {
+            return tr("未达目标，已保留高画质排版。可调大目标或减少页数。",
+                      "Over target. Kept the high-quality layout. Increase the limit or use fewer pages.")
+        }
+        return tr("超限文件已保留原版或常规优化版。可调大目标或拆分 PDF。",
+                  "Files over target kept the original or standard optimization. Increase the limit or split the PDF.")
+    }
+
+    @ViewBuilder private func fileLabel(_ file: URL, index: Int) -> some View {
+        let name = displayPath(file)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: name).lineLimit(3).truncationMode(.middle).foregroundStyle(.primary)
+            if product.compressionFiles.indices.contains(index) {
+                let item = product.compressionFiles[index]
+                if item.sourceName != name {
+                    Text(verbatim: tr("原件 ", "Source ") + item.sourceName)
+                        .font(.caption).lineLimit(2).truncationMode(.middle).foregroundStyle(.secondary)
+                }
+                let bytes = tr("\(item.bytes) 字节", "\(item.bytes) bytes")
+                if product.target > 0 {
+                    let over = item.exceeds(product.target)
+                    let status = over ? tr("未达标", "Over target") : tr("已达标", "Within target")
+                    Label(bytes + " · " + status, systemImage: over ? "exclamationmark.triangle" : "checkmark.circle")
+                        .font(.caption).monospacedDigit().foregroundStyle(over ? Color.orange : Color.secondary)
+                        .accessibilityIdentifier("result-file-size-\(index)")
+                } else {
+                    Text(bytes).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private func displayPath(_ url: URL) -> String {
         guard let folder = product.archiveFolder, published == nil, saved == nil else { return url.lastPathComponent }
         return url.pathComponents.dropFirst(folder.pathComponents.count).joined(separator: "/")
@@ -208,26 +253,25 @@ struct ResultPreview: View {
             } else if let notice = product.notice {
                 Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
             }
-            if product.missed && product.before == 0 { Text("前序压缩未达到目标").foregroundStyle(.orange) }
+            if product.earlierMiss {
+                Text(tr("前序压缩未达到当时的目标。", "An earlier compression step missed its own target."))
+                    .font(.footnote).foregroundStyle(.orange)
+                    .accessibilityIdentifier("result-earlier-miss")
+            }
             if product.before > 0 {
                 VStack(spacing: 4) {
                     Text(sizeSummary)
                         .accessibilityIdentifier("result-size")
                         .font(.headline).monospacedDigit()
                     if product.target > 0 {
-                        Text(
-                            "目标 ≤ \(product.target) 字节"
-                                + (product.files.count == 1 ? " · 实际 \(product.after) 字节" : " · \(product.misses) 个未达标")
-                        )
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                        .accessibilityIdentifier("result-target")
+                        Text(targetSummary)
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                            .accessibilityIdentifier("result-target")
                     }
-                    if product.missed {
-                        Label(
-                            tr("未达目标，已保留较清晰版本", "Target not met. Kept a clearer copy."),
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.footnote).foregroundStyle(.orange)
+                    if product.misses > 0 {
+                        Label(targetWarning, systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.orange)
+                            .accessibilityIdentifier("result-current-miss")
                     }
                     if let baseline = product.baseline, baseline != product.files.first {
                         GlassTabs(
@@ -245,7 +289,7 @@ struct ResultPreview: View {
                 let url = original ? (product.baseline ?? file) : file
                 ResultPDFView(url: url).id(url)
             } else {
-                List(files, id: \.self) { file in
+                List(Array(files.enumerated()), id: \.element) { index, file in
                     Button {
                         if QLPreviewController.canPreview(file as NSURL) {
                             quick = file
@@ -255,7 +299,7 @@ struct ResultPreview: View {
                     } label: {
                         HStack {
                             Thumbnail(url: file)
-                            Text(verbatim: displayPath(file)).lineLimit(3).truncationMode(.middle).foregroundStyle(.primary)
+                            fileLabel(file, index: index)
                         }
                     }
                 }.listStyle(.plain)

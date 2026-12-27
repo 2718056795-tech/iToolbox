@@ -3,6 +3,36 @@ import XCTest
 @testable import ToolboxCore
 
 final class WordGlyphBoxTests: XCTestCase {
+    func testTallBoxesNeedIndependentFontAndRowEvidenceForColumns() {
+        let text = "ID\r\nUSD\n49.81"
+        let data = [(0, 10), (10, 10), (240, 12), (252, 13), (265, 13),
+                    (300, 10), (310, 10), (320, 5), (325, 10), (335, 10)]
+        var boxes = data.enumerated().map { index, pair in
+            CGRect(x: CGFloat(pair.0), y: index < 2 ? 120 : 170, width: CGFloat(pair.1), height: 24.7)
+        } + [.zero, .zero, .zero]
+        XCTAssertEqual(boxes.count, text.utf16.count)
+        // Search, contrast and clipping must keep their original decision.
+        XCTAssertEqual(WordGlyphBox.indexing(text) { boxes[$0] }, .ambiguous)
+        var offsets = [Int]()
+        let measured = WordGlyphBox.indexing(text, fontSize: { offsets.append($0); return 18 }) { boxes[$0] }
+        XCTAssertEqual(offsets, [6, 8])
+        XCTAssertEqual(measured, .compact)
+        func result(_ size: CGFloat = 18) -> WordGlyphBox.Indexing {
+            WordGlyphBox.indexing(text, fontSize: { _ in size }) { boxes[$0] }
+        }
+        XCTAssertEqual(result(21), .ambiguous)
+        XCTAssertEqual(result(8), .ambiguous)
+        XCTAssertEqual(result(.nan), .ambiguous)
+        boxes[5].origin.x = 298
+        XCTAssertEqual(result(), .ambiguous)
+        boxes[5].origin.x = 300
+        boxes[7] = .zero
+        XCTAssertEqual(result(), .ambiguous)
+        boxes[7] = CGRect(x: 320, y: 170, width: 5, height: 24.7)
+        for i in 0..<2 { boxes[i].origin.y = 170 }
+        XCTAssertEqual(result(), .ambiguous)
+    }
+
     func testSyntheticBreaksMustExplainBothTheTailAndTheBaselines() {
         let rows = ["REPORT", "Item Total", "A001 17.25"]
         let text = rows.joined(separator: "\n")

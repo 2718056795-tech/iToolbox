@@ -5,44 +5,38 @@ import XCTest
 
 final class WordBlendTests: XCTestCase {
     private let body = "BT /F1 24 Tf 32 128 Td (VISIBLE) Tj ET BT /F1 18 Tf 170 128 Td (17.25) Tj ET"
-    private var glyph: String { "BT /F2 24 Tf 32 54 Td <\(CIDFontFixture.face.code)> Tj ET" }
+    private let glyph = "BT /F2 24 Tf 32 54 Td <0001> Tj ET"
     private let cell = "16 30 64 64 re W n"
     private let line = "1 g 0 0 320 180 re f 0 g 12 62 296 1 re f"
-    // The small white mark sits in a counter of 中. It supplies contrast
-    // inside the glyph box but does not come from the text.
-    private func dark(mark: String) -> String {
-        "0 g 16 30 64 64 re f 1 g \(mark) re f 0 g"
-    }
+    // The small white mark sits in the left counter of 中. It supplies
+    // contrast inside the glyph box but does not come from the text.
+    private let dark = "0 g 16 30 64 64 re f 1 g 38 63 3 2 re f 0 g"
 
-    private func pdf(_ commands: String, blend: String = "/Normal") -> Data {
-        func stream(_ text: String) -> String {
-            "<< /Length \(text.utf8.count) >>\nstream\n\(text)\nendstream"
+    private func pdf(_ commands: String, blend: String = "/Normal",
+                     decoration: (resource: String, attributes: String, content: String)? = nil) -> Data {
+        func stream(_ text: String, _ attributes: String = "") -> String {
+            "<< \(attributes) /Length \(text.utf8.count) >>\nstream\n\(text)\nendstream"
         }
-        let objects = [
+        let extra = decoration?.resource ?? ""
+        var objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 180] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> /ExtGState << /Blend 11 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 180] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> /ExtGState << /Blend 11 0 R >> \(extra) >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
             stream(commands),
-            CIDFontFixture.type0(descendant: 7, toUnicode: 8),
-            CIDFontFixture.descendant(descriptor: 9),
-            stream(CIDFontFixture.toUnicode()),
-            CIDFontFixture.descriptor(file: 10),
-            "",
+        ] + CIDFontFixture.objects(first: 6) + [
             "<< /Type /ExtGState /BM \(blend) >>"
         ]
-        var source = Data("%PDF-1.5\n".utf8)
+        if let decoration { objects.append(stream(decoration.content, decoration.attributes)) }
+        var source = "%PDF-1.5\n"
         var xref = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for (i, object) in objects.enumerated() {
-            if i == 9 {
-                CIDFontFixture.appendFontFile(10, to: &source, xref: &xref)
-            } else {
-                CIDFontFixture.appendObject(i + 1, object, to: &source, xref: &xref)
-            }
+            xref += String(format: "%010d 00000 n \n", source.utf8.count)
+            source += "\(i + 1) 0 obj\n\(object)\nendobj\n"
         }
-        let offset = source.count
-        source.append(Data("\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n".utf8))
-        return source
+        let offset = source.utf8.count
+        source += "\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n"
+        return Data(source.utf8)
     }
 
     private func pixels(_ data: Data, scale: Int) throws -> Data {
@@ -68,7 +62,8 @@ final class WordBlendTests: XCTestCase {
     }
 
     private func checkHidden(_ source: Data, unclipped: Data, omitted: Data, visible: Data,
-                             expectsClipProof: Bool) throws {
+                             expectsClipProof: Bool, heading: [String] = ["VISIBLE", "17.25"],
+                             symbol: String = "中") throws {
         for scale in [3, 4] {
             let original = try pixels(source, scale: scale)
             XCTAssertEqual(original, try pixels(unclipped, scale: scale))
@@ -83,8 +78,13 @@ final class WordBlendTests: XCTestCase {
         defer { withExtendedLifetime(document) {} }
         let page = try XCTUnwrap(document.page(at: 0))
         let text = try XCTUnwrap(page.string)
-        for token in ["VISIBLE", "17.25", "中"] { XCTAssertTrue(text.contains(token), token) }
+        for token in heading + [symbol] { XCTAssertTrue(text.contains(token), token) }
+        XCTAssertFalse(try PDFTextVisibility.useNativeText(page))
         XCTAssertFalse(try PDFTextVisibility.mayIndex(page))
+        XCTAssertFalse(try PDFTextVisibility.useNativeText(page, checkingPaint: true) {
+            XCTFail("Text-only export must not rely on a Word-only proof")
+            return true
+        })
         var proofs = [Bool]()
         let clipProof = PDFWordClipProof(source: file)
         let native = try PDFTextVisibility.useNativeText(page) {
@@ -96,6 +96,8 @@ final class WordBlendTests: XCTestCase {
         XCTAssertFalse(native)
         let xml = try exportedXML(file)
         XCTAssertFalse(xml.contains("中"))
+        XCTAssertFalse(xml.contains(">\(symbol)</w:t>"))
+        XCTAssertFalse(xml.contains("VISIBLE"))
         XCTAssertTrue(xml.contains("<pic:pic>"))
         XCTAssertEqual(try Data(contentsOf: file), source)
         if expectsClipProof {
@@ -107,7 +109,9 @@ final class WordBlendTests: XCTestCase {
             defer { withExtendedLifetime(reference) {} }
             let other = try XCTUnwrap(reference.page(at: 0))
             XCTAssertTrue(try PDFWordClipProof(source: control).isUnchanged(other))
-            XCTAssertTrue(try exportedXML(control).contains("中"))
+            let result = try exportedXML(control)
+            XCTAssertTrue(result.contains(symbol == "中" ? "中" : ">\(symbol)</w:t>"))
+            for token in heading { XCTAssertTrue(result.contains(token), token) }
         }
     }
 
@@ -121,49 +125,113 @@ final class WordBlendTests: XCTestCase {
     }
 
     func testBlackOnBlackCellNeedsIndependentGlyphContribution() throws {
-        let mark = try counterMark()
-        let prefix = "\(dark(mark: mark)) \(body) q"
+        let prefix = "\(dark) \(body) q"
         try checkHidden(pdf("\(prefix) \(cell) \(glyph) Q"),
                         unclipped: pdf("\(prefix) \(glyph) Q"),
                         omitted: pdf("\(prefix) \(cell) Q"),
                         visible: pdf("\(prefix) \(cell) 1 g \(glyph) Q"), expectsClipProof: true)
     }
 
-    /// Place the white mark in a counter of 中, using the embedded font's
-    /// own outline rather than STSong metrics.
-    private func counterMark() throws -> String {
-        let paper = pdf("0 g \(glyph)")
-        let document = try XCTUnwrap(PDFDocument(data: paper))
+    func testFullPageClipCannotAuthenticateBlackGlyphWithWhiteCounter() throws {
+        let prefix = "\(dark) \(body) q"
+        let whole = "0 0 320 180 re W n"
+        let source = pdf("\(prefix) \(whole) \(glyph) Q")
+        try checkHidden(source, unclipped: pdf("\(prefix) \(glyph) Q"),
+                        omitted: pdf("\(prefix) \(whole) Q"),
+                        visible: pdf("\(prefix) \(whole) 1 g \(glyph) Q"), expectsClipProof: true)
+        let document = try XCTUnwrap(PDFDocument(data: source))
         defer { withExtendedLifetime(document) {} }
         let page = try XCTUnwrap(document.page(at: 0))
-        let text = try XCTUnwrap(page.string)
-        let index = try XCTUnwrap(text.utf16.firstIndex(of: 0x4E2D).map { text.utf16.distance(from: text.utf16.startIndex, to: $0) })
-        let box = page.characterBounds(at: index)
-        XCTAssertFalse(box.isEmpty)
-        let scale = 4
-        let raw = try pixels(paper, scale: scale)
-        let width = 320 * scale
-        var chosen: (Int, Int)?
-        raw.withUnsafeBytes { bytes in
-            let pixels = bytes.bindMemory(to: UInt8.self)
-            let left = max(0, Int(box.minX) * scale)
-            let right = min(width - 1, Int(box.maxX) * scale)
-            let top = max(0, Int((180 - box.maxY) * CGFloat(scale)))
-            let bottom = min(180 * scale - 1, Int((180 - box.minY) * CGFloat(scale)))
-            for y in top..<bottom where chosen == nil {
-                for x in left..<right {
-                    let offset = (y * width + x) * 4
-                    if pixels[offset] > 240, pixels[offset + 1] > 240, pixels[offset + 2] > 240 {
-                        chosen = (x, y)
-                        break
-                    }
-                }
-            }
+        guard case let .text(read, recognized) = try PDFPageText.read(page) else {
+            return XCTFail("The visible heading must survive text export")
         }
-        let point = try XCTUnwrap(chosen)
-        let x = CGFloat(point.0) / CGFloat(scale)
-        let y = 180 - CGFloat(point.1 + 2) / CGFloat(scale)
-        return "\(x) \(y) 1.5 1.5"
+        XCTAssertTrue(recognized)
+        XCTAssertTrue(read.localizedCaseInsensitiveContains("VISIBLE"))
+        XCTAssertFalse(read.contains("中"))
+    }
+
+    func testOnlyGlyphInCellStillNeedsIndependentInk() throws {
+        // No outer text to make the page-wide bounds exceed the cell.
+        try checkHidden(pdf("\(dark) q \(cell) \(glyph) Q"),
+                        unclipped: pdf("\(dark) q \(glyph) Q"),
+                        omitted: pdf("\(dark) q \(cell) Q"),
+                        visible: pdf("\(dark) q \(cell) 1 g \(glyph) Q"),
+                        expectsClipProof: true, heading: [])
+    }
+
+    func testMappedASCIIInCellCannotBorrowWhiteMark() throws {
+        // The only occurrence of O is wholly within its clip. Its counter
+        // contains the white mark even when the letter is omitted.
+        let letter = "BT /F1 24 Tf 32 54 Td (O) Tj ET"
+        let prefix = "\(dark) \(body) q"
+        try checkHidden(pdf("\(prefix) \(cell) \(letter) Q"),
+                        unclipped: pdf("\(prefix) \(letter) Q"),
+                        omitted: pdf("\(prefix) \(cell) Q"),
+                        visible: pdf("\(prefix) \(cell) 1 g \(letter) Q"),
+                        expectsClipProof: true, symbol: "O")
+    }
+
+    func testUnclippedDecoratedCellKeepsOnlyContributingTextEditable() throws {
+        let prefix = "\(dark) \(body)"
+        let source = pdf("\(prefix) \(glyph)")
+        try checkHidden(source, unclipped: source, omitted: pdf(prefix),
+                        visible: pdf("\(prefix) 1 g \(glyph)"), expectsClipProof: true)
+    }
+
+    func testUnclippedWhiteOnWhiteCannotBorrowBlackSpeck() throws {
+        let prefix = "1 g 16 30 64 64 re f 0 g 38 63 3 2 re f \(body)"
+        let source = pdf("\(prefix) 1 g \(glyph)")
+        try checkHidden(source, unclipped: source, omitted: pdf(prefix),
+                        visible: pdf("\(prefix) 0 g \(glyph)"), expectsClipProof: true)
+    }
+
+    func testPatternFilledPanelCannotImpersonateSolidPaper() throws {
+        let pattern = ("/Pattern << /Panel 12 0 R >>",
+                       "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 320 180] " +
+                       "/XStep 320 /YStep 180 /Resources << >>", dark)
+        let prefix = "q /Pattern cs /Panel scn 16 30 64 64 re f Q \(body)"
+        let source = pdf("\(prefix) \(glyph)", decoration: pattern)
+        try checkHidden(source, unclipped: source, omitted: pdf(prefix, decoration: pattern),
+                        visible: pdf("\(prefix) 1 g \(glyph)", decoration: pattern), expectsClipProof: true)
+    }
+
+    func testUnclippedWhiteTextBesideImageRemainsEditable() throws {
+        let image = ("/XObject << /Logo 12 0 R >>",
+                     "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 " +
+                     "/ColorSpace /DeviceRGB /Filter /ASCIIHexDecode", "EA541284CE557335EF366ABB>")
+        let prefix = "q 64 0 0 48 200 36 cm /Logo Do Q \(dark) \(body)"
+        let commands = "\(prefix) 1 g \(glyph)"
+        let source = pdf(commands, decoration: image)
+        XCTAssertNotEqual(try pixels(source, scale: 3), try pixels(pdf(prefix, decoration: image), scale: 3))
+        let folder = try DocumentDisk.job()
+        defer { DocumentDisk.clean(folder) }
+        let file = folder.appending(path: "illustrated.pdf")
+        try source.write(to: file)
+        let xml = try exportedXML(file)
+        for token in ["VISIBLE", "17.25", "中", "<pic:pic>"] { XCTAssertTrue(xml.contains(token), token) }
+        XCTAssertEqual(try Data(contentsOf: file), source)
+    }
+
+    func testUniformBilingualBandsKeepNativeTextWithoutComparison() throws {
+        let paper = "q 0.92 g 12 30 300 64 re f 0.88 0.94 1 rg 12 108 300 60 re f Q"
+        let folder = try DocumentDisk.job()
+        defer { DocumentDisk.clean(folder) }
+        for (name, clip) in [("flat", ""), ("whole", "0 0 320 180 re W n")] {
+            let file = folder.appending(path: name + ".pdf")
+            let source = pdf("\(paper) q \(clip) \(body) \(glyph) Q")
+            try source.write(to: file)
+            let doc = try XCTUnwrap(PDFDocument(url: file))
+            defer { withExtendedLifetime(doc) {} }
+            let page = try XCTUnwrap(doc.page(at: 0))
+            XCTAssertTrue(try PDFTextVisibility.useNativeText(page) {
+                XCTFail("Uniform backgrounds do not need a second render")
+                return false
+            })
+            XCTAssertTrue(try PDFTextVisibility.mayIndex(page))
+            let xml = try exportedXML(file)
+            for token in ["VISIBLE", "17.25", "中"] { XCTAssertTrue(xml.contains(token), token) }
+            XCTAssertEqual(try Data(contentsOf: file), source)
+        }
     }
 
     func testOnlyOrdinaryBlendChoicesPreserveNativeText() throws {

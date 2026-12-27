@@ -13,6 +13,16 @@ struct RedactionPlan {
     let hits: [Hit]
     let unsearchable: [Int]
 
+    private struct Location: Equatable {
+        let page: Int
+        let box: CGRect
+    }
+
+    private static var limitIssue: DocumentIssue {
+        let limit = PDFRedaction.matchLimit
+        return DocumentIssue("匹配超过 \(limit) 处，请缩小文字范围。", "More than \(limit) matches. Narrow the search.")
+    }
+
     static func phrases(_ text: String) throws -> [String] {
         do {
             return try PDFRedaction.phrases(in: text)
@@ -30,6 +40,7 @@ struct RedactionPlan {
         guard doc.pageCount > 0, doc.pageCount <= PDFBook.limit, !doc.isLocked else { throw DocumentIssue.invalid }
         var layouts = [PDFRedaction.Layout]()
         var unsearchable = [Int]()
+        var spellings = SearchIdeographs.Spellings(phrases, budget: PDFRedaction.matchLimit)
         for index in 0..<doc.pageCount {
             try PDFProcessor.check(progress)
             guard let page = doc.page(at: index), let ref = page.pageRef,
@@ -43,7 +54,9 @@ struct RedactionPlan {
             guard page.annotations.isEmpty else {
                 throw DocumentIssue("文档含批注或表单，请先提供扁平化副本。", "Flatten annotations and forms before redacting.")
             }
-            if page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            if let source = page.string, source.contains(where: { !$0.isWhitespace }) {
+                guard try spellings.collect(in: source) else { throw Self.limitIssue }
+            } else {
                 unsearchable.append(index + 1)
             }
             layouts.append(layout)
@@ -51,32 +64,39 @@ struct RedactionPlan {
         var marks = Array(repeating: [CGRect](), count: layouts.count)
         var hits = [Hit]()
         var total = 0
-        for phrase in phrases {
+        for (number, phrase) in phrases.enumerated() {
             try PDFProcessor.check(progress)
-            var previous: PDFSelection?
-            var count = 0
-            while let match = doc.findString(phrase, fromSelection: previous, withOptions: [.caseInsensitive]) {
+            var found = [[Location]]()
+            for spelling in spellings.variants[number] {
                 try PDFProcessor.check(progress)
-                total += 1
-                guard total <= PDFRedaction.matchLimit else {
-                    let limit = PDFRedaction.matchLimit
-                    throw DocumentIssue("匹配超过 \(limit) 处，请缩小文字范围。", "More than \(limit) matches. Narrow the search.")
+                var previous: PDFSelection?
+                var iterations = 0
+                while let match = doc.findString(spelling, fromSelection: previous, withOptions: [.caseInsensitive]) {
+                    try PDFProcessor.check(progress)
+                    iterations += 1
+                    guard iterations <= PDFRedaction.matchLimit else { throw Self.limitIssue }
+                    previous = match
+                    // Use actual PDFKit line selections even for alternate
+                    // spellings. A union can destroy text between lines.
+                    let lines = match.selectionsByLine()
+                    guard !lines.isEmpty else { throw Self.positionIssue }
+                    var locations = [Location]()
+                    for line in lines {
+                        guard line.pages.count == 1, let page = line.pages.first else { throw Self.positionIssue }
+                        let index = doc.index(for: page)
+                        guard layouts.indices.contains(index), let box = layouts[index].mark(line.bounds(for: page))
+                        else { throw Self.positionIssue }
+                        locations.append(Location(page: index, box: box))
+                    }
+                    // PDFKit may itself match both spellings at one location.
+                    if found.contains(locations) { continue }
+                    total += 1
+                    guard total <= PDFRedaction.matchLimit else { throw Self.limitIssue }
+                    found.append(locations)
+                    for location in locations { marks[location.page].append(location.box) }
                 }
-                // Painting one union rectangle over a wrapped phrase can
-                // destroy unrelated text between the two line fragments.
-                let lines = match.selectionsByLine()
-                guard !lines.isEmpty else { throw Self.positionIssue }
-                for line in lines {
-                    guard line.pages.count == 1, let page = line.pages.first else { throw Self.positionIssue }
-                    let index = doc.index(for: page)
-                    guard layouts.indices.contains(index), let box = layouts[index].mark(line.bounds(for: page))
-                    else { throw Self.positionIssue }
-                    marks[index].append(box)
-                }
-                count += 1
-                previous = match
             }
-            hits.append(Hit(phrase: phrase, count: count))
+            hits.append(Hit(phrase: phrase, count: found.count))
         }
         self.layouts = layouts
         self.unsearchable = unsearchable

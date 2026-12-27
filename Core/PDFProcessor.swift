@@ -191,7 +191,13 @@ enum PDFProcessor {
                     guard compressionSource != nil else { throw Failure.covered(position + 1) }
                     preserveOriginal = true
                 }
-                if preserveOriginal { continue }
+                // A whole-file compression can write the source document to
+                // staging directly. Avoid a second 500-page object graph and
+                // compare the result with the actual input text.
+                if compressionSource != nil {
+                    progress.completedUnitCount = Int64(position + 1)
+                    continue
+                }
                 // A new page per occurrence keeps independently rotated duplicates independent.
                 guard let page = source.copy() as? PDFPage else { throw Failure.missingPage(position + 1) }
                 page.rotation = ((source.rotation % 360) + leaf.rotation + 360) % 360
@@ -237,7 +243,8 @@ enum PDFProcessor {
                 try FileManager.default.copyItem(at: original, to: file)
                 return [file]
             }
-            return [try compress(combined, original: compressionSource, in: folder, progress: progress, target: compressionTarget)]
+            let input = compressionSource.flatMap { sources[$0] } ?? combined
+            return [try compress(input, original: compressionSource, in: folder, progress: progress, target: compressionTarget)]
         }
     }
 
@@ -257,14 +264,13 @@ enum PDFProcessor {
             best = url
         }
         try consider(regular)
-        if #available(iOS 16.4, macOS 13.4, *) {
-            // Do not downsample embedded images when the lossless rewrite
-            // already fits the caller's limit.
-            if try best.map({ try size($0) > target }) ?? true {
-                try consider(folder.appendingPathComponent("图像优化.pdf"), options: [
-                    .optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true
-                ])
-            }
+        // Screen optimization can shrink even a tiny diagram on a text
+        // page. For a byte target only PageEngine's checked scan pass may
+        // reduce resolution. Leave automatic optimization independent.
+        if #available(iOS 16.4, macOS 13.4, *), target == 0 {
+            try consider(folder.appendingPathComponent("图像优化.pdf"), options: [
+                .optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true
+            ])
         }
         try check(progress)
         guard let best else { throw Failure.write }
@@ -284,14 +290,13 @@ enum PDFProcessor {
               let result = PDFDocument(url: file), result.pageCount == document.pageCount else { return false }
         for index in 0..<result.pageCount {
             try check(progress)
-            let intact = autoreleasepool {
+            let intact = try autoreleasepool {
                 guard let before = document.page(at: index), let after = result.page(at: index) else { return false }
                 if preserveText {
-                    // A missing separator could turn two amounts into one.
-                    // Keep word boundaries even if line wrapping changes.
-                    return (before.string ?? "").split(whereSeparator: { $0.isWhitespace })
-                        == (after.string ?? "").split(whereSeparator: { $0.isWhitespace })
-                        && (before.numberOfCharacters == 0 || after.numberOfCharacters > 0)
+                    let source = before.string, saved = after.string
+                    guard before.numberOfCharacters == 0 || (source != nil && after.numberOfCharacters > 0),
+                          after.numberOfCharacters == 0 || saved != nil else { return false }
+                    return try CompressionPolicy.sameWords(source ?? "", saved ?? "", progress: progress)
                 }
                 return before.numberOfCharacters == 0 || after.numberOfCharacters > 0
             }

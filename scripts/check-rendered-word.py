@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 import fitz
 import numpy as np
 from docx import Document
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def rgb(page):
@@ -247,6 +247,108 @@ def verify_bands(folder, proof):
     print("PASS inset table band, white margins, editable white captions and footer without residual ink")
 
 
+# The rows with drawn signs have no editable amount. The left column
+# alongside the last bitmap minus remains a separately editable quantity.
+SIGN_ART = [(140, 278.5, "17.25"), (200, 278.5, "38.64"), (380, 282, "3"),
+            (440, 277.8, "49.81"), (500, 276.5, "57.06"), (560, 278.5, "62.94"),
+            (620, 294, "31.48"), (680, 278.5, "54.39")]
+
+
+def sign_rows(edited):
+    return {140: "Vector", 200: "Bitmap", 260: "PositiveUSD" + ("58.21" if edited else "21.75"),
+            320: "NegativeUSD" + ("-72.35" if edited else "-43.62"), 380: "Single", 440: "Currency",
+            500: "Dollar", 560: "Faded", 620: "Columns" + ("46" if edited else "12"),
+            680: "DrawnPlus", 740: "ExplicitUSD" + ("+85.02" if edited else "+76.10"),
+            788: "Plain7" + ("8,765.43" if edited else "1,234.56")}
+
+
+def sign_inputs(proof, profile):
+    original = proof / "signs.docx"
+    doc = Document(original)
+    # A merged cell is returned once per grid column by row.cells. Edit
+    # exactly one actual text node, including amounts outside tables.
+    nodes = doc._element.xpath(".//w:t")
+    for amount, replacement in [("21.75", "58.21"), ("-43.62", "-72.35"), ("+76.10", "+85.02"),
+                                ("1,234.56", "8,765.43"), ("12", "46")]:
+        node, = [node for node in nodes if amount in (node.text or "")]
+        node.text = node.text.replace(amount, replacement)
+    edited = profile / "signs-edited.docx"
+    doc.save(edited)
+    for path in (original, edited):
+        reopened = Document(path)
+        native = "".join(t.text or "" for t in reopened._element.xpath(".//w:t"))
+        assert "".join(native.split()) == "".join(sign_rows(path == edited).values()), (path.name, native)
+    return [original, edited]
+
+
+def sign_pixels(page, rect):
+    pix = page.get_pixmap(matrix=fitz.Matrix(4, 4), colorspace=fitz.csGRAY, clip=rect, alpha=False)
+    return np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+
+
+def sign_reference(page):
+    # Obtain each glyph's box from the original PDF, including the decimal
+    # point. An overall ink count can pass even after losing a leading 1.
+    glyphs = [c for b in page.get_text("rawdict")["blocks"] for line in b.get("lines", [])
+              for span in line["spans"] for c in span["chars"] if not c["c"].isspace()]
+    for y, x, expected in SIGN_ART:
+        digits = [c for c in glyphs if abs(c["origin"][1] - y) < 1 and c["origin"][0] > x + 4]
+        assert "".join(c["c"] for c in digits) == expected, (y, digits)
+        for c in digits:
+            left, _, right, _ = c["bbox"]
+            rect = fitz.Rect(left, y - 16, right, y + 1)
+            ink = sign_pixels(page, rect) < 150
+            assert ink.any(), (y, c)
+            yield rect, ink
+
+
+def verify_signs(folder, proof):
+    with fitz.open(proof / "signs.pdf") as source:
+        reference = list(sign_reference(source[0]))
+    for filename in [proof / "signs.pdf", folder / "signs.pdf", folder / "signs-edited.pdf"]:
+        with fitz.open(filename) as doc:
+            assert len(doc) == 1 and abs(doc[0].rect.height - 842) < 1
+            page = doc[0]
+            words = "".join(page.get_text().split())
+            assert all(word in words for word in ["Vector", "Bitmap", "Positive", "Negative"])
+            native = ("58.21", "-72.35") if "edited" in filename.stem else ("21.75", "-43.62")
+            assert all(word in words for word in native)
+            if filename.parent == folder:
+                assert "17.25" not in words and "38.64" not in words
+                spans = [s for b in page.get_text("dict")["blocks"] for line in b.get("lines", [])
+                         for s in line["spans"]]
+                for y, expected in sign_rows("edited" in filename.stem).items():
+                    row = [s for s in spans if abs(s["origin"][1] - y) < 4]
+                    actual = "".join(s["text"] for s in sorted(row, key=lambda s: s["origin"][0]))
+                    assert "".join(actual.split()) == expected, (filename.name, y, actual, expected)
+                for rect, ink in reference:
+                    printed = sign_pixels(page, rect) < 150
+                    # Allow one point of rasterization/print displacement.
+                    nearby = Image.fromarray(printed.astype(np.uint8)).filter(ImageFilter.MaxFilter(9))
+                    assert printed.sum() >= ink.sum() * .5, (filename.name, rect, "missing glyph")
+                    assert np.asarray(nearby)[ink].mean() >= .75, (filename.name, rect, "displaced glyph")
+            for y, x, _ in SIGN_ART:
+                # Check both axes. A plus must not print as a minus, and
+                # the pale stroke must still be visible against the paper.
+                mark = sign_pixels(page, fitz.Rect(x, y - 10, x + 7, y - 1))
+                mask = mark < (210 if y == 560 else 110)
+                assert (mask.sum(axis=1) >= 18).sum() >= 3, (filename.name, y, "horizontal")
+                stem = mask[:, 8:20].sum(axis=0)
+                assert ((stem >= 18).sum() >= 3) == (y == 680), (filename.name, y, "vertical")
+            for y in (140, 200):
+                # Inspect only the two narrow spaces between USD and the
+                # digits. Adjacent letters must not stand in for a lost sign.
+                probe = page.get_pixmap(matrix=fitz.Matrix(4, 4), colorspace=fitz.csGRAY,
+                                        clip=fitz.Rect(278.5, y - 8, 285.5, y - 4), alpha=False)
+                dark = np.frombuffer(probe.samples, np.uint8).reshape(probe.height, probe.width) < 110
+                assert dark.sum(axis=1).max() >= 20 and (dark.sum(axis=1) >= 18).sum() >= 3, (filename.name, y)
+                # Digits on the same row must remain present as well.
+                unit = page.get_pixmap(matrix=fitz.Matrix(3, 3), colorspace=fitz.csGRAY,
+                                       clip=fitz.Rect(287, y - 16, 335, y + 1), alpha=False)
+                assert (np.frombuffer(unit.samples, np.uint8) < 110).sum() > 430
+    print("PASS graphic minus signs on both amounts and editable signed controls after reprinting")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("proof", type=Path)
@@ -269,6 +371,7 @@ def main():
         files.extend(ledger_inputs(proof, profile))
         files.extend(bilingual_inputs(proof, profile))
         files.extend(band_inputs(proof, profile))
+        files.extend(sign_inputs(proof, profile))
         assert all(p.is_file() for p in files)
         subprocess.run(["soffice", "-env:UserInstallation=" + (profile / "lo").as_uri(),
                         "--headless", "--convert-to", "pdf", "--outdir", folder, *files, revised],
@@ -279,6 +382,7 @@ def main():
         verify_ledger(folder, proof)
         verify_bilingual(folder)
         verify_bands(folder, proof)
+        verify_signs(folder, proof)
 
 
 if __name__ == "__main__":

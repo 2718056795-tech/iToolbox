@@ -49,8 +49,14 @@ private final class DocumentJobs {
         return record
     }
 
+    // Page and table review replace a workflow draft with final files.
+    func finishReview(_ product: DocumentProduct) {
+        var result = product
+        if preview?.missed == true { result.earlierMiss = true }
+        preview = result
+    }
     func extracted(_ product: DocumentProduct, captures: Set<URL>) {
-        preview = product
+        finishReview(product)
         previewCaptures.formIntersection(captures)
     }
 
@@ -114,13 +120,25 @@ private final class DocumentJobs {
             }
         } onCancel: { onCancel() }
     }
-    func load(_ urls: [URL]) {
-        addInputs { folder, _ in try await Self.copy(urls, folder) }
+    func load(_ launch: DocumentLaunch) {
+        load(launch.files, pdfStem: launch.pdfStem, retaining: launch.sourceFolder)
     }
-    nonisolated static func copy(_ urls: [URL], _ folder: URL) async throws -> [URL] {
-        try urls.map { url in
+    func load(_ urls: [URL], pdfStem: String? = nil, retaining source: MediaFolder? = nil) {
+        addInputs { folder, _ in
+            defer { withExtendedLifetime(source) {} }
+            let names = Set(self.files.map { $0.lastPathComponent.lowercased() })
+            return try await Self.copy(urls, folder, pdfStem: pdfStem, excluding: names)
+        }
+    }
+    nonisolated static func copy(_ urls: [URL], _ folder: URL, pdfStem: String? = nil,
+                                excluding names: Set<String> = []) async throws -> [URL] {
+        guard pdfStem == nil || urls.count == 1 else { throw DocumentIssue.invalid }
+        var reserved = names
+        return try urls.map { url in
             try Task.checkCancellation()
-            return try DocumentDisk.imported(url, into: folder)
+            let file = try DocumentDisk.imported(url, into: folder, pdfStem: pdfStem, excluding: reserved)
+            reserved.insert(file.lastPathComponent.lowercased())
+            return file
         }
     }
     func receive(_ items: [ImportItem]) {
@@ -149,7 +167,8 @@ private final class DocumentJobs {
                 let copy = try await item.copy(into: folder)
                 var moved = false
                 defer { if !moved { DocumentDisk.clean(copy.url) } }
-                let dst = try DocumentDisk.importDestination(copy.name, into: folder, excluding: reserved)
+                let dst = try DocumentDisk.importDestination(copy.name, into: folder, excluding: reserved,
+                                                             copiedExtension: copy.url.pathExtension)
                 try FileManager.default.moveItem(at: copy.url, to: dst)
                 moved = true
                 files.append(dst)
@@ -238,7 +257,8 @@ struct Composer: View {
             return recipe.name
         }
         if launch.scan { return "扫描文稿" }
-        if [.unzip, .store, .word, .oddEven].contains(tool) { return "" }
+        let tool = launch.tool
+        if [.unzip, .store, .compress, .word, .jpg, .long, .extractText, .oddEven].contains(tool) { return "" }
         return tool == .rename ? "iToolbox" : tool.name
     }
     var target: Int {
@@ -420,7 +440,7 @@ struct Composer: View {
             didStart = true
             if launch.scan && launch.files.isEmpty && VNDocumentCameraViewController.isSupported
                 && PermissionPurpose.has("NSCameraUsageDescription") { scanning = true }
-            if !launch.files.isEmpty { session.load(launch.files) }
+            if !launch.files.isEmpty { session.load(launch) }
             #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-itb-table-review-fixture"), tool == .table {
                     session.addInputs { folder, _ in [try TableSample.make(in: folder)] }
@@ -545,7 +565,7 @@ struct Composer: View {
         // Keep the draft bound to the grid until the sheet has finished dismissing.
         guard let output = pendingTableOutput else { return }
         pendingTableOutput = nil
-        session.preview = output
+        session.finishReview(output)
         showOutput = true
     }
     nonisolated static func workbook(_ tables: [ExtractedTable], _ format: TableOutput, _ folder: URL) async throws
@@ -558,6 +578,40 @@ struct Composer: View {
         self.retry = nil
         run(retry: retry)
     }
+
+    // Word already writes one file per named input. The image and text engines
+    // use generic names in private subdirectories. Name those results before
+    // preview so "Keep names", Quick Look and the saved files all agree.
+    nonisolated static func convert(_ step: DocumentStep, files: [URL], in folder: URL,
+                                    progress: Progress) async throws -> DocumentProduct {
+        var output = try await step.run(files, in: folder, progress: progress)
+        guard [.jpg, .long, .extractText].contains(step.tool) else { return output }
+
+        var named = [URL]()
+        var reserved = Set<String>()
+        for source in files {
+            try PDFProcessor.check(progress)
+            let count: Int
+            if step.tool != .jpg || files.count == output.files.count {
+                count = 1
+            } else if files.count == 1 {
+                count = output.files.count
+            } else {
+                // Do not infer the source of a page from a localized filename.
+                count = try autoreleasepool { try PDFProcessor.openForCopying(source).pageCount }
+            }
+            guard count > 0, count <= output.files.count - named.count else { throw DocumentIssue.write }
+            let pages = Array(output.files[named.count..<(named.count + count)])
+            let results = try DocumentDisk.namePDFExports(pages, stem: source.stem, in: folder,
+                                                          progress: progress, excluding: reserved)
+            reserved.formUnion(results.map { $0.lastPathComponent.lowercased() })
+            named.append(contentsOf: results)
+        }
+        guard named.count == output.files.count else { throw DocumentIssue.write }
+        output.files = named
+        return output
+    }
+
     private func run(retry: (Recipe.Interruption, DocumentStep)? = nil) {
         guard !session.busy, !missingSignature else { return }
         var action = step
@@ -571,7 +625,7 @@ struct Composer: View {
             if let recipe = launch.recipe {
                 return try await recipe.run(files, folder: folder, progress: progress)
             }
-            return try await action.run(files, in: folder, progress: progress)
+            return try await Self.convert(action, files: files, in: folder, progress: progress)
         } ready: { output in
             if output.files.isEmpty { review = true } else { showOutput = true }
         } interrupted: { failure in

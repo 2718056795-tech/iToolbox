@@ -111,7 +111,10 @@ def audit_direct(name, body, flow):
     # The original counters start *after* the cold-start recovery. Only two
     # tests intentionally reopen once, before touching the target document.
     planned_cancel = (planned and len(attempts) == 1 and attempts[0][1] == "cancel"
-                      and selections and attempts[0].start() < selections[0].start())
+                      and selections and attempts[0].start() < selections[0].start()
+                      and any(s[1] == "BeforeCancel" and s.start() < attempts[0].start() for s in stages))
+    if planned and not planned_cancel:
+        problems.append("planned-cancel")
     if ("ColdStart" in markers or "Reopened" in markers or len(presents) > 1 + planned or
             (attempts and not planned_cancel) or
             sum(e in ("present-copy", "present-open") for e in flow) > 1 + planned or
@@ -149,6 +152,20 @@ def audit_direct(name, body, flow):
                 e in ("stale-picked", "stale-delivery", "host-dismantled", "present-folder")
                 or e.endswith(("-error", "-failed", "-cancel")) for e in flow):
             problems.append("callback")
+        if planned and ("cancel" not in flow or
+                        ("picked" in flow and flow.index("picked") < flow.index("cancel"))):
+            problems.append("cancel-order")
+        # If the single-file trace is available, the implicit handoff
+        # must precede a copy retry, never the reverse. This also catches
+        # a second picker that opens in the background.
+        if name.startswith("Notes") and "single-one" in flow:
+            modes = [s for s in flow if s in ("present-open", "present-copy",
+                                               "single-one", "confirm-one", "picked", "cancel")]
+            expected = ["present-open", "single-one"]
+            if planned:
+                expected.extend(["cancel", "present-copy", "confirm-one"])
+            if not retries and modes != expected + ["picked"]:
+                problems.append("selection-mode")
     return retries, problems
 
 

@@ -1,288 +1,66 @@
 #if targetEnvironment(simulator)
-import CoreText
 import Foundation
 
-/// PDFKit on the simulator extracts 中 from an embedded font. A bare
-/// STSong-Light run can paint and still be missing from page.string.
+/// A one-glyph, self-contained CID font. The test must exercise the same
+/// ink and Unicode mapping even when a runner lacks STSong or its CMap.
+/// The app and its extensions never link this test target.
 enum CIDFontFixture {
-    struct Face {
-        let code: String
-        let bytes: Data
-        let width: Int
-    }
-
-    static let face: Face = {
-        do { return try load() }
-        catch { fatalError("CID fixture font: \(error)") }
-    }()
-
-    static func type0(descendant: Int, toUnicode: Int) -> String {
-        "<< /Type /Font /Subtype /Type0 /BaseFont /ITBSans /Encoding /Identity-H /DescendantFonts [\(descendant) 0 R] /ToUnicode \(toUnicode) 0 R >>"
-    }
-
-    static func descendant(descriptor: Int) -> String {
-        let glyph = Int(face.code, radix: 16) ?? 0
-        return "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ITBSans /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor \(descriptor) 0 R /CIDToGIDMap /Identity /DW 1000 /W [\(glyph) [\(face.width)]] >>"
-    }
-
-    static func toUnicode() -> String {
-        """
-        /CIDInit /ProcSet findresource begin 12 dict begin begincmap
-        /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-        /CMapName /TestUnicode def /CMapType 2 def
-        1 begincodespacerange <0000> <FFFF> endcodespacerange
-        1 beginbfchar <\(face.code)> <4E2D> endbfchar
-        endcmap CMapName currentdict /CMap defineresource pop end end
-        """
-    }
-
-    static func descriptor(file: Int) -> String {
-        "<< /Type /FontDescriptor /FontName /ITBSans /Flags 4 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 /FontFile2 \(file) 0 R >>"
-    }
-
-    static func appendObject(_ id: Int, _ body: String, to data: inout Data, xref: inout String) {
-        xref += String(format: "%010d 00000 n \n", data.count)
-        data.append(Data("\(id) 0 obj\n\(body)\nendobj\n".utf8))
-    }
-
-    static func appendFontFile(_ id: Int, to data: inout Data, xref: inout String) {
-        xref += String(format: "%010d 00000 n \n", data.count)
-        data.append(Data("\(id) 0 obj\n<< /Length \(face.bytes.count) /Length1 \(face.bytes.count) >>\nstream\n".utf8))
-        data.append(face.bytes)
-        data.append(Data("\nendstream\nendobj\n".utf8))
-    }
-
-    private static func load() throws -> Face {
-        let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 24, nil)
-        var chars: [UniChar] = [0x4E2D]
-        var glyphs: [CGGlyph] = [0]
-        guard CTFontGetGlyphsForCharacters(font, &chars, &glyphs, 1), glyphs[0] != 0 else {
-            throw Failure.glyph
+    static func objects(first n: Int) -> [String] {
+        func stream(_ text: String, properties: String = "") -> String {
+            "<< \(properties) /Length \(text.utf8.count) >>\nstream\n\(text)\nendstream"
         }
-        var advance = CGSize.zero
-        CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advance, 1)
-        let units = CTFontGetUnitsPerEm(font)
-        let width = max(1, Int((advance.width * 1000 / CGFloat(units)).rounded()))
-        guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL else { throw Failure.file }
-        let raw = try Data(contentsOf: url)
-        let ttf = try faceData(raw, postScript: "PingFangSC-Regular")
-        let subset = try subset(ttf, glyph: glyphs[0])
-        return Face(code: String(format: "%04X", glyphs[0]), bytes: subset, width: width)
+        let font = "/ITBFixtureGlyph-Regular"
+        let hex = glyph.filter { !$0.isWhitespace }
+        return [
+            "<< /Type /Font /Subtype /Type0 /BaseFont \(font) /Encoding /Identity-H /DescendantFonts [\(n + 1) 0 R] /ToUnicode \(n + 2) 0 R >>",
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont \(font) /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /CIDToGIDMap /Identity /DW 1000 /W [1 [1000]] /FontDescriptor \(n + 3) 0 R >>",
+            stream("""
+            /CIDInit /ProcSet findresource begin
+            12 dict begin
+            begincmap
+            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+            /CMapName /ITBFixture-UCS def
+            /CMapType 2 def
+            1 begincodespacerange
+            <0000> <FFFF>
+            endcodespacerange
+            1 beginbfchar
+            <0001> <4E2D>
+            endbfchar
+            endcmap
+            CMapName currentdict /CMap defineresource pop
+            end
+            end
+            """),
+            "<< /Type /FontDescriptor /FontName \(font) /Flags 4 /FontBBox [90 -70 910 890] /ItalicAngle 0 /Ascent 900 /Descent -100 /CapHeight 770 /StemV 90 /FontFile2 \(n + 4) 0 R >>",
+            stream(hex + ">", properties: "/Filter /ASCIIHexDecode /Length1 \(hex.utf8.count / 2)"),
+        ]
     }
 
-    private enum Failure: Error { case glyph, file, font }
-
-    private static func faceData(_ data: Data, postScript: String) throws -> Data {
-        if data.starts(with: Data("ttcf".utf8)) {
-            let count = Int(read32(data, 8))
-            for index in 0..<count {
-                let start = Int(read32(data, 12 + index * 4))
-                let slice = try sliceFace(data, start: start)
-                if postScriptName(slice) == postScript { return slice }
-            }
-            throw Failure.font
-        }
-        return data
-    }
-
-    private static func sliceFace(_ data: Data, start: Int) throws -> Data {
-        let tables = Int(read16(data, start + 4))
-        var end = start + 12 + tables * 16
-        for index in 0..<tables {
-            let entry = start + 12 + index * 16
-            let offset = Int(read32(data, entry + 8))
-            let length = Int(read32(data, entry + 12))
-            end = max(end, offset + length)
-        }
-        guard start >= 0, end <= data.count, start < end else { throw Failure.font }
-        // Table offsets inside a TTC are file offsets. Rebase them to a standalone face.
-        var face = Data(data[start..<end])
-        for index in 0..<tables {
-            let entry = 12 + index * 16
-            let offset = Int(read32(face, entry + 8)) - start
-            write32(&face, entry + 8, UInt32(offset))
-        }
-        return face
-    }
-
-    private static func postScriptName(_ data: Data) -> String? {
-        guard let name = table(data, "name") else { return nil }
-        let count = Int(read16(data, name + 2))
-        let storage = name + Int(read16(data, name + 4))
-        for index in 0..<count {
-            let record = name + 6 + index * 12
-            let platform = read16(data, record)
-            let nameID = read16(data, record + 6)
-            guard nameID == 6, platform == 1 || platform == 3 else { continue }
-            let length = Int(read16(data, record + 8))
-            let offset = storage + Int(read16(data, record + 10))
-            guard offset + length <= data.count else { continue }
-            let raw = data[offset..<(offset + length)]
-            if platform == 1 { return String(bytes: raw, encoding: .macOSRoman) }
-            var units = [UInt16]()
-            var cursor = offset
-            while cursor + 1 < offset + length {
-                units.append(read16(data, cursor))
-                cursor += 2
-            }
-            return String(utf16CodeUnits: units, count: units.count)
-        }
-        return nil
-    }
-
-    private static func subset(_ data: Data, glyph: CGGlyph) throws -> Data {
-        guard let glyf = table(data, "glyf"), let loca = table(data, "loca"),
-              let head = table(data, "head"), let maxp = table(data, "maxp") else {
-            guard data.count < 6_000_000 else { throw Failure.font }
-            return data
-        }
-        let glyphs = Int(read16(data, maxp + 4))
-        let longLoca = read16(data, head + 50) == 1
-        var keep = Set<Int>([0, Int(glyph)])
-        var pending = [Int(glyph), 0]
-        while let current = pending.popLast() {
-            for component in components(data, glyf: glyf, loca: loca, long: longLoca, glyph: current, count: glyphs) {
-                if keep.insert(component).inserted { pending.append(component) }
-            }
-        }
-        var packed = Data()
-        var offsets = [UInt32](repeating: 0, count: glyphs + 1)
-        for index in 0..<glyphs {
-            offsets[index] = UInt32(packed.count)
-            if keep.contains(index) {
-                let span = glyphSpan(data, loca: loca, long: longLoca, glyph: index)
-                packed.append(data[span])
-                while packed.count % 4 != 0 { packed.append(0) }
-            }
-        }
-        offsets[glyphs] = UInt32(packed.count)
-        var locaData = Data()
-        if longLoca {
-            for offset in offsets { append32(&locaData, offset) }
-        } else {
-            for offset in offsets { append16(&locaData, UInt16(offset / 2)) }
-        }
-        return try rebuild(data, replacements: ["glyf": packed, "loca": locaData])
-    }
-
-    private static func components(_ data: Data, glyf: Int, loca: Int, long: Bool, glyph: Int, count: Int) -> [Int] {
-        let span = glyphSpan(data, loca: loca, long: long, glyph: glyph)
-        guard span.count >= 10, Int16(bitPattern: read16(data, span.lowerBound)) < 0 else { return [] }
-        var cursor = span.lowerBound + 10
-        var found = [Int]()
-        while cursor + 4 <= span.upperBound {
-            let flags = read16(data, cursor)
-            let component = Int(read16(data, cursor + 2))
-            if component < count { found.append(component) }
-            cursor += 4
-            cursor += (flags & 1) != 0 ? 4 : 2
-            if (flags & 8) != 0 { cursor += 2 }
-            else if (flags & 64) != 0 { cursor += 4 }
-            else if (flags & 128) != 0 { cursor += 8 }
-            if (flags & 32) == 0 { break }
-        }
-        return found
-    }
-
-    private static func glyphSpan(_ data: Data, loca: Int, long: Bool, glyph: Int) -> Range<Int> {
-        let start: Int
-        let end: Int
-        if long {
-            start = Int(read32(data, loca + glyph * 4))
-            end = Int(read32(data, loca + glyph * 4 + 4))
-        } else {
-            start = Int(read16(data, loca + glyph * 2)) * 2
-            end = Int(read16(data, loca + glyph * 2 + 2)) * 2
-        }
-        let glyf = table(data, "glyf") ?? 0
-        return (glyf + start)..<(glyf + end)
-    }
-
-    private static func rebuild(_ data: Data, replacements: [String: Data]) throws -> Data {
-        let tables = Int(read16(data, 4))
-        var entries = [(tag: String, bytes: Data)]()
-        for index in 0..<tables {
-            let entry = 12 + index * 16
-            let tag = String(bytes: data[entry..<(entry + 4)], encoding: .ascii) ?? ""
-            if let replacement = replacements[tag] {
-                entries.append((tag, replacement))
-            } else {
-                let offset = Int(read32(data, entry + 8))
-                let length = Int(read32(data, entry + 12))
-                entries.append((tag, Data(data[offset..<(offset + length)])))
-            }
-        }
-        entries.sort { $0.tag < $1.tag }
-        var output = Data()
-        append32(&output, read32(data, 0))
-        append16(&output, UInt16(entries.count))
-        var power = 1
-        var log = 0
-        while power * 2 <= entries.count { power *= 2; log += 1 }
-        append16(&output, UInt16(power * 16))
-        append16(&output, UInt16(log))
-        append16(&output, UInt16(entries.count * 16 - power * 16))
-        var offset = 12 + entries.count * 16
-        var records = Data()
-        var body = Data()
-        for entry in entries {
-            var padded = entry.bytes
-            while padded.count % 4 != 0 { padded.append(0) }
-            records.append(Data(entry.tag.utf8))
-            append32(&records, checksum(padded))
-            append32(&records, UInt32(offset))
-            append32(&records, UInt32(entry.bytes.count))
-            body.append(padded)
-            offset += padded.count
-        }
-        output.append(records)
-        output.append(body)
-        return output
-    }
-
-    private static func table(_ data: Data, _ tag: String) -> Int? {
-        let tables = Int(read16(data, 4))
-        let needle = Data(tag.utf8)
-        for index in 0..<tables {
-            let entry = 12 + index * 16
-            if data[entry..<(entry + 4)] == needle { return Int(read32(data, entry + 8)) }
-        }
-        return nil
-    }
-
-    private static func checksum(_ data: Data) -> UInt32 {
-        var sum: UInt32 = 0
-        var offset = 0
-        while offset < data.count {
-            sum = sum &+ read32(data, offset)
-            offset += 4
-        }
-        return sum
-    }
-
-    private static func read16(_ data: Data, _ offset: Int) -> UInt16 {
-        UInt16(data[offset]) << 8 | UInt16(data[offset + 1])
-    }
-
-    private static func read32(_ data: Data, _ offset: Int) -> UInt32 {
-        UInt32(read16(data, offset)) << 16 | UInt32(read16(data, offset + 2))
-    }
-
-    private static func write32(_ data: inout Data, _ offset: Int, _ value: UInt32) {
-        data[offset] = UInt8(value >> 24)
-        data[offset + 1] = UInt8((value >> 16) & 0xff)
-        data[offset + 2] = UInt8((value >> 8) & 0xff)
-        data[offset + 3] = UInt8(value & 0xff)
-    }
-
-    private static func append16(_ data: inout Data, _ value: UInt16) {
-        data.append(UInt8(value >> 8))
-        data.append(UInt8(value & 0xff))
-    }
-
-    private static func append32(_ data: inout Data, _ value: UInt32) {
-        append16(&data, UInt16(value >> 16))
-        append16(&data, UInt16(value & 0xffff))
-    }
+    // Produced from the three original paths in scripts/make-test-glyph.py.
+    private static let glyph = """
+    00010000000A0080000300204F532F32960A9E9F0000012800000060636D6170000C4E800000019000000034676C7966
+    FF85C455000001CC000000506865616427FE1014000000AC0000003668686561076E03E0000000E400000024686D7478
+    0442000000000188000000066C6F636100280000000001C4000000066D6178700006001600000108000000206E616D65
+    CF5E039C0000021C000001CE706F737400030000000003EC00000020000100000001000073E5072F5F0F3CF5000303E8
+    00000000E27F660000000000E27F6600005AFFBA038E037A000000030002000000000000000100000384FF9C000003E8
+    005A005A038E000100000000000000000000000000000001000100000002001400030000000000020000000000000000
+    0000000000000000000303E8019000050000000000000000000000000000000000000000000000000000000000000000
+    0000000000000800000000000000000000003F3F3F3F00004E2D4E2D0384FF9C00000384006400000000000000000226
+    030200000020000003E80000005A00000000000200000003000000140003000100000014000400200000000400040001
+    00004E2DFFFF00004E2DFFFFB1D400010000000000000000002800000003005AFFBA038E037A000B000F001300000511
+    21112135331521112111012111210121112101C7FE93016D5A016DFE93FE89011DFEE30177011DFEE346012202267878
+    FDDAFEDE01720186FE7A01860000000C0096000100000000000100110000000100000000000200070011000100000000
+    00030015001800010000000000040019002D0001000000000005000B0046000100000000000600170051000300010409
+    0001002200680003000104090002000E008A0003000104090003002A00980003000104090004003200C2000300010409
+    0005001600F40003000104090006002E010A495442204669787475726520476C797068526567756C6172495442204669
+    787475726520476C79706820312E30495442204669787475726520476C79706820526567756C617256657273696F6E20
+    312E3049544246697874757265476C7970682D526567756C617200490054004200200046006900780074007500720065
+    00200047006C0079007000680052006500670075006C0061007200490054004200200046006900780074007500720065
+    00200047006C00790070006800200031002E00300049005400420020004600690078007400750072006500200047006C
+    00790070006800200052006500670075006C0061007200560065007200730069006F006E00200031002E003000490054
+    004200460069007800740075007200650047006C007900700068002D0052006500670075006C00610072000000030000
+    00000000000000000000000000000000000000000000000000000000
+    """
 }
 #endif

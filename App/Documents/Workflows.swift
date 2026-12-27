@@ -104,6 +104,7 @@ struct Recipe: Identifiable, Codable {
         let inputs: [URL]
         let earlierMiss: Bool
         let reason: String
+        var archiveTree: ArchiveEngine.Tree? = nil
         var step: DocumentStep { recipe.steps[index] }
         var errorDescription: String? {
             tr("第 \(index + 1) 步「\(step.tool.name)」未完成。", "Step \(index + 1) failed (\(step.tool.name)).")
@@ -114,7 +115,8 @@ struct Recipe: Identifiable, Codable {
             guard step.id == replacement.id, step.tool == replacement.tool else { throw DocumentIssue.invalid }
             var updated = recipe
             updated.steps[index] = replacement
-            return try await updated.run(inputs, folder: folder, progress: progress, from: index, missed: earlierMiss)
+            return try await updated.run(inputs, folder: folder, progress: progress, from: index,
+                                         missed: earlierMiss, archiveTree: archiveTree)
         }
     }
 
@@ -122,12 +124,13 @@ struct Recipe: Identifiable, Codable {
         try await run(input, folder: folder, progress: progress, from: 0, missed: false)
     }
 
-    private func run(_ input: [URL], folder: URL, progress: Progress, from start: Int, missed: Bool) async throws
-        -> DocumentProduct {
+    private func run(_ input: [URL], folder: URL, progress: Progress, from start: Int, missed: Bool,
+                     archiveTree: ArchiveEngine.Tree? = nil) async throws -> DocumentProduct {
         if let failure { throw DocumentIssue(failure, "Invalid workflow") }
         guard !input.isEmpty, steps.indices.contains(start) else { throw DocumentIssue.invalid }
         try PDFProcessor.check(progress)
-        var result = DocumentProduct(files: input, misses: missed ? 1 : 0)
+        var result = DocumentProduct(files: input, earlierMiss: missed)
+        var tree = archiveTree
         progress.totalUnitCount = Int64(steps.count)
         progress.completedUnitCount = Int64(start)
         for i in start..<steps.count {
@@ -141,6 +144,7 @@ struct Recipe: Identifiable, Codable {
             }
             let stage = folder.appending(path: "stage-\(i)-\(UUID().uuidString)")
             let previous = result
+            let previousTree = tree
             do {
                 guard previous.files.allSatisfy({ step.tool.accepts($0) }) else { throw DocumentIssue.invalid }
                 let out = try DocumentDisk.directory(stage)
@@ -150,8 +154,21 @@ struct Recipe: Identifiable, Codable {
                 }
                 let child = Progress(totalUnitCount: 1)
                 progress.addChild(child, withPendingUnitCount: 1)
-                result = try await configured.run(previous.files, in: out, progress: child)
-                if previous.missed { result.misses = max(1, result.misses) }
+                // Only a direct ZIP round trip has a verified directory tree.
+                // Other steps operate on files and must not inherit old paths.
+                tree = nil
+                if step.tool == .unzip, i + 1 < steps.count, steps[i + 1].tool == .zip {
+                    let batch = try ArchiveEngine.extractBatch(previous.files, into: out, progress: child)
+                    result = batch.product
+                    tree = batch.tree
+                } else if step.tool == .zip, i > 0, steps[i - 1].tool == .unzip {
+                    guard let previousTree else { throw DocumentIssue.invalid }
+                    let files = try ArchiveEngine.pack(previous.files, into: out, progress: child, tree: previousTree)
+                    result = DocumentProduct(files: files)
+                } else {
+                    result = try await configured.run(previous.files, in: out, progress: child)
+                }
+                if previous.missed { result.earlierMiss = true }
                 for file in result.files { try DocumentDisk.verify(file) }
                 try PDFProcessor.check(progress)
                 if child.completedUnitCount < child.totalUnitCount {
@@ -161,7 +178,7 @@ struct Recipe: Identifiable, Codable {
                 DocumentDisk.clean(stage)
                 if error is CancellationError || progress.isCancelled || Task.isCancelled { throw CancellationError() }
                 throw Interruption(recipe: self, index: i, inputs: previous.files, earlierMiss: previous.missed,
-                                   reason: error.localizedDescription)
+                                   reason: error.localizedDescription, archiveTree: previousTree)
             }
         }
         try PDFProcessor.check(progress)

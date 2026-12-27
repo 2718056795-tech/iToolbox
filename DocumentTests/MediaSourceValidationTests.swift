@@ -20,7 +20,7 @@ final class MediaSourceValidationTests: XCTestCase {
                         cancelAfterCopy: Bool = false) async throws -> URL {
         let items = ImportItem.documents(urls, format: job.fileFormat)
         var directory: URL?
-        session.importSources(job, count: items.count) { folder, item in
+        session.importSources(job, count: items.count, labels: items.map { $0.name }) { folder, item in
             directory = folder
             let copies = try await MediaSources.documents(item.map { [items[$0.index]] } ?? items,
                                                           in: folder, forArrangement: job == .toPDF)
@@ -77,6 +77,88 @@ final class MediaSourceValidationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: id.path))
         XCTAssertEqual(try Data(contentsOf: good), pdf)
         XCTAssertEqual(try Data(contentsOf: bad), garbage)
+    }
+
+    @MainActor
+    func testRenameNeverSilentlyUsesPreviousBytesAfterFailedOrCancelledSelection() async throws {
+        let original = try XCTUnwrap(Imaging.canvas(CGSize(width: 50, height: 80)) { _ in }.pngData())
+        let replacement = try XCTUnwrap(Imaging.canvas(CGSize(width: 80, height: 50)) { _ in }.pngData())
+        XCTAssertNotEqual(original, replacement)
+        let first = try fixture("旧图.png", original)
+        let second = try fixture("新图.png", replacement)
+        let broken = try fixture("新图.png", Data([0, 1]))
+        let session = MediaSession()
+        try await select([first], for: .rename, in: session)
+        let initial = try XCTUnwrap(session.inputs.first)
+        XCTAssertEqual(initial.sourceName, "旧图.png")
+        func rename(_ prefix: String) async throws -> URL {
+            let active = session.inputs
+            session.perform(importing: false) { folder, _ in
+                try await MediaProcessor.run(.rename, active, nil, prefix, folder)
+            }
+            await session.work?.value
+            return try XCTUnwrap(session.results.first?.files.first?.url)
+        }
+        let saved = try await rename("原")
+        XCTAssertEqual(try Data(contentsOf: saved), original)
+        for cancel in [false, true] {
+            try await select([cancel ? second : broken], for: .rename, in: session, cancelAfterCopy: cancel)
+            let message = try XCTUnwrap(session.sourceIssue)
+            session.settingsChanged()
+            XCTAssertTrue(session.needsSourceConfirmation)
+            XCTAssertEqual(session.sourceIssue, message)
+            XCTAssertEqual(session.inputs.map(\.url), [initial.url])
+            XCTAssertEqual(session.inputs.first?.sourceName, initial.sourceName)
+            session.perform(importing: false) { _, _ in
+                XCTFail("A changed prefix must not rename retained media without confirmation")
+                return []
+            }
+            XCTAssertNil(session.work)
+            await session.work?.value
+            XCTAssertEqual(session.results.first?.files.first?.url, saved)
+            XCTAssertEqual(try Data(contentsOf: saved), original)
+            XCTAssertEqual(session.sourceIssue, message)
+        }
+        session.confirmOriginals()
+        XCTAssertFalse(session.needsSourceConfirmation)
+        let explicitlyKept = try await rename("确认")
+        XCTAssertEqual(try Data(contentsOf: explicitlyKept), original)
+        XCTAssertNotNil(session.sourceIssue)
+        try await select([second], for: .rename, in: session)
+        XCTAssertNil(session.sourceIssue)
+        XCTAssertFalse(session.needsSourceConfirmation)
+        XCTAssertEqual(session.inputs.first?.sourceName, "新图.png")
+        let latest = try await rename("换入")
+        XCTAssertEqual(latest.deletingPathExtension().lastPathComponent, "换入_001")
+        XCTAssertEqual(try Data(contentsOf: latest), replacement)
+        XCTAssertEqual(try Data(contentsOf: first), original)
+        XCTAssertEqual(try Data(contentsOf: second), replacement)
+    }
+
+    @MainActor
+    func testSizeEditAndInvalidPickerResponseKeepTheRetainedSourceWarning() async throws {
+        let picture = try XCTUnwrap(Imaging.canvas(CGSize(width: 80, height: 60)) { _ in }.pngData())
+        let good = try fixture("可用.png", picture)
+        let session = MediaSession()
+        session.importSources(.imageSize, count: 0) { _, _ in XCTFail("Empty selection"); return [] }
+        XCTAssertNotNil(session.failure)
+        XCTAssertFalse(session.needsSourceConfirmation)
+        try await select([good], for: .imageSize, in: session)
+        XCTAssertNil(session.failure)
+        session.importSources(.imageSize, count: 2) { _, _ in XCTFail("Single selection only"); return [] }
+        let issue = try XCTUnwrap(session.sourceIssue)
+        session.size = "100"
+        session.multiplier = 1_000
+        session.settingsChanged()
+        XCTAssertEqual(session.failure, issue)
+        XCTAssertTrue(session.needsSourceConfirmation)
+        session.resetResults()
+        XCTAssertEqual(session.failure, issue)
+        XCTAssertTrue(session.needsSourceConfirmation)
+        try await select([good], for: .imageSize, in: session)
+        XCTAssertNil(session.failure)
+        XCTAssertFalse(session.needsSourceConfirmation)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(session.inputs.first?.url)), picture)
     }
 
     @MainActor

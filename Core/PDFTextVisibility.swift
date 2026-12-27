@@ -9,6 +9,25 @@ enum PDFTextVisibility {
         return try useNativeText(page, checkingPaint: true)
     }
 
+    /// Zero selectable characters is not proof of a scan. A page can contain
+    /// outlined type, fine rules or a stamp drawn on top of a photograph.
+    /// Reserve whole-page JPEG recompression for confirmed image streams.
+    static func permitsRasterCompression(_ page: PDFPage, imageEdge: (Int) -> Void = { _ in }) throws -> Bool {
+        try Task.checkCancellation()
+        guard try isUncovered(page), page.numberOfCharacters == 0, page.annotations.isEmpty,
+              page.rotation == 0, page.bounds(for: .cropBox) == page.bounds(for: .mediaBox),
+              let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return false }
+        defer { CGPDFOperatorTableRelease(table) }
+        let state = Scan(table: table, checkingPaint: true)
+        let scan = CompressionScan(table: table, bounds: ref.getBoxRect(.mediaBox)) { scanner in
+            state.inspectGraphicsState(scanner)
+            return state.safe
+        }
+        guard let edge = try scan.imageEdge(on: ref) else { return false }
+        imageEdge(edge)
+        return true
+    }
+
     /// Page copies do not carry the source catalog. A layer turned off in
     /// the original can otherwise become visible in a merged or rotated copy.
     /// A metadata-only rewrite can keep simple PDF form fields. XFA, actions
@@ -78,6 +97,22 @@ enum PDFTextVisibility {
     /// documents, or recognize the rendered pixels for explicit text output.
     static func useNativeText(_ page: PDFPage, checkingPaint: Bool = false,
                               confirmUnmappedClips: () throws -> Bool = { false }) throws -> Bool {
+        try scanText(page, checkingPaint: checkingPaint) { _ in
+            if checkingPaint { return false }
+            return try confirmUnmappedClips()
+        }
+    }
+
+    /// The unclipped control still contains the original backgrounds. Do
+    /// not recurse into another comparison for those. An unresolved clip in
+    /// the control remains fatal, and independent glyph evidence is mandatory.
+    static func verifyInkControl(_ page: PDFPage, verify: () throws -> Bool) throws -> Bool {
+        guard try scanText(page, checkingPaint: false, confirm: { $0 == .ink }) else { return false }
+        return try verify()
+    }
+
+    private static func scanText(_ page: PDFPage, checkingPaint: Bool,
+                                 confirm: (PDFPaintCoverage.Proof) throws -> Bool) throws -> Bool {
         try Task.checkCancellation()
         guard let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return false }
         defer { CGPDFOperatorTableRelease(table) }
@@ -105,10 +140,7 @@ enum PDFTextVisibility {
         defer { CGPDFContentStreamRelease(content) }
         state.inspect(content)
         try Task.checkCancellation()
-        guard state.safe, try state.coverage.permits(page, confirmUnmappedClips: {
-            if checkingPaint { return false }
-            return try confirmUnmappedClips()
-        }) else { return false }
+        guard state.safe, try state.coverage.permits(page, confirm: confirm) else { return false }
         let view = ref.getBoxRect(.cropBox).intersection(ref.getBoxRect(.mediaBox))
         if checkingPaint && state.coverage.printedText {
             // A native folio or running header is not a transcript of a scan.
@@ -116,7 +148,7 @@ enum PDFTextVisibility {
             guard state.imageArea < view.width * view.height * 0.20 else { return false }
         }
         if state.coverage.needsContrast || (state.needsContrast && state.coverage.printedText) {
-            return try contrast(page, ref: ref, view: view)
+            return try contrast(page, ref: ref, view: view, exclusions: state.coverage.exclusions)
         }
         return true
     }
@@ -124,7 +156,8 @@ enum PDFTextVisibility {
     /// A clip or same-colour background can make native text fully invisible.
     /// In those cases, test the actual raster behind the glyphs. An ambiguous
     /// result never publishes the source string. OCR reads only visible pixels.
-    private static func contrast(_ page: PDFPage, ref: CGPDFPage, view: CGRect) throws -> Bool {
+    private static func contrast(_ page: PDFPage, ref: CGPDFPage, view: CGRect,
+                                 exclusions: [Int: CGRect]) throws -> Bool {
         let count = page.numberOfCharacters
         guard count > 0, count <= 32_000, let text = page.string,
               text.utf16.count == count, let image = PDFRaster.recognition.render(ref) else { return false }
@@ -160,20 +193,10 @@ enum PDFTextVisibility {
                   view.insetBy(dx: -0.5, dy: -0.5).contains(rect) else { return false }
             let pos = rect.applying(map).integral.intersection(target)
             guard !pos.isEmpty, !pos.isNull else { return false }
-            let left = Int(pos.minX), right = Int(pos.maxX)
-            let top = h - Int(pos.maxY), bottom = h - Int(pos.minY)
-            budget -= (right - left) * (bottom - top)
-            guard budget >= 0 else { return false }
-            var low: UInt8 = 255, high: UInt8 = 0
-            row: for y in top..<bottom {
-                for x in left..<right {
-                    let shade = data[y * w + x]
-                    low = min(low, shade)
-                    high = max(high, shade)
-                    if Int(high) - Int(low) > 12 { break row }
-                }
-            }
-            if Int(high) - Int(low) <= 12 { return false }
+            budget -= Int(pos.width) * Int(pos.height)
+            guard budget >= 0,
+                  PDFPaintBackdrop.hasContrast(data, width: w, height: h, in: pos,
+                                               excluding: exclusions[offset]?.applying(map)) else { return false }
         }
         return true
     }
@@ -225,7 +248,9 @@ enum PDFTextVisibility {
                 Scan.get(p)?.inspectComponents(scanner, expected: 4)
             }
             CGPDFOperatorTableSetCallback(table, "cs") { _, p in
-                Scan.get(p)?.colored = true
+                guard let state = Scan.get(p) else { return }
+                state.colored = true
+                state.coverage.setSolidFill(false)
             }
             for op in ["sc", "scn"] {
                 CGPDFOperatorTableSetCallback(table, op) { scanner, p in
@@ -364,7 +389,9 @@ enum PDFTextVisibility {
 
         func inspectComponents(_ scanner: CGPDFScannerRef, expected: Int? = nil) {
             // Quartz commonly writes "/Cs1 cs ... scn" instead of "rg".
-            // Pop at most five operands. Unknown patterns use rendered OCR.
+            // A tiling pattern ends in a name rather than a number. Its
+            // rectangle alone says nothing about the uniformity of the fill.
+            coverage.setSolidFill(false)
             var value: CGPDFReal = 0
             var count = 0, low: CGPDFReal = 1, high: CGPDFReal = 0
             colored = true
@@ -375,6 +402,7 @@ enum PDFTextVisibility {
                 high = max(high, value)
             }
             if let expected, count != expected { nearWhite = true; return }
+            coverage.setSolidFill(count > 0)
             switch count {
             case 1, 3:
                 nearWhite = low > 0.97

@@ -7,23 +7,31 @@ final class DriveFile: Identifiable {
     let size: Int
     var name: String { url.lastPathComponent }
 
+    static func validateName(_ name: String) throws {
+        guard DriveRequest.validName(name) else {
+            let bytes = name.utf8.count
+            if bytes > DriveRequest.nameByteLimit { throw DriveFileError.nameTooLong(bytes) }
+            throw DriveFileError.unsupported
+        }
+    }
+
     /// A paste provider may supply just a stem or no name at all. Only use
     /// the selected representation's suffix, never the provider's tmp path.
     /// Direct file selections always keep their literal name.
     static func pastedName(_ suggested: String?, preferredExtension: String?) throws -> String {
         let name = suggested ?? ImportFormat.drive.label
-        guard DriveRequest.validName(name) else { throw DriveFileError.unsupported }
+        try validateName(name)
         guard (name as NSString).pathExtension.isEmpty,
               let ext = preferredExtension, !ext.isEmpty else { return name }
         let complete = name + "." + ext
-        guard DriveRequest.validName(complete) else { throw DriveFileError.unsupported }
+        try validateName(complete)
         return complete
     }
 
     /// ImportItem owns the picker's access grant and coordinates the read.
     /// Move the private copy on the same volume. Do not reopen the original.
     static func selected(_ item: ImportItem) async throws -> DriveFile {
-        guard DriveRequest.validName(item.name) else { throw DriveFileError.unsupported }
+        try validateName(item.name)
         let folder = root
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let copy = try await item.copy(into: folder)
@@ -49,7 +57,8 @@ final class DriveFile: Identifiable {
     }()
 
     init(name: String, size: Int) throws {
-        guard DriveRequest.validName(name), (0...DriveRequest.fileLimit).contains(size) else {
+        try Self.validateName(name)
+        guard (0...DriveRequest.fileLimit).contains(size) else {
             throw DriveFileError.unsupported
         }
         self.size = size
@@ -98,10 +107,12 @@ final class DriveUpload {
 }
 
 enum DriveFileError: LocalizedError {
-    case unsupported, unreadable, limit
+    case unsupported, unreadable, limit, nameTooLong(Int)
 
     var errorDescription: String? {
         switch self {
+        case .nameTooLong(let bytes):
+            return "文件名含扩展名共 \(bytes) 个 UTF-8 字节，最多 \(DriveRequest.nameByteLimit) 字节。请缩短文件名并保留扩展名后重选。"
         case .unsupported: return "请选择 64 MiB 以内的普通文件，文件名不能隐藏或含特殊路径字符。"
         case .unreadable: return "无法读取所选文件，请先下载到本机再试。"
         case .limit: return "每个方向最多 32 个文件，合计不超过 256 MiB。"

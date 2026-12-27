@@ -131,6 +131,7 @@ struct MediaFile: Identifiable {
     private(set) var url: URL
     let bytes: Int64
     var selectionNumber: Int?
+    fileprivate(set) var sourceName: String?
     var id: URL { url }
     var size: String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal) }
 
@@ -206,7 +207,10 @@ final class MediaSession: ObservableObject {
     @Published private(set) var exporting = false
     @Published var exportFailure: String?
     var locked: Bool { busy || exporting }
-    @Published var failure: String?
+    @Published var operationFailure: String?
+    @Published private(set) var sourceIssue: String?
+    @Published private(set) var needsSourceConfirmation = false
+    var failure: String? { operationFailure ?? sourceIssue }
     @Published var status = "正在处理…"
     @Published private(set) var progress: Progress?
     @Published var importIssues = [String]()
@@ -214,6 +218,120 @@ final class MediaSession: ObservableObject {
     private var originals: MediaFolder?
     private(set) var latestResultID: URL?
     private(set) var work: Task<Void, Never>?
+
+    // A failed replacement stays visible across format changes and exports
+    // of the retained originals. Only a verified selection supersedes it.
+    func reportPDFImportIssue(_ reason: String) {
+        reportImportIssue(reason, fromPDF: true)
+    }
+
+    /// A new filename or target is not consent to process the old selection.
+    /// PDF exports already show the retained, named sources beside their warning.
+    func reportImportIssue(_ reason: String, fromPDF: Bool = false) {
+        operationFailure = nil
+        needsSourceConfirmation = !inputs.isEmpty && !fromPDF
+        if needsSourceConfirmation { latestResultID = nil }
+        sourceIssue = reason + (inputs.isEmpty ? "" : fromPDF
+            ? tr(" 仍选用之前的文件。", " The previous selection is still in use.")
+            : tr(" 已保留上次选择的原件。", " The previous originals are still available."))
+    }
+
+    func confirmOriginals() {
+        guard !locked, !inputs.isEmpty, needsSourceConfirmation else { return }
+        needsSourceConfirmation = false
+    }
+
+    private func didReplaceSources() {
+        sourceIssue = nil
+        needsSourceConfirmation = false
+    }
+
+    func importPDFs(_ items: [ImportItem]) {
+        loadPDFs(count: items.count, snapshot: false) {
+            let folder = try MediaFolder()
+            var copies = [ImportItem.Copy]()
+            for (index, item) in items.enumerated() {
+                try Task.checkCancellation()
+                do {
+                    copies.append(try await item.copy(into: folder.url))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    let reason = (error as? ImportFailure)?.localizedDescription
+                        ?? ImportFailure.unavailable.localizedDescription
+                    throw PDFImageExport.FileFailure(index: index, name: PDFImageExport.displayName(item.name),
+                                                     reason: reason)
+                }
+            }
+            return (folder, copies)
+        }
+    }
+
+    /// The workspace owns a private snapshot. Retain the lease without
+    /// copying it again or using its storage UUID as the document title.
+    func usePDFSnapshot(_ files: [URL], retainedBy folder: MediaFolder, pdfStem: String? = nil) {
+        loadPDFs(count: files.count, snapshot: true) {
+            let title = files.count == 1 ? pdfStem.map { $0 + ".pdf" } : nil
+            return (folder, files.map { ($0, title ?? $0.lastPathComponent) })
+        }
+    }
+
+    private func loadPDFs(count: Int, snapshot: Bool,
+                          read: @escaping () async throws -> (MediaFolder, [ImportItem.Copy])) {
+        guard !locked else { return }
+        guard count > 0 else {
+            reportPDFImportIssue(tr("没有收到文件，请重新选择。", "No files received. Select again."))
+            return
+        }
+        operationFailure = nil
+        status = snapshot ? tr("正在读取页面…", "Reading pages…") : tr("正在导入原件…", "Importing originals…")
+        busy = true
+        work = Task {
+            defer { busy = false; work = nil }
+            do {
+                try Task.checkCancellation()
+                let (folder, files) = try await read()
+                guard files.count == count else { throw DocumentIssue.invalid }
+                let prepared = try await Self.validatePDFs(files)
+                try Task.checkCancellation()
+                inputs = prepared
+                originals = folder
+                didReplaceSources()
+                results = []
+                outputIssues = []
+                importIssues = []
+                latestResultID = nil
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    if !snapshot { reportPDFImportIssue(tr("已取消导入。", "Import cancelled.")) }
+                } else {
+                    reportPDFImportIssue((error as? PDFImageExport.FileFailure)?.localizedDescription
+                                         ?? DocumentIssue.invalid.localizedDescription)
+                }
+            }
+        }
+    }
+
+    nonisolated private static func validatePDFs(_ files: [ImportItem.Copy]) async throws -> [MediaFile] {
+        var prepared = [MediaFile]()
+        for (index, copy) in files.enumerated() {
+            try Task.checkCancellation()
+            let name = PDFImageExport.displayName(copy.name)
+            do {
+                guard copy.url.isFileURL, copy.url.isPDF else { throw DocumentIssue.invalid }
+                try await MediaInputValidation.check([copy.url], for: .fromPDF)
+                var file = try MediaFile(copy.url)
+                file.sourceName = name
+                prepared.append(file)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let issue = PDFImageExport.safeError(error, fallback: .invalid)
+                throw PDFImageExport.FileFailure(index: index, name: name, reason: issue.localizedDescription)
+            }
+        }
+        return prepared
+    }
 
     /// Invoked only after the editor has published successfully. Never leave
     /// a quick PDF in the current slot if the saved file becomes unreadable.
@@ -225,7 +343,7 @@ final class MediaSession: ObservableObject {
         do {
             let batch = try await MediaResult(savedPDF: record)
             publish(batch, partial: false)
-        } catch { failure = error.localizedDescription }
+        } catch { operationFailure = error.localizedDescription }
     }
 
     /// Lock before launching the task so a second tap or a format switch
@@ -260,14 +378,14 @@ final class MediaSession: ObservableObject {
         guard !locked else { return }
         results = []
         latestResultID = nil
-        failure = nil
+        operationFailure = nil
         outputIssues = []
     }
 
     func settingsChanged() {
         guard !locked else { return }
         latestResultID = nil
-        failure = nil
+        operationFailure = nil
     }
 
     private func publish(_ batch: MediaResult, partial: Bool) {
@@ -296,15 +414,23 @@ final class MediaSession: ObservableObject {
         let number: Int
     }
 
-    func importSources(_ job: MediaJob, count: Int,
+    func importSources(_ job: MediaJob, count: Int, labels: [String?] = [],
                        copy: @escaping (URL, Item?) async throws -> [URL]) {
         guard !locked else { return }
+        if job == .fromPDF {
+            loadPDFs(count: count, snapshot: false) {
+                let folder = try MediaFolder()
+                let paths = try await copy(folder.url, nil)
+                return (folder, paths.map { ($0, $0.lastPathComponent) })
+            }
+            return
+        }
         guard count > 0, job.multi || count == 1 else {
-            failure = count == 0 ? "没有收到文件，请重新选择。" : "请一次选择一份文件。"
+            reportImportIssue(count == 0 ? "没有收到文件，请重新选择。" : "请一次选择一份文件。")
             return
         }
         perform(importing: true, individually: job == .cutout ? count : nil,
-                clearOnImport: job == .fromPDF || job == .toPDF, validating: job) { folder, item in
+                clearOnImport: job == .toPDF, validating: job, labels: labels) { folder, item in
             let paths = try await copy(folder, item)
             // Individual cutout copies are checked and cleaned in the item loop.
             guard item != nil || paths.count == count else { throw DocumentIssue.invalid }
@@ -314,11 +440,11 @@ final class MediaSession: ObservableObject {
 
     func perform(importing: Bool, individually count: Int? = nil, background: SubjectBackground? = nil,
                  progress: Progress? = nil, clearOnImport: Bool = false,
-                 validating job: MediaJob? = nil,
+                 validating job: MediaJob? = nil, labels: [String?] = [],
                  operation: @escaping (URL, Item?) async throws -> [URL]) {
-        guard !locked else { return }
+        guard !locked, importing || !needsSourceConfirmation else { return }
         // Keep the current source and completed outputs until a replacement is ready.
-        failure = nil
+        operationFailure = nil
         if !importing { outputIssues = [] }
         status = importing ? "正在导入原件…" : "正在处理…"
         self.progress = progress
@@ -360,6 +486,9 @@ final class MediaSession: ObservableObject {
                             try Task.checkCancellation()
                             var file = try MediaFile(url)
                             file.selectionNumber = number
+                            if importing && labels.indices.contains(index) {
+                                file.sourceName = DocumentFilename.sourceLabel(labels[index])
+                            }
                             files.append(file)
                             accepted = true
                         } catch is CancellationError where importing {
@@ -376,12 +505,11 @@ final class MediaSession: ObservableObject {
                     let action = importing ? "导入" : "抠图"
                     if files.isEmpty {
                         let reason = Task.isCancelled ? "已停止\(action)。" : "本次\(action)未成功。"
-                        let retained = importing && !inputs.isEmpty ? "仍选用之前的图片。" :
-                            (!results.isEmpty ? "已保留之前的结果。" : "")
-                        failure = reason + retained
+                        if importing { reportImportIssue(reason) }
+                        else { operationFailure = reason + (results.isEmpty ? "" : "已保留之前的结果。") }
                         return
                     }
-                    if Task.isCancelled { failure = "已停止\(action)，已完成 \(files.count) 张。" }
+                    if Task.isCancelled { operationFailure = "已停止\(action)，已完成 \(files.count) 张。" }
                 } else {
                     let paths = try await operation(folder.url, nil)
                     try Task.checkCancellation()
@@ -390,9 +518,13 @@ final class MediaSession: ObservableObject {
                         let mode = job ?? (paths.first?.isPDF == true ? .fromPDF : .toPDF)
                         try await MediaInputValidation.check(paths, for: mode)
                     }
-                    files = try paths.map { url in
+                    files = try paths.enumerated().map { index, url in
                         try Task.checkCancellation()
-                        return try MediaFile(url)
+                        var input = try MediaFile(url)
+                        if importing && labels.indices.contains(index) {
+                            input.sourceName = DocumentFilename.sourceLabel(labels[index])
+                        }
+                        return input
                     }
                 }
                 guard !files.isEmpty else { throw MediaFailure("没有生成文件。") }
@@ -402,6 +534,7 @@ final class MediaSession: ObservableObject {
                     outputIssues = []
                     inputs = files
                     originals = folder
+                    didReplaceSources()
                     // Keep a previous export on failure or cancellation, never
                     // show it as a result for a newly imported document.
                     if clearOnImport { results = [] }
@@ -412,12 +545,21 @@ final class MediaSession: ObservableObject {
                     publish(result, partial: count.map { files.count < $0 } ?? false)
                 }
             } catch {
-                if Task.isCancelled || error is CancellationError {
-                    failure = importing ? "已取消导入。" : "已取消处理。"
+                // A previous export is still shareable, but a failed retry
+                // did not create it. Keep the input lease and receipt intact.
+                let convertingPDF = !importing && inputs.first?.url.isPDF == true
+                if convertingPDF { latestResultID = nil }
+                if importing {
+                    let cancelled = Task.isCancelled || error is CancellationError
+                    reportImportIssue(cancelled ? tr("已取消导入。", "Import cancelled.") : error.localizedDescription)
+                } else if Task.isCancelled || error is CancellationError {
+                    operationFailure = "已取消处理。"
+                } else if let problem = error as? PDFImageExport.FileFailure, inputs.indices.contains(problem.index) {
+                    operationFailure = problem.message(using: inputs[problem.index].sourceName ?? problem.name)
+                } else if convertingPDF {
+                    operationFailure = PDFImageExport.safeError(error, fallback: .write).localizedDescription
                 } else {
-                    let retained = importing && !inputs.isEmpty
-                        ? tr(" 仍选用之前的文件。", " The previous selection is still in use.") : ""
-                    failure = error.localizedDescription + retained
+                    operationFailure = error.localizedDescription
                 }
             }
         }
@@ -458,6 +600,11 @@ final class MediaSession: ObservableObject {
     session.settingsChanged()
     session.importSources(.png, count: 1) { _, _ in throw MediaFailure("模拟导入失败") }
     try await waitForSession()
+    session.settingsChanged()
+    guard session.sourceIssue != nil, session.needsSourceConfirmation else {
+        throw MediaFailure("修改参数后丢失了换入失败提示。")
+    }
+    session.confirmOriginals()
     session.perform(importing: false) { _, _ in
         try await Task.sleep(for: .seconds(2))
         return []
@@ -474,6 +621,8 @@ final class MediaSession: ObservableObject {
 struct MediaWorkbench: View {
     let mode: MediaJob
     var downloads: [DownloadedFile] = []
+    private var workspace: DocumentLaunch?
+    @Environment(\.dismiss) private var dismiss
     @State private var layoutRequest: DocumentLaunch?
     @State private var pageImage = DocumentTool.png
     @State private var loadedDownloads = false
@@ -490,6 +639,12 @@ struct MediaWorkbench: View {
 
     init(mode: MediaJob, downloads: [DownloadedFile] = []) {
         self.init(mode: mode, downloads: downloads, retaining: nil)
+    }
+
+    init(pdfSelection: DocumentLaunch) {
+        self.init(mode: .fromPDF)
+        workspace = pdfSelection
+        _pageImage = State(initialValue: pdfSelection.tool)
     }
 
     fileprivate init(mode: MediaJob, downloads: [DownloadedFile] = [], retaining session: MediaSession?) {
@@ -513,6 +668,36 @@ struct MediaWorkbench: View {
             .prefix(36))
     }
 
+    private var importProblem: Binding<String?> {
+        Binding(get: { session.sourceIssue }, set: { message in
+            // Opening a folder is not evidence that a replacement succeeded.
+            if let message { session.reportImportIssue(message, fromPDF: mode == .fromPDF) }
+        })
+    }
+
+    @ViewBuilder private var currentSources: some View {
+        let files = session.inputs
+        let fallback = mode == .fromPDF ? tr("PDF 文件", "PDF file") : tr("上次的原件", "Previous file")
+        if files.count == 1, let file = files.first {
+            let name = file.sourceName ?? fallback
+            Label(name, systemImage: mode == .fromPDF ? "doc.richtext" : "doc")
+                .lineLimit(2).truncationMode(.middle).privacySensitive()
+                .accessibilityElement(children: .ignore).accessibilityLabel(name)
+                .accessibilityIdentifier(mode == .fromPDF ? "media-pdf-source" : "media-retained-source")
+        } else if files.count > 1 {
+            DisclosureGroup {
+                ForEach(files.indices, id: \.self) { index in
+                    let name = files[index].sourceName ?? fallback
+                    let number = files[index].selectionNumber ?? index + 1
+                    Text(verbatim: "\(number) · " + name)
+                        .lineLimit(2).truncationMode(.middle).privacySensitive()
+                }
+            } label: {
+                Label(tr("当前原件与顺序", "Current files and order"), systemImage: "doc.on.doc")
+            }
+        }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -520,11 +705,26 @@ struct MediaWorkbench: View {
                     Button { photos = true } label: { Label("从相册选择", systemImage: "photo.on.rectangle") }
                         .accessibilityIdentifier("media-photos")
                 }
-                if !mode.isLive {
+                if let workspace {
+                    if session.inputs.isEmpty && !session.busy {
+                        Button(tr("重新读取页面", "Reload Pages")) { loadWorkspace(workspace) }
+                    }
+                } else if !mode.isLive {
                     Button { documents = .files } label: { Label("从文件选择", systemImage: "folder") }
                         .accessibilityValue(mode.fileFormat.label)
                         .accessibilityIdentifier("media-files")
                     ImportAlternatives(format: mode.fileFormat, route: $documents, receive: receive)
+                }
+                if let issue = session.sourceIssue {
+                    Label(issue, systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        .privacySensitive()
+                        .accessibilityIdentifier(mode == .fromPDF ? "media-pdf-import-issue" : "media-import-issue")
+                }
+                if mode == .fromPDF || session.sourceIssue != nil { currentSources }
+                if session.needsSourceConfirmation {
+                    Button(tr("继续使用上次的原件", "Use Previous Originals")) { session.confirmOriginals() }
+                        .accessibilityIdentifier("media-keep-originals")
                 }
                 if !session.inputs.isEmpty {
                     LabeledContent("已选 \(session.inputs.count) 个文件",
@@ -533,10 +733,12 @@ struct MediaWorkbench: View {
                         .accessibilityIdentifier("media-file-count")
                 }
             } header: {
-                Text("导入原件")
+                Text(workspace == nil ? tr("导入原件", "Import originals") : tr("当前 PDF", "Current PDF"))
             } footer: {
-                Text(mode == .toPDF && !downloads.isEmpty && session.inputs.map(\.url) == downloads.map(\.file.url)
-                     ? "按原帖顺序合并所选图片，每张图片一页。" : mode.details)
+                if workspace == nil {
+                    Text(mode == .toPDF && !downloads.isEmpty && session.inputs.map(\.url) == downloads.map(\.file.url)
+                         ? "按原帖顺序合并所选图片，每张图片一页。" : mode.details)
+                }
             }
             .disabled(session.busy)
             if !session.importIssues.isEmpty {
@@ -549,7 +751,7 @@ struct MediaWorkbench: View {
                 } label: {
                     Label("调整顺序、纸张与大小", systemImage: "rectangle.stack")
                 }
-                .disabled(session.busy)
+                .disabled(session.busy || session.needsSourceConfirmation)
                 .accessibilityIdentifier("media-arrange")
             }
             Section {
@@ -562,13 +764,14 @@ struct MediaWorkbench: View {
                     Button("取消") { session.cancel() }
                 } else {
                     Button(mode.compresses ? "开始压缩" : mode == .cutout ? "开始抠图" : "生成副本", action: generate)
-                        .disabled(session.inputs.isEmpty || (mode.compresses && bytes == nil) ||
+                        .disabled(session.needsSourceConfirmation || session.inputs.isEmpty || (mode.compresses && bytes == nil) ||
                                   (mode == .rename && safeName.isEmpty))
                         .accessibilityIdentifier("media-generate")
                 }
-                if let failure = session.failure {
+                if let failure = session.operationFailure {
                     Label(failure, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
+                        .privacySensitive(mode == .fromPDF)
                 }
             } footer: {
                 if mode == .toPDF, !session.inputs.isEmpty, session.results.first?.stored == true {
@@ -614,6 +817,12 @@ struct MediaWorkbench: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
         .toolbar {
+            if workspace != nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("完成", "Done")) { dismiss() }
+                        .disabled(session.exporting).accessibilityIdentifier("pdf-output-close")
+                }
+            }
             if mode.compresses || mode == .rename {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -622,6 +831,11 @@ struct MediaWorkbench: View {
             }
         }
         .onAppear {
+            if let workspace, !loadedDownloads {
+                loadedDownloads = true
+                loadWorkspace(workspace)
+                return
+            }
             guard !loadedDownloads, !downloads.isEmpty else { return }
             loadedDownloads = true
             session.inputs = downloads.map(\.file)
@@ -633,13 +847,21 @@ struct MediaWorkbench: View {
             MediaPicker(mode: mode, onSelection: receivePhotos).ignoresSafeArea()
         }
         .modifier(DocumentImport(route: $documents, format: mode.fileFormat, multiple: mode.multi,
-                                 issue: $session.failure, receive: receive))
+                                 issue: importProblem, receive: receive))
         .sheet(item: $layoutRequest) { request in
             Composer(launch: request, onPublished: session.acceptLayout)
                 .environment(DocumentLibrary())
         }
         .sheet(item: $share) { batch in MediaShare(files: batch.files.map(\.url)) }
         .onExitTool { session.cancel() }
+    }
+
+    private func loadWorkspace(_ request: DocumentLaunch) {
+        guard let folder = request.sourceFolder else {
+            session.reportPDFImportIssue(tr("当前页面已不可用，请重新选择。", "These pages are no longer available. Select them again."))
+            return
+        }
+        session.usePDFSnapshot(request.files, retainedBy: folder, pdfStem: request.pdfStem)
     }
 
     private func outputSection(_ batch: MediaResult) -> some View {
@@ -711,7 +933,7 @@ struct MediaWorkbench: View {
         photos = false
         guard !results.isEmpty else { return }
         let job = mode
-        session.importSources(job, count: results.count) { folder, item in
+        session.importSources(job, count: results.count, labels: results.map { $0.itemProvider.suggestedName }) { folder, item in
             let selection = item.map { [results[$0.index]] } ?? results
             return try await MediaSources.photos(selection, job: job, in: folder, startingAt: item?.number ?? 0)
         }
@@ -719,7 +941,11 @@ struct MediaWorkbench: View {
 
     private func receive(_ items: [ImportItem]) {
         let job = mode
-        session.importSources(job, count: items.count) { folder, item in
+        if job == .fromPDF {
+            session.importPDFs(items)
+            return
+        }
+        session.importSources(job, count: items.count, labels: items.map { $0.name }) { folder, item in
             try await MediaSources.documents(item.map { [items[$0.index]] } ?? items, in: folder,
                                              forArrangement: job == .toPDF)
         }

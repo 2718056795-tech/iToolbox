@@ -49,9 +49,12 @@ enum PDFRedaction {
 
         private static func normalized(_ text: String) -> String {
             let folded = text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
-            return String(folded.unicodeScalars.filter {
-                !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
-            })
+            var output = ""
+            for scalar in folded.unicodeScalars where !scalar.properties.isWhitespace &&
+                !scalar.properties.isDefaultIgnorableCodePoint {
+                output.unicodeScalars.append(SearchIdeographs.scalar(scalar))
+            }
+            return output
         }
     }
 

@@ -1,3 +1,113 @@
+import Foundation
+
+/// What was on the paper before the first text operator. Work in the same
+/// unrotated coordinates as PDFKit. No text or page pixels are retained.
+struct PDFPaintBackdrop {
+    enum Evidence: Equatable {
+        case paper
+        case uniform
+        case exclude(CGRect)
+        case verifyInk
+    }
+
+    private struct Mark {
+        let rect: CGRect
+        let solid: Bool
+    }
+
+    private var marks = [Mark]()
+    private var uncertain = false
+    var isEmpty: Bool { marks.isEmpty && !uncertain }
+
+    mutating func add(_ rect: CGRect, solid: Bool = false) {
+        guard !uncertain, !rect.isNull else { return }
+        guard !rect.isInfinite, rect.midX.isFinite, rect.midY.isFinite else {
+            uncertain = true
+            return
+        }
+        guard !rect.isEmpty else { return }
+        guard marks.count < 2_048 else { uncertain = true; return }
+        marks.append(Mark(rect: rect, solid: solid))
+    }
+
+    func withinBudget(characters: Int) -> Bool {
+        !uncertain && (1...32_000).contains(characters) && characters * marks.count <= 2_000_000
+    }
+
+    /// The contrast pass rounds outwards to whole pixels. A panel edge
+    /// within one pixel of a glyph can therefore enter its sample even
+    /// when the panel contains the entire PDFKit box. Quarter turns swap
+    /// both dimensions and leave the scale unchanged.
+    static func samplePadding(media: CGRect, crop: CGRect) -> CGFloat? {
+        guard let (area, target) = PDFRaster.recognition.layout(mediaBox: media, cropBox: crop,
+                                                               sourceRotation: 0, rotation: 0) else { return nil }
+        return max(area.width / target.width, area.height / target.height)
+    }
+
+    /// A cell covering the whole glyph provides uniform paper. A second
+    /// mark in the cell can give an invisible glyph apparent contrast. Never
+    /// infer that the last fill erased earlier marks (it may be translucent).
+    func evidence(for glyph: CGRect, shaded: Bool = false) -> Evidence {
+        guard !uncertain else { return .verifyInk }
+        var backed = shaded
+        var partial: CGRect?
+        for mark in marks {
+            let rect = mark.rect
+            guard rect.minX < glyph.maxX, rect.maxX > glyph.minX,
+                  rect.minY < glyph.maxY, rect.maxY > glyph.minY else { continue }
+            if rect.minX <= glyph.minX, rect.maxX >= glyph.maxX,
+               rect.minY <= glyph.minY, rect.maxY >= glyph.maxY {
+                guard mark.solid, partial == nil else { return .verifyInk }
+                backed = true
+            } else {
+                guard !backed, partial == nil else { return .verifyInk }
+                partial = rect.intersection(glyph)
+            }
+        }
+        // A lone rule on plain paper must not authenticate the text, nor
+        // should it force every ordinary underlined word into an image.
+        if let partial {
+            // Excluding a broad panel could also discard every visible
+            // stroke of white lettering. Require actual glyph contribution.
+            if partial.width * 2 >= glyph.width && partial.height * 2 >= glyph.height { return .verifyInk }
+            return .exclude(partial)
+        }
+        return backed ? .uniform : .paper
+    }
+
+    /// Both rectangles are in final raster coordinates, with a bottom-left
+    /// origin. Byte rows start at the top. Exclude the antialias fringe too.
+    static func hasContrast(_ pixels: UnsafeRawBufferPointer, width: Int, height: Int,
+                            in box: CGRect, excluding mark: CGRect?) -> Bool {
+        guard width > 0, height > 0, pixels.count / width >= height,
+              !box.isEmpty, box.minX >= 0, box.maxX <= CGFloat(width),
+              box.minY >= 0, box.maxY <= CGFloat(height) else { return false }
+        let left = Int(box.minX), right = Int(box.maxX)
+        let top = height - Int(box.maxY), bottom = height - Int(box.minY)
+        var skipX = 0..<0, skipY = 0..<0
+        if let mark {
+            guard mark.midX.isFinite, mark.midY.isFinite else { return false }
+            let cut = mark.integral.insetBy(dx: -1, dy: -1).intersection(box)
+            if !cut.isEmpty {
+                skipX = Int(cut.minX)..<Int(cut.maxX)
+                skipY = (height - Int(cut.maxY))..<(height - Int(cut.minY))
+            }
+        }
+        var low: UInt8 = 255, high: UInt8 = 0
+        for y in top..<bottom {
+            let interrupted = skipY.contains(y)
+            for x in left..<right {
+                if interrupted && skipX.contains(x) { continue }
+                let shade = pixels[y * width + x]
+                low = min(low, shade)
+                high = max(high, shade)
+                if Int(high) - Int(low) > 12 { return true }
+            }
+        }
+        return false
+    }
+}
+
 #if canImport(PDFKit)
 import PDFKit
 
@@ -10,6 +120,7 @@ final class PDFPaintCoverage {
         var transform = CGAffineTransform.identity
         var width: CGFloat = 1
         var asciiFont = false
+        var solidFill = true
         var complexClip = false
         var clip = CGRect.infinite
     }
@@ -41,6 +152,8 @@ final class PDFPaintCoverage {
     private var pendingClip = false
     private(set) var printedText = false
     private var hasBackdrop = false
+    private var backdrop = PDFPaintBackdrop()
+    private(set) var exclusions = [Int: CGRect]()
     private var patches = [Patch]()
     private var textBytes = [UInt8]()
     private var textClips = [TextClip]()
@@ -86,6 +199,7 @@ final class PDFPaintCoverage {
     }
 
     func setASCIIFont(_ known: Bool) { style.asciiFont = known }
+    func setSolidFill(_ solid: Bool) { style.solidFill = solid }
 
     // Read subsequent runs independently even after a subset/CID string
     // invalidates the page-wide order used to authenticate cell shading.
@@ -254,14 +368,13 @@ final class PDFPaintCoverage {
         defer { clear() }
         guard valid, let path else { return }
         hasBackdrop = true
-        guard printedText else { return }
         let m = style.transform
         let thickness = style.width * max(hypot(m.a, m.b), hypot(m.c, m.d))
         // Fine curves and segmented contours are common in CJK headings.
         // They must also pass an independent character contrast check.
         let outline = (hasCurve && points >= 4) || (!rectangle && points >= 10 && thickness <= 0.3
             && max(path.width, path.height) <= 18)
-        if stroke && !fill && outline && thickness <= 0.5 && max(path.width, path.height) < 48 {
+        if printedText && stroke && !fill && outline && thickness <= 0.5 && max(path.width, path.height) < 48 {
             needsContrast = true
             return
         }
@@ -272,7 +385,7 @@ final class PDFPaintCoverage {
             for edge in edges { record(edge.insetBy(dx: -radius, dy: -radius)) }
         } else {
             if fill { closePath() }
-            let background = fill && !stroke && (rectangle || enclosesRectangle(path))
+            let background = fill && !stroke && style.solidFill && (rectangle || enclosesRectangle(path))
             record(path.insetBy(dx: -radius, dy: -radius), background: background)
         }
     }
@@ -285,33 +398,45 @@ final class PDFPaintCoverage {
     func unknownPaint() {
         hasBackdrop = true
         if printedText { valid = false }
+        else { backdrop.add(style.clip) }
     }
 
     private func record(_ rect: CGRect, background: Bool = false) {
-        guard printedText, valid else { return }
+        guard valid else { return }
         guard !rect.isInfinite, rect.midX.isFinite, rect.midY.isFinite,
               patches.count < 2048 else { valid = false; return }
         let target = rect.intersection(style.clip)
         if !target.isEmpty {
+            if !printedText {
+                backdrop.add(target, solid: background && !style.complexClip)
+                return
+            }
             patches.append(Patch(rect: target, precedingText: background && canMatchOrder ? textBytes.count : nil))
         }
     }
 
-    func permits(_ page: PDFPage, confirmUnmappedClips: () throws -> Bool = { false }) throws -> Bool {
+    enum Proof { case clip, ink }
+
+    func permits(_ page: PDFPage, confirm: (Proof) throws -> Bool) throws -> Bool {
         guard valid, stack.isEmpty, !pendingClip else { return false }
-        guard printedText, !patches.isEmpty || !textClips.isEmpty else { return true }
+        guard printedText, !patches.isEmpty || !textClips.isEmpty || !backdrop.isEmpty else { return true }
         let count = page.numberOfCharacters
         guard count > 0, count <= 32_000, count * patches.count <= 2_000_000,
+              backdrop.withinBudget(characters: count),
               let text = page.string, text.utf16.count == count else { return false }
         let indexing = WordGlyphBox.indexing(text, rotated: page.rotation % 180 != 0) {
             page.characterBounds(at: $0)
         }
         guard indexing != .ambiguous else { return false }
+        guard let ref = page.pageRef,
+              let padding = PDFPaintBackdrop.samplePadding(media: ref.getBoxRect(.mediaBox),
+                                                           crop: ref.getBoxRect(.cropBox)) else { return false }
         let ordered = canMatchOrder && text.filter { !$0.isWhitespace }.utf8.elementsEqual(textBytes)
         var index = 0
         var boxes = [CGRect]()
         var symbols = [UInt8]()
         var bounds = CGRect.null
+        var needsInk = false
         for char in text {
             if index % 128 == 0 { try Task.checkCancellation() }
             if char.isNewline, indexing == .compact { continue }
@@ -323,12 +448,30 @@ final class PDFPaintCoverage {
                 if !box.isEmpty { glyph = glyph.union(box) }
             }
             guard !glyph.isEmpty, !glyph.isInfinite, glyph.midX.isFinite, glyph.midY.isFinite else { return false }
-            for patch in patches where patch.rect.intersects(glyph) {
+            let sample = glyph.insetBy(dx: -padding, dy: -padding)
+            var shaded = false
+            for patch in patches where patch.rect.intersects(sample) {
+                if !patch.rect.intersects(glyph) {
+                    needsContrast = true
+                    needsInk = true
+                    continue
+                }
                 // A later full-cell background is benign only for text drawn
                 // on top of it. Require pixel evidence for every such page.
                 guard ordered, let prior = patch.precedingText, boxes.count >= prior,
                       patch.rect.contains(glyph) else { return false }
+                shaded = true
+                if !patch.rect.contains(sample) { needsInk = true }
+            }
+            switch backdrop.evidence(for: sample, shaded: shaded) {
+            case .paper: break
+            case .uniform: needsContrast = true
+            case .exclude(let rect):
                 needsContrast = true
+                exclusions[index] = rect
+            case .verifyInk:
+                needsContrast = true
+                needsInk = true
             }
             boxes.append(glyph)
             symbols.append(char.asciiValue ?? 0)
@@ -370,10 +513,11 @@ final class PDFPaintCoverage {
             }
             if !matched { return false }
         }
-        // Only font encodings that cannot be mapped may request this extra
-        // proof. A known partial glyph, an overlay or an invalid state above
-        // must reject the native layer regardless of the comparison.
-        if unresolved { return try confirmUnmappedClips() }
+        // Known partial glyphs and overlays have already failed. Even a
+        // correctly mapped ASCII run or an entirely enclosing clip can
+        // still have borrowed its only visible ink from the cell background.
+        if unresolved { return try confirm(.clip) }
+        if needsInk { return try confirm(.ink) }
         return true
     }
 }

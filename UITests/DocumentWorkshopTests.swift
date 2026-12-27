@@ -245,7 +245,7 @@
         /// Quick Look can still be displaying its spinner when the share
         /// button is enabled. Require the synthetic first page on screen.
         /// The filename, segmented control and navigation bar cannot pass.
-        @MainActor private func renderedPage(named name: String) throws {
+        @MainActor private func renderedPage(named name: String, ledger: Bool) throws {
             let deadline = Date().addingTimeInterval(25)
             repeat {
                 let shot = XCUIScreen.main.screenshot()
@@ -260,6 +260,7 @@
                     return (request.results ?? []).contains { line in
                         line.topCandidates(3).contains { candidate in
                             let text = candidate.string.uppercased().filter(\.isLetter)
+                            if ledger { return text.contains("SAMPLE") }
                             return text.contains("PDFFIRST") || text.contains("PDFIRST")
                         }
                     }
@@ -277,10 +278,24 @@
         }
 
         @MainActor func testConvertPickedPDFToWordAndSave() throws {
+            try checkWordPreview(ledger: false)
+        }
+
+        /// Capture the real Quick Look render on both sides of publication.
+        /// The independent reader also verifies the two-tone logo in the
+        /// preview region of each screen.
+        @MainActor func testWordShowsLedgerPictureBeforeAndAfterSaving() throws {
+            try checkWordPreview(ledger: true)
+        }
+
+        @MainActor private func checkWordPreview(ledger: Bool) throws {
             continueAfterFailure = false
             let app = XCUIApplication()
+            let stem = ledger ? "ITBPickerLedger" : "ITBPickerPages"
+            let prefix = ledger ? "Ledger" : "Word"
             app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                    "-itb-picker-fixture", "-itb-folder-fixture"]
+            if ledger { app.launchArguments.append("-itb-ledger-fixture") }
             app.launch()
             func touch(_ element: XCUIElement) {
                 XCTAssertTrue(element.waitForExistence(timeout: 20))
@@ -293,31 +308,31 @@
             touch(all["tool-PDF 工具"].firstMatch)
             touch(all["pdf-action-word"].firstMatch)
             touch(all["document-folder"].firstMatch)
-            touch(all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.pdf")).firstMatch)
+            touch(all.matching(NSPredicate(format:"label CONTAINS %@", stem + ".pdf")).firstMatch)
             touch(app.buttons["导入已选的 1 项"].firstMatch)
             let mode = all["word-mode"].firstMatch
             XCTAssertTrue(mode.waitForExistence(timeout: 15))
             XCTAssertTrue(mode.label.contains("图文混排") || (mode.value as? String)?.contains("图文混排") == true
                           || app.staticTexts["图文混排"].firstMatch.exists)
             let options = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            options.name = "iToolbox-Workshop-WordOptions"
+            options.name = "iToolbox-Workshop-" + prefix + "Options"
             options.lifetime = .keepAlways
             add(options)
             touch(all["process"].firstMatch)
-            let file = all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.docx")).firstMatch
+            let file = all.matching(NSPredicate(format:"label CONTAINS %@", stem + ".docx")).firstMatch
             XCTAssertTrue(file.waitForExistence(timeout:20))
             XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
-            try renderedPage(named: "WordBeforeSaving")
+            try renderedPage(named: prefix + "BeforeSaving", ledger: ledger)
             touch(all["word-source"].firstMatch)
             XCTAssertTrue(all["word-open-source"].firstMatch.waitForExistence(timeout: 10))
-            try renderedPage(named: "WordSource")
+            try renderedPage(named: prefix + "Source", ledger: ledger)
             touch(all["word-result"].firstMatch)
             XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
             touch(app.buttons["save"].firstMatch)
             XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout:20))
             XCTAssertTrue(file.exists)
             XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
-            try renderedPage(named: "Word")
+            try renderedPage(named: prefix, ledger: ledger)
         }
 
         @MainActor private func snapshot(_ name: String) {
@@ -434,6 +449,28 @@
             snapshot("Difference")
             tap(app.buttons["pdf-diff-copy"].firstMatch, in: app)
             XCTAssertTrue(app.buttons["pdf-diff-export"].firstMatch.exists)
+        }
+
+        @MainActor func testCurrentPDFOffersPrintBeforeAnyPaperResize() {
+            let app = XCUIApplication()
+            openFiles(app)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-PDF 工具"].firstMatch, in: app)
+            tap(all["pdf-action-uniformPaper"].firstMatch, in: app)
+            XCTAssertFalse(all["document-print-preview"].firstMatch.exists)
+            pick("ITBPickerPages.pdf", in: app)
+            let printControl = all["document-print-preview"].firstMatch
+            if printControl.waitForExistence(timeout: 16) {
+                revealDocumentItem(printControl, in: app)
+                XCTAssertTrue(printControl.isEnabled)
+                XCTAssertTrue(printControl.label.contains("直接打印当前 PDF"))
+            } else {
+                let unavailable = all["document-print-notice"].firstMatch
+                revealDocumentItem(unavailable, in: app)
+                XCTAssertTrue(unavailable.exists)
+            }
+            XCTAssertFalse(all["save"].firstMatch.exists)
+            snapshot("OriginalPrint")
         }
 
         @MainActor func testLayoutSaveAndOpenTextResultInLibrary() {

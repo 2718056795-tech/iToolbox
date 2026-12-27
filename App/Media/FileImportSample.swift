@@ -21,6 +21,17 @@ enum FileImportSample {
     static func directoryIfRequested() -> URL? {
         guard ProcessInfo.processInfo.arguments.contains("-itb-picker-fixture"),
               Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true else { return nil }
+        if ProcessInfo.processInfo.arguments.contains("-itb-ledger-fixture") {
+            let sample = URL.documentsDirectory.appending(path: "Ledger", directoryHint: .isDirectory)
+            do {
+                try FileManager.default.createDirectory(at: sample, withIntermediateDirectories: true)
+                let file = sample.appending(path: "ITBPickerLedger.pdf")
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try LedgerFixture.make().write(to: file, options: .withoutOverwriting)
+                }
+                return sample
+            } catch { return nil }
+        }
         let codes = ProcessInfo.processInfo.arguments.contains("-itb-codes-fixture")
         let directory = codes ? URL.documentsDirectory.appending(path: "Codes", directoryHint: .isDirectory)
                               : URL.documentsDirectory

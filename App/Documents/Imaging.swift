@@ -19,19 +19,33 @@ enum Paper: String, Codable, CaseIterable {
 }
 
 struct DocumentProduct {
+    struct CompressionFile {
+        let sourceName: String
+        let bytes: Int
+
+        func exceeds(_ target: Int) -> Bool { target > 0 && bytes > target }
+    }
+
     var files: [URL]
     var baseline: URL?
     var before = 0
     var after = 0
     var target = 0
-    var misses = 0
+    // A workflow warning must never count as a miss on the current files.
+    var earlierMiss = false
+    var compressionFiles = [CompressionFile]()
     var tables: [ReviewTable] = []
     var book: PDFBook?
     var notice: String?
     var quality: WordQualityReport?
     var barcodes: BarcodeReport?
     var archiveFolder: URL?
-    var missed: Bool { misses > 0 || (files.count == 1 && target > 0 && after > target) }
+    var misses: Int {
+        guard target > 0 else { return 0 }
+        if files.count == 1 { return after > target ? 1 : 0 }
+        return compressionFiles.filter { $0.exceeds(target) }.count
+    }
+    var missed: Bool { earlierMiss || misses > 0 }
 }
 
 enum Imaging {
@@ -64,14 +78,17 @@ enum Imaging {
             paint(r.cgContext)
         }
     }
-    static func render(
+    /// Return the largest decoded edge so a batch of small originals does
+    /// not repeat the same encoding for every remaining quality setting.
+    @discardableResult static func render(
         _ pages: [ImageFileSource.Page], paper: Paper, horizontal: Bool, edge: Int, quality: CGFloat,
         to url: URL, progress: Progress
-    ) throws {
+    ) throws -> Int {
         guard (1...PDFBook.limit).contains(pages.count), !DocumentDisk.fm.fileExists(atPath: url.path) else {
             throw DocumentIssue.write
         }
         var verified = false
+        var largest = 0
         defer { if !verified { DocumentDisk.clean(url) } }
         var box = CGRect(x: 0, y: 0, width: 595, height: 842)
         guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { throw DocumentIssue.write }
@@ -90,7 +107,10 @@ enum Imaging {
                         y: (size.height - image.size.height * scale) / 2,
                         width: image.size.width * scale, height: image.size.height * scale)
                     let flat = canvas(image.size) { _ in image.draw(at: .zero) }
-                    guard let data = flat.jpegData(compressionQuality: quality),
+                    let pixels = Int(max(image.size.width, image.size.height))
+                    largest = max(largest, pixels)
+                    let adjusted = CompressionPolicy.quality(quality, pixels: pixels)
+                    guard let data = flat.jpegData(compressionQuality: adjusted),
                         let provider = CGDataProvider(data: data as CFData),
                         let encoded = CGImage(
                             jpegDataProviderSource: provider, decode: nil,
@@ -105,42 +125,43 @@ enum Imaging {
         try PDFProcessor.check(progress)
         try DocumentDisk.verify(url, pages: pages.count)
         verified = true
+        return largest
     }
 
     static func compose(
         _ files: [URL], paper: Paper, horizontal: Bool, target: Int,
         folder: URL, progress: Progress
     ) throws -> DocumentProduct {
-        guard !files.isEmpty, files.count <= PDFBook.limit else { throw DocumentIssue.invalid }
+        guard !files.isEmpty, files.count <= PDFBook.limit, target >= 0 else { throw DocumentIssue.invalid }
+        try PDFProcessor.check(progress)
         let pages = try ImageFileSource.documentPages(files, limit: PDFBook.limit)
-        let options: [(Int, CGFloat)] = [
-            (3200, 0.94), (2600, 0.83), (2200, 0.72), (1800, 0.63), (1450, 0.55), (1200, 0.48), (960, 0.42),
-        ]
+        let options = CompressionPolicy.photos
         progress.totalUnitCount = Int64(pages.count * (target == 0 ? 1 : options.count))
         var original: URL?
-        var best = folder
-        var bytes = Int.max
-        var candidates = [URL]()
+        var selected: URL?
         var completed = false
-        defer { if !completed { candidates.forEach(DocumentDisk.clean) } }
+        defer {
+            if !completed {
+                if let original { DocumentDisk.clean(original) }
+                if let selected, selected != original { DocumentDisk.clean(selected) }
+            }
+        }
         for (index, pair) in options.enumerated() {
             let url = try DocumentDisk.available(folder, "Image-\(index)", "pdf")
-            try render(
+            let largest = try render(
                 pages, paper: paper, horizontal: horizontal, edge: pair.0, quality: pair.1, to: url, progress: progress)
-            candidates.append(url)
+            selected = url
             if original == nil { original = url }
-            let n = try url.bytes()
-            if n < bytes {
-                if best != folder && best != original { DocumentDisk.clean(best) }
-                best = url
-                bytes = n
-            } else {
-                DocumentDisk.clean(url)
-            }
-            if target == 0 || bytes <= target { break }
+            let count = try url.bytes()
+            if target == 0 || count <= target { break }
+            if url != original { DocumentDisk.clean(url) }
+            selected = nil
+            if CompressionPolicy.atQualityFloor(pair.quality, pixels: largest) { break }
         }
         guard let original else { throw DocumentIssue.invalid }
+        let best = selected ?? original
         let before = try original.bytes()
+        let bytes = try best.bytes()
         try PDFProcessor.check(progress)
         progress.completedUnitCount = progress.totalUnitCount
         completed = true

@@ -183,7 +183,7 @@ struct ImportPicker: UIViewControllerRepresentable {
             let copy = transfer.begin(configuration.format, folder: folder)
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = configuration.format.showsOpenButton(
-                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap)
+                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap, copying: copy)
             picker.shouldShowFileExtensions = true
             let proxy = RequestDelegate(self, id: route.id)
             callback = proxy
@@ -192,6 +192,8 @@ struct ImportPicker: UIViewControllerRepresentable {
             ImportTrace.mark(folder ? "present-folder" : copy ? "present-copy" : "present-open")
             if !configuration.multiple && picker.allowsMultipleSelection {
                 ImportTrace.mark("confirm-one")
+            } else if !folder && !configuration.multiple && configuration.format == .documents {
+                ImportTrace.mark("single-one")
             }
             presenter.present(picker, animated: true) {
                 ImportTrace.mark("presented")
@@ -204,7 +206,6 @@ struct ImportPicker: UIViewControllerRepresentable {
                 return
             }
             ImportTrace.mark("picked")
-            transfer.finish(receivedURL: !urls.isEmpty)
             guard !urls.isEmpty else {
                 finish(.invalid(configuration.format.usesOnlySingleFilePicker
                     ? "系统没有返回文件，请重新选择。"
@@ -212,18 +213,21 @@ struct ImportPicker: UIViewControllerRepresentable {
                 return
             }
             if configuration.route?.isFolder == true {
+                transfer.finish(receivedURL: true)
                 guard urls.count == 1, let first = urls.first, first.isFileURL else {
                     finish(.invalid("请一次选择一个文件夹。"))
                     return
                 }
                 finish(.folder(FilteredFolder(url: first)))
             } else if !configuration.multiple && urls.count > 1 {
+                transfer.finish(receivedURL: true)
                 finish(.invalid("这里一次只能导入一份文件，请重新选择。"))
             } else {
                 // Capture transient files before the provider releases them.
                 // Always validate the *returned* path: a host can override
                 // the requested transfer mode in either direction.
-                finish(.files(ImportItem.documents(urls, format: configuration.format)))
+                let items = transfer.capture(urls, format: configuration.format)
+                finish(.files(items))
             }
         }
 
@@ -336,8 +340,7 @@ struct DocumentImport: ViewModifier {
                     FolderBrowser(initial: folder, format: format, multiple: multiple,
                                   changed: { currentFolder = $0 }, receive: selection.receive)
                 } else {
-                    FilteredFileList(folder: folder, format: format, multiple: multiple) { urls in
-                        let items = ImportItem.documents(urls, format: format, in: folder)
+                    FilteredFileList(folder: folder, format: format, multiple: multiple) { items in
                         // Keep the model's grant until the inner sheet has closed.
                         if format == .whisperModel, items.count == 1 {
                             pendingModel = items[0]
@@ -365,9 +368,7 @@ private struct FolderBrowser: View {
     var body: some View {
         let folder = replacement ?? initial
         FilteredFileList(folder: folder, format: format, multiple: multiple,
-                         changeFolder: { route = .folder }) { urls in
-            receive(ImportItem.documents(urls, format: format, in: folder))
-        }
+                         changeFolder: { route = .folder }, onSelection: receive)
         .id(folder.id)
         .safeAreaInset(edge: .top) {
             if issue != nil { ImportNotice(message: $issue).padding(.horizontal, 16) }
@@ -394,6 +395,13 @@ struct ImportAlternatives: View {
     @Binding var route: ImportRoute?
     let receive: ([ImportItem]) -> Void
     @State private var help = false
+
+    private var folderHelp: String {
+        if format == .drive {
+            return "从文件夹选择时只列出可共享文件。文件名含扩展名最多 \(DriveRequest.nameByteLimit) 个 UTF-8 字节，过长请先在「文件」中缩短。"
+        }
+        return "按文件夹筛选只列出当前目录中的\(format.label)。"
+    }
 
     var body: some View {
         ResponsiveRow {
@@ -423,7 +431,7 @@ struct ImportAlternatives: View {
         .alert("导入帮助", isPresented: $help) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("先在「文件」中下载云端原件。点「打开」后没有返回，请取消并重选一次。\(format.requestDocumentCopy ? "重选时会尝试只读访问，再创建本机副本。" : "")仍未成功时，可从原目录筛选，或在「文件」拷贝后粘贴。\n\n容器可能放宽格式限制。按文件夹筛选只列出当前目录中的\(format.label)。旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
+            Text("先在「文件」中下载云端原件。选择后没有返回，请取消并重选一次。\(format.supportsDocumentCopy ? "重选时会尝试另一种读取方式，原件保持不变。" : "")仍未成功时，可从原目录筛选，或在「文件」拷贝后粘贴。\n\n容器可能放宽格式限制。\(folderHelp)旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
         }
         .onDrop(of: format.contentTypes, isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }

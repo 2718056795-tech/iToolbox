@@ -92,7 +92,8 @@ with zipfile.ZipFile(archive) as package:
     for symbol in [b"WhisperEngine", b"ggml-small-q5_1.bin", b"WhisperAssets"]:
         assert symbol in executable, f"Missing local speech support: {symbol}"
     for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF",
-                   b"/originals/itb-original.png", b"/474x/itb-thumb.png"):
+                   b"/originals/itb-original.png", b"/474x/itb-thumb.png",
+                   b"ITBFixtureGlyph-Regular", b"LedgerFixture", b"CIDFontFixture"):
         assert marker not in executable, f"Simulator marker in IPA: {marker}"
     assert not re.search(rb"-itb-[a-z0-9-]+-fixture", executable), "Simulator test switch found in IPA"
     for marker in ("ITBPicker", "ITBReportPrivate", "ITBSpeech", "ITB-DEMO-ONLY", "USB-C 模拟充电器"):

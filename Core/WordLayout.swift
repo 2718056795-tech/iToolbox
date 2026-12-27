@@ -10,6 +10,11 @@ struct WordLayout {
         // Preserve source line boundaries even where ascenders and descenders overlap.
         var breaks: [Int] = []
 
+        var endsInNumber: Bool {
+            guard let last = runs.last else { return false }
+            return last.looksLikeAmount || last.text.last?.isNumber == true
+        }
+
         var visualLines: [Cell] {
             guard !breaks.isEmpty else { return [self] }
             return zip([0] + breaks, breaks + [runs.count]).map { start, end in
@@ -123,30 +128,90 @@ struct WordLayout {
             }
         }
 
+        let artwork = page.graphics.map(\.rect) + page.shapes.map(\.rect)
+        let dividers = artwork.filter { $0.width <= 3 && $0.height >= max(6, $0.width * 4) }
+        let pageWidth = width
+        // Partition before joining amount fragments, including in tabbed
+        // footers. A thin rule can separate even two closely spaced numbers.
+        func columns(_ fragments: [WordLine]) -> [Cell] {
+            var cells = [Cell]()
+            for line in fragments.sorted(by: { $0.rect.minX < $1.rect.minX }) {
+                let left = min(pageWidth - 1, max(0, Int((line.rect.minX * unit).rounded())))
+                let right = max(left + 1, min(pageWidth, Int((line.rect.maxX * unit).rounded())))
+                if let previous = cells.last?.right, let prior = cells.last?.runs.last {
+                    let gap = left - previous
+                    let threshold = max(2, Int(WordAmount.columnGap(prior, line) * unit))
+                    let rule = gap > 0 && gap < threshold && dividers.contains {
+                        $0.midX * unit > CGFloat(previous) && $0.midX < line.rect.minX
+                            && $0.minY <= min(prior.rect.midY, line.rect.midY)
+                            && $0.maxY >= max(prior.rect.midY, line.rect.midY)
+                    }
+                    if (gap < threshold && !rule) || cells.count == 63 {
+                        cells[cells.count - 1].runs.append(line)
+                        cells[cells.count - 1].right = max(previous, right)
+                        continue
+                    }
+                }
+                cells.append(Cell(runs: [line], left: left, right: right))
+            }
+            return cells
+        }
+
         // Separate fragments on one baseline (e.g. a label and page number)
         // share a single footer line. Keep repeated text at distinct positions.
+        func overlapsColumn(_ line: WordLine, in row: [WordLine]) -> Bool {
+            row.contains {
+                min($0.rect.maxX, line.rect.maxX) - max($0.rect.minX, line.rect.minX)
+                    > 0.35 * min($0.rect.width, line.rect.width)
+            }
+        }
         var groups = [[WordLine]]()
         for line in footer.sorted(by: { $0.rect.midY < $1.rect.midY }) {
             try Task.checkCancellation()
             if let row = groups.last, let first = row.first,
                first.sharesBand(with: line) || (line.rect.midY - first.rect.midY <= 5 &&
                    line.rect.midY - first.rect.midY <= min(first.fontSize, line.fontSize) * 0.75),
-               !row.contains(where: {
-                   // Never assign a second amount in the same column to
-                   // the same tab stop, even on a dense 5 pt baseline grid.
-                   min($0.rect.maxX, line.rect.maxX) - max($0.rect.minX, line.rect.minX)
-                       > 0.35 * min($0.rect.width, line.rect.width)
-               }) {
+               !overlapsColumn(line, in: row) {
                 groups[groups.count - 1].append(line)
             } else {
                 groups.append([line])
             }
         }
-        footerRows = groups.map { WordAmount.merge($0.sorted { $0.rect.minX < $1.rect.minX }) }
+        // A larger amount can start above the footer cutoff even when it
+        // shares a baseline with its caption. Match against the original
+        // footer anchors only, never displacing an occupied column.
+        if !groups.isEmpty {
+            // For very different type sizes, matching midpoints fails.
+            // Allow a quarter em for descenders, and require the smaller
+            // text box to fit vertically inside the larger one.
+            func baseline(_ line: WordLine) -> CGFloat {
+                line.rect.maxY - min(line.rect.height, line.fontSize) / 4
+            }
+            let anchors = groups.map { $0[0] }
+            lines = try lines.filter { line in
+                try Task.checkCancellation()
+                let y = baseline(line)
+                guard WordPageAssembly.isFooter(lineTop: y, lineHeight: line.rect.maxY - y, pageHeight: size.height),
+                      let i = anchors.indices.min(by: { abs(baseline(anchors[$0]) - y) < abs(baseline(anchors[$1]) - y) })
+                else { return true }
+                let anchor = anchors[i]
+                let aligned = line.rect.minY <= anchor.rect.minY && line.rect.maxY >= anchor.rect.maxY
+                    && abs(baseline(anchor) - y) <= min(2, anchor.fontSize / 4)
+                guard (aligned || anchor.sharesBand(with: line)), !overlapsColumn(line, in: groups[i]) else { return true }
+                groups[i].append(line)
+                return false
+            }
+        }
+        footerRows = groups.map { columns($0).flatMap { WordAmount.merge($0.runs) } }
         // The background is anchored to the PDF page. Keep the footer at
         // the measured baseline, including the gaps between multiple rows.
         let pageHeight = height
-        let centers = groups.map { group in Int((group[group.count / 2].rect.midY * unit).rounded()) }
+        // The tallest run determines Word's leading and baseline. Retain
+        // the measured median when all the runs have the same type size.
+        let centers = groups.map { group in
+            let anchor = group.reduce(group[group.count / 2]) { $1.fontSize > $0.fontSize ? $1 : $0 }
+            return Int((anchor.rect.midY * unit).rounded())
+        }
         var placements = [FooterPlacement]()
         var previousEnd = 0
         var total = 0
@@ -178,21 +243,9 @@ struct WordLayout {
                 if !first.sharesBand(with: lines[end]) { break }
                 end += 1
             }
-            let fragments = lines[start..<end].sorted { $0.rect.minX < $1.rect.minX }
-            var cells = [Cell]()
-            var font: CGFloat = 0
-            for line in fragments {
-                font = max(font, min(line.fontSize, line.rect.height * 1.15))
-                let left = min(width - 1, max(0, Int((line.rect.minX * unit).rounded())))
-                let right = max(left + 1, min(width, Int((line.rect.maxX * unit).rounded())))
-                // Neighbouring runs (e.g. a bold word) belong in one paragraph.
-                if let last = cells.last?.right, left - last < max(2, Int(line.fontSize * unit * 0.5)) || cells.count == 63 {
-                    cells[cells.count - 1].runs.append(line)
-                    cells[cells.count - 1].right = max(last, right)
-                } else {
-                    cells.append(Cell(runs: [line], left: left, right: right))
-                }
-            }
+            let fragments = Array(lines[start..<end])
+            let cells = columns(fragments)
+            let font = fragments.map { min($0.fontSize, $0.rect.height * 1.15) }.max() ?? 0
             let center = Int((lines[(start + end) / 2].rect.midY * unit).rounded())
             bands.append((center, max(20, Int((font * unit * 1.22).rounded())), cells))
             start = end
@@ -215,7 +268,6 @@ struct WordLayout {
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
         }
-        let artwork = page.graphics.map(\.rect) + page.shapes.map(\.rect)
         rows = Self.mergeWrappedParagraphs(result, artwork: artwork, unit: unit)
     }
 
@@ -268,9 +320,7 @@ struct WordLayout {
         guard abs(left.left - right.left) <= 80 else { return false }
         guard second.top - (first.top + first.height) <= second.height,
               left.breaks.count < 63 else { return false }
-        let leftAmount = left.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
-        let rightAmount = right.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
-        return !leftAmount && !rightAmount
+        return !left.endsInNumber && !right.endsInNumber
     }
 
     /// Two short captions in different scripts often share a single value,
@@ -344,18 +394,38 @@ struct WordLayout {
         while end < rows.count, rows[end].cells.count > 1 {
             let previous = rows[end - 1]
             guard rows[end].top - previous.top <= previous.height * 3 else { break }
-            let candidates = (spaces + gaps(rows[end])).sorted { $0.lowerBound < $1.lowerBound }
+            // An empty cell leaves one wide gap covering *both* boundaries.
+            // Intersect it with each separator, in either row order. Keep an
+            // unmatched separator for a genuinely spanning heading.
+            let next = gaps(rows[end])
             var common = [ClosedRange<Int>]()
-            for gap in candidates {
-                if let last = common.last, last.overlaps(gap) {
-                    common[common.count - 1] = gap.lowerBound...min(last.upperBound, gap.upperBound)
-                } else {
-                    common.append(gap)
+            for gap in spaces {
+                let before = common.count
+                for other in next where gap.overlaps(other) {
+                    common.append(gap.clamped(to: other))
                 }
+                if common.count == before { common.append(gap) }
+            }
+            for gap in next where !spaces.contains(where: { $0.overlaps(gap) }) {
+                common.append(gap)
             }
             guard common.count < max(rows[end].cells.count, spaces.count + 1) else { break }
-            spaces = common
+            spaces = common.sorted { $0.lowerBound < $1.lowerBound }
             end += 1
+        }
+        // Leading and trailing blanks have no internal gap on their outer
+        // side. A long value can still narrow that separator. Never cut
+        // through a cell that covers the entire gap, e.g. a group heading.
+        for row in rows[start..<end] where row.cells.count <= spaces.count {
+            guard let first = row.cells.first, let last = row.cells.last else { continue }
+            for i in spaces.indices {
+                let gap = spaces[i]
+                if gap.contains(first.left), first.right > gap.upperBound {
+                    spaces[i] = gap.lowerBound...first.left
+                } else if gap.contains(last.right), last.left < gap.lowerBound {
+                    spaces[i] = last.right...gap.upperBound
+                }
+            }
         }
         return (end, [0] + spaces.map { ($0.lowerBound + $0.upperBound) / 2 } + [width])
     }

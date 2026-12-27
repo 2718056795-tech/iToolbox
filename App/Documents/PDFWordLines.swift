@@ -28,7 +28,10 @@ enum PDFWordLines {
         var effective = NSRange(location: 0, length: 0)
         var offset = 0
         var glyphOffset = 0
-        let indexing = WordGlyphBox.indexing(text, rotated: layout.rotation % 180 != 0) {
+        let indexing = WordGlyphBox.indexing(text, rotated: layout.rotation % 180 != 0, fontSize: { index in
+            guard let styled, index >= 0, index < styled.length else { return nil }
+            return Style(styled.attributes(at: index, effectiveRange: nil)).size
+        }) {
             page.characterBounds(at: $0)
         }
         guard indexing != .ambiguous else { return nil }

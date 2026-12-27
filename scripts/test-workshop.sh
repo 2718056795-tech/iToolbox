@@ -45,13 +45,19 @@ proof.mkdir()
 required = {"iToolbox-Dark-" + name for name in ("Files", "Tools", "PDFTools", "Share")}
 required.update("iToolbox-Workshop-" + name for name in (
     "Home", "PDF", "Order", "Preview", "Saved", "SavedBatch", "Flows", "WordOptions",
-    "Word", "WordBeforeSaving", "WordSource", "Codes", "Difference", "Layout", "Sheet", "Library", "LibrarySearch", "Reopened"))
+    "Word", "WordBeforeSaving", "WordSource", "Codes", "Difference", "Layout", "OriginalPrint",
+    "Ledger", "LedgerBeforeSaving", "LedgerSource", "LedgerOptions",
+    "Sheet", "Library", "LibrarySearch", "Reopened"))
 for test in json.loads((root/"manifest.json").read_text()):
     for item in test["attachments"]:
         if item["exportedFileName"].lower().endswith((".png", ".jpeg", ".jpg")):
             label = item["suggestedHumanReadableName"].split("_", 1)[0]
             if (root/item["exportedFileName"]).stat().st_size:
                 required.discard(label)
+                if label in {"iToolbox-Workshop-" + name for name in ("LedgerSource", "LedgerBeforeSaving", "Ledger")}:
+                    target = proof/(label + ".png")
+                    assert not target.exists(), "Ambiguous Word preview screenshot"
+                    shutil.copyfile(root/item["exportedFileName"], target)
         name = re.match(r"proof--([A-Za-z0-9_-]+[.][a-z]+)--", item["suggestedHumanReadableName"])
         if name:
             output = re.sub(r"_\d+_[0-9a-fA-F-]{36}(?=\.)", "", name[1])

@@ -15,7 +15,7 @@ final class WordClipVisibilityTests: XCTestCase {
         func stream(_ content: String, _ attrs: String = "") -> String {
             "<< \(attrs) /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
         }
-        let fonts = "/Font << /F1 4 0 R /F2 8 0 R /F3 10 0 R >>"
+        let fonts = "/Font << /F1 4 0 R /F2 10 0 R /F3 8 0 R >>"
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -24,26 +24,18 @@ final class WordClipVisibilityTests: XCTestCase {
             stream(body),
             stream("q /Inner Do Q", "/Type /XObject /Subtype /Form /Matrix [1 0 0 1 14 20] /BBox [0 0 280 130] /Resources << /XObject << /Inner 7 0 R >> >>"),
             stream(inner, "/Type /XObject /Subtype /Form /Matrix [1 0 0 1 10 12] /BBox [\(bbox)] /Resources << \(fonts) >>"),
-            CIDFontFixture.type0(descendant: 9, toUnicode: 12),
-            CIDFontFixture.descendant(descriptor: 13),
-            "<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT /Encoding /WinAnsiEncoding /FirstChar 65 /LastChar 90 /Widths [667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611] /FontDescriptor 11 0 R >>",
+            "<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT /Encoding /WinAnsiEncoding /FirstChar 65 /LastChar 90 /Widths [667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611] /FontDescriptor 9 0 R >>",
             "<< /Type /FontDescriptor /FontName /ArialMT /Flags 32 /FontBBox [-665 -325 2000 1040] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 >>",
-            stream(CIDFontFixture.toUnicode()),
-            CIDFontFixture.descriptor(file: 14),
-            ""
-        ]
-        var data = Data("%PDF-1.5\n".utf8)
+        ] + CIDFontFixture.objects(first: 10)
+        var data = "%PDF-1.5\n"
         var xref = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for (i, object) in objects.enumerated() {
-            if i == 13 {
-                CIDFontFixture.appendFontFile(14, to: &data, xref: &xref)
-            } else {
-                CIDFontFixture.appendObject(i + 1, object, to: &data, xref: &xref)
-            }
+            xref += String(format: "%010d 00000 n \n", data.utf8.count)
+            data += "\(i + 1) 0 obj\n\(object)\nendobj\n"
         }
-        let offset = data.count
-        data.append(Data("\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n".utf8))
-        return data
+        let offset = data.utf8.count
+        data += "\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n"
+        return Data(data.utf8)
     }
 
     private func check(_ data: Data, _ expected: Bool, contains text: String = "SECRET",
@@ -131,7 +123,7 @@ final class WordClipVisibilityTests: XCTestCase {
     func testOnlyAnUnchangedCellClipMayKeepUnknownFontCodesEditable() throws {
         let root = try DocumentDisk.job()
         defer { DocumentDisk.clean(root) }
-        let text = "BT /F2 24 Tf 32 54 Td <\(CIDFontFixture.face.code)> Tj ET"
+        let text = "BT /F2 24 Tf 32 54 Td <0001> Tj ET"
         let amount = "BT /F1 18 Tf 170 128 Td (17.25) Tj ET"
         let original = "\(rule) \(label) \(amount)"
         for (name, clip, accepted) in [("cell", cell, true), ("thin", "0 62 320 1 re W n", false),
@@ -156,6 +148,14 @@ final class WordClipVisibilityTests: XCTestCase {
                 XCTAssertTrue(xml.contains("<pic:pic>"))
             }
             XCTAssertEqual(try Data(contentsOf: file), data)
+            // Attach only this synthetic source and the actual product. The
+            // internal comparison streams must stay in memory.
+            for url in [file, root.appending(path: name + ".docx")] {
+                let attachment = XCTAttachment(data: try Data(contentsOf: url), uniformTypeIdentifier: "public.data")
+                attachment.name = "proof--clip-\(url.lastPathComponent)--"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
         }
         // Only the three originals and three user outputs may exist.
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(),
@@ -163,7 +163,7 @@ final class WordClipVisibilityTests: XCTestCase {
     }
 
     func testMixedFontsRequireEveryLocalCandidateToFit() throws {
-        let heading = "q 0 0 320 180 re W n BT /F2 24 Tf 32 128 Td <\(CIDFontFixture.face.code)> Tj ET Q"
+        let heading = "q 0 0 320 180 re W n BT /F2 24 Tf 32 128 Td <0001> Tj ET Q"
         let text = "BT /F3 24 Tf 32 54 Td [(SEC) 0 (RET)] TJ ET"
         let good = pdf("\(heading) q \(cell) \(text) Q")
         XCTAssertTrue(try XCTUnwrap(PDFDocument(data: good)?.string).contains("中"))

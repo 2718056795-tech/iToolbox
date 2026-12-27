@@ -126,6 +126,29 @@ final class LibraryFilesTests: XCTestCase {
         XCTAssertEqual(try LibrarySearch.search([item], query: "A", scope: .contents).unreadable, 1)
     }
 
+    func testChineseRadicalsInExtractedTextAreSearchableWithoutRewritingTheSource() throws {
+        let root = try folder()
+        let item = file(root.appendingPathComponent("资料.txt"))
+        // U+2EDA is observed in PDFKit's export of the 105-page fixture.
+        let original = "第 52 ⻚ / PAGE-52\n⾦\n额 17.25\n签署⽇期\n⻋牌 ⻔牌 123 456"
+        try Data(original.utf8).write(to: item.url)
+        for term in ["第 52 页", "金额 17.25", "签署日期", "车牌", "门牌", "⻚"] {
+            let report = try LibrarySearch.search([item], query: term, scope: .contents)
+            XCTAssertEqual(report.hits.map(\.id), [item.id], term)
+        }
+        for term in ["第 52 頁", "金额 1725", "门牌 123456", "车身"] {
+            XCTAssertTrue(try LibrarySearch.search([item], query: term, scope: .contents).hits.isEmpty, term)
+        }
+        XCTAssertEqual(try Data(contentsOf: item.url), Data(original.utf8))
+        let match = try LibrarySearch.search([item], query: "第 52 页", scope: .contents).hits.first?.match
+        guard case .body(let excerpt, nil) = match else { return XCTFail("No text excerpt") }
+        XCTAssertTrue(excerpt.contains("第 52 ⻚"))
+        try Data("第 52 页".utf8).write(to: item.url)
+        let report = try LibrarySearch.search([item], query: "⻚", scope: .contents)
+        XCTAssertEqual(report.hits.count, 1)
+        XCTAssertEqual(try String(contentsOf: item.url, encoding: .utf8), "第 52 页")
+    }
+
     func testSearchRejectsSymlinksAndHistoryRejectsInvalidTerms() throws {
         let root = try folder()
         let file = file(root.appendingPathComponent("链接.txt"))

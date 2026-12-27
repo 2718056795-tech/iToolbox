@@ -133,6 +133,7 @@
                 XCTAssertTrue(page.string?.uppercased().contains(label) == true)
             }
         }
+        #if DEBUG
         func testVisionTablesAndCorrection() async throws {
             let folder = try stage()
             let pdf = try await TableSample.make(in: folder)
@@ -167,6 +168,7 @@
             XCTAssertTrue(body.contains("手动核对 0001"))
             try keep(result, "reviewed.docx")
         }
+        #endif
         func testLargeDocumentAndSelection() async throws {
             let source = root.appending(path: "mixed.pdf")
             try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 550)).writePDF(to: source) { ctx in
@@ -192,6 +194,23 @@
             try keep(XCTUnwrap(extracted.first), "selected.pdf")
             let text = try await run(.init(tool: .extractText), extracted)
             try keep(XCTUnwrap(text.files.first), "mixed.txt")
+            // Some system fonts encode 页 as U+2EDA. The usual spelling must
+            // find both the selected PDF page and the unmodified TXT.
+            let copies = [try XCTUnwrap(extracted.first), try XCTUnwrap(text.files.first)]
+            let selectedPDF = try XCTUnwrap(PDFDocument(url: copies[0]))
+            let plan = try RedactionPlan(selectedPDF, text: "第 52 页", progress: progress)
+            XCTAssertEqual(plan.hits.map(\.count), [1])
+            XCTAssertEqual(plan.marks.map(\.isEmpty), [true, false, true])
+            for file in copies {
+                let entry = LibraryFile(id: .init(batch: UUID(), name: file.lastPathComponent), url: file,
+                                        saved: Date(), operation: "测试", labels: LibraryLabels())
+                let result = try LibrarySearch.search([entry], query: "第 52 页", scope: .contents)
+                let hit = try XCTUnwrap(result.hits.first)
+                guard case .body(let excerpt, let index) = hit.match else { return XCTFail("Expected body match") }
+                XCTAssertTrue(excerpt.contains("PAGE-52"))
+                if file.pathExtension.lowercased() == "pdf" { XCTAssertEqual(index, 2) }
+                else { XCTAssertNil(index) }
+            }
             try book.select("2-51,53-104")
             book.remove()
             guard book.pages.count == 3 else { return XCTFail("Page deletion") }
@@ -202,6 +221,48 @@
             try keep(XCTUnwrap(output.first), "reordered.pdf")
             XCTAssertEqual(try Data(contentsOf: source), data)
         }
+        func testVectorDrawingAndIllustratedPageKeepPathsAtTinyTarget() async throws {
+            let source = root.appending(path: "drawing.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            let swatch = Imaging.canvas(CGSize(width: 32, height: 32)) { context in
+                context.setFillColor(UIColor.blue.cgColor)
+                context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            }
+            let bytes = UIGraphicsPDFRenderer(bounds: paper).pdfData { renderer in
+                for illustrated in [false, true] {
+                    renderer.beginPage()
+                    if illustrated { swatch.draw(in: CGRect(x: 46, y: 40, width: 82, height: 82)) }
+                    // A stroke plus filled paths are common in forms with
+                    // outlined text. Neither page has a selectable character.
+                    let c = renderer.cgContext
+                    c.setStrokeColor(UIColor.black.cgColor)
+                    c.setLineWidth(0.25)
+                    c.move(to: CGPoint(x: 30, y: 140))
+                    c.addLine(to: CGPoint(x: 390, y: 140))
+                    c.strokePath()
+                    c.setFillColor(UIColor.red.cgColor)
+                    c.fill(CGRect(x: 52, y: 200, width: 75, height: 31))
+                }
+            }
+            try bytes.write(to: source)
+            let result = try await run(.init(tool: .compress, target: 1), [source])
+            XCTAssertEqual(result.misses, 1)
+            let saved = try XCTUnwrap(result.files.first)
+            XCTAssertLessThanOrEqual(try saved.bytes(), bytes.count)
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+            for file in [source, saved] {
+                let document = try XCTUnwrap(PDFDocument(url: file))
+                XCTAssertEqual(document.pageCount, 2)
+                for i in 0..<2 {
+                    let page = try XCTUnwrap(document.page(at: i))
+                    XCTAssertEqual(page.numberOfCharacters, 0)
+                    XCTAssertFalse(try PDFTextVisibility.permitsRasterCompression(page))
+                }
+            }
+            try keep(source, "vector-source.pdf")
+            try keep(saved, "vector-result.pdf")
+        }
+
         func testNontrivialCompression() async throws {
             let width = 1520
             let height = 1120
@@ -231,6 +292,8 @@
             let input = try png(raw, "noisy")
             let compose = try await run(.init(tool: .compose, paper: .fit, target: 500000), [input])
             let before = try XCTUnwrap(compose.baseline)
+            let scan = try XCTUnwrap(PDFDocument(url: before))
+            XCTAssertTrue(try PDFTextVisibility.permitsRasterCompression(XCTUnwrap(scan.page(at: 0))))
             try keep(before, "baseline.pdf")
             try keep(XCTUnwrap(compose.files.first), "compose.pdf")
             let shrink = try await run(.init(tool: .compress, target: 500000), [before])

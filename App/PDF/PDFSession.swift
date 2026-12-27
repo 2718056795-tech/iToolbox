@@ -54,9 +54,14 @@ private actor DocumentWorker {
         return (pages, folders, result + issues.prefix(2).joined(separator: "\n") + extra)
     }
 
-    func write(_ pages: [PDFLeaf], mode: PDFOutput, directory: URL, progress: Progress) throws -> [MediaFile] {
-        let outputs = try PDFProcessor.export(pages, as: mode, to: directory, progress: progress)
+    func write(_ pages: [PDFLeaf], mode: PDFOutput, directory: URL, progress: Progress,
+               textStem: String? = nil) throws -> [MediaFile] {
+        var outputs = try PDFProcessor.export(pages, as: mode, to: directory, progress: progress)
         guard !outputs.isEmpty else { throw MediaFailure("未生成文件。") }
+        if mode == .text, let textStem {
+            guard outputs.count == 1 else { throw DocumentIssue.write }
+            outputs = try DocumentDisk.namePDFExports(outputs, stem: textStem, in: directory, progress: progress)
+        }
         return try outputs.map(MediaFile.init)
     }
 }
@@ -145,9 +150,20 @@ final class PDFSession: ObservableObject {
         return try? MediaFile(first.file).bytes
     }
 
+    // File identity, not the label, distinguishes two imports with the same name.
+    // Prefix the qualifier so it survives truncation for a longer output extension.
+    private static func sourceStem(_ pages: [PDFLeaf], original: Bool) -> String {
+        guard let first = pages.first, pages.allSatisfy({ $0.file == first.file }) else {
+            return tr("整理后的页面", "Organized pages")
+        }
+        let stem = DocumentFilename.pdfStem(first.name) ?? tr("文档", "Document")
+        return original ? stem : tr("选页-", "Selection-") + stem
+    }
+
     func prepare(_ tool: DocumentTool) {
-        prepareSource(originalOnly: false) { [weak self] url, folder, _ in
-            self?.action = DocumentLaunch(tool: tool, files: [url], sourceFolder: folder)
+        prepareSource(originalOnly: false) { [weak self] url, folder, pages in
+            let name = Self.sourceStem(pages, original: url == pages.first?.file)
+            self?.action = DocumentLaunch(tool: tool, files: [url], sourceFolder: folder, pdfStem: name)
         }
     }
 
@@ -194,7 +210,8 @@ final class PDFSession: ObservableObject {
             let folder = try MediaFolder()
             let tracker = Progress(totalUnitCount: Int64(pages.count))
             progress = tracker
-            let files = try await worker.write(pages, mode: mode, directory: folder.url, progress: tracker)
+            let stem = mode == .text ? Self.sourceStem(pages, original: originalFolder(for: pages) != nil) : nil
+            let files = try await worker.write(pages, mode: mode, directory: folder.url, progress: tracker, textStem: stem)
             try Task.checkCancellation()
             let original = mode == .compressed ? fullSourceSize(pages) : nil
             output = PDFExport(folder: folder, mode: mode, files: files, originalBytes: original)

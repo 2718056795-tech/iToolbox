@@ -65,6 +65,47 @@ final class NoteImportCallbackTests: XCTestCase {
     }
 
     @MainActor
+    func testLostScopedNoteWaitsForReopenAndUsesOnlyTheNewSelection() async throws {
+        // Keep the first path out of tmp/Inbox so failure happens in the
+        // worker, after the delegate and Notes have both retired the route.
+        let root = URL.cachesDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = NotesSession()
+        var picker = PickerTransfer()
+        let url = root.appendingPathComponent("Same.txt")
+        try Data("old body".utf8).write(to: url)
+
+        for reopening in [false, true] {
+            session.picking = .files
+            let request = session.importID
+            XCTAssertEqual(picker.begin(.documents, folder: false), reopening)
+            let selected = try XCTUnwrap(picker.capture([url], format: .documents).first)
+            session.picking = nil
+            if !reopening { try FileManager.default.removeItem(at: url) }
+            let finished = expectation(description: "Notes completed the selected request")
+            let observation = session.$status.dropFirst().filter { $0.isEmpty }.prefix(1).sink { _ in
+                finished.fulfill()
+            }
+            defer { observation.cancel() }
+            session.importFile(selected, request: request, reference: nil, locale: .current)
+            await fulfillment(of: [finished], timeout: 5)
+            XCTAssertNil(session.picking)
+            XCTAssertFalse(session.busy)
+            if !reopening {
+                XCTAssertNotNil(session.importIssue)
+                XCTAssertTrue(session.title.isEmpty)
+                XCTAssertTrue(session.draft.isEmpty)
+                try Data("new body".utf8).write(to: url)
+            }
+        }
+        XCTAssertNil(session.importIssue)
+        XCTAssertEqual(session.title, "Same")
+        XCTAssertEqual(session.draft, "# Same\n\nnew body")
+        XCTAssertFalse(picker.begin(.documents, folder: false))
+    }
+
+    @MainActor
     func testSourceChangeRetiresRequestButFullScreenPresentationDoesNot() async {
         let session = NotesSession()
         session.picking = .files

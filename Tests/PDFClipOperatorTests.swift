@@ -49,4 +49,40 @@ final class PDFClipOperatorTests: XCTestCase {
         XCTAssertEqual(result.withoutText, Data(expected.utf8))
         XCTAssertEqual(result.unclipped, Data(code.replacingOccurrences(of: " W ", with: "   ").utf8))
     }
+
+    func testUnclippedInkControlRequiresOptInAndPreservesTheOriginal() throws {
+        for show in ["<0001> Tj", "(ABC) Tj", "[() 20 <0001> -30 (abc)] TJ", "(abc) '", "2 0 (abc) \""] {
+            let code = "q 0 g 16 30 64 64 re f 1 g BT /F2 24 Tf 0 Tr 32 54 Td \(show) ET Q"
+            let input = (Data([0, 1]) + Data(code.utf8)).dropFirst(2)
+            XCTAssertNil(try PDFClipOperators.comparison(input))
+            XCTAssertNil(try PDFClipOperators.variants(input))
+            let pair = try XCTUnwrap(PDFClipOperators.variants(input, allowUnclippedText: true))
+            XCTAssertEqual(pair.unclipped, input)
+            let expected = "q 0 g 16 30 64 64 re f 1 g BT 3 Tr  /F2 24 Tf 0 Tr 3 Tr  32 54 Td \(show) ET Q"
+            XCTAssertEqual(pair.withoutText, Data(expected.utf8))
+            XCTAssertEqual(input, Data(code.utf8))
+        }
+    }
+
+    func testInkOptInDoesNotAcceptEmptyPaintOrUnsupportedStreams() throws {
+        let text = "BT (A) Tj ET"
+        for sample in ["BT ET", "BT 0 Tr ET", "(A) Tj", "BT () Tj ET", "BT < > Tj ET", "BT <xx> Tj ET",
+                       "BT [0 () <> -3] TJ ET", "BT [(A)] Tj ET", "BT (A) TJ ET", "BT (A) /Tj ET",
+                       "BT /Tj /TJ ET", "BT << /Text (A) >> /Meta BDC EMC ET",
+                       "BT (literal \\(A\\) Tj) ET", "BT % (A) Tj\n ET", "BT BT (A) Tj ET ET", "BT (A) Tj",
+                       "BI /W 1 ID x EI " + text, "1 2 3 4 re W* n " + text, "1 2 3 4 re W f " + text,
+                       "1 2 m 3 4 l W n " + text, text + " re W", text + " [", text + " <<", text + " ("] {
+            XCTAssertNil(try PDFClipOperators.variants(Data(sample.utf8), allowUnclippedText: true), sample)
+        }
+        let tooMany = Data(String(repeating: "BT (a) Tj ET ", count: 32_001).utf8)
+        XCTAssertNil(try PDFClipOperators.variants(tooMany, allowUnclippedText: true))
+        var tooBig = Data(text.utf8)
+        tooBig.append(Data(repeating: 32, count: PDFClipPayload.limit - tooBig.count))
+        XCTAssertNil(try PDFClipOperators.variants(tooBig, allowUnclippedText: true))
+        let clipped = Data(("1 2 3 4 re W n " + text).utf8)
+        let usual = try XCTUnwrap(PDFClipOperators.variants(clipped))
+        let explicit = try XCTUnwrap(PDFClipOperators.variants(clipped, allowUnclippedText: true))
+        XCTAssertEqual(explicit.unclipped, usual.unclipped)
+        XCTAssertEqual(explicit.withoutText, usual.withoutText)
+    }
 }

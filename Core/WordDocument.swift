@@ -7,6 +7,9 @@ enum WordDocument {
     private static let rels = "http://schemas.openxmlformats.org/package/2006/relationships"
     private static let word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private static let drawing = "http://schemas.openxmlformats.org/drawingml/2006"
+    private static let namespaces = """
+        xmlns:w="\(word)" xmlns:r="\(office)" xmlns:wp="\(drawing)/wordprocessingDrawing" xmlns:a="\(drawing)/main" xmlns:pic="\(drawing)/picture"
+        """
     static let xmlLimit = 8 * 1024 * 1024
     private static let pageWidth = 12_240 // twips
     private static let margin = 1_440
@@ -25,6 +28,7 @@ enum WordDocument {
         fileprivate var count = 0
         fileprivate var mixedSection: String?
         fileprivate var graphicCount = 0
+        fileprivate var footerGraphicIDs = Set<Int>()
         fileprivate var drawingCount = 0
         fileprivate(set) var quality = WordQualityReport()
         fileprivate var footerCount = 0
@@ -156,14 +160,9 @@ enum WordDocument {
             if let section = mixedSection {
                 text += spacer(20, section: section)
             }
-            let orientation = layout.width > layout.height ? "landscape" : "portrait"
-            let footerRef = try appendFooter(layout)
-            mixedSection = """
-                <w:sectPr>\(footerRef)<w:type w:val="nextPage"/><w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
-                <w:pgMar w:top="0" w:right="0" w:bottom="\(layout.bottomMargin)" w:left="0" w:header="0" w:footer="\(layout.footerDistance)" w:gutter="0"/></w:sectPr>
-                """
-            count += 1
             // One page-relative anchor per crop, independent of the text flow.
+            var footerDrawings = ""
+            var footerImages = [Int]()
             text += paragraphStart(20)
             for image in page.graphics {
                 try Task.checkCancellation()
@@ -177,7 +176,7 @@ enum WordDocument {
                 let y = Int((image.rect.minY * unit).rounded())
                 let cx = max(1, Int((image.rect.width * unit).rounded()))
                 let cy = max(1, Int((image.rect.height * unit).rounded()))
-                text += """
+                let anchor = """
                     <w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="\(drawingId)" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">
                     <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>\(x)</wp:posOffset></wp:positionH>
                     <wp:positionV relativeFrom="page"><wp:posOffset>\(y)</wp:posOffset></wp:positionV>
@@ -189,8 +188,23 @@ enum WordDocument {
                     <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>
                     </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>
                     """
-                guard text.utf8.count <= xmlLimit else { throw large }
+                // behindDoc orders a picture relative to its own text.
+                // A body PNG can still paint over an already printed footer.
+                if layout.footerRows.contains(where: { row in row.contains { $0.rect.intersects(image.rect) } }) {
+                    footerDrawings += anchor
+                    footerImages.append(id)
+                } else {
+                    text += anchor
+                }
+                guard text.utf8.count <= xmlLimit, footerDrawings.utf8.count <= xmlLimit else { throw large }
             }
+            let orientation = layout.width > layout.height ? "landscape" : "portrait"
+            let footerRef = try appendFooter(layout, drawings: footerDrawings, images: footerImages)
+            mixedSection = """
+                <w:sectPr>\(footerRef)<w:type w:val="nextPage"/><w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
+                <w:pgMar w:top="0" w:right="0" w:bottom="\(layout.bottomMargin)" w:left="0" w:header="0" w:footer="\(layout.footerDistance)" w:gutter="0"/></w:sectPr>
+                """
+            count += 1
             for shape in page.shapes {
                 try Task.checkCancellation()
                 drawingCount += 1
@@ -264,24 +278,39 @@ enum WordDocument {
             number == 1 ? "rIdFooter" : "rIdFooter\(number)"
         }
 
+        private func imageLink(_ number: Int) -> String {
+            let file = graphicCount > 0 ? "image\(number).png" : "page\(number).jpg"
+            return """
+                <Relationship Id="rId\(number)" Type="\(office)/image" Target="media/\(file)"/>
+                """
+        }
+
         /// An omitted reference inherits the previous section. After the first
         /// footer, even a page without footer text needs its own empty part.
-        private mutating func appendFooter(_ layout: WordLayout) throws -> String {
+        private mutating func appendFooter(_ layout: WordLayout, drawings: String, images: [Int]) throws -> String {
             guard !layout.footerRows.isEmpty || footerCount > 0 else { return "" }
             footerCount += 1
+            if !images.isEmpty {
+                footerGraphicIDs.formUnion(images)
+                let links = images.map(imageLink).joined()
+                try archive.add("word/_rels/footer\(footerCount).xml.rels",
+                                "<Relationships xmlns=\"\(rels)\">\(links)</Relationships>")
+            }
             var xml = """
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <w:ftr xmlns:w="\(word)">
+                <w:ftr \(namespaces)>
                 """
             if layout.footerRows.isEmpty { xml += spacer(20) }
-            for (row, placement) in zip(layout.footerRows, layout.footerPlacements) {
+            for (i, row) in layout.footerRows.enumerated() {
                 try Task.checkCancellation()
+                let placement = layout.footerPlacements[i]
                 if placement.before > 0 { xml += spacer(placement.before) }
                 let positions = row.map { max(0, Int(($0.rect.minX * layout.scale * 20).rounded())) }
                 let tabs = positions.dropFirst().map { "<w:tab w:val=\"left\" w:pos=\"\($0)\"/>" }.joined()
                 let stops = tabs.isEmpty ? "" : "<w:tabs>\(tabs)</w:tabs>"
                 xml += paragraphStart(placement.height, tabs: stops,
                                       alignment: "<w:ind w:left=\"\(positions[0])\"/>")
+                if i == 0 { xml += drawings }
                 for (index, line) in row.enumerated() {
                     let right = Int((line.rect.maxX * layout.scale * 20).rounded())
                     let cell = WordLayout.Cell(runs: [line], left: positions[index], right: right)
@@ -309,11 +338,12 @@ enum WordDocument {
             return "<w:footerReference w:type=\"default\" r:id=\"\(footerID(footerCount))\"/>"
         }
 
-        private func paragraphStart(_ height: Int, tabs: String = "", alignment: String = "", section: String = "") -> String {
+        private func paragraphStart(_ height: Int, tabs: String = "", alignment: String = "", section: String = "",
+                                    markSize: Int = 2) -> String {
             """
             <w:p><w:pPr><w:widowControl w:val="0"/>\(tabs)<w:snapToGrid w:val="0"/>
             <w:spacing w:before="0" w:after="0" w:line="\(height)" w:lineRule="exact"/>
-            \(alignment)<w:rPr><w:sz w:val="2"/></w:rPr>\(section)</w:pPr>
+                \(alignment)<w:rPr><w:sz w:val="\(markSize)"/></w:rPr>\(section)</w:pPr>
             """
         }
 
@@ -369,6 +399,41 @@ enum WordDocument {
             text += "</w:tbl>"
         }
 
+        /// Prefer an actual value to a heading. Look both above and below
+        /// the blank, skipping titles and other cells that span columns.
+        private func columnSamples(_ rows: ArraySlice<WordLayout.Row>, edges: [Int]) throws -> [WordLayout.Cell?] {
+            var samples = [WordLayout.Cell?](repeating: nil, count: edges.count - 1)
+            guard rows.contains(where: { $0.cells.count < samples.count }) else { return samples }
+            for row in rows where row.cells.count > 1 {
+                try Task.checkCancellation()
+                var column = 0
+                for cell in row.cells {
+                    while column + 2 < edges.count, edges[column + 1] <= cell.left { column += 1 }
+                    guard cell.right <= edges[column + 1] else { continue }
+                    if samples[column] == nil || (cell.endsInNumber && samples[column]?.endsInNumber == false) {
+                        samples[column] = cell
+                    }
+                }
+            }
+            return samples
+        }
+
+        // A one-point spacer is suitable between blocks, but clips newly
+        // typed values. Keep the row's leading and the column's writing edge.
+        private func emptyCell(_ column: Int, edges: [Int], sample: WordLayout.Cell?, height: Int, scale: CGFloat) -> String {
+            var alignment = ""
+            var size = min(1638, max(2, height / 12))
+            if let sample, let run = sample.runs.last {
+                let trailing = column > 0 && sample.endsInNumber
+                let side = trailing ? "right" : "left"
+                let indent = trailing ? edges[column + 1] - sample.right : sample.left - edges[column]
+                alignment = "<w:ind w:\(side)=\"\(indent)\"/><w:jc w:val=\"\(side)\"/>"
+                size = sample.halfPoints(run, height: height, scale: scale)
+            }
+            return cellStart(edges, columns: column..<(column + 1))
+                + paragraphStart(height, alignment: alignment, markSize: size) + "</w:p></w:tc>"
+        }
+
         private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int], shapes: [WordShape]) throws {
             // A page-wide rule can supply the matching editable outer edge.
             // Inset strokes and internal rules retain their exact DrawingML
@@ -388,6 +453,7 @@ enum WordDocument {
                 if abs(y - last.top - last.height) <= 1 { rules["bottom"] = rule }
             }
             try startTable(edges: edges, width: layout.width, padding: 0, border: #"w:val="nil""#, edgeRules: rules)
+            let samples = try columnSamples(layout.rows[range], edges: edges)
             for i in range {
                 try Task.checkCancellation()
                 let row = layout.rows[i]
@@ -412,7 +478,7 @@ enum WordDocument {
                 }
                 for cell in row.cells {
                     while column + 2 < edges.count, edges[column + 1] <= cell.left {
-                        text += cellStart(edges, columns: column..<(column + 1)) + spacer(20) + "</w:tc>"
+                        text += emptyCell(column, edges: edges, sample: samples[column], height: row.height, scale: layout.scale)
                         column += 1
                     }
                     let first = column
@@ -427,7 +493,7 @@ enum WordDocument {
                     column += 1
                 }
                 while column + 1 < edges.count {
-                    text += cellStart(edges, columns: column..<(column + 1)) + spacer(20) + "</w:tc>"
+                    text += emptyCell(column, edges: edges, sample: samples[column], height: row.height, scale: layout.scale)
                     column += 1
                 }
                 text += "</w:tr>"
@@ -481,12 +547,9 @@ enum WordDocument {
             _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat, spanningTitle: Bool = false,
             runFill: String? = nil
         ) throws {
-            let numeric = cell.runs.last.map {
-                $0.looksLikeAmount || $0.text.last?.isNumber == true
-            } ?? false
             // A lone amount in the right half of the page still needs right
             // alignment after bilingual rows split the label from the value.
-            let amount = numeric && (left > 0 || cell.left * 2 > right)
+            let amount = cell.endsInNumber && (left > 0 || cell.left * 2 > right)
             let label = cell.runs.map(\.text).joined().trimmingCharacters(in: .whitespaces)
             let span = max(1, right - left)
             // A short column title that ends on the same edge as the amounts
@@ -605,7 +668,7 @@ enum WordDocument {
                     """) : imageBody()
             let xml = """
                 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                <w:document xmlns:w="\(word)" xmlns:r="\(office)" xmlns:wp="\(drawing)/wordprocessingDrawing" xmlns:a="\(drawing)/main" xmlns:pic="\(drawing)/picture" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>
+                <w:document \(namespaces) xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body>
                 \(body)</w:body></w:document>
                 """
             guard xml.utf8.count <= xmlLimit else { throw large }
@@ -635,11 +698,8 @@ enum WordDocument {
             if !sizes.isEmpty || graphicCount > 0 || footerCount > 0 {
                 var links = "<Relationships xmlns=\"\(rels)\">"
                 if !sizes.isEmpty || graphicCount > 0 {
-                    for number in 1...(graphicCount > 0 ? graphicCount : count) {
-                        let file = graphicCount > 0 ? "image\(number).png" : "page\(number).jpg"
-                        links += """
-                            <Relationship Id="rId\(number)" Type="\(office)/image" Target="media/\(file)"/>
-                            """
+                    for number in 1...(graphicCount > 0 ? graphicCount : count) where !footerGraphicIDs.contains(number) {
+                        links += imageLink(number)
                     }
                 }
                 for index in 0..<footerCount {

@@ -18,6 +18,10 @@
 
 [23 个候选项目和使用边界](ConversionResearch.md)。WordDocument 复用原 ExcelWorkbook 的 ZIP 写入逻辑，只生成内部固定部件名和本地关系。Swift 读取器回查正文与校验值。Python 的 python-docx、PyMuPDF、Pillow、NumPy、openpyxl、Tesseract 和桌面 LibreOffice 仅在测试机用于检查文件，不作为 iOS 产品组件分发。测试环境工具的许可证不涵盖将它们嵌入应用。
 
+## 模拟器测试字形
+
+DocumentTests/CIDFontFixture.swift 内的“中”字仅由三个自绘轮廓组成，测试把这一个字形和对应的 Unicode 映射写入合成 PDF。无需读取、分发或嵌入苹果系统字体。开发者可用 Python 3.12 和 [fontTools 4.61.1](https://github.com/fonttools/fonttools/tree/4.61.1)（[MIT](https://github.com/fonttools/fonttools/blob/4.61.1/LICENSE)）运行 `python3 scripts/make-test-glyph.py` 复现字形。应用、扩展、CI 构建和测试均不依赖该工具。两种 IPA 均检查不包含该测试字形。
+
 ## 与原功能的关系
 
 已有硬件工具、媒体、CAD 与光学功能保持原有边界。充电工具参考 MiniWatts（Apache-2.0）。录音转写使用 whisper.cpp 及 ggml（MIT），模型按既有方式单独下载或导入。3D 处理使用 Three.js（MIT）、occt-import-js（LGPL-2.1）及 Open CASCADE（LGPL-2.1 与例外），保留[源码和重建说明](CAD.md)。光学数据采用 CC0，已有下载器相关代码的 parse-video、yt-dlp、file-type 来源和许可见 NOTICE。原工具的硬件接口、分发条款和外部内容授权需独立评估。当前目标是 iToolbox 个人开发构建，未审核 App Store 合规性。

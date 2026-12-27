@@ -1,7 +1,8 @@
 import Foundation
 import PDFKit
 
-/// A subset font may prevent matching its PDF bytes to a particular cell.
+/// A subset font may prevent matching its PDF bytes to a particular cell,
+/// or a mark in that cell may account for all of a glyph's apparent ink.
 /// For a limited class of plain documents, use two independent render
 /// controls in memory. Only the original page supplies Word content.
 final class PDFWordClipProof {
@@ -44,7 +45,7 @@ final class PDFWordClipProof {
               let index = try index(),
               let raw = index.encodedStream(length: input.length, flate: input.flate),
               let decoded = try PDFClipPayload.decode(raw, flate: input.flate),
-              let views = try PDFClipOperators.variants(decoded),
+              let views = try PDFClipOperators.variants(decoded, allowUnclippedText: true),
               views.withoutText != decoded else { return false }
 
         let position = original.index(for: page)
@@ -72,18 +73,19 @@ final class PDFWordClipProof {
         guard let compared = try control(views.unclipped), let other = compared.page(at: position),
               let probe = other.pageRef, page.numberOfCharacters == other.numberOfCharacters,
               let a = page.string, let b = other.string, a.utf16.elementsEqual(b.utf16),
-              try PDFTextVisibility.isUncovered(other),
-              try PDFTextVisibility.useNativeText(other) else { return false }
+              try PDFTextVisibility.isUncovered(other) else { return false }
         defer { withExtendedLifetime(compared) {} }
         for i in 0..<page.numberOfCharacters {
             if i.isMultiple(of: 256) { try Task.checkCancellation() }
             guard page.characterBounds(at: i) == other.characterBounds(at: i) else { return false }
         }
-        guard try Self.identicalPixels(ref, probe),
-              let suppressed = try control(views.withoutText),
-              let noText = suppressed.page(at: position)?.pageRef else { return false }
-        defer { withExtendedLifetime(suppressed) {} }
-        return try PDFWordClipInk.verify(page, against: probe, withoutText: noText)
+        return try PDFTextVisibility.verifyInkControl(other) {
+            guard try Self.identicalPixels(ref, probe),
+                  let suppressed = try control(views.withoutText),
+                  let noText = suppressed.page(at: position)?.pageRef else { return false }
+            defer { withExtendedLifetime(suppressed) {} }
+            return try PDFWordClipInk.verify(page, against: probe, withoutText: noText)
+        }
     }
 
     private static func stream(_ page: CGPDFPage) -> (stream: CGPDFStreamRef, length: Int, flate: Bool)? {

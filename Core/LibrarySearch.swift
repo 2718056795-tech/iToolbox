@@ -87,8 +87,11 @@ enum LibrarySearch {
     // Keep normal spacing for direct matches. Never merge unrelated Latin words or numbers.
     private static func excerpt(_ text: String, term: String, progress: Progress?) throws -> String? {
         try check(progress)
-        func fragment(_ source: String, _ needle: String) -> String? {
-            guard let range = source.range(of: needle, options: [.caseInsensitive, .widthInsensitive]) else { return nil }
+        func fragment(_ searchable: String, _ needle: String, original: String? = nil) -> String? {
+            guard let match = searchable.range(of: needle, options: [.caseInsensitive, .widthInsensitive]) else { return nil }
+            let source = original ?? searchable
+            // Only substitute single BMP scalars. Keep the source spelling in the excerpt.
+            guard let range = Range(NSRange(match, in: searchable), in: source) else { return nil }
             let start = source.index(range.lowerBound, offsetBy: -24, limitedBy: source.startIndex) ?? source.startIndex
             let end = source.index(range.lowerBound, offsetBy: 64, limitedBy: source.endIndex) ?? source.endIndex
             let body = source[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -96,9 +99,10 @@ enum LibrarySearch {
             return (start == source.startIndex ? "" : "…") + String(body.prefix(88)) + (end == source.endIndex ? "" : "…")
         }
         if let result = fragment(text, term) { return result }
-        guard term.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
-        func compact(_ input: String) throws -> String {
+        guard term.unicodeScalars.contains(where: { SearchIdeographs.scalar($0).properties.isIdeographic }) else { return nil }
+        func compact(_ input: String) throws -> (search: String, original: String?) {
             var output = ""
+            var original: String?
             var previousHan = false
             var space = false
             for (offset, scalar) in input.unicodeScalars.enumerated() {
@@ -107,15 +111,22 @@ enum LibrarySearch {
                     space = true
                     continue
                 }
-                let han = scalar.properties.isIdeographic
-                if space && !(previousHan && han) { output.append(" ") }
-                output.unicodeScalars.append(scalar)
+                let key = SearchIdeographs.scalar(scalar)
+                let han = key.properties.isIdeographic
+                if space && !(previousHan && han) {
+                    output.append(" ")
+                    original?.append(" ")
+                }
+                if key != scalar && original == nil { original = output }
+                output.unicodeScalars.append(key)
+                original?.unicodeScalars.append(scalar)
                 space = false
                 previousHan = han
             }
-            return output
+            return (output, original)
         }
-        return try fragment(compact(text), compact(term))
+        let normalized = try compact(text)
+        return try fragment(normalized.search, compact(term).search, original: normalized.original)
     }
 
     private enum Result { case found(Match), absent, noText, unsupported }

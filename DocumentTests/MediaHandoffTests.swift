@@ -106,6 +106,177 @@ final class MediaHandoffTests: XCTestCase {
     }
 
     @MainActor
+    func testPDFSnapshotStaysAvailableAcrossFormatChangesAndFailedReplacement() async throws {
+        var source: MediaFolder? = try MediaFolder()
+        weak var retained = source
+        let url = try XCTUnwrap(source).url.appending(path: "selection.pdf")
+        let bounds = CGRect(x: 0, y: 0, width: 180, height: 120)
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { pdf in
+            pdf.beginPage()
+            pdf.cgContext.setFillColor(UIColor.blue.cgColor)
+            pdf.cgContext.fill(bounds.insetBy(dx: 10, dy: 10))
+        }
+        let original = try Data(contentsOf: url)
+        let session = MediaSession()
+        session.usePDFSnapshot([url], retainedBy: try XCTUnwrap(source))
+        source = nil
+        await session.work?.value
+        XCTAssertNotNil(retained)
+        XCTAssertEqual(session.inputs.map(\.url), [url])
+        for format in [DocumentTool.png, .jpg, .long] {
+            session.resetResults()
+            let files = session.inputs
+            session.perform(importing: false) { folder, _ in
+                try await MediaProcessor.run(.fromPDF, files, nil, "", folder, pdfFormat: format)
+            }
+            await session.work?.value
+            let result = try XCTUnwrap(session.results.first)
+            XCTAssertEqual(result.files.count, 1)
+            let file = try XCTUnwrap(result.files.first)
+            XCTAssertEqual(file.url.pathExtension, format == .jpg ? "jpg" : "png")
+            let image = try XCTUnwrap(UIImage(contentsOfFile: file.url.path))
+            XCTAssertGreaterThan(image.size.width, image.size.height)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+        }
+        let bad = try MediaFolder()
+        let missing = bad.url.appending(path: "missing.pdf")
+        session.usePDFSnapshot([missing], retainedBy: bad)
+        await session.work?.value
+        XCTAssertNotNil(session.failure)
+        let issue = try XCTUnwrap(session.sourceIssue)
+        XCTAssertFalse(issue.contains(bad.url.lastPathComponent))
+        XCTAssertEqual(session.inputs.first?.sourceName, "selection.pdf")
+        session.resetResults()
+        XCTAssertEqual(session.sourceIssue, issue)
+        XCTAssertEqual(session.inputs.map(\.url), [url])
+        XCTAssertNotNil(retained)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
+    @MainActor
+    func testFailedPDFReplacementKeepsSourceAndWarningUntilSuccessfulImport() async throws {
+        let original = try directory().appendingPathComponent("原稿.PDF.tmp")
+        let replacement = try directory().appendingPathComponent("新稿.pdf")
+        let damaged = try directory().appendingPathComponent("损坏.pdf")
+        let size = CGRect(x: 0, y: 0, width: 100, height: 160)
+        for (file, color) in [(original, UIColor.red), (replacement, UIColor.blue)] {
+            let data = UIGraphicsPDFRenderer(bounds: size).pdfData { pdf in
+                pdf.beginPage()
+                pdf.cgContext.setFillColor(color.cgColor)
+                pdf.cgContext.fill(size)
+            }
+            try data.write(to: file)
+        }
+        try Data("invalid".utf8).write(to: damaged)
+        let session = MediaSession()
+        session.importPDFs([.picked(original, format: .pdf)])
+        await session.work?.value
+        let first = try XCTUnwrap(session.inputs.first)
+        XCTAssertEqual(first.sourceName, "原稿.PDF")
+        let originalBytes = try Data(contentsOf: original)
+        XCTAssertEqual(try Data(contentsOf: first.url), originalBytes)
+        session.perform(importing: false) { folder, _ in
+            try await MediaProcessor.run(.fromPDF, [first], nil, "", folder)
+        }
+        await session.work?.value
+        let repository = Repository(root: try directory())
+        let draft = try XCTUnwrap(session.results.first)
+        let saving = try XCTUnwrap(session.store(draft, name: "原稿备份", format: .png, repository: repository))
+        await saving.value
+        XCTAssertNil(session.exportFailure)
+        let png = try XCTUnwrap(session.results.first?.files.first?.url)
+        XCTAssertEqual(png.lastPathComponent, "原稿备份.png")
+        let savedBytes = try Data(contentsOf: png)
+        session.importPDFs(ImportItem.documents([replacement, damaged], format: .pdf))
+        await session.work?.value
+        let warning = try XCTUnwrap(session.sourceIssue)
+        XCTAssertTrue(warning.contains("损坏.pdf"))
+        XCTAssertTrue(warning.contains(tr("第 2 个文件", "File 2")))
+        XCTAssertTrue(warning.contains(tr("仍选用之前的文件", "previous selection")))
+        XCTAssertFalse(warning.contains(first.url.lastPathComponent))
+        XCTAssertEqual(session.inputs.map(\.url), [first.url])
+        XCTAssertEqual(session.inputs.first?.sourceName, "原稿.PDF")
+        XCTAssertEqual(session.results.first?.files.first?.url, png)
+        let retained = try XCTUnwrap(session.results.first)
+        XCTAssertTrue(retained.stored)
+        XCTAssertEqual(session.latestResultID, retained.id)
+        let share = try await retained.prepared(name: "")
+        XCTAssertEqual(share.files.map(\.url), [png])
+        XCTAssertEqual(try Data(contentsOf: png), savedBytes)
+        let diagnostic = "LOG " + UUID().uuidString
+        session.perform(importing: false) { _, _ in
+            throw NSError(domain: "Provider", code: 1, userInfo: [NSLocalizedDescriptionKey: diagnostic])
+        }
+        await session.work?.value
+        XCTAssertEqual(session.operationFailure, DocumentIssue.write.localizedDescription)
+        XCTAssertEqual(session.sourceIssue, warning)
+        XCTAssertNil(session.latestResultID)
+        XCTAssertTrue(session.results.first?.stored == true)
+        XCTAssertEqual(session.results.first?.files.first?.url, png)
+
+        session.resetResults() // the format picker switching to JPG
+        XCTAssertEqual(session.sourceIssue, warning)
+        XCTAssertTrue(session.results.isEmpty)
+        let inputs = session.inputs
+        session.perform(importing: false) { folder, _ in
+            try await MediaProcessor.run(.fromPDF, inputs, nil, "", folder, pdfFormat: .jpg)
+        }
+        await session.work?.value
+        XCTAssertNil(session.operationFailure)
+        XCTAssertEqual(session.sourceIssue, warning)
+        XCTAssertEqual(session.inputs.first?.sourceName, "原稿.PDF")
+        let jpg = try XCTUnwrap(session.results.first?.files.first?.url)
+        XCTAssertEqual(jpg.pathExtension, "jpg")
+        XCTAssertEqual(try Data(contentsOf: first.url), originalBytes)
+        XCTAssertEqual(session.latestResultID, session.results.first?.id)
+        session.perform(importing: false) { _, _ in throw CancellationError() }
+        await session.work?.value
+        XCTAssertNotNil(session.operationFailure)
+        XCTAssertEqual(session.sourceIssue, warning)
+        XCTAssertNil(session.latestResultID)
+        XCTAssertEqual(session.results.first?.files.first?.url, jpg)
+        XCTAssertNotNil(UIImage(contentsOfFile: jpg.path))
+
+        session.importPDFs([.picked(replacement, format: .pdf)])
+        await session.work?.value
+        XCTAssertNil(session.sourceIssue)
+        XCTAssertNil(session.failure)
+        XCTAssertTrue(session.results.isEmpty)
+        let current = try XCTUnwrap(session.inputs.first)
+        XCTAssertEqual(current.sourceName, "新稿.pdf")
+        XCTAssertEqual(try Data(contentsOf: current.url), try Data(contentsOf: replacement))
+        XCTAssertEqual(try Data(contentsOf: original), originalBytes)
+        XCTAssertEqual(try Data(contentsOf: png), savedBytes)
+    }
+
+    @MainActor
+    func testPDFSourceLabelsRejectStorageIDsPathsAndProviderDiagnostics() async throws {
+        let token = UUID().uuidString
+        for name in ["\(token).pdf", "选页-\(token).pdf", token.replacingOccurrences(of: "-", with: "") + ".pdf",
+                     "目录/内容.pdf", "../文档.pdf", "标题\n日志.pdf", "报告\u{202E}.pdf"] {
+            XCTAssertNil(PDFImageExport.displayName(name))
+        }
+        XCTAssertEqual(PDFImageExport.displayName("海岸📄.PDF"), "海岸📄.PDF")
+        let session = MediaSession()
+        let missing = try directory().appendingPathComponent(token + ".pdf")
+        session.importPDFs([.picked(missing, format: .pdf)])
+        await session.work?.value
+        let unavailable = try XCTUnwrap(session.sourceIssue)
+        XCTAssertFalse(unavailable.contains(token))
+        XCTAssertFalse(unavailable.contains(missing.deletingLastPathComponent().path))
+        XCTAssertTrue(unavailable.contains(ImportFailure.unavailable.localizedDescription))
+
+        session.importSources(.fromPDF, count: 1) { _, _ in
+            throw NSError(domain: "Provider", code: 1, userInfo: [NSLocalizedDescriptionKey: "LOG \(token)"])
+        }
+        await session.work?.value
+        let failure = try XCTUnwrap(session.sourceIssue)
+        XCTAssertFalse(failure.contains(token))
+        XCTAssertFalse(failure.contains("LOG"))
+        XCTAssertTrue(session.inputs.isEmpty)
+    }
+
+    @MainActor
     func testNamedExportsUseTheSameFilesForPreviewShareAndLocalCopies() async throws {
         let source = try directory().appendingPathComponent("two-pages.pdf")
         let bounds = CGRect(x: 0, y: 0, width: 110, height: 160)

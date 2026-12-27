@@ -153,7 +153,7 @@ struct PDFWorkspace: View {
         }
         .sheet(item: $session.output) { PDFOutputView(export: $0) }
         .sheet(item: $session.action) { request in
-            Composer(launch: request).environment(DocumentLibrary())
+            PDFContinuation(request: request)
         }
         .sheet(item: $session.toolLaunch) { launch in
             NavigationStack {
@@ -384,18 +384,10 @@ struct PDFWorkspace: View {
                             }
                         }
                         Section("格式转换") {
-                            Button { session.export(.images) } label: {
-                                Label(PDFOutput.images.rawValue, systemImage: "photo.stack")
+                            Button { session.prepare(.png) } label: {
+                                Label(tr("PDF 转图片", "PDF to Images"), systemImage: "photo.stack")
                             }
                             .accessibilityIdentifier("pdf-export-images")
-                            Button { session.prepare(.jpg) } label: {
-                                Label(DocumentTool.jpg.name, systemImage: DocumentTool.jpg.symbol)
-                            }
-                            .accessibilityIdentifier("pdf-export-jpg")
-                            Button { session.prepare(.long) } label: {
-                                Label(DocumentTool.long.name, systemImage: DocumentTool.long.symbol)
-                            }
-                            .accessibilityIdentifier("pdf-export-long")
                             Button { session.prepare(.word) } label: { Label("PDF 转 Word", systemImage: "doc.text") }
                                 .accessibilityIdentifier("pdf-export-word")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
@@ -528,7 +520,11 @@ private struct PDFOutputView: View {
                     }
                     if !export.files.isEmpty && export.files.allSatisfy({ $0.url.isPDF }) {
                         Menu {
-                            ForEach([DocumentTool.compress,.crop,.watermark,.sign,.long,.jpg,.store]) { tool in
+                            Button(tr("PDF 转图片", "PDF to Images"), systemImage: "photo.stack") {
+                                request = DocumentLaunch(tool: .png, files: export.files.map(\.url),
+                                                         sourceFolder: export.folder)
+                            }
+                            ForEach([DocumentTool.compress,.crop,.watermark,.sign,.store]) { tool in
                                 Button(tool.name, systemImage:tool.symbol) {
                                     request = DocumentLaunch(tool:tool,files:export.files.map(\.url))
                                 }
@@ -555,7 +551,24 @@ private struct PDFOutputView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.accessibilityIdentifier("pdf-output-close") } }
         }
         .presentationDetents([.medium, .large])
-        .sheet(item:$request) { launch in Composer(launch:launch).environment(DocumentLibrary()) }
+        .sheet(item: $request) { PDFContinuation(request: $0) }
         .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url)) }
+    }
+}
+
+/// Share the same format selector, previews and save actions as the
+/// standalone PDF-to-images tool, retaining the exact page snapshot.
+private struct PDFContinuation: View {
+    let request: DocumentLaunch
+
+    var body: some View {
+        if [.png, .jpg, .long].contains(request.tool) {
+            NavigationStack {
+                MediaWorkbench(pdfSelection: request)
+                    .navigationTitle(tr("PDF 转图片", "PDF to Images"))
+            }
+        } else {
+            Composer(launch: request).environment(DocumentLibrary())
+        }
     }
 }

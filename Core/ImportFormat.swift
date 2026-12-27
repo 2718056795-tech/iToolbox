@@ -9,20 +9,19 @@ enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, zemax, codeV
     case localFiles, tableSources, zipArchive
 
-    // Let Files prepare a temporary copy for a document. ImportItem also
-    // handles the scoped URLs returned by hosts that ignore the request.
-    var requestDocumentCopy: Bool {
+    // ImportItem can handle either a temporary copy or a scoped URL.
+    // A host may override the mode in either direction.
+    var supportsDocumentCopy: Bool {
         switch self {
         case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive: return true
         case .audiovisual, .images, .movies, .whisperModel, .localFiles, .tableSources, .zipArchive: return false
         }
     }
 
-    // A single tap may leave Files visible with no delegate callback.
-    // Offer explicit confirmation in both transfer modes. Single-file tools
-    // still validate the delegate result before replacing their current file.
-    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
-        !folder && !singleTap && (multiple || self == .documents || self == .pdf)
+    // Notes starts with a real single-file picker. Use the explicit Open
+    // confirmation only when the user retries through the copy path.
+    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, copying: Bool) -> Bool {
+        !folder && !singleTap && (multiple || self == .pdf || (self == .documents && copying))
     }
 
     var label: String {
@@ -123,7 +122,8 @@ enum ImportFormat: Sendable, Equatable {
         case .codeV:
             throw ImportFailure.message("请选择 .seq 文件。读取 .zmx 文件请切换到 Zemax。")
         case .drive:
-            throw DriveFileError.unsupported
+            guard url.isFileURL else { throw DriveFileError.unsupported }
+            try DriveFile.validateName(url.lastPathComponent)
         default:
             throw ImportFailure.message("这里只能导入\(label)文件。")
         }
@@ -136,15 +136,16 @@ enum ImportFormat: Sendable, Equatable {
         // A host may return a temporary copy even for an in-place request.
         // Recovery is about the returned name, independent of asCopy. Generic
         // file transfers must preserve a literal .tmp or .temp suffix.
-        let recover = requestDocumentCopy || self == .images || self == .tableSources || self == .zipArchive
+        let recover = supportsDocumentCopy || self == .images || self == .tableSources || self == .zipArchive
         if recover, self != .drive, !url.hasDirectoryPath {
             let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
             let candidate = temporary ? url.deletingPathExtension() : url
             if temporary, accepts(candidate) { return candidate }
-            if candidate.pathExtension.isEmpty, self == .pdf || self == .documents {
-                // OpenedImport checks the actual header before writing even
-                // one byte. PDFKit must still validate the complete document.
-                return candidate.appendingPathExtension("pdf")
+            if candidate.pathExtension.isEmpty {
+                // Defer content checks to the worker holding the selected
+                // handle. A missing suffix alone never identifies a note.
+                if self == .documents { return candidate }
+                if self == .pdf { return candidate.appendingPathExtension("pdf") }
             }
         }
         try validate(url)
@@ -162,35 +163,63 @@ enum ImportFormat: Sendable, Equatable {
         case .drive: return DriveRequest.fileLimit / 1_048_576
         case .documents:
             switch file.pathExtension.lowercased() {
-            case "pdf": return 128
+            // Until an anonymous selection is identified, cap it at the
+            // largest supported type. Recheck before copying a DOCX.
+            case "", "pdf": return 128
             case "docx": return 32
             default: return 4
             }
         default: return nil
         }
     }
+
+    func checkSize(_ bytes: Int64, for file: URL) throws {
+        if let limit = megabyteLimit(for: file), bytes > Int64(limit) * 1_048_576 {
+            throw ImportFailure.message("此类文件最多支持 \(limit) MB，请先拆分文件。")
+        }
+    }
 }
 
-/// Prefer a copy. If the provider never handed off a URL, allow the user
-/// to reopen explicitly and try scoped access instead. Never retry in secret.
+/// Notes reads one scoped file into its own local copy. Other eligible
+/// tools start with a provider copy. Change modes only on explicit reopen
+/// after an unanswered request or an unreadable source, never retry in
+/// the background.
 struct PickerTransfer {
-    private var unanswered: ImportFormat?
+    /// Shared only by the files of one picker response. A worker can report
+    /// a lost read after the delegate returned. Keep no URL or grant here.
+    final class ReadStatus: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lost = false
+
+        var failed: Bool { lock.withLock { lost } }
+        func markFailed() { lock.withLock { lost = true } }
+    }
+
+    private var primary: ImportFormat?
+    private var read: ReadStatus?
 
     mutating func begin(_ format: ImportFormat, folder: Bool) -> Bool {
-        guard !folder && format.requestDocumentCopy else {
-            unanswered = nil
+        // No response, or a URL that failed on the worker. Detach the old
+        // status before presenting so late failures cannot affect this pick.
+        let retry = primary == format && (read?.failed ?? true)
+        read = nil
+        guard !folder && format.supportsDocumentCopy else {
+            primary = nil
             return false
         }
-        let retry = unanswered == format
-        unanswered = retry ? nil : format
-        return !retry
+        primary = retry ? nil : format
+        return format == .documents ? retry : !retry
     }
 
     // Files reports the same cancellation when a user dismisses an empty
     // picker or a stuck copy. On their next explicit selection, try the
     // other transfer, including in Notes. Both paths create a private copy.
-    mutating func finish(receivedURL: Bool) {
-        if receivedURL { unanswered = nil }
+    @discardableResult
+    mutating func finish(receivedURL: Bool) -> ReadStatus? {
+        guard receivedURL, primary != nil else { return nil }
+        let status = ReadStatus()
+        read = status
+        return status
     }
 }
 

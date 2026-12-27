@@ -4,6 +4,7 @@ This script does not run in the app. Supply only test outputs, never personal do
 """
 from pathlib import Path
 from zipfile import ZipFile
+from xml.etree import ElementTree
 from io import BytesIO
 import csv
 import re
@@ -500,6 +501,44 @@ def word_visibility():
 
 
 @check
+def word_clip_controls():
+    # One Unicode mapping, three different amounts of ink. A rule on the
+    # baseline must not authenticate an invisible or partly clipped glyph.
+    for case in ("cell", "half", "thin"):
+        stem = "clip-" + case
+        with pdf(stem + ".pdf", 1) as source:
+            assert source[0].get_text().count("中") == 1, case
+            assert any(f[2] == "Type0" and f[3] == "ITBFixtureGlyph-Regular"
+                       and source.extract_font(f[0])[-1] for f in source[0].get_fonts()), case
+            pixels = raster(source, scale=4)
+        with ZipFile(root/(stem + ".docx")) as doc:
+            assert doc.testzip() is None
+            assert not any(n.lower().endswith(".pdf") for n in doc.namelist()), case
+            xml = [ElementTree.fromstring(doc.read(n)) for n in doc.namelist() if n.endswith((".xml", ".rels"))]
+            content = "".join("".join(part.itertext()) for part in xml)
+            if case == "cell":
+                assert content.count("中") == 1 and "17.25" in content and "VISIBLE" in content, case
+                continue
+            assert "中" not in content
+            assert not any("中" in v for p in xml for e in p.iter() for v in e.attrib.values())
+            media = [n for n in doc.namelist() if n.startswith("word/media/") and not n.endswith("/")]
+            assert len(media) == 1, case
+            with Image.open(BytesIO(doc.read(media[0]))) as img:
+                rgba = img.convert("RGBA")
+                assert rgba.getchannel("A").getextrema() == (255, 255), case
+                actual = np.asarray(rgba.convert("L").resize((320*4, 180*4), Image.Resampling.LANCZOS))
+            # Exclude the horizontal rule at y=117..118 (top-down).
+            for x1, x2 in [(31, 45), (46, 57)]:
+                roi = np.s_[4*100:4*116, 4*x1:4*x2]
+                expected_ink = (pixels[roi][:, :, 0] < 128).sum()
+                actual_ink = (actual[roi] < 128).sum()
+                if case == "half" and x1 == 31:
+                    assert expected_ink > 90 and .65 < actual_ink / expected_ink < 1.35, case
+                else:
+                    assert expected_ink == 0 and actual_ink < 6, case
+
+
+@check
 def hidden_amount_symbols():
     for case, x0, x1 in [("minus", 24, 32), ("first", 32, 45), ("digit", 45, 59),
                          ("period", 72, 78), ("clip", 72, 78), ("clip-minus", 24, 32), ("form", 24, 32),
@@ -599,6 +638,124 @@ def word_bands():
     reopened = Document(modified)
     assert reopened.tables[0].cell(2, 1).text == "REVISED"
     assert reopened.tables[0].cell(3, 1).text == "56.25"
+
+
+@check
+def compression_keeps_vectors():
+    assert (root/"vector-result.pdf").stat().st_size <= (root/"vector-source.pdf").stat().st_size
+    for name in ("vector-source.pdf", "vector-result.pdf"):
+        with fitz.open(root/name) as doc:
+            assert len(doc) == 2 and not doc.is_repaired
+            for index, page in enumerate(doc):
+                paths = page.get_drawings()
+                assert any(abs((p.get("width") or 0) - .25) < .015 and
+                           abs(p["rect"].width - 360) < .5 and abs(p["rect"].y0 - 140) < .5
+                           for p in paths), (name, index, "0.25 pt line")
+                assert any(p.get("fill") and abs(p["rect"].width - 75) < .5 and
+                           abs(p["rect"].height - 31) < .5 for p in paths), (name, index, "rectangle")
+                rgb = raster(doc, index)
+                assert tuple(rgb.shape[:2]) == (560, 420)
+                assert rgb[212, 86, 0] > 195 and rgb[212, 86, 1] < 70
+                if index:
+                    assert rgb[76, 91, 2] > 195 and rgb[76, 91, 0] < 70
+                else:
+                    assert rgb[76, 91].min() > 240
+
+
+def ledger_mark(rgb):
+    # Check the preview only. The navigation buttons, segmented selector
+    # and bottom share button can be blue even when the page is blank.
+    h, w = rgb.shape[:2]
+    body = rgb[int(.19*h):int(.77*h), int(.02*w):int(.98*w)]
+    r, g, b = np.moveaxis(body.astype(np.int16), 2, 0)
+    pink = (r > 145) & (r-g > 48) & (r-b > 32)
+    blue = (b > 115) & (b-g > 42) & (b-r > 78)
+    # The synthetic logo is two adjacent squares, translucent red and
+    # opaque blue in that order. Require a contiguous patch in both axes.
+    size = max(4, w // 170)
+    def patches(mask):
+        integral = np.pad(mask, ((1, 0), (1, 0))).cumsum(0, dtype=np.int32).cumsum(1, dtype=np.int32)
+        count = integral[size:, size:] + integral[:-size, :-size]
+        count -= integral[:-size, size:] + integral[size:, :-size]
+        return count * 10 >= size * size * 9
+    left, right = patches(pink), patches(blue)
+    if not left.any() or not right.any():
+        return False
+    # Looking right at most one logo width avoids matching isolated icons.
+    total = np.pad(right, ((0, 0), (1, 0))).cumsum(1, dtype=np.int32)
+    y, x = np.nonzero(left)
+    return bool((total[y, np.minimum(x + w // 7, right.shape[1])] >
+                 total[y, np.minimum(x + size, right.shape[1])]).any())
+
+
+@check
+def word_preview_graphics():
+    missing = []
+    for name in ("LedgerSource", "LedgerBeforeSaving", "Ledger"):
+        screenshot = image("iToolbox-Workshop-" + name + ".png")
+        if not ledger_mark(screenshot):
+            missing.append(name)
+    assert not missing, "Ledger graphic missing in " + ", ".join(missing)
+
+
+@check
+def word_graphic_signs():
+    with ZipFile(root/"signs.docx") as archive:
+        assert archive.testzip() is None
+        xml = ElementTree.fromstring(archive.read("word/document.xml"))
+        text = "".join(xml.itertext())
+        assert "21.75" in text and "-43.62" in text
+        assert "17.25" not in text and "38.64" not in text
+        assert any(name.startswith("word/media/") for name in archive.namelist())
+        # Exact native values, including the sign, in reading order. Ignore
+        # DrawingML coordinates, which can also contain individual digits.
+        native = "".join(t.text or "" for t in xml.findall(".//{*}t"))
+        assert "".join(native.split()) == (
+            "VectorBitmapPositiveUSD21.75NegativeUSD-43.62SingleCurrencyDollarFaded"
+            "Columns12DrawnPlusExplicitUSD+76.10Plain71,234.56"), native
+
+        # Reassemble only the embedded PNGs at their page anchors. A logo,
+        # unused media part or positive text layered over a missing sign
+        # cannot count as a protected amount.
+        links = ElementTree.fromstring(archive.read("word/_rels/document.xml.rels"))
+        targets = {link.get("Id"): link.get("Target") for link in links}
+        canvas = Image.new("L", (595 * 4, 842 * 4), 255)
+        for anchor in xml.findall(".//{*}anchor"):
+            blip = anchor.find(".//{*}blip")
+            if blip is None:
+                continue
+            key, = [value for name, value in blip.attrib.items() if name.endswith("}embed")]
+            path = targets[key]
+            assert path.startswith("media/") and path.endswith(".png")
+            x, y = [round(int(v.text) * 4 / 12700) for v in anchor.findall(".//{*}posOffset")]
+            extent = anchor.find("{*}extent")
+            size = tuple(round(int(extent.get(k)) * 4 / 12700) for k in ("cx", "cy"))
+            assert 0 < size[0] <= canvas.width and 0 < size[1] <= canvas.height
+            with Image.open(BytesIO(archive.read("word/" + path))) as png:
+                tile = png.convert("RGBA").resize(size)
+                canvas.paste(tile.convert("L"), (x, y), tile.getchannel("A"))
+        art = np.asarray(canvas)
+    with pdf("signs.pdf", 1) as source:
+        original = source[0].get_text()
+        assert "17.25" in original and "38.64" in original
+        ink = raster(source, scale=4)[:, :, 0]
+        for y, x, amount in [(140, 278.5, "17.25"), (200, 278.5, "38.64"), (380, 282, "3"),
+                             (440, 277.8, "49.81"), (500, 276.5, "57.06"), (560, 278.5, "62.94"),
+                             (620, 294, "31.48"), (680, 278.5, "54.39")]:
+            left = round(4 * x)
+            mark = art[4*y-40:4*y-4, left:left+28] < (210 if y == 560 else 110)
+            assert (mark.sum(axis=1) >= 18).sum() >= 3, (amount, "horizontal stroke")
+            assert ((mark[:, 8:20].sum(axis=0) >= 18).sum() >= 3) == (y == 680), (amount, "vertical stroke")
+            # This fixture uses Helvetica at 18 pt. Ask the source PDF for
+            # each digit's actual box, including the one-character total.
+            glyphs = source[0].get_text("rawdict", clip=fitz.Rect(x + 4, y - 24, 365, y + 9))
+            chars = [c for b in glyphs["blocks"] for line in b.get("lines", [])
+                     for span in line["spans"] for c in span["chars"] if not c["c"].isspace()]
+            assert "".join(c["c"] for c in chars) == amount
+            for c in chars:
+                x0, _, x1, _ = c["bbox"]
+                cell = np.s_[4*y-64:4*y+4, round(x0*4):round(x1*4)]
+                assert (art[cell] < 150).sum() >= (ink[cell] < 150).sum() * .5 > 0, (amount, c["c"])
 
 
 @check

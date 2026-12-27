@@ -34,30 +34,111 @@ enum ArchiveEngine {
 
     static func run(_ urls: [URL], into folder: URL, extract: Bool, progress: Progress) throws -> [URL] {
         if extract {
-            return try unpack(urls, into: folder, progress: progress, preserveFolders: false).files
+            return try extractBatch(urls, into: folder, progress: progress, preserveFolders: false).product.files
         }
+        return try pack(urls, into: folder, progress: progress)
+    }
+
+    /// A workflow can retry compression after the source ZIP has gone away.
+    /// Keep only checked members, including explicit directories, in archive
+    /// order. Never discover files by recursively scanning a job directory.
+    struct Tree {
+        fileprivate let root: URL
+        fileprivate let resolvedRoot: [String]
+        fileprivate var items: [(url: URL, member: ArchiveDirectory.Member)] = []
+
+        fileprivate func name(at index: Int) throws -> String {
+            let (source, member) = items[index]
+            let parts = source.pathComponents
+            let base = root.pathComponents
+            guard parts.starts(with: base) else { throw rejected }
+            let relative = parts.dropFirst(base.count)
+            let directory = member.size == 0
+            let path = relative.joined(separator: "/") + (directory ? "/" : "")
+            guard relative.count <= 32, path.utf8.count <= 1_024 else {
+                throw DocumentIssue("合并后 ZIP 路径过长或超过 32 层，请缩短路径或分批处理。",
+                                    "The combined ZIP path is too long or exceeds 32 levels. Shorten it or split the batch.")
+            }
+            _ = try components(path, directory: directory)
+            // Check each implicit parent as well as the leaf. Resolving the
+            // final path alone could hide a link to an equivalent spelling.
+            var parent = root
+            for part in relative.dropLast() {
+                parent = parent.appending(component: part, directoryHint: .isDirectory)
+                try checkDirectory(parent)
+            }
+            let attributes = try DocumentDisk.fm.attributesOfItem(atPath: source.path)
+            let type = attributes[.type] as? FileAttributeType
+            if directory {
+                guard type == .typeDirectory else { throw rejected }
+            } else {
+                guard type == .typeRegular, (attributes[.size] as? NSNumber)?.intValue == member.size else {
+                    throw rejected
+                }
+            }
+            return path
+        }
+    }
+
+    private static func checkDirectory(_ folder: URL) throws {
+        guard folder.isFileURL,
+              try DocumentDisk.fm.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType == .typeDirectory
+        else { throw rejected }
+    }
+
+    static func pack(_ urls: [URL], into folder: URL, progress: Progress, tree: Tree? = nil) throws -> [URL] {
         guard !urls.isEmpty else { throw rejected }
         try PDFProcessor.check(progress)
-        progress.totalUnitCount = Int64(urls.count)
+        try checkDirectory(folder)
+        if let tree {
+            try checkDirectory(tree.root)
+            guard tree.items.filter({ $0.member.size > 0 }).map(\.url) == urls,
+                  tree.root.resolvingSymlinksInPath().pathComponents == tree.resolvedRoot,
+                  !folder.resolvingSymlinksInPath().pathComponents.starts(with: tree.resolvedRoot) else { throw rejected }
+        }
+        let sources = tree?.items.map(\.url) ?? urls
+        progress.totalUnitCount = Int64(sources.count)
         progress.completedUnitCount = 0
         let url = folder.appending(path: "Archive.zip")
         var created = false
         var complete = false
+        var paths = [String]()
         defer { if created && !complete { DocumentDisk.clean(url) } }
         do {
             let archive = try Archive(url: url, accessMode: .create)
             created = true
             var nextSuffix = [String: Int]()
-            for source in urls {
+            for (index, source) in sources.enumerated() {
                 try PDFProcessor.check(progress)
-                _ = try source.bytes()
-                let name = try entryName(source.lastPathComponent, nextSuffix: &nextSuffix)
+                let name: String
+                if let tree {
+                    name = try tree.name(at: index)
+                    paths.append(name)
+                } else {
+                    _ = try source.bytes()
+                    name = try entryName(source.lastPathComponent, nextSuffix: &nextSuffix)
+                }
                 try archive.addEntry(with: name, fileURL: source, compressionMethod: .deflate)
                 try PDFProcessor.check(progress)
                 progress.completedUnitCount += 1
             }
         }
-        guard try Array(Archive(url: url, accessMode: .read)).count == urls.count else { throw DocumentIssue.write }
+        let entries = try Array(Archive(url: url, accessMode: .read))
+        guard entries.count == sources.count else { throw DocumentIssue.write }
+        if let tree {
+            // Check the CRC computed during compression, including on retry
+            // where a damaged file can still have the original byte count.
+            var directory = ArchiveDirectory()
+            let written = try directory.inspect(url) { try PDFProcessor.check(progress) }
+            guard written.count == tree.items.count else { throw rejected }
+            for (index, entry) in entries.enumerated() {
+                let expected = tree.items[index].member
+                guard entry.path(using: .utf8).utf8.elementsEqual(paths[index].utf8),
+                      entry.type == (expected.size == 0 ? .directory : .file),
+                      written[index].size == expected.size, written[index].checksum == expected.checksum
+                else { throw rejected }
+            }
+        }
         try PDFProcessor.check(progress)
         complete = true
         return [url]
@@ -66,11 +147,11 @@ enum ArchiveEngine {
     /// Files retain archive order for previews and workflows. The export
     /// folder contains only the extracted tree, never the source ZIPs.
     static func unpack(_ urls: [URL], into folder: URL, progress: Progress) throws -> DocumentProduct {
-        try unpack(urls, into: folder, progress: progress, preserveFolders: true)
+        try extractBatch(urls, into: folder, progress: progress).product
     }
 
-    private static func unpack(_ urls: [URL], into folder: URL, progress: Progress,
-                               preserveFolders: Bool) throws -> DocumentProduct {
+    static func extractBatch(_ urls: [URL], into folder: URL, progress: Progress,
+                             preserveFolders: Bool = true) throws -> (product: DocumentProduct, tree: Tree) {
         try PDFProcessor.check(progress)
         guard folder.isFileURL, !urls.isEmpty, urls.count <= ArchiveDirectory.entryLimit else { throw rejected }
         let info = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -88,6 +169,8 @@ enum ArchiveEngine {
         let fallback = tr("解压文件", "Extracted")
         let title = grouped ? fallback : ((try? DocumentDisk.safe(urls[0].stem)) ?? fallback)
         let root = try stage.child(title)
+        var tree = Tree(root: root.url, resolvedRoot: root.url.resolvingSymlinksInPath().pathComponents)
+        var explicitDirectories = Set<URL>()
         var names = [String: Int]()
         var directory = ArchiveDirectory()
         var output = [URL]()
@@ -131,8 +214,12 @@ enum ArchiveEngine {
                         let file = try parent.newFile(leaf)
                         try write(entry, from: archive, to: file, size: member.size, progress: progress)
                         output.append(file)
+                        tree.items.append((file, member))
                     } else {
                         guard member.size == 0, member.checksum == 0 else { throw rejected }
+                        if preserveFolders, explicitDirectories.insert(parent.url).inserted {
+                            tree.items.append((parent.url, member))
+                        }
                     }
                 }
                 guard seen == members.count, output.count > start else { throw rejected }
@@ -157,7 +244,7 @@ enum ArchiveEngine {
         var product = DocumentProduct(files: output)
         product.archiveFolder = hasTree ? root.url : nil
         complete = true
-        return product
+        return (product, tree)
     }
 
     private static func components(_ name: String, directory: Bool) throws -> [String] {
@@ -194,7 +281,9 @@ enum ArchiveEngine {
     /// by this extraction. No path or file attributes from the ZIP are applied.
     private final class Folder {
         let url: URL
-        private var directories = [String: Folder]()
+        // A ZIP identifies a parent by its exact spelling. String equality
+        // folds NFC and NFD, which is correct only when reserving disk names.
+        private var directories = [Data: Folder]()
         private var directoryKeys = Set<String>()
         private var nextSuffix = [String: Int]()
 
@@ -205,14 +294,15 @@ enum ArchiveEngine {
         }
 
         func child(_ name: String) throws -> Folder {
-            if let existing = directories[name] { return existing }
+            let spelling = Data(name.utf8)
+            if let existing = directories[spelling] { return existing }
             let key = name.lowercased()
             guard nextSuffix[key] == nil || directoryKeys.contains(key) else { throw rejected }
             // Keep "Reports" and "reports" distinct even on a case-insensitive volume.
             let unique = try entryName(name, directory: true, nextSuffix: &nextSuffix)
             let folder = try Folder(parent: url, name: unique)
             directoryKeys.insert(unique.lowercased())
-            directories[name] = folder
+            directories[spelling] = folder
             return folder
         }
 

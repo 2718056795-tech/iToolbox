@@ -41,17 +41,14 @@ enum DocumentDisk {
     }
     static func job() throws -> URL { try directory(scratch.appending(path: UUID().uuidString)) }
     static func clean(_ url: URL) { try? fm.removeItem(at: url) }
-    private static let nameLimit = 219
+    private static let nameLimit = DocumentFilename.limit
     private static let invalidName = DocumentIssue("请输入有效文件名。", "Enter a valid filename.")
     private static let nameTooLong = DocumentIssue(
         "文件名过长。请缩短名称，连同序号和扩展名最多 \(nameLimit) 个 UTF-8 字节。",
         "Filename too long. Shorten it to \(nameLimit) UTF-8 bytes or fewer, including the number and extension.")
 
     private static func checkedComponent(_ name: String) throws -> String {
-        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, value.unicodeScalars.first != ".",
-              name.rangeOfCharacter(from: .controlCharacters.union(CharacterSet(charactersIn: "/:\\"))) == nil
-        else { throw invalidName }
+        guard let value = try? DocumentFilename.component(name) else { throw invalidName }
         return value
     }
     static func safe(_ name: String) throws -> String {
@@ -60,53 +57,67 @@ enum DocumentDisk {
         return value
     }
 
-    private static func shortened(_ base: String, budget: Int) throws -> String {
-        // A previous stage may already have disambiguated the input PDF.
-        let ordinal = base.range(of: #" \([1-9][0-9]*\)$"#, options: .regularExpression)
-            .map { String(base[$0]) } ?? ""
-        var remaining = budget - ordinal.utf8.count
-        guard remaining > 0 else { throw invalidName }
-        let prefix = base.dropLast(ordinal.count).prefix { character in
-            remaining -= character.utf8.count
-            return remaining >= 0
-        }.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prefix.isEmpty else { throw invalidName }
-        return prefix + ordinal
+    static func available(_ folder: URL, _ name: String, _ ext: String, excluding names: Set<String> = [],
+                          generated: Bool = false, suffix: String = "") throws -> URL {
+        do {
+            let candidate = try DocumentFilename.available(name, ext, suffix: suffix, generated: generated) { candidate in
+                names.contains(candidate.lowercased()) || fm.fileExists(atPath: folder.appendingPathComponent(candidate).path)
+            }
+            return folder.appendingPathComponent(candidate)
+        } catch DocumentFilename.Failure.tooLong { throw nameTooLong }
+        catch { throw invalidName }
     }
 
-    static func available(_ folder: URL, _ name: String, _ ext: String, excluding names: Set<String> = [],
-                          generated: Bool = false) throws -> URL {
-        // Check the entire original before shortening, including any discarded tail.
-        var base = try checkedComponent(name)
-        if !ext.isEmpty {
-            guard try checkedComponent(ext) == ext else { throw invalidName }
-        }
-        let ending = ext.isEmpty ? "" : "." + ext
-        var i = 1
-        while true {
-            let suffix = (i == 1 ? "" : " (\(i))") + ending
-            let budget = nameLimit - suffix.utf8.count
-            if base.utf8.count > budget {
-                guard generated else { throw nameTooLong }
-                base = try shortened(base, budget: budget)
+    /// Name one PDF's generated images or text inside its fresh export job.
+    /// The caller owns the job and discards it as a unit on failure or cancellation.
+    static func namePDFExports(_ files: [URL], stem: String, in folder: URL, progress: Progress,
+                               excluding names: Set<String> = []) throws -> [URL] {
+        guard folder.isFileURL, !files.isEmpty else { throw DocumentIssue.write }
+        let root = folder.resolvingSymlinksInPath().pathComponents
+        return try files.enumerated().map { index, file in
+            try PDFProcessor.check(progress)
+            guard file.isFileURL, ["jpg", "jpeg", "png", "txt"].contains(file.pathExtension.lowercased())
+            else { throw DocumentIssue.invalid }
+            let parent = file.deletingLastPathComponent().resolvingSymlinksInPath().pathComponents
+            guard parent.starts(with: root) else { throw DocumentIssue.invalid }
+            _ = try file.bytes()
+            let suffix = files.count > 1 ? String(format: "-%03d", index + 1) : ""
+            if parent == root, file.stem == stem + suffix, file.lastPathComponent.utf8.count <= nameLimit,
+               !names.contains(file.lastPathComponent.lowercased()) {
+                _ = try safe(file.lastPathComponent)
+                return file
             }
-            let candidate = try safe(base + suffix)
-            let file = folder.appendingPathComponent(candidate)
-            if !names.contains(file.lastPathComponent.lowercased()), !fm.fileExists(atPath: file.path) { return file }
-            i += 1
+            let target = try available(folder, stem, file.pathExtension, excluding: names,
+                                       generated: true, suffix: suffix)
+            try fm.moveItem(at: file, to: target)
+            return target
         }
     }
-    static func importDestination(_ name: String, into folder: URL, excluding reserved: Set<String>) throws -> URL {
+
+    static func importDestination(_ name: String, into folder: URL, excluding reserved: Set<String>,
+                                  copiedExtension: String? = nil) throws -> URL {
+        // An unnamed import can borrow the private copy's extension, never
+        // its UUID. Don't treat controls, hidden names or paths as blanks.
+        if let ext = copiedExtension {
+            let rest = name.unicodeScalars.drop { $0.properties.generalCategory == .spaceSeparator }
+            let blankStem = rest.startIndex != name.startIndex && !ext.isEmpty
+                && String(rest).lowercased() == "." + ext.lowercased()
+            if rest.isEmpty || blankStem {
+                return try available(folder, tr("文档", "Document"), ext, excluding: reserved, generated: true)
+            }
+        }
         // Validate before URL parsing (which would discard a path prefix).
         // Apply the byte budget only after counting the extension and ordinal.
         let source = URL(fileURLWithPath: try checkedComponent(name), isDirectory: false)
+        if let ext = copiedExtension, source.pathExtension.lowercased() != ext.lowercased() { throw invalidName }
         return try available(folder, source.stem, source.pathExtension, excluding: reserved, generated: true)
     }
-    static func imported(_ url: URL, into folder: URL) throws -> URL {
-        guard url.isFileURL else { throw DocumentIssue.invalid }
+    static func imported(_ url: URL, into folder: URL, pdfStem: String? = nil,
+                         excluding names: Set<String> = []) throws -> URL {
+        guard url.isFileURL, pdfStem == nil || url.isPDF else { throw DocumentIssue.invalid }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let target = try available(folder, url.stem, url.pathExtension, generated: true)
+        let target = try available(folder, pdfStem ?? url.stem, url.pathExtension, excluding: names, generated: true)
         var failure: NSError?
         var result: Result<URL, Error> = .failure(DocumentIssue.invalid)
         NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) { source in
@@ -240,14 +251,18 @@ actor Repository {
         guard (1...999_999).contains(start), !urls.isEmpty else { throw DocumentIssue.invalid }
         _ = try DocumentDisk.directory(root)
         var record = DocumentRecord(id: id, operation: operation, names: [], root: root)
+        // The manifest and per-file labels use Swift string equality even on
+        // volumes that allow two canonically equivalent spellings on disk.
+        var reserved = Set<String>()
         for (i, url) in urls.enumerated() {
             try Task.checkCancellation()
             let base = name.map { $0 + (urls.count > 1 ? String(format: "-%03d", i + start) : "") } ?? url.stem
-            let dst = try DocumentDisk.available(tmp, base, url.pathExtension, generated: name == nil)
+            let dst = try DocumentDisk.available(tmp, base, url.pathExtension, excluding: reserved, generated: name == nil)
             try DocumentDisk.fm.copyItem(at: url, to: dst)
             try DocumentDisk.fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dst.path)
             guard try dst.bytes() == url.bytes() else { throw DocumentIssue.write }
             try DocumentDisk.verify(dst)
+            reserved.insert(dst.lastPathComponent.lowercased())
             record.names.append(dst.lastPathComponent)
         }
         try write(record, in: tmp)
@@ -493,4 +508,6 @@ struct DocumentLaunch: Identifiable {
     var recipe: Recipe? = nil
     // Retain selected-page exports until the editor has its own copy.
     var sourceFolder: MediaFolder?
+    // A single workspace input. Its private URL is intentionally unrelated to the displayed name.
+    var pdfStem: String?
 }
