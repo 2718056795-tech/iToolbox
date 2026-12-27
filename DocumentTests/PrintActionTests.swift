@@ -158,7 +158,11 @@ final class PrintActionTests: XCTestCase {
         XCTAssertTrue(raw.isUnlocked)
         XCTAssertEqual(raw.numberOfPages, 1)
         XCTAssertTrue(raw.accessPermissions.contains(.allowsLowQualityPrinting))
-        XCTAssertFalse(raw.accessPermissions.contains(.allowsHighQualityPrinting))
+        // Quartz has reported the high-quality flag even when /P bit 12 is clear.
+        XCTAssertEqual(PrintActionItem.permissionValue(in: bytes), -3900)
+        XCTAssertThrowsError(try PrintActionItem.checkFilePermissions(bytes)) {
+            XCTAssertEqual($0 as? PrintActionFailure, .limitedQuality)
+        }
         do {
             _ = try await PrintActionItem.prepare(source)
             XCTFail("Unrestricted print handoff from low-resolution-only PDF")

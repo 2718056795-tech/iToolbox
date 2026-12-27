@@ -2,6 +2,7 @@ import PDFKit
 import PencilKit
 import PhotosUI
 import SwiftUI
+import UIKit
 
 struct PageSorter: View {
     @State var book: PDFBook
@@ -129,6 +130,8 @@ struct GridReview: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("取消", "Cancel")) {
                         editing = nil
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
                         if changed { discard = true } else { dismiss() }
                     }.accessibilityIdentifier("table-review-cancel")
                 }

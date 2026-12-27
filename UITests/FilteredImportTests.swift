@@ -126,7 +126,7 @@ final class FilteredImportTests: XCTestCase {
         app.buttons["done"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["多图转 PDF"].firstMatch.waitForExistence(timeout: 10))
         let stored = app.descendants(matching: .any)["media-pdf-stored"].firstMatch
-        revealDocumentItem(stored, in: app)
+        XCTAssertTrue(stored.waitForExistence(timeout: 12), "未显示已存入本地副本")
         revealDocumentItem(mediaPreview(publishedName, in: app), in: app)
         XCTAssertFalse(quick.exists)
         let share = app.buttons["media-share"].firstMatch

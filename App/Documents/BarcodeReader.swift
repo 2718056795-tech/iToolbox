@@ -51,14 +51,25 @@ enum BarcodeReader {
                 }
                 return a.boundingBox.maxY > b.boundingBox.maxY
             }
-            let codes = found.compactMap { item in
+            // One symbol can decode many times. A second label with the same
+            // payload stays when its box does not cover the first mark.
+            var kept = [VNBarcodeObservation]()
+            for item in found {
+                let repeated = kept.contains { prior in
+                    prior.symbology == item.symbology
+                        && prior.payloadStringValue == item.payloadStringValue
+                        && BarcodeOverlap.sameMark(prior.boundingBox, item.boundingBox)
+                }
+                if !repeated { kept.append(item) }
+            }
+            let codes = kept.compactMap { item in
                 BarcodeReport.Code(format: name(item.symbology), text: item.payloadStringValue,
                                    data: item.payloadData)
             }
-            if !codes.isEmpty { return (codes, found.count - codes.count) }
+            if !codes.isEmpty { return (codes, kept.count - codes.count) }
             // A failed model load can also return an empty result. Retry
             // unreadable observations, retaining a genuine blank page as 0.
-            unreadable = max(unreadable ?? 0, found.count)
+            unreadable = max(unreadable ?? 0, kept.count)
         }
         if let unreadable { return ([], unreadable) }
         throw failure ?? DocumentIssue.invalid

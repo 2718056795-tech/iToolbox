@@ -123,7 +123,8 @@
             capture("Saved")
             tap("done")
             XCTAssertTrue(app.navigationBars["多图转 PDF"].waitForExistence(timeout: 8))
-            revealDocumentItem(elements["media-pdf-stored"].firstMatch, in: app)
+            let stored = elements["media-pdf-stored"].firstMatch
+            XCTAssertTrue(stored.waitForExistence(timeout: 12), "未显示已存入本地副本")
             revealDocumentItem(mediaPreview("5320.pdf", in: app), in: app)
             let share = app.buttons["media-share"].firstMatch
             revealDocumentItem(share, in: app, towardTop: true)
