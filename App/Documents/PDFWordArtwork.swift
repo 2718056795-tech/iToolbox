@@ -221,7 +221,15 @@ enum PDFWordArtwork {
                                         scale: paint.ink.distance(to: paint.paper)) else { return last }
                         marks += 1
                     }
-                    if marks * 10 >= box.y.count * 9 { break }
+                    // PDFKit can give the exact cap height. The stems of
+                    // I, T and 1 then fill *every* scanline, just like a
+                    // rule. Only stop at a rule extending past the run.
+                    if marks * 10 >= box.y.count * 9,
+                       box.y.lowerBound >= 2, box.y.upperBound + 1 < height,
+                       pixels[(box.y.lowerBound - 2) * width + x].distance(to: paint.paper) > 4,
+                       pixels[(box.y.upperBound + 1) * width + x].distance(to: paint.paper) > 4 {
+                        break
+                    }
                     if marks > 0 { last = x }
                     x += step
                 }
