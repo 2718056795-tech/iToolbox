@@ -42,6 +42,30 @@ final class BarcodeReportTests: XCTestCase {
                                                        pixels: { pixels }, check: {}), [a, a, a])
     }
 
+    func testSpeckledBarsStillCollapseThinScanlinesWithoutJoiningTheNextLabel() throws {
+        let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
+        let row = stripe
+        let blank = [UInt8](repeating: 255, count: row.count)
+        var rows = Array(repeating: row, count: 24)
+        // Break the first bar's center on some rows. A one-pixel probe stops
+        // there, while the rest of the symbol is still the same label.
+        for y in stride(from: 1, to: 24, by: 3) {
+            rows[y][30] = 255
+            rows[y][31] = 255
+        }
+        rows.append(blank)
+        rows.append(contentsOf: Array(repeating: row, count: 24))
+        let pixels = Array(rows.joined())
+        func scans(_ top: Int) -> [Reading] {
+            (0..<8).map { i in
+                Reading(code: a, bounds: CGRect(x: 30, y: top + i * 3, width: row.count - 60, height: 1))
+            }
+        }
+        let codes = try BarcodeReport.physicalCodes(scans(0) + scans(25), width: row.count, height: rows.count,
+                                                    pixels: { pixels }, check: {})
+        XCTAssertEqual(codes, [a, a])
+    }
+
     func testOverlappingVisionHitsWithDifferentExtentsWithoutPixelConfirmation() throws {
         let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
         let bounds = [CGRect(x: 5, y: 10, width: 70, height: 20),
