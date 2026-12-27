@@ -96,6 +96,9 @@ struct DocumentProduct {
         for job in candidates where paths.contains(where: job.contains) && !jobs.contains(where: { $0 === job }) {
             jobs.append(job)
         }
+        // A finished preview must not keep a retry checkpoint alive after the
+        // recovery sheet releases it. Keep only jobs that still own a referenced file.
+        jobs.removeAll { job in !paths.contains(where: job.contains) }
     }
     var misses: Int {
         guard target > 0 else { return 0 }

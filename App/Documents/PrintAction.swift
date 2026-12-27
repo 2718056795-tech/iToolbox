@@ -64,6 +64,7 @@ struct PrintAction: View {
                         .disabled(session.busy)
                         .background(PrintButtonAnchor(session: session).allowsHitTesting(false))
                         .accessibilityIdentifier("document-print-preview")
+                        .accessibilityAddTraits(.isButton)
                         .accessibilityHint(hint)
                     }
                     if let failure = available ? session.failure : .unavailable {

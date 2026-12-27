@@ -461,9 +461,11 @@
             pick("ITBPickerPages.pdf", in: app)
             let printControl = all["document-print-preview"].firstMatch
             if printControl.waitForExistence(timeout: 16) {
-                revealDocumentItem(printControl, in: app)
-                XCTAssertTrue(printControl.isEnabled)
-                XCTAssertTrue(printControl.label.contains("直接打印当前 PDF"))
+                let button = app.buttons["document-print-preview"].firstMatch
+                let target = button.waitForExistence(timeout: 2) ? button : printControl
+                revealDocumentItem(target, in: app)
+                XCTAssertTrue(target.isEnabled)
+                XCTAssertTrue(target.label.contains("直接打印当前 PDF"))
             } else {
                 let unavailable = all["document-print-notice"].firstMatch
                 revealDocumentItem(unavailable, in: app)
