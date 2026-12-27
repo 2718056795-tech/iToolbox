@@ -25,4 +25,8 @@ enum WordPageAssembly {
         guard pageHeight > 80, lineHeight > 0, lineTop.isFinite else { return false }
         return lineTop >= pageHeight - 36 && lineTop + lineHeight <= pageHeight + 2
     }
+
+    /// Word bottom margin reserved for a footer, in twips. Body rows and the
+    /// trailing spacer must end above this band or print emits a blank page.
+    static let footerMarginTwips = 560
 }

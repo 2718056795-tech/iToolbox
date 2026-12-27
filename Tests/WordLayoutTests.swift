@@ -89,7 +89,8 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains(#"<w:trHeight w:val="400" w:hRule="exact"/>"#))
         XCTAssertTrue(doc.contains(#"<w:color w:val="10203A"/>"#))
         XCTAssertTrue(doc.contains(#"<w:w w:val=""#))
-        XCTAssertEqual(doc.components(separatedBy: #"<w:ind w:right="1140"/><w:jc w:val="right"/>"#).count - 1, 2)
+        // Amounts and the Amount header share the same right edge.
+        XCTAssertEqual(doc.components(separatedBy: #"<w:ind w:right="1140"/><w:jc w:val="right"/>"#).count - 1, 3)
         var rest = doc[...]
         for token in ["Invoice", "<w:tbl>", "Item", "Qty", "Amount", "A long", ">3</w:t>", "1,250.00",
                       "Extra", "2.00", "</w:tbl>", "Notes"] {
@@ -261,6 +262,35 @@ final class WordLayoutTests: XCTestCase {
         let logoY = Int((22.47 * 12700).rounded())
         XCTAssertTrue(doc.contains("<wp:posOffset>\(logoX)</wp:posOffset>"))
         XCTAssertTrue(doc.contains("<wp:posOffset>\(logoY)</wp:posOffset>"))
+        let body = WordPage(points: a4, lines: page.lines.filter {
+            !WordPageAssembly.isFooter(lineTop: $0.rect.minY, lineHeight: $0.rect.height, pageHeight: a4.height)
+        }, graphics: [])
+        let layout = try WordLayout(body, reserveBottom: WordPageAssembly.footerMarginTwips)
+        let last = try XCTUnwrap(layout.rows.last)
+        XCTAssertLessThanOrEqual(last.top + last.height, layout.height - WordPageAssembly.footerMarginTwips)
+        XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
+    }
+
+    func testNearFooterBodyLineStaysAboveTheFooterMargin() throws {
+        let a4 = CGSize(width: 595.276, height: 841.89)
+        let page = WordPage(points: a4, lines: [
+            WordLine(text: "TITLE", rect: CGRect(x: 40, y: 40, width: 80, height: 14),
+                     fontSize: 12, bold: false, color: 0x10203A),
+            WordLine(text: "NOTE", rect: CGRect(x: 40, y: 790, width: 60, height: 12),
+                     fontSize: 10, bold: false, color: 0x10203A),
+            WordLine(text: "FOOT", rect: CGRect(x: 40, y: 816, width: 40, height: 10),
+                     fontSize: 8, bold: false, color: 0x10203A)
+        ], graphics: [])
+        let url = try destination()
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let doc = try xml(Data(contentsOf: url))
+        XCTAssertTrue(doc.contains("NOTE"))
+        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="560""#))
+        XCTAssertEqual(doc.components(separatedBy: "<w:sectPr>").count - 1, 1)
+        let body = WordPage(points: a4, lines: page.lines.filter { $0.text != "FOOT" }, graphics: [])
+        let layout = try WordLayout(body, reserveBottom: WordPageAssembly.footerMarginTwips)
+        let last = try XCTUnwrap(layout.rows.last)
+        XCTAssertLessThanOrEqual(last.top + last.height, layout.height - WordPageAssembly.footerMarginTwips)
     }
 
     func testDrawingMLShapesAndWrappedParagraphStayEditable() throws {

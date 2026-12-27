@@ -166,6 +166,10 @@ struct PDFWorkspace: View {
                     actionLabel("PDF 隐私体检", symbol: "checkmark.shield", detail: "元数据与批注")
                 }.accessibilityIdentifier("pdf-privacy")
                 rule
+                NavigationLink { PDFPageNumberView() } label: {
+                    actionLabel("PDF 专业页码", symbol: "number", detail: "格式与位置")
+                }.accessibilityIdentifier("pdf-number")
+                rule
                 NavigationLink { TableExtractorView() } label: {
                     actionLabel("提取表格", symbol: "tablecells", detail: "Excel、CSV、Word")
                 }.accessibilityIdentifier("pdf-table-source")

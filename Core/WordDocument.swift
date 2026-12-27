@@ -168,7 +168,8 @@ enum WordDocument {
             let bodyLines = page.lines.filter { line in !footer.contains { $0.text == line.text && $0.rect == line.rect } }
             for line in footer where !footerLines.contains(line.text) { footerLines.append(line.text) }
             let bodyPage = WordPage(points: page.points, lines: bodyLines, graphics: page.graphics, shapes: page.shapes)
-            let layout = try WordLayout(bodyPage)
+            let reserve = footer.isEmpty ? 20 : WordPageAssembly.footerMarginTwips
+            let layout = try WordLayout(bodyPage, reserveBottom: reserve)
             try quality.add(page)
             if let section = mixedSection {
                 text += spacer(20, section: section)
@@ -270,10 +271,11 @@ enum WordDocument {
                 guard text.utf8.count <= xmlLimit else { throw large }
             }
             guard text.utf8.count <= xmlLimit else { throw large }
-            // A trailing spacer that reaches the media box is enough for Word
-            // to emit a blank second page. Stop at the page edge.
-            if cursor < layout.height - 20 {
-                text += spacer(min(20, layout.height - 20 - cursor))
+            // A trailing spacer that reaches the media box, or the footer
+            // margin, is enough for Word to emit a blank second page.
+            let limit = layout.height - reserve
+            if cursor < limit {
+                text += spacer(min(20, limit - cursor))
             }
         }
 
@@ -392,10 +394,18 @@ enum WordDocument {
             // A lone amount in the right half of the page still needs right
             // alignment after bilingual rows split the label from the value.
             let amount = numeric && (left > 0 || cell.left * 2 > right)
+            let label = cell.runs.map(\.text).joined().trimmingCharacters(in: .whitespaces)
             let span = max(1, right - left)
-            let centered = !amount && cell.left - left > span / 5 && right - cell.right > span / 5
-            let indent = amount ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
-            let alignment = amount ? "right" : (centered ? "center" : "left")
+            // A short column title that ends on the same edge as the amounts
+            // below it stays right-aligned, so the header does not drift left.
+            let header = !amount && !label.isEmpty && label.count <= 12
+                && label.allSatisfy { !$0.isNumber }
+                && cell.right * 2 > left + right
+                && right - cell.right <= 3600
+            let trailing = amount || header
+            let centered = !trailing && cell.left - left > span / 5 && right - cell.right > span / 5
+            let indent = trailing ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
+            let alignment = trailing ? "right" : (centered ? "center" : "left")
             text += paragraphStart(height, alignment: """
                 <w:ind w:\(alignment)="\(indent)"/><w:jc w:val="\(alignment)"/>
                 """)

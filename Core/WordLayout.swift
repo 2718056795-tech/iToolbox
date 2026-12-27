@@ -58,7 +58,9 @@ struct WordLayout {
     let scale: CGFloat
     let rows: [Row]
 
-    init(_ page: WordPage) throws {
+    /// `reserveBottom` is the twips kept clear at the page foot. A footer uses
+    /// `WordPageAssembly.footerMarginTwips` so the last body row stays on page one.
+    init(_ page: WordPage, reserveBottom: Int = 20) throws {
         let size = page.points
         guard size.width.isFinite, size.height.isFinite, min(size.width, size.height) > 0,
             max(size.width, size.height) < 30_000 else { throw WordDocument.invalid }
@@ -135,7 +137,8 @@ struct WordLayout {
         // Reserve a tiny paragraph at each end for drawings and section breaks.
         // Split tight leading between neighbours and never accumulate rounding
         // errors by independently rounding all the inter-line gaps.
-        let bottom = height - 60
+        let floor = max(20, min(reserveBottom, height / 3))
+        let bottom = height - max(60, floor)
         guard bands.count * 20 <= bottom - 20 else { throw WordDocument.large }
         var result = [Row]()
         var cursor = 20
@@ -149,10 +152,10 @@ struct WordLayout {
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
         }
-        // Keep the last footer line inside the page. Exact Word rows that
-        // cross the media box create a second printed page.
-        if var last = result.last, last.top + last.height > height - 20 {
-            let heightLeft = max(20, height - 20 - last.top)
+        // Keep the last body line above the page foot and any footer margin.
+        // Exact Word rows that cross that edge create a second printed page.
+        if var last = result.last, last.top + last.height > height - floor {
+            let heightLeft = max(20, height - floor - last.top)
             last = Row(top: last.top, height: heightLeft, cells: last.cells)
             result[result.count - 1] = last
         }

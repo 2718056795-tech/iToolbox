@@ -24,6 +24,7 @@
 | 8 媒体 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081](https://github.com/2718056795-tech/iToolbox/commit/0ec4550a2b4df3aa13f704a8bc6e33f6c0d8a081) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 下载处理按钮滚进屏幕后再点按 |
 | 9 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [734716215f14de2d2ee367d3daef02155172c570](https://github.com/2718056795-tech/iToolbox/commit/734716215f14de2d2ee367d3daef02155172c570) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 金额小数点合并与防盗水印 |
 | 10 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf](https://github.com/2718056795-tech/iToolbox/commit/1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 水印绘制上下文与笔记整句输入 |
+| 10 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1b25d6431efa15177084083b976e854588a9fb9c](https://github.com/2718056795-tech/iToolbox/commit/1b25d6431efa15177084083b976e854588a9fb9c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 10 轮审核记录与历史链接索引 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -105,22 +106,27 @@
 - 笔记输入若没有得到整句，就删掉重输并等待。期望句子不变。
 - `9bc9d12` 上 `testWordGraphicsAndEditableCells` 已通过。documents、imports、layout 被取消，没有跑。
 
+## Round 11 已改
+
+- 有页脚时，正文和末尾空段停在 560 twips 底边距之上，避免单页打印多出空白尾页。
+- 与金额共用右缘的短表头改为右对齐。跨列表头仍居中。
+- PDF 工具新增「PDF 专业页码」。可跳过封面，导出副本，原文件不改。
+- 搜索「页码」「编号」「page number」进入 PDF 工具。`DOCX` 仍只进入 PDF 转 Word。
+
 ## 本轮实测
 
-环境：Linux，Swift 6.0.3。Word 图文混排另在 iOS 27.2 模拟器上复跑了失败用例。GitHub macOS CI 要等本提交。
+环境：Linux，Swift 6.0.3。GitHub macOS CI 要等本提交。
 
-- `swift test`：**507 项通过，0 失败**。Round 10 复跑仍是 507 项通过。
+- `swift test`：**510 项通过，0 失败**。
 - `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
-- iOS 27.2 模拟器：修正后的 `testWordGraphicsAndEditableCells` 通过。`A001` 连续出现，表格存在，PNG 6 张。
-- Python 校验脚本已做语法检查。`verify-ipa.py` 仍只能核对仓库里的旧包，不是第 51 版。
-- 未跑：`scripts/test-workshop.sh`、`scripts/verify-workshop-output.py`、本机 UI 测试、第 51 版 IPA、`dev-latest` 发布。
-- GitHub：`1f0e114` 的 UI documents 任务失败，4 条 `FilteredImportTests`。`fe85766` 的 UI media 任务失败 2 条：提取音频按钮未滚进可点区域，以及 Whisper 模型列表未出现文件行。`iToolbox document tests / documents` 因 macOS runner 未分配而取消，没有跑到图文混排用例。
+- 未跑：本机 iOS 模拟器、`scripts/test-workshop.sh`、第 51 版 IPA、`dev-latest` 发布。页码界面和 `testPageNumbersKeepTextSkipCoverAndDrawInk` 要等 macOS CI。
+- GitHub `1b25d64`：`iToolbox dev`、document tests（38 项）、UI 的 navigation、documents、imports、media 全部成功。`layout` 因 runner 排队超时取消，不是断言失败。
 
 Linux 上 `ImportItemTests` 只跑了不含 `UniformTypeIdentifiers` 的 15 项。Inbox 用例要在 macOS 再跑。
 
 ## 待 macOS CI / 真机
 
-1. 等 PR #1 的 macOS CI：`swift test`、workshop、模拟器导入与导航。确认 UTI / Inbox 用例，以及 PDFKit 能否抽出嵌入图和矢量矩形。
+1. 等 Round 11 提交的 macOS CI。`1b25d64` 的 layout 任务因 runner 排队超时取消，需要再跑一次。
 2. `bash scripts/test-workshop.sh`，再用 `python3 scripts/verify-workshop-output.py dist/screens/proof` 复读 `mixed.docx`。
 3. 构建两种 IPA，用 `scripts/verify-ipa.py` 核对 `0.3.31 (51)`。
 4. 模拟器跑文件导入、PDF 更多菜单、搜索和图文混排。

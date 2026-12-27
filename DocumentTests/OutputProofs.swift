@@ -334,6 +334,62 @@
             return count
         }
 
+        func testPageNumbersKeepTextSkipCoverAndDrawInk() throws {
+            let input = root.appending(path: "number-source.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                for marker in ["COVERMARK", "SECONDMARK", "THIRDMARK"] {
+                    ctx.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 36, y: 48), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.black
+                    ])
+                }
+            }
+            let before = try Data(contentsOf: input)
+            var options = PDFPageNumber.Options()
+            options.format = .chineseTotal
+            options.corner = .bottomRight
+            options.skipCover = true
+            options.start = 1
+            options.fontSize = 12
+            options.ink = .dark
+            let output = root.appending(path: "numbered.pdf")
+            try PDFPageNumberFile.stamp(input, options: options, to: output)
+            let document = try XCTUnwrap(PDFDocument(url: output))
+            XCTAssertEqual(document.pageCount, 3)
+            let cover = document.page(at: 0)?.string ?? ""
+            let second = document.page(at: 1)?.string ?? ""
+            let third = document.page(at: 2)?.string ?? ""
+            XCTAssertTrue(cover.contains("COVERMARK"))
+            XCTAssertFalse(cover.contains("第 1 页"))
+            XCTAssertTrue(second.contains("SECONDMARK"))
+            XCTAssertTrue(second.contains("第 1 页"))
+            XCTAssertTrue(third.contains("THIRDMARK"))
+            XCTAssertTrue(third.contains("第 2 页"))
+            let page = try XCTUnwrap(document.page(at: 1))
+            let marked = grayPixels(page.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox))
+            let source = try XCTUnwrap(PDFDocument(url: input)?.page(at: 1))
+            let unmarked = grayPixels(source.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox))
+            XCTAssertGreaterThan(marked, unmarked, "页码应在编号页留下可见墨迹")
+            XCTAssertEqual(before, try Data(contentsOf: input))
+        }
+
+        private func grayPixels(_ image: UIImage) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            let width = cg.width, height = cg.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                let red = Int(pixels[index]), green = Int(pixels[index + 1]), blue = Int(pixels[index + 2])
+                if red < 180, abs(red - green) < 18, abs(green - blue) < 18, red > 40 { count += 1 }
+            }
+            return count
+        }
+
         func testWordGraphicsAndEditableCells() async throws {
             let input = root.appending(path: "graphics.pdf")
             let logo = Imaging.canvas(CGSize(width: 120, height: 60)) { c in

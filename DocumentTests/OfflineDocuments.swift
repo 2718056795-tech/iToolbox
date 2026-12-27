@@ -48,7 +48,7 @@ final class OfflineDocuments: XCTestCase {
                        [.pdf, .imageText, .copies])
         XCTAssertEqual(Tool.favorites("fromPDF,pdf,toPDF,png,word,notes"), [.pdf, .notes])
         for key in ["PDF 转图片", "多图转 PDF", "PDF 转长图", "PDF 转 Word", "PDF 转 TXT", "压缩 PDF", "页面排序",
-                    "图文混排", "DOCX"] {
+                    "图文混排", "DOCX", "页码", "编号", "page number"] {
             XCTAssertEqual(files.filter { $0.matches(key) }, [.pdf], key)
         }
         XCTAssertEqual(files.filter { $0.matches("文档识字") }, [.notes])
