@@ -297,6 +297,21 @@ final class FileImportTests: XCTestCase {
         // activation point. A list row has its label beside the icon.
         func tapDocument(_ item: XCUIElement, filenameOnly: Bool = false) -> Bool {
             guard visible(item, timeout: 8), currentFolder.exists else { return false }
+            // The thumbnail can appear before Files will accept the tap.
+            // Keep one tap, on the same thumbnail, once the cell stops moving.
+            // Files cells can report an invalid activation point, so hittable
+            // is not required.
+            let deadline = Date().addingTimeInterval(3)
+            var previous = CGRect.null
+            var stableSamples = 0
+            while Date() < deadline, stableSamples < 2 {
+                let current = item.frame
+                let stable = abs(current.minX - previous.minX) < 1 && abs(current.minY - previous.minY) < 1
+                    && abs(current.width - previous.width) < 1 && abs(current.height - previous.height) < 1
+                stableSamples = item.exists && stable && current.width > 1 ? stableSamples + 1 : 0
+                previous = current
+                if stableSamples < 2 { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2)) }
+            }
             let frame = item.frame
             guard app.frame.intersects(frame), frame.width > 0, frame.height > 0,
                   !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }

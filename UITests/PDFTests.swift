@@ -194,8 +194,15 @@ final class PDFTests: XCTestCase {
             let option = picker.buttons[format].firstMatch
             revealDocumentItem(option, in: app, towardTop: true)
             tap(option)
-            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: option)
-            wait(for: [selected], timeout: 12)
+            let chosen = NSPredicate(format: "selected == true")
+            // A segmented tap can land while the form is still settling.
+            // The later checks still require the new format and a cleared result.
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: option)],
+                              timeout: 4) != .completed {
+                revealDocumentItem(option, in: app, towardTop: true)
+                tap(option)
+            }
+            wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: option)], timeout: 12)
             // Check the output end of the Form. Scrolling up to the picker
             // alone can remove offscreen rows from the accessibility tree.
             revealDocumentItem(make, in: app, towardTop: true)
