@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Page-level exclusive choices use the system segmented control so iOS 26
 /// can draw its native Liquid Glass material. A custom capsule background
-/// would replace that material with an opaque fill. Accessibility sizes and
-/// rows that cannot fit the segments use the system menu instead.
+/// would replace that material with an opaque fill. Accessibility sizes use
+/// the system menu so the choices stay readable.
 struct GlassTabs<Value: Hashable>: View {
     private let label: String
     @Binding private var selection: Value
@@ -26,10 +26,7 @@ struct GlassTabs<Value: Hashable>: View {
         if typeSize.isAccessibilitySize {
             menu
         } else {
-            ViewThatFits(in: .horizontal) {
-                segmented
-                menu
-            }
+            segmented
         }
     }
 
