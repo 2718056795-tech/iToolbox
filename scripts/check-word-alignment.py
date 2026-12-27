@@ -127,7 +127,20 @@ def main():
         work = Path(directory)
         export(work)
         edit(work)
-        copies = [("alignment", "69.12"), ("edited", "91.55"), ("cleared", None)]
+        # Exercise the wider Latin fallback even on machines with Helvetica.
+        # Keep all three original cases unchanged.
+        for name in ("alignment", "edited"):
+            doc = check_doc(work / (name + ".docx"), edited=name == "edited")
+            for table in doc.tables:
+                for row in table.rows:
+                    for cell in row.cells:
+                        for p in cell.paragraphs:
+                            for run in p.runs:
+                                if any(c.isdigit() for c in run.text):
+                                    run.font.name = "DejaVu Sans"
+            doc.save(work / (name + "-wide.docx"))
+        copies = [("alignment", "69.12"), ("edited", "91.55"), ("cleared", None),
+                  ("alignment-wide", "69.12"), ("edited-wide", "91.55")]
         subprocess.run([office, "-env:UserInstallation=" + (work / "lo").as_uri(), "--headless",
                         "--convert-to", "pdf", *(name + ".docx" for name, _ in copies)],
                        cwd=work, check=True, timeout=90)
@@ -136,7 +149,7 @@ def main():
             with fitz.open(work / (name + ".pdf")) as pdf:
                 assert len(pdf) == 4 and not pdf.is_repaired, name
                 assert all(abs(p.rect.width - 595) < 1 and abs(p.rect.height - 842) < 1 for p in pdf)
-                check_ledger(pdf[0], name != "alignment")
+                check_ledger(pdf[0], not name.startswith("alignment"))
                 assert pdf[2].get_text().strip() == "Plain" and not pdf[2].get_image_info()
                 for i in (1, 3):
                     ink = check_band(pdf[i], i == 1, value)

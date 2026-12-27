@@ -69,6 +69,21 @@ enum AlignmentExport {
 }
 #else
 final class WordAlignmentTests: XCTestCase {
+    func testNarrowAmountsKeepAllDigitsAfterFontSubstitution() throws {
+        let cases: [(String, CGFloat, CGFloat, CGFloat)] = [
+            ("21.75", 18, 49.5, 51.54), ("-43.62", 18, 55.35, 58.04),
+            ("1,234.56", 18, 80.15, 80.16), ("12,345,678.90", 12, 84, 87.80)
+        ]
+        for (value, size, available, printed) in cases {
+            let run = AlignmentPages.line(value, 0, 50, available, size)
+            let cell = WordLayout.Cell(runs: [run], left: 0, right: Int(available * 20))
+            let percent = try cell.widthPercent(available: cell.right, height: 480, scale: 1)
+            XCTAssertLessThan(printed * CGFloat(percent) / 100, available - 1, value)
+            XCTAssertGreaterThanOrEqual(percent, 80, value)
+            XCTAssertEqual(try cell.widthPercent(available: 2800, height: 480, scale: 1), 100, value)
+        }
+    }
+
     private func document() throws -> Data {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".docx")
         defer { try? FileManager.default.removeItem(at: url) }

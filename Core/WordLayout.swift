@@ -38,11 +38,26 @@ struct WordLayout {
         /// description won't wrap into the next row. Allow room for rounding.
         func widthPercent(available: Int, height: Int, scale: CGFloat) throws -> Int {
             var natural: CGFloat = 0
+            var fallback: CGFloat = 0
+            var numeric = false
             for run in runs {
                 let size = CGFloat(halfPoints(run, height: height, scale: scale)) * 10
                 var em: CGFloat = 0
+                var extra: CGFloat = 0
                 for (index, scalar) in run.text.unicodeScalars.enumerated() {
                     if index % 4096 == 0 { try Task.checkCancellation() }
+                    // DejaVu Sans substitutes 0.636 em tabular digits for
+                    // Helvetica's 0.556. In an exact-height row even one
+                    // wrapped digit is invisible in a printed statement.
+                    switch scalar {
+                    case "0"..."9": numeric = true; extra += run.bold ? 0.14 : 0.08
+                    case ".", ",", " ": extra += run.bold ? 0.11 : 0.05
+                    case "-": extra += run.bold ? 0.09 : 0.03
+                    case "+": extra += 0.22
+                    case "%": extra += run.bold ? 0.12 : 0.07
+                    case "(", ")": extra += 0.13
+                    default: break
+                    }
                     switch scalar {
                     case "i", "l", "I", "j", "'", ".", ",", " ", "!", ":", ";", "|": em += 0.28
                     case "f", "r", "t", "-", "(", ")", "/": em += 0.34
@@ -55,9 +70,14 @@ struct WordLayout {
                     }
                 }
                 natural += size * em
+                fallback += size * (em + extra)
             }
             let target = min(CGFloat(right - left) * 1.04, CGFloat(available) * 0.96)
-            return max(1, min(100, Int(target * 100 / max(1, natural))))
+            let regular = target / max(1, natural)
+            // Only add the reserve when the available column really is
+            // narrow. Wide columns keep their original horizontal scale.
+            let safe = numeric ? min(regular, CGFloat(available) * 0.94 / max(1, fallback)) : regular
+            return max(1, min(100, Int(safe * 100)))
         }
     }
 
