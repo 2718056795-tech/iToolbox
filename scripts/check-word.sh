@@ -269,7 +269,9 @@ for name, expected in [("layout.pdf", original), ("layout-edited.pdf", resized)]
             box = fitz.Rect(pictures[0]["bbox"])
             width, height = expected[i]
             assert abs(box.width - width) < 1 and abs(box.height - height) < 1, (name, i + 1, box)
-            assert (box & page.rect).get_area() > .99 * box.get_area(), (name, i + 1, "clipped", box)
+            # Rect.get_area is missing in some PyMuPDF releases.
+            visible = box & page.rect
+            assert visible.width * visible.height > .99 * box.width * box.height, (name, i + 1, "clipped", box)
             # A resized image may be top-aligned, leaving the page center blank.
             pix = page.get_pixmap(matrix=fitz.Matrix(.25, .25), clip=box)
             rgb = pix.pixel(pix.width // 2, pix.height // 2)

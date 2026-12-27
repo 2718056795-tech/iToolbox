@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         # An appearance-only check covers dark and light pages, large type,
-        # PDF sheets, segmented controls and media selections. Normal dev pushes run all four.
+        # PDF sheets, segmented controls and media selections. Normal dev pushes run all five.
         suite: >-
           ${{ fromJSON(
             contains(github.event.head_commit.message, '[ui-appearance]') && '["layout","navigation","media"]' ||
@@ -35,15 +35,16 @@ jobs:
     concurrency:
       group: itoolbox-${{ matrix.suite == 'navigation' && 'workspaces' || matrix.suite }}-macos-15-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    # The explicit Intel fallback also covers the PDF and appearance suites.
-    # Use the alternate standard pool for appearance checks without waiting
-    # for unrelated jobs to finish when the macos-15 queue is at capacity.
+    # Split the first wave across standard macOS images. Navigation and
+    # documents previously timed out before a macos-15 runner was assigned.
+    # Keep the explicit Intel fallback for a test-only push.
     runs-on: >-
       ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') &&
         (matrix.suite == 'imports' || contains(github.event.head_commit.message, '[ui-appearance]')) &&
         'macos-15-intel' ||
         (github.run_attempt == 2 || github.run_attempt == 4 ||
-        (github.run_attempt == 1 && contains(github.event.head_commit.message, '[ui-appearance]'))) &&
+        (github.run_attempt == 1 && (matrix.suite == 'navigation' || matrix.suite == 'documents' ||
+        contains(github.event.head_commit.message, '[ui-appearance]')))) &&
         'macos-26' || 'macos-15' }}
     timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || 60 }}
     env:
