@@ -78,9 +78,9 @@ struct LinkDownloadView: View {
         }
         .sheet(item: $session.export) { MediaShare(files: $0.urls) }
         .navigationDestination(item: $session.destination) { $0.view }
-        .confirmationDialog("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
-                            isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
-                            titleVisibility: .visible, presenting: replacement) { next in
+        .alert("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
+               isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
+               presenting: replacement) { next in
             Button(next == .clear ? "清空" : "重新解析", role: .destructive) { perform(next) }
             Button("取消", role: .cancel) {}
         }

@@ -91,17 +91,18 @@ struct LocalCopiesView: View {
         .sheet(item: $library.editing) { file in LibraryTagEditor(file: file) }
         .sheet(isPresented: $choosingTag) { tagPicker }
         .sheet(isPresented: $showingHistory) { history }
-        .confirmationDialog(
+        .alert(
             library.removal?.title ?? "", isPresented: Binding(
                 get: { library.removal != nil }, set: { if !$0 { library.removal = nil } }
-            ), titleVisibility: .visible, presenting: library.removal
+            ), presenting: library.removal
         ) { target in
             Button(tr("永久删除", "Delete Permanently"), role: .destructive) { library.erase(target) }
             Button(tr("取消", "Cancel"), role: .cancel) {}
         }
-        .confirmationDialog(tr("清空最近打开的记录？所有文件和标签都会保留。", "Clear recent activity? Files and tags will be kept."),
-                            isPresented: $clearRecent, titleVisibility: .visible) {
+        .alert(tr("清空最近打开的记录？所有文件和标签都会保留。", "Clear recent activity? Files and tags will be kept."),
+               isPresented: $clearRecent) {
             Button(tr("清空最近打开", "Clear Recents"), role: .destructive) { library.clearRecent() }
+            Button(tr("取消", "Cancel"), role: .cancel) {}
         }
         .problem($library.error)
         .environment(library)
@@ -162,10 +163,10 @@ struct LocalCopiesView: View {
                 Text(tr("分享收件箱", "Shared Inbox"))
             }
             .disabled(receiving)
-            .confirmationDialog(
+            .alert(
                 discarding?.title ?? "", isPresented: Binding(
                     get: { discarding != nil }, set: { if !$0 { discarding = nil } }
-                ), titleVisibility: .visible, presenting: discarding
+                ), presenting: discarding
             ) { batch in
                 Button(tr("删除这批待接收副本", "Delete Pending Batch"), role: .destructive) {
                     Task { await checkInbox(discarding: batch) }

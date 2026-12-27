@@ -14,8 +14,10 @@ enum PDFWordLines {
         guard !text.isEmpty else { return [] }
         guard let layout = Layout(page, points: points) else { return nil }
         let styled = page.attributedString
-        if let styled {
-            guard styled.length == count, styled.string.utf16.elementsEqual(text.utf16) else { return nil }
+        // PDFKit can return style runs that do not line up with the page
+        // string. Keep the readable characters and drop only the mismatched styles.
+        let styles = styled.flatMap { value -> NSAttributedString? in
+            value.length == count && value.string.utf16.elementsEqual(text.utf16) ? value : nil
         }
         try Task.checkCancellation()
 
@@ -29,8 +31,8 @@ enum PDFWordLines {
         var offset = 0
         var glyphOffset = 0
         let indexing = WordGlyphBox.indexing(text, rotated: layout.rotation % 180 != 0, fontSize: { index in
-            guard let styled, index >= 0, index < styled.length else { return nil }
-            return Style(styled.attributes(at: index, effectiveRange: nil)).size
+            guard let styles, index >= 0, index < styles.length else { return nil }
+            return Style(styles.attributes(at: index, effectiveRange: nil)).size
         }) {
             page.characterBounds(at: $0)
         }
@@ -76,8 +78,8 @@ enum PDFWordLines {
                 finish()
                 continue
             }
-            if let styled, offset >= NSMaxRange(effective) {
-                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
+            if let styles, offset >= NSMaxRange(effective) {
+                let next = Style(styles.attributes(at: offset, effectiveRange: &effective))
                 if next != style {
                     // A decimal point can pick up a slightly different font
                     // run. Keep it inside the amount instead of opening a new line.
@@ -232,7 +234,7 @@ enum PDFWordLines {
             rotation = angle
             let size = angle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
             guard min(points.width, points.height) > 0, max(points.width, points.height) < 30_000,
-                  abs(points.width - size.width) < 0.0001, abs(points.height - size.height) < 0.0001
+                  abs(points.width - size.width) < 1, abs(points.height - size.height) < 1
             else { return nil }
         }
 

@@ -126,6 +126,11 @@ struct PDFWorkspace: View {
                     .disabled(!book.canUndo || session.busy)
                     .accessibilityIdentifier("pdf-undo")
                     Menu {
+                        Button { session.edit { $0.undo() } } label: {
+                            Label("撤销", systemImage: "arrow.uturn.backward")
+                        }
+                        .disabled(!book.canUndo || session.busy)
+                        .accessibilityIdentifier("pdf-undo")
                         Button { session.edit { $0.reverse() } } label: {
                             Label("全部倒序", systemImage: "arrow.up.arrow.down")
                         }.disabled(book.pages.count < 2)
@@ -136,8 +141,7 @@ struct PDFWorkspace: View {
         }
         .modifier(DocumentImport(route: $importing, format: .pdf, multiple: true,
                                  issue: $session.importIssue, receive: receive))
-        .confirmationDialog("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset,
-                            titleVisibility: .visible) {
+        .alert("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset) {
             Button("清空工作区", role: .destructive) { session.reset() }
             Button("取消", role: .cancel) {}
         }

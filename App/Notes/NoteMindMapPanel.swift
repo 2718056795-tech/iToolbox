@@ -45,8 +45,7 @@ struct NoteMindMapPanel: View {
                 editing = nil
             }
         }
-        .confirmationDialog("重新生成会替换导图中修改过的文字。笔记原文会保留。", isPresented: $replace,
-                            titleVisibility: .visible) {
+        .alert("重新生成会替换导图中修改过的文字。笔记原文会保留。", isPresented: $replace) {
             Button("替换导图", role: .destructive, action: build)
             Button("取消", role: .cancel) {}
         }

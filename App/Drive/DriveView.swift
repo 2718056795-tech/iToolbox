@@ -232,10 +232,10 @@ struct DriveView: View {
                             Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("丢弃临时文件")
-                        .confirmationDialog("丢弃临时文件？", isPresented: Binding(
+                        .alert("丢弃临时文件？", isPresented: Binding(
                             get: { pendingRemoval?.id == file.id },
                             set: { if !$0 && pendingRemoval?.id == file.id { pendingRemoval = nil } }
-                        ), titleVisibility: .visible) {
+                        )) {
                             Button("丢弃临时文件", role: .destructive) {
                                 saved.remove(file.id)
                                 drive.received.removeAll { $0.id == file.id }

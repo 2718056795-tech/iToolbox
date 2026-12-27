@@ -65,8 +65,7 @@ struct BilingualSubtitlePanel: View {
         .onChange(of: expanded) { if expanded { dismissKeyboard() } }
         .onChange(of: pair) { issue = nil }
         .onDisappear { if job != nil { pause() } }
-        .confirmationDialog("更换语言会清除本次译文。原字幕和笔记会保留。", isPresented: $confirmingReset,
-                            titleVisibility: .visible) {
+        .alert("更换语言会清除本次译文。原字幕和笔记会保留。", isPresented: $confirmingReset) {
             Button("清除译文并更换", role: .destructive) {
                 result = BilingualSubtitles()
                 issue = nil

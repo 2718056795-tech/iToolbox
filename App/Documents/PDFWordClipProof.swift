@@ -15,7 +15,9 @@ final class PDFWordClipProof {
     private func index() throws -> PDFClipComparison.Index? {
         if !loaded {
             loaded = true
-            guard let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            var fresh = source
+            fresh.removeAllCachedResourceValues()
+            guard let size = try fresh.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   (1...16 * 1024 * 1024).contains(size) else { return nil }
             let data = try Data(contentsOf: source, options: .alwaysMapped)
             guard data.count == size else { return nil }
@@ -54,7 +56,7 @@ final class PDFWordClipProof {
         guard try PDFTextVisibility.usesOrdinaryInk(page),
               let lines = try PDFWordLines.read(page, points: points), !lines.isEmpty,
               source.isFileURL, let original = page.document,
-              original.documentURL?.standardizedFileURL == source.standardizedFileURL,
+              Self.sameFile(original.documentURL, source),
               !original.isEncrypted, !original.isLocked, original.allowsCopying,
               let ref = page.pageRef, let input = Self.stream(ref),
               let index = try index(),
@@ -75,7 +77,7 @@ final class PDFWordClipProof {
     private func compare(_ page: PDFPage) throws -> Bool {
         try Task.checkCancellation()
         guard source.isFileURL, let original = page.document,
-              original.documentURL?.standardizedFileURL == source.standardizedFileURL,
+              Self.sameFile(original.documentURL, source),
               !original.isEncrypted, !original.isLocked, original.allowsCopying,
               page.numberOfCharacters > 0, page.numberOfCharacters <= 32_000,
               let ref = page.pageRef, let input = Self.stream(ref),
@@ -123,6 +125,14 @@ final class PDFWordClipProof {
             defer { withExtendedLifetime(suppressed) {} }
             return try PDFWordClipInk.verify(page, against: probe, withoutText: noText)
         }
+    }
+
+    /// PDFKit may report the document URL with a different symlink spelling
+    /// than the file passed into conversion. Compare the resolved paths.
+    private static func sameFile(_ document: URL?, _ source: URL) -> Bool {
+        guard let document else { return false }
+        return document.resolvingSymlinksInPath().standardizedFileURL
+            == source.resolvingSymlinksInPath().standardizedFileURL
     }
 
     private static func stream(_ page: CGPDFPage) -> (stream: CGPDFStreamRef, length: Int, flate: Bool)? {

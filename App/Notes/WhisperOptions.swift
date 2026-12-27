@@ -274,7 +274,7 @@ struct WhisperOptions: View {
             assets.install(from: file)
         })
         .onChange(of: assets.working) { _, active in if active { importIssue = nil } }
-        .confirmationDialog("删除本机的 Whisper 模型文件？不会删除笔记或系统语音包。", isPresented: $deleting, titleVisibility: .visible) {
+        .alert("删除本机的 Whisper 模型文件？不会删除笔记或系统语音包。", isPresented: $deleting) {
             Button("删除 Whisper 模型", role: .destructive) { assets.remove() }
             Button("取消", role: .cancel) {}
         }

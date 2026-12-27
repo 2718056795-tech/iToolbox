@@ -268,14 +268,15 @@ struct WorkflowShelf: View {
                 draft = nil
             }
         }
-        .confirmationDialog(
+        .alert(
             "删除这条工作流？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible, presenting: removing
+            presenting: removing
         ) { item in
             Button("删除", role: .destructive) {
                 do { try store.remove(item.id) }
                 catch { self.error = error.localizedDescription }
             }
+            Button("取消", role: .cancel) {}
         }
         .onAppear { if draft == nil && removing == nil { store.reload() } }
         .problem($error)

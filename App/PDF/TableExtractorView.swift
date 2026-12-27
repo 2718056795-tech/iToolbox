@@ -356,7 +356,7 @@ struct TableExtractorView: View {
             Text(tr("修改尚未保存到「本地副本」，返回后将无法恢复。",
                     "These edits haven't been saved to Local Copies. Leaving will discard them."))
         }
-        .confirmationDialog("清除当前表格和未导出的编辑？", isPresented: $clear, titleVisibility: .visible) {
+        .alert("清除当前表格和未导出的编辑？", isPresented: $clear) {
             Button("清除并重新选择", role: .destructive) {
                 join = false
                 calculateRates = false

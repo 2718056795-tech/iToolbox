@@ -506,8 +506,8 @@ struct Composer: View {
                 .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
         .interactiveDismissDisabled(session.busy || !session.pendingCaptures.isEmpty)
-        .confirmationDialog(tr("放弃未保存的扫描页？", "Discard unsaved scans?"),
-                            isPresented: $confirmDiscard, titleVisibility: .visible) {
+        .alert(tr("放弃未保存的扫描页？", "Discard unsaved scans?"),
+               isPresented: $confirmDiscard) {
             Button(discardCloses ? tr("放弃并关闭", "Discard and close") : "放弃并返回选择", role: .destructive) {
                 if discardCloses { dismiss() }
                 else {

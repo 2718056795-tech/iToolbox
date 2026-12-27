@@ -165,13 +165,11 @@ struct NoteWorkspace: View {
                                                set: { if !$0 { session.message = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(session.message ?? "") }
-        .confirmationDialog("新建后会清除当前笔记，请先导出需要的内容。", isPresented: $clearing,
-                            titleVisibility: .visible) {
+        .alert("新建后会清除当前笔记，请先导出需要的内容。", isPresented: $clearing) {
             Button("清除并新建", role: .destructive) { startNewNote() }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("恢复到整理前的内容？整理后的修改也会移除。", isPresented: $undoSummary,
-                            titleVisibility: .visible) {
+        .alert("恢复到整理前的内容？整理后的修改也会移除。", isPresented: $undoSummary) {
             Button("恢复原文", role: .destructive) { session.restore() }
             Button("取消", role: .cancel) {}
         }

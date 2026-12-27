@@ -813,8 +813,8 @@ struct MediaWorkbench: View {
                     Button("清除抠图结果", role: .destructive) { confirmingClear = true }
                         .disabled(session.busy)
                         .accessibilityIdentifier("cutout-clear")
-                        .confirmationDialog("清除本页全部临时抠图结果？原件和已保存的图片会保留。",
-                                            isPresented: $confirmingClear, titleVisibility: .visible) {
+                        .alert("清除本页全部临时抠图结果？原件和已保存的图片会保留。",
+                               isPresented: $confirmingClear) {
                             Button("清除结果", role: .destructive) { session.resetResults() }
                             Button("取消", role: .cancel) {}
                         }
