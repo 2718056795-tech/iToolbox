@@ -313,15 +313,23 @@ struct TableExtractorView: View {
         .background(ToolboxBackdrop())
         .navigationTitle("提取表格")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(protectEdits)
+        .navigationBarBackButtonHidden(protectEdits || (pages.isEmpty && !session.tables.isEmpty))
         .interactiveDismissDisabled(protectEdits)
+        .loadedWorkspace(active: pages.isEmpty && !session.tables.isEmpty,
+                         trashTitle: "清除当前表格", trashIdentifier: "table-trash",
+                         backIdentifier: "table-back",
+                         back: {
+                             if protectEdits { discard = true }
+                             else { clear = true }
+                         },
+                         trash: { clear = true })
         .onChange(of: output) { session.clearExportFeedback() }
         .onChange(of: calculateRates) { session.clearExportFeedback() }
         .onChange(of: join) { session.clearExportFeedback() }
         .onChange(of: session.selection) { session.clearExportFeedback() }
         .tint(Color.toolboxTint)
         .toolbar {
-            if protectEdits {
+            if protectEdits && !(pages.isEmpty && !session.tables.isEmpty) {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { discard = true } label: {
                         Label(tr("返回", "Back"), systemImage: "chevron.backward")
@@ -330,14 +338,19 @@ struct TableExtractorView: View {
                     .accessibilityIdentifier("table-back")
                 }
             }
-            if pages.isEmpty && !session.tables.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("重新选择") { clear = true }.disabled(session.busy)
-                }
-            }
         }
         .alert(tr("放弃未保存的表格修改？", "Discard unsaved table edits?"), isPresented: $discard) {
-            Button(tr("放弃修改", "Discard edits"), role: .destructive) { dismiss() }
+            Button(tr("放弃修改", "Discard edits"), role: .destructive) {
+                if pages.isEmpty {
+                    join = false
+                    calculateRates = false
+                    showOriginal = false
+                    image = nil
+                    session.clear()
+                } else {
+                    dismiss()
+                }
+            }
             Button(tr("继续核对", "Keep reviewing"), role: .cancel) {}
         } message: {
             Text(tr("修改尚未保存到「本地副本」，返回后将无法恢复。",

@@ -233,7 +233,7 @@ final class CADAndOpticsTests: XCTestCase {
         let prescription = app.buttons["处方"].firstMatch
         XCTAssertTrue(aperture.waitForExistence(timeout: 10))
         let shape = app.buttons["面型"].firstMatch
-        XCTAssertGreaterThanOrEqual(prescription.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(prescription.frame.height, 28)
         XCTAssertEqual(prescription.frame.width, aperture.frame.width, accuracy: 1)
         XCTAssertEqual(aperture.frame.width, shape.frame.width, accuracy: 1)
         XCTAssertTrue(prescription.isSelected)

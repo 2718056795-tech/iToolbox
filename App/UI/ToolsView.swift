@@ -407,12 +407,7 @@ private struct ToolGroup: View {
 
     private func link(_ tool: Tool, tile: Bool) -> some View {
         let info = tool.info
-        let icon = Image(systemName: info.symbol)
-            .font(.system(size: tile ? 24 : 20, weight: .medium))
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(Color.toolboxDetail)
-            .frame(width: tile ? 32 : 36, height: tile ? 36 : 40, alignment: tile ? .leading : .center)
-            .accessibilityHidden(true)
+        let icon = ToolIcon(tool: tool, tile: tile)
         let arrow = Image(systemName: "chevron.right").font(.footnote.bold())
             .foregroundStyle(.tertiary).accessibilityHidden(true)
         let labels = VStack(alignment: .leading, spacing: 5) {
@@ -443,6 +438,47 @@ private struct ToolGroup: View {
         }
         return ToolLink(tool: tool, launch: $launch) { content() }
             .accessibilityIdentifier("tool-" + info.name)
+    }
+}
+
+/// Settings-style tinted symbol. Color follows the tool category and stays
+/// readable on both light and dark grouped backgrounds.
+struct ToolIcon: View {
+    let tool: Tool
+    var tile = false
+
+    var body: some View {
+        Image(systemName: tool.info.symbol)
+            .font(.system(size: tile ? 18 : 16, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(tool.tint)
+            .frame(width: tile ? 32 : 30, height: tile ? 32 : 30)
+            .background(tool.tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+extension Tool {
+    var tint: Color {
+        switch self {
+        case .scan, .cards, .imageText, .readCodes, .pdfSearchable:
+            return .orange
+        case .download, .drive, .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites,
+             .copyRecent, .copyRename, .copyZip, .copyUnzip, .flows:
+            return .teal
+        case .compression, .conversion, .notes:
+            return .purple
+        case .cad, .optics:
+            return .cyan
+        case .bluetooth:
+            return .indigo
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+        case .nfc:
+            return .indigo
+        #endif
+        default:
+            return .blue
+        }
     }
 }
 

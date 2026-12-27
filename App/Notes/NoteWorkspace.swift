@@ -108,6 +108,10 @@ struct NoteWorkspace: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(images == nil ? "笔记与转写" : "批量识字")
         .navigationBarTitleDisplayMode(.inline)
+        .loadedWorkspace(active: stage != .source, trashTitle: "清除当前笔记",
+                         trashIdentifier: "notes-trash",
+                         back: { clearing = true },
+                         trash: { clearing = true })
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !session.title.isEmpty {
@@ -119,7 +123,6 @@ struct NoteWorkspace: View {
                     }
                     .disabled(session.busy)
                     .accessibilityIdentifier("notes-resources")
-                    Button("新建") { clearing = true }.disabled(session.busy)
                 }
             }
             ToolbarItemGroup(placement: .keyboard) {

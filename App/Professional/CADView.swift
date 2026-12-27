@@ -49,6 +49,10 @@ struct CADView: View {
         .navigationTitle("3D 文件")
         .navigationBarTitleDisplayMode(.inline)
         .tint(Color.toolboxTint)
+        .loadedWorkspace(active: scene.file != nil, trashTitle: "清除当前模型",
+                         trashIdentifier: "cad-trash",
+                         back: { scene.reset() },
+                         trash: { scene.reset() })
         .toolbar {
             if scene.details != nil {
                 ToolbarItem(placement: .topBarTrailing) {

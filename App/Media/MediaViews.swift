@@ -374,6 +374,19 @@ final class MediaSession: ObservableObject {
         }
     }
 
+    func clearInputs() {
+        guard !locked else { return }
+        inputs = []
+        results = []
+        latestResultID = nil
+        operationFailure = nil
+        sourceIssue = nil
+        needsSourceConfirmation = false
+        importIssues = []
+        outputIssues = []
+        originals = nil
+    }
+
     func resetResults() {
         guard !locked else { return }
         results = []
@@ -827,6 +840,17 @@ struct MediaWorkbench: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("完成") { editing = false }
+                }
+            }
+            if !session.inputs.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { session.clearInputs() } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .disabled(session.locked)
+                    .accessibilityLabel("清除已选文件")
+                    .accessibilityIdentifier("media-trash")
                 }
             }
         }

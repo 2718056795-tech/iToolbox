@@ -110,6 +110,13 @@ struct PDFWorkspace: View {
         .navigationTitle(pagesOnly ? Tool.pdfPages.info.name : Tool.pdf.info.name)
         .navigationBarTitleDisplayMode(.inline)
         .tint(Color.toolboxTint)
+        .loadedWorkspace(active: !empty, trashTitle: selected ? "删除所选页面" : "清空工作区",
+                         trashIdentifier: "pdf-trash",
+                         back: { confirmingReset = true },
+                         trash: {
+                             if selected { session.edit { $0.remove() } }
+                             else { confirmingReset = true }
+                         })
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if session.book.canUndo || !empty {
@@ -122,10 +129,6 @@ struct PDFWorkspace: View {
                         Button { session.edit { $0.reverse() } } label: {
                             Label("全部倒序", systemImage: "arrow.up.arrow.down")
                         }.disabled(book.pages.count < 2)
-                        Divider()
-                        Button(role: .destructive) { confirmingReset = true } label: {
-                            Label("清空工作区", systemImage: "trash")
-                        }
                     } label: { Label("更多", systemImage: "ellipsis.circle") }
                     .disabled(session.busy)
                 }
@@ -227,8 +230,7 @@ struct PDFWorkspace: View {
     private func actionLabel(_ tool: Tool) -> some View {
         let info = tool.info
         return HStack(spacing: 12) {
-            Image(systemName: info.symbol).frame(width: 28).foregroundStyle(Color.toolboxDetail)
-                .accessibilityHidden(true)
+            ToolIcon(tool: tool)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     Text(info.name).fixedSize()

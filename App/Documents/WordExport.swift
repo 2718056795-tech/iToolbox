@@ -45,10 +45,20 @@ enum WordExport {
                                 throw PDFProcessor.Failure.render(index + 1)
                             }
                             let points = try PageEngine.dimensions(page)
-                            let lines = native ? try PDFWordLines.read(page, points: points) ?? [] : []
+                            var lines = native ? try PDFWordLines.read(page, points: points) ?? [] : []
+                            if lines.isEmpty, page.numberOfCharacters > 0 {
+                                lines = try clipProof.visibleText(page, points: points)
+                            }
                             try PDFProcessor.check(progress)
+                            let artwork: CGImage
+                            if !native, !lines.isEmpty, let ref = page.pageRef,
+                               let lifted = PDFRaster.png.render(ref, transparent: true) {
+                                artwork = lifted
+                            } else {
+                                artwork = raster
+                            }
                             let shapes = lines.isEmpty ? [] : (try? PDFWordVectors.extract(page, points: points)) ?? []
-                            let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines,
+                            let mixed = try PDFWordArtwork.compose(artwork, points: points, lines: lines,
                                                                   shapes: shapes)
                             if mixed.lines.isEmpty {
                                 imagePages += 1

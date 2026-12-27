@@ -9,6 +9,115 @@ enum PDFWordClipInk {
     // second context is reused for the text-free rendering after memcmp.
     private static let bandPixels = 1_280 * 1_024
 
+    /// Keep a recovered line only when every character in its box paints ink
+    /// that disappears after the text operators are suppressed. A rule or
+    /// nearby letter cannot stand in for a clipped or invisible glyph.
+    static func keepingVisible(_ lines: [WordLine], on page: PDFPage, withoutText: CGPDFPage) throws -> [WordLine] {
+        try Task.checkCancellation()
+        guard let original = page.pageRef else { return [] }
+        let media = original.getBoxRect(.mediaBox)
+        let crop = original.getBoxRect(.cropBox).intersection(media)
+        guard !crop.isEmpty, crop.width <= 2_048, crop.height <= 2_048,
+              withoutText.rotationAngle == original.rotationAngle,
+              withoutText.getBoxRect(.mediaBox) == media,
+              withoutText.getBoxRect(.cropBox) == original.getBoxRect(.cropBox) else { return [] }
+        let width = Int(ceil(crop.width * scale)), height = Int(ceil(crop.height * scale))
+        guard width > 0, height > 0, width * height <= 24_000_000,
+              let glyphs = try markedGlyphs(page, crop: crop, width: width, height: height) else { return [] }
+        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let painted = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
+              let paper = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
+              let paintedData = painted.data, let paperData = paper.data else { return [] }
+        defer { withExtendedLifetime((painted, paper)) {} }
+        func draw(_ ref: CGPDFPage, into context: CGContext) {
+            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            context.saveGState()
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -crop.minX, y: -crop.minY)
+            context.clip(to: crop)
+            context.drawPDFPage(ref)
+            context.restoreGState()
+        }
+        draw(original, into: painted)
+        draw(withoutText, into: paper)
+        let count = width * height * 4
+        let ink = UnsafeRawBufferPointer(start: paintedData, count: count)
+        let blank = UnsafeRawBufferPointer(start: paperData, count: count)
+        var kept = [WordLine]()
+        for line in lines {
+            try Task.checkCancellation()
+            let members = glyphs.filter { line.rect.insetBy(dx: -1, dy: -1).intersects($0.box) }
+            guard !members.isEmpty, members.allSatisfy({ glyph in
+                inkVisible(glyph, width: width, height: height, original: ink, paper: blank)
+            }) else { continue }
+            kept.append(line)
+        }
+        return kept
+    }
+
+    private struct Mark {
+        let box: CGRect
+        let left, right, bottom, top: Int
+        let character: Character
+    }
+
+    private static func markedGlyphs(_ page: PDFPage, crop: CGRect, width: Int, height: Int) throws -> [Mark]? {
+        let count = page.numberOfCharacters
+        guard (1...32_000).contains(count), let text = page.string, text.utf16.count == count else { return nil }
+        let indexing = WordGlyphBox.indexing(text, rotated: page.rotation % 180 != 0) {
+            page.characterBounds(at: $0)
+        }
+        guard indexing != .ambiguous else { return nil }
+        var marks = [Mark]()
+        var offset = 0
+        for character in text {
+            if offset % 128 == 0 { try Task.checkCancellation() }
+            if character.isNewline, indexing == .compact { continue }
+            let length = character.utf16.count
+            defer { offset += length }
+            if character.isWhitespace { continue }
+            var rect = CGRect.null
+            for i in offset..<(offset + length) {
+                let part = page.characterBounds(at: i)
+                if !part.isEmpty { rect = rect.union(part.standardized) }
+            }
+            guard !rect.isEmpty else { continue }
+            let clipped = rect.intersection(crop)
+            guard !clipped.isEmpty else { continue }
+            let mark = Mark(box: rect,
+                            left: max(0, Int(floor((clipped.minX - crop.minX) * scale))),
+                            right: min(width, Int(ceil((clipped.maxX - crop.minX) * scale))),
+                            bottom: max(0, Int(floor((clipped.minY - crop.minY) * scale))),
+                            top: min(height, Int(ceil((clipped.maxY - crop.minY) * scale))),
+                            character: character)
+            guard mark.left < mark.right, mark.bottom < mark.top else { continue }
+            marks.append(mark)
+        }
+        return marks
+    }
+
+    private static func inkVisible(_ glyph: Mark, width: Int, height: Int,
+                                   original: UnsafeRawBufferPointer, paper: UnsafeRawBufferPointer) -> Bool {
+        var ink = Ink()
+        for y in glyph.bottom..<glyph.top {
+            let row = (height - 1 - y) * width
+            for x in glyph.left..<glyph.right {
+                let pixel = (row + x) * 4
+                let alpha = Int(original[pixel + 3]) - Int(paper[pixel + 3])
+                for channel in pixel..<(pixel + 3) {
+                    let delta = Int(original[channel]) - Int(paper[channel]) - alpha
+                    if abs(delta) >= 32 {
+                        ink.add(x: x, y: y)
+                        break
+                    }
+                }
+            }
+        }
+        return ink.visible(for: glyph.character, width: glyph.right - glyph.left, height: glyph.top - glyph.bottom)
+    }
+
     static func verify(_ page: PDFPage, against probe: CGPDFPage, withoutText: CGPDFPage) throws -> Bool {
         try Task.checkCancellation()
         guard let original = page.pageRef else { return false }

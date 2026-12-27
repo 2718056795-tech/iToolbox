@@ -92,6 +92,46 @@ enum PDFTextVisibility {
         return CGPDFArrayGetNumber(border, 2, &width) && width == 0
     }
 
+    /// Mixed export may recover visible words after a clip proof fails, but
+    /// only when every text run uses ordinary fill, opacity and blending.
+    /// Invisible rendering modes, soft masks and form appearances stay out.
+    static func usesOrdinaryInk(_ page: PDFPage) throws -> Bool {
+        try Task.checkCancellation()
+        guard let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return false }
+        defer { CGPDFOperatorTableRelease(table) }
+        var object: CGPDFObjectRef?
+        if let root = ref.document?.catalog, CGPDFDictionaryGetObject(root, "OCProperties", &object) {
+            return false
+        }
+        let state = Scan(table: table, checkingPaint: false)
+        CGPDFOperatorTableSetCallback(table, "Tr") { scanner, info in
+            guard let state = Scan.get(info) else { return }
+            var mode: CGPDFInteger = 0
+            if !CGPDFScannerPopInteger(scanner, &mode) || mode != 0 { state.safe = false }
+        }
+        CGPDFOperatorTableSetCallback(table, "gs") { scanner, info in
+            Scan.get(info)?.inspectGraphicsState(scanner)
+        }
+        CGPDFOperatorTableSetCallback(table, "Do") { scanner, info in
+            guard let state = Scan.get(info), state.safe else { return }
+            var name: UnsafePointer<CChar>?
+            guard CGPDFScannerPopName(scanner, &name), let name,
+                  let object = CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(scanner), "XObject", name)
+            else { state.safe = false; return }
+            var stream: CGPDFStreamRef?
+            var type: UnsafePointer<CChar>?
+            guard CGPDFObjectGetValue(object, .stream, &stream), let stream,
+                  let dict = CGPDFStreamGetDictionary(stream),
+                  CGPDFDictionaryGetName(dict, "Subtype", &type), let type,
+                  String(cString: type) == "Image" else { state.safe = false; return }
+        }
+        let content = CGPDFContentStreamCreateWithPage(ref)
+        defer { CGPDFContentStreamRelease(content) }
+        state.inspect(content)
+        try Task.checkCancellation()
+        return state.safe
+    }
+
     /// Native words on a page containing invisible text can be stale OCR or
     /// unrelated to the visible ink. Keep just the rendered page for mixed
     /// documents, or recognize the rendered pixels for explicit text output.

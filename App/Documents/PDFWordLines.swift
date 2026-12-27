@@ -69,7 +69,13 @@ enum PDFWordLines {
                 }
                 continue
             }
-            guard length <= 64, character.unicodeScalars.allSatisfy(readable) else { return nil }
+            guard length <= 64 else { return nil }
+            // One unmapped glyph must not turn the rest of a readable page
+            // into a picture. Leave that character in the artwork instead.
+            guard character.unicodeScalars.allSatisfy(readable) else {
+                finish()
+                continue
+            }
             if let styled, offset >= NSMaxRange(effective) {
                 let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
                 if next != style {

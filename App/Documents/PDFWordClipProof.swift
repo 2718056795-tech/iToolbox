@@ -24,6 +24,20 @@ final class PDFWordClipProof {
         return cache
     }
 
+    /// When the strict clip proof cannot accept the page, keep only lines
+    /// whose glyphs still paint visible ink. Hidden or clipped-away text
+    /// stays in the page image.
+    func visibleText(_ page: PDFPage, points: CGSize) throws -> [WordLine] {
+        do {
+            return try autoreleasepool { try recover(page, points: points) }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return []
+        }
+    }
+
     func isUnchanged(_ page: PDFPage) throws -> Bool {
         do {
             return try autoreleasepool { try compare(page) }
@@ -33,6 +47,29 @@ final class PDFWordClipProof {
             try Task.checkCancellation()
             return false
         }
+    }
+
+    private func recover(_ page: PDFPage, points: CGSize) throws -> [WordLine] {
+        try Task.checkCancellation()
+        guard try PDFTextVisibility.usesOrdinaryInk(page),
+              let lines = try PDFWordLines.read(page, points: points), !lines.isEmpty,
+              source.isFileURL, let original = page.document,
+              original.documentURL?.standardizedFileURL == source.standardizedFileURL,
+              !original.isEncrypted, !original.isLocked, original.allowsCopying,
+              let ref = page.pageRef, let input = Self.stream(ref),
+              let index = try index(),
+              let raw = index.encodedStream(length: input.length, flate: input.flate),
+              let decoded = try PDFClipPayload.decode(raw, flate: input.flate),
+              let views = try PDFClipOperators.variants(decoded, allowUnclippedText: true),
+              views.withoutText != decoded else { return [] }
+        let position = original.index(for: page)
+        guard (0..<original.pageCount).contains(position),
+              let bytes = try index.replacingSingleStream(encodedLength: input.length,
+                                                          flate: input.flate, with: views.withoutText),
+              let doc = PDFDocument(data: bytes), doc.pageCount == original.pageCount,
+              let noText = doc.page(at: position)?.pageRef else { return [] }
+        defer { withExtendedLifetime(doc) {} }
+        return try PDFWordClipInk.keepingVisible(lines, on: page, withoutText: noText)
     }
 
     private func compare(_ page: PDFPage) throws -> Bool {

@@ -189,6 +189,18 @@ final class PDFToolSession: ObservableObject {
         }
     }
 
+    var hasSelection: Bool { first != nil || second != nil || !replacementIssues.isEmpty }
+
+    func clear() {
+        guard !busy else { return }
+        files = [:]
+        replacementIssues = [:]
+        share = nil
+        issue = nil
+        route = nil
+        pending = nil
+    }
+
     func cancel() {
         active = UUID()
         cancelWork?()
@@ -222,6 +234,18 @@ extension View {
                 MediaShare(files: [file.url])
             }
             .onExitTool { if job.busy { job.cancel() } }
+            .toolbar {
+                if job.hasSelection {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .destructive) { job.clear() } label: {
+                            Image(systemName: "trash")
+                        }
+                        .tint(.red)
+                        .accessibilityLabel(tr("清除已选 PDF", "Clear selected PDF"))
+                        .accessibilityIdentifier("pdf-tool-trash")
+                    }
+                }
+            }
     }
 }
 

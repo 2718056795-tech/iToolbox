@@ -206,10 +206,10 @@ final class TableExtractorTests: XCTestCase {
         guard let original = cell.value as? String, original.lowercased() == "coffee" else {
             return XCTFail("未找到样例表格的 Coffee 单元格")
         }
-        XCTAssertFalse(back.exists)
+        XCTAssertTrue(back.waitForExistence(timeout: 8) && back.isHittable)
         XCTAssertEqual(edit(""), original)
         XCTAssertEqual(cell.value as? String, original)
-        XCTAssertFalse(back.exists)
+        XCTAssertTrue(back.exists)
         let edited = edit("99")
         XCTAssertTrue(back.waitForExistence(timeout: 8) && back.isHittable)
         // Exercise edge navigation and the full-width back gesture on iOS 26.
@@ -234,7 +234,7 @@ final class TableExtractorTests: XCTestCase {
         save.tap()
         XCTAssertTrue(saved.waitForExistence(timeout: 20))
         XCTAssertTrue(saved.label.contains("Excel") && saved.label.contains("本地副本"))
-        gone(back)
+        XCTAssertTrue(back.exists)
         XCTAssertTrue(bar.exists)
         revealTableItem(cell, in: app)
         XCTAssertEqual(cell.value as? String, edited)
@@ -247,7 +247,9 @@ final class TableExtractorTests: XCTestCase {
         XCTAssertTrue(discard.waitForExistence(timeout: 8) && discard.isHittable)
         discard.tap()
         gone(discard)
-        gone(bar)
+        XCTAssertTrue(controls["table-import"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(bar.exists)
+        bar.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["文件"].firstMatch.waitForExistence(timeout: 8))
     }
 
