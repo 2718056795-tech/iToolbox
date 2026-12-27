@@ -63,7 +63,7 @@ struct NoteWorkspace: View {
                     case .recovery:
                         if let batch = session.unfinished { recovery(batch).disabled(session.busy) }
                     case .editor:
-                        editor.disabled(session.busy)
+                        editor(proxy).disabled(session.busy)
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
@@ -479,7 +479,7 @@ struct NoteWorkspace: View {
         }
     }
 
-    @ViewBuilder private var editor: some View {
+    @ViewBuilder private func editor(_ scroll: ScrollViewProxy) -> some View {
         Panel {
             ResponsiveRow {
                 Text(verbatim: session.title).font(.headline)
@@ -542,7 +542,10 @@ struct NoteWorkspace: View {
                     .accessibilityIdentifier("notes-translation-unavailable")
             }
         }
-        NoteMindMapPanel(session: session) { editing = false }
+        NoteMindMapPanel(session: session, dismissKeyboard: { editing = false }) {
+            scroll.scrollTo("notes-mind-map-panel", anchor: .center)
+        }
+        .id("notes-mind-map-panel")
     }
 
     private var draftEditor: some View {

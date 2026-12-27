@@ -95,12 +95,22 @@ final class NotesTests: XCTestCase {
             XCTAssertTrue(item.waitForExistence(timeout: 12), "缺少 " + id)
             return item
         }
-        func tap(_ id: String) {
+        // A swipe in the middle can scroll the editor or skip past the
+        // root after unfolding. Drag in the margin of the outer scroll view.
+        func reveal(_ id: String) -> XCUIElement {
             let item = control(id)
-            if !item.isHittable { app.swipeUp() }
-            XCTAssertTrue(item.isHittable, id)
-            item.tap()
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.72))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.43))
+            for _ in 0..<6 {
+                if item.isHittable { return item }
+                let above = !item.frame.isEmpty && item.frame.midY < app.frame.midY
+                (above ? upper : lower).press(forDuration: 0.08, thenDragTo: above ? lower : upper,
+                                              withVelocity: .slow, thenHoldForDuration: 0.15)
+            }
+            XCTAssertTrue(item.isHittable, "\(id) at \(item.frame) in \(app.frame)")
+            return item
         }
+        func tap(_ id: String) { reveal(id).tap() }
         tap("tool-笔记与转写")
         let original = try XCTUnwrap(control("notes-editor").value as? String)
         tap("notes-mind-map")
@@ -114,7 +124,7 @@ final class NotesTests: XCTestCase {
         tap("mind-map-toggle-0")
         XCTAssertTrue(section.waitForExistence(timeout: 8))
         XCTAssertEqual(control("notes-editor").value as? String, original)
-        if !control("mind-map-opml").isHittable { app.swipeUp() }
+        _ = reveal("mind-map-opml")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "iToolbox-MindMap"
         shot.lifetime = .keepAlways

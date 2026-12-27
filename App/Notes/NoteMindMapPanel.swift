@@ -3,6 +3,7 @@ import SwiftUI
 struct NoteMindMapPanel: View {
     @ObservedObject var session: NotesSession
     let dismissKeyboard: () -> Void
+    let revealGraph: () -> Void
     @State private var expanded = false
     @State private var source = ""
     @State private var map: NoteMindMap?
@@ -84,6 +85,12 @@ struct NoteMindMapPanel: View {
         }
         .scrollIndicators(.visible)
         .privacySensitive()
+        // The disclosure is the last panel below a scrollable text editor.
+        // Reveal the graph after it has a layout, not while the note loads.
+        .task {
+            await Task.yield()
+            if !Task.isCancelled { revealGraph() }
+        }
         if diagram.pageCount > 1 {
             ResponsiveRow {
                 Button("上一页") { page = diagram.page - 1 }.disabled(diagram.page == 0)
