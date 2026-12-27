@@ -2,33 +2,6 @@ name: iToolbox document tests
 on:
   push:
     branches: [dev]
-    paths:
-      - App/Documents/**
-      - App/PDF/**
-      - Core/PDF*.swift
-      - Core/ExcelWorkbook.swift
-      - Core/Word*.swift
-      - Core/OfficeArchive.swift
-      - Core/Import*.swift
-      - Core/OpenedImport.swift
-      - Core/FilteredFolder.swift
-      - Tests/DocumentIntakeRegressionTests.swift
-      - Tests/WordLayoutTests.swift
-      - Tests/WordDocumentTests.swift
-      - Tests/ImportItemTests.swift
-      - Core/ExtractedTable.swift
-      - App/UI/ToolsView.swift
-      - App/Media/ImportPicker.swift
-      - DocumentTests/**
-      - UITests/DocumentWorkshopTests.swift
-      - UITests/TableExtractorTests.swift
-      - UITests/FilteredImportTests.swift
-      - UITests/FileImportTests.swift
-      - document-tests.yml
-      - scripts/test-workshop.sh
-      - scripts/check-word.sh
-      - scripts/verify-workshop-output.py
-      - .github/workflows/documents.yml
   pull_request:
     branches: [dev]
   workflow_dispatch:
@@ -69,3 +42,39 @@ jobs:
           name: workshop-xcresult
           if-no-files-found: warn
           path: dist/Documents.xcresult
+
+  output-checks:
+    needs: documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: workshop-results
+          path: dist
+      - name: Install offline readers for synthetic documents
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-noto-cjk fonts-liberation tesseract-ocr tesseract-ocr-eng
+          python3 -m venv "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks/bin/pip" install python-docx==1.2.0 Pillow==11.3.0 PyMuPDF==1.26.5 numpy==2.2.6 openpyxl==3.1.5
+          echo "$RUNNER_TEMP/checks/bin" >> "$GITHUB_PATH"
+      - name: Verify the printed Swift fixtures
+        run: |
+          command -v soffice
+          bash scripts/check-word.sh
+      - name: Print simulator DOCX before and after editing
+        if: always()
+        run: python3 scripts/check-rendered-word.py dist/screens/proof dist/printed
+      - name: Inspect simulator exports using independent readers
+        if: always()
+        run: python3 scripts/verify-workshop-output.py dist/screens/proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: printed-word
+          path: dist/printed
+          if-no-files-found: warn

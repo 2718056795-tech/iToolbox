@@ -83,11 +83,28 @@ jobs:
           name: build-logs
           path: dist/*.log
 
+  release-checks:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: test-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require same-commit document, output and UI checks before publishing
+        run: python3 scripts/require-release-checks.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   publish:
     # Pre-releases are created only after a push lands on dev. A pull request
     # keeps contents: read and never uploads an IPA.
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: test-build
+    needs: [test-build, release-checks]
     permissions:
       contents: write
     runs-on: ubuntu-latest
