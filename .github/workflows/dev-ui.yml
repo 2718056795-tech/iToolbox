@@ -20,6 +20,8 @@ jobs:
     # Keep the cold Files session on its own fresh simulator and report its
     # result independently of gallery, conversion, sharing and layout tests.
     strategy:
+      # Leave capacity for packaging and the document export simulator.
+      max-parallel: 3
       fail-fast: false
       matrix:
         # An appearance-only check covers dark and light pages, large type,
@@ -32,7 +34,7 @@ jobs:
             '["layout","navigation","documents","imports","media"]') }}
     concurrency:
       group: itoolbox-${{ matrix.suite == 'navigation' && 'workspaces' || matrix.suite }}-macos-15-${{ github.ref }}
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     # The explicit Intel fallback also covers the PDF and appearance suites.
     # Use the alternate standard pool for appearance checks without waiting
     # for unrelated jobs to finish when the macos-15 queue is at capacity.

@@ -16,3 +16,10 @@
 1. Linux 运行 `swift test -j 3` 和 `bash scripts/check-word.sh`。打印检查需要 LibreOffice、Python 3、PyMuPDF、Pillow、python-docx 和中日韩字体。
 2. macOS 运行 `bash scripts/test-workshop.sh` 后下载 workshop-results。对解压出的 screens/proof 运行 `python3 scripts/verify-workshop-output.py screens/proof` 及 `python3 scripts/check-rendered-word.py screens/proof printed`。检查 mixed.png 和 revised.png。确认金额修改前后无旧数字，裁切图片无隐藏像素，图标、曲线、圆完整。
 3. iPhone 真机、LiveContainer 与独立安装版分别验证首次导入、取消后重选、同名替换、本机与云盘、横竖页、水印和分享重开。检查大字号、浅色和深色。Microsoft Word 和 WPS 的版式仍需独立验证。
+
+## 第 52 版补充回归
+
+- 用紧排行与页脚合成一页 A4，检查可编辑换行、修改后重开和打印页数。整页导出后再查相邻的轮廓图形，避免恢复数字时误删汉字旁的笔画。轮廓文字保留为图形。
+- 比对页分别选择原版和新版，取消后重新选择，核对文件名、差异、内存限制和取消。隐私页修改清理选项后，须重新生成副本。选择移除表单时会删除字段与其内容。
+- 涂黑页重新打开，校验命中、遮盖像素、保留区域和关键词 OCR。OCR 可能漏读，仍要核对实际画面。合成文件额外检查四个方向的首尾字符及周围内容。
+- 发布开发版前须通过同一提交的两种安装包检查、文档导出复验和五组 UI 测试。缺少检查、超时或分支已前进时不发布。

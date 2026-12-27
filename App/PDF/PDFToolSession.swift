@@ -7,8 +7,10 @@ import UniformTypeIdentifiers
 final class PDFToolFile: Identifiable {
     let url: URL
     let pages: Int
+    let name: String
 
-    private init(_ url: URL, pages: Int) {
+    private init(_ url: URL, pages: Int, name: String? = nil) {
+        self.name = name ?? url.lastPathComponent
         self.url = url
         self.pages = pages
     }
@@ -23,7 +25,7 @@ final class PDFToolFile: Identifiable {
             let pdf = try PDFProcessor.openForCopying(copy.url)
             guard pdf.pageCount <= PDFBook.limit else { throw PDFProcessor.Failure.limit }
             try DocumentDisk.verify(copy.url, pages: pdf.pageCount)
-            return PDFToolFile(copy.url, pages: pdf.pageCount)
+            return PDFToolFile(copy.url, pages: pdf.pageCount, name: copy.name)
         } catch {
             DocumentDisk.clean(folder)
             throw error

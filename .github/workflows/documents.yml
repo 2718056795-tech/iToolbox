@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 60
     concurrency:
       group: itoolbox-documents-${{ github.ref }}
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +55,9 @@ jobs:
         with:
           name: workshop-results
           path: dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install offline readers for synthetic documents
         run: |
           sudo apt-get update -qq
@@ -65,6 +68,7 @@ jobs:
       - name: Verify the printed Swift fixtures
         run: |
           command -v soffice
+          swiftc --version
           bash scripts/check-word.sh
       - name: Print simulator DOCX before and after editing
         if: always()

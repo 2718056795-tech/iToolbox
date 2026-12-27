@@ -24,6 +24,22 @@ final class WordSectionTests: XCTestCase {
         return String(decoding: part, as: UTF8.self)
     }
 
+    func testTightWrappedLinesUsePerLineSpacing() throws {
+        let url = destination()
+        let copy = ["First line", "第二行", "Third line"].enumerated().map { index, text in
+            WordLine(text: text, rect: CGRect(x: 24, y: 730 + CGFloat(index) * 9.5, width: 150, height: 12),
+                     fontSize: 7.2, bold: false, color: 0)
+        }
+        let page = WordPage(points: CGSize(width: 595, height: 842), lines: copy, graphics: [])
+        let block = try XCTUnwrap(WordLayout(page).rows.first)
+        XCTAssertEqual(block.cells.first?.visualLines.count, 3)
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let body = try xml(Data(contentsOf: url))
+        XCTAssertEqual(body.components(separatedBy: "<w:br/>").count, 3)
+        XCTAssertTrue(body.contains("w:line=\"\(block.height / 3)\""))
+        XCTAssertFalse(body.contains("w:line=\"\(block.height)\""))
+    }
+
     func testSectionFootersDoNotLeakIntoEmptyPagesOrOtherFooters() throws {
         let url = destination()
         let footers = ["", "FOOT-1", "FOOT-2", "", "FOOT-1"]

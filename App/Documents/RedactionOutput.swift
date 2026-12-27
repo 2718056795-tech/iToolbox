@@ -88,6 +88,22 @@ enum RedactionOutput {
                     after.interpolationQuality = .none
                     after.drawPDFPage(written)
                 }
+                // A raster has no searchable layer even if the source text
+                // layer was displaced. Independently read the saved pixels.
+                if !plan.hits.isEmpty && !marks[index].isEmpty {
+                    try PDFProcessor.check(progress)
+                    guard let image = after.makeImage() else { throw DocumentIssue.write }
+                    let lines = try PDFPageText.recognize(image)
+                    func normalized(_ value: String) -> String {
+                        value.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+                            .filter { !$0.isWhitespace }
+                    }
+                    let visible = normalized(lines.map(\.text).joined())
+                    if plan.hits.contains(where: { visible.contains(normalized($0.phrase)) }) {
+                        throw DocumentIssue("第 \(index + 1) 页图像中仍识别到关键词，已停止导出。",
+                                            "A redaction term remains visible on page \(index + 1). Export stopped.")
+                    }
+                }
                 guard let a = before.data, let b = after.data,
                       PDFRedaction.verifiedPixels(
                         before: UnsafeRawBufferPointer(start: a, count: before.bytesPerRow * before.height),

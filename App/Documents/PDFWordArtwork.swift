@@ -39,7 +39,15 @@ enum PDFWordArtwork {
             // PDFKit sometimes shifts the first reported glyph right by a
             // character for each synthetic line break. Match the visible run,
             // including disconnected leading digits, before splitting pictures.
-            let inkBox = bitmap.coverage(box, paint: paint, size: line.fontSize, characters: line.text.count)
+            // Full-width runs often abut outlined characters with no space
+            // between them. Their em boxes already cover the glyphs. Crossing
+            // even a narrow clear strip can erase the neighbouring artwork.
+            let fullWidth = line.text.unicodeScalars.allSatisfy {
+                $0.properties.isIdeographic || (0x3000...0x30ff).contains($0.value)
+                    || (0xac00...0xd7af).contains($0.value) || (0xff01...0xff60).contains($0.value)
+            }
+            let inkBox = fullWidth ? box : bitmap.coverage(box, paint: paint, size: line.fontSize,
+                                                           characters: line.text.count)
             edits.append((inkBox, paint))
             let left = min(line.rect.minX, CGFloat(inkBox.x.lowerBound) / bitmap.sx)
             let aligned = CGRect(x: left, y: line.rect.minY, width: line.rect.maxX - left, height: line.rect.height)
@@ -172,7 +180,10 @@ enum PDFWordArtwork {
                     mixed += 1
                 }
             }
-            guard mixed * 12 <= marks, solid * 5 >= marks else { return nil }
+            // Thin CJK strokes may have fewer than one solid pixel in
+            // five. Only relax for high-contrast, single-colour small type.
+            let fine = contrast >= 128 && mixed == 0 && box.y.count <= 48
+            guard mixed * 12 <= marks, solid * (fine ? 10 : 5) >= marks else { return nil }
             return Palette(paper: paper, ink: ink)
         }
 

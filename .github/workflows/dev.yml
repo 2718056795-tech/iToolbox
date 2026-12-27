@@ -105,6 +105,9 @@ jobs:
     # keeps contents: read and never uploads an IPA.
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     needs: [test-build, release-checks]
+    concurrency:
+      group: itoolbox-dev-publication
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: ubuntu-latest

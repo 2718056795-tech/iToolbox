@@ -49,6 +49,10 @@ try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer
             fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8),
             fragment("00125", x: 500, y: 140, width: 40, height: 12, size: 10),
             fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
+            fragment("First tight line", x: 24, y: 719, width: 120, height: 8, size: 7.2),
+            fragment("Second tight line", x: 24, y: 728.5, width: 120, height: 8, size: 7.2),
+            fragment("Third tight line", x: 24, y: 738, width: 120, height: 8, size: 7.2),
+            fragment("末行说明", x: 24, y: 790, width: 52, height: 12, size: 7.2),
             fragment("請求書", x: 24, y: 812, width: 48, height: 12, size: 7.2)
         ],
         graphics: [
@@ -228,7 +232,7 @@ subprocess.run([soffice, f"-env:UserInstallation={profile}", "--headless", "--co
 with fitz.open("mixed.pdf") as printed:
     assert len(printed) == 1, "unexpected trailing page"
     content = "".join(printed[0].get_text().split())
-    for value in ["1,250.00", "00125", "(17.25)", "Amount", "請求書"]:
+    for value in ["1,250.00", "00125", "(17.25)", "Amount", "Firsttightline", "Thirdtightline", "末行说明", "請求書"]:
         assert content.count(value) == 1, (value, content)
     assert printed[0].get_image_info(), "missing logo"
     print("PASS mixed.pdf: single page, logo, amounts, footer")

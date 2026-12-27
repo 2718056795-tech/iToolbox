@@ -13,8 +13,8 @@ struct PDFDiffView: View {
     var body: some View {
         List {
             Section {
-                fileRow("原版", url: job.first?.url, side: .first)
-                fileRow("新版", url: job.second?.url, side: .second)
+                fileRow("原版", name: job.first?.name, side: .first)
+                fileRow("新版", name: job.second?.name, side: .second)
                 Toggle("忽略多余空白", isOn: $ignoreWhitespace)
                     .onChange(of: ignoreWhitespace) { _, _ in report = nil }
                     .frame(minHeight: 44)
@@ -73,12 +73,12 @@ struct PDFDiffView: View {
         .pdfToolSession(job) { report = nil }
     }
 
-    private func fileRow(_ title: String, url: URL?, side: PDFToolSession.Slot) -> some View {
+    private func fileRow(_ title: String, name: String?, side: PDFToolSession.Slot) -> some View {
         Button { job.pick(side) } label: {
             HStack {
                 Text(title)
                 Spacer()
-                Text(url?.lastPathComponent ?? "选择 PDF")
+                Text(name ?? "选择 PDF")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

@@ -432,26 +432,31 @@ enum WordDocument {
             let indent = trailing ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
             let alignment = trailing ? "right" : (centered ? "center" : "left")
             let indentation = centered ? "" : "<w:ind w:\(alignment)=\"\(indent)\"/>"
-            text += paragraphStart(height, alignment: indentation + "<w:jc w:val=\"\(alignment)\"/>")
-            let percent = try cell.widthPercent(available: right - left - indent, height: height, scale: scale)
-            let stretch = percent < 100 ? "<w:w w:val=\"\(percent)\"/>" : ""
-            var previous: WordLine?
-            for line in WordAmount.merge(cell.runs) {
-                let halfPoints = cell.halfPoints(line, height: height, scale: scale)
-                let color = String(format: "%06X", line.color & 0xffffff)
-                let bold = line.bold ? "<w:b/>" : ""
-                let italic = line.italic ? "<w:i/>" : ""
-                text += """
-                    <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC" w:cs="Helvetica Neue"/>\(bold)\(italic)<w:color w:val="\(color)"/>
-                    \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
-                    """
-                if let previous, line.rect.minY - previous.rect.maxY > line.fontSize * 0.15 {
-                    text += #"</w:t><w:br/><w:t xml:space="preserve">"#
-                } else if let previous, line.rect.minX - previous.rect.maxX > line.fontSize * 0.12,
-                    previous.text.last?.isWhitespace == false, line.text.first?.isWhitespace == false { text += " " }
-                try appendRunText(line.text)
-                text += "</w:t></w:r>"
-                previous = line
+            // Word applies exact spacing to *each* line of a paragraph. Using
+            // the full block height here repeated the leading at every break.
+            let parts = cell.visualLines
+            let lineHeight = max(1, height / parts.count)
+            text += paragraphStart(lineHeight, alignment: indentation + "<w:jc w:val=\"\(alignment)\"/>")
+            for (index, part) in parts.enumerated() {
+                if index > 0 { text += "<w:r><w:br/></w:r>" }
+                let percent = try part.widthPercent(available: right - left - indent, height: lineHeight, scale: scale)
+                let stretch = percent < 100 ? "<w:w w:val=\"\(percent)\"/>" : ""
+                var previous: WordLine?
+                for line in WordAmount.merge(part.runs) {
+                    let halfPoints = cell.halfPoints(line, height: lineHeight, scale: scale)
+                    let color = String(format: "%06X", line.color & 0xffffff)
+                    let bold = line.bold ? "<w:b/>" : ""
+                    let italic = line.italic ? "<w:i/>" : ""
+                    text += """
+                        <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC" w:cs="Helvetica Neue"/>\(bold)\(italic)<w:color w:val="\(color)"/>
+                        \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
+                        """
+                    if let previous, line.rect.minX - previous.rect.maxX > line.fontSize * 0.12,
+                        previous.text.last?.isWhitespace == false, line.text.first?.isWhitespace == false { text += " " }
+                    try appendRunText(line.text)
+                    text += "</w:t></w:r>"
+                    previous = line
+                }
             }
             text += "</w:p>"
         }

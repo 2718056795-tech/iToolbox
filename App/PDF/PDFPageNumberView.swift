@@ -45,7 +45,7 @@ struct PDFPageNumberView: View {
                     HStack {
                         Text("PDF")
                         Spacer()
-                        Text(job.first?.url.lastPathComponent ?? tr("选择 PDF", "Choose PDF"))
+                        Text(job.first?.name ?? tr("选择 PDF", "Choose PDF"))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

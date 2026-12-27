@@ -7,6 +7,15 @@ struct WordLayout {
         var runs: [WordLine]
         let left: Int
         var right: Int
+        // Preserve source line boundaries even where ascenders and descenders overlap.
+        var breaks: [Int] = []
+
+        var visualLines: [Cell] {
+            guard !breaks.isEmpty else { return [self] }
+            return zip([0] + breaks, breaks + [runs.count]).map { start, end in
+                Cell(runs: Array(runs[start..<end]), left: left, right: right)
+            }
+        }
 
         func halfPoints(_ run: WordLine, height: Int, scale: CGFloat) -> Int {
             let natural = max(2, Int((run.fontSize * scale * 2).rounded()))
@@ -191,7 +200,8 @@ struct WordLayout {
                 var runs = current.cells[0].runs
                 runs.append(contentsOf: rows[next].cells[0].runs)
                 let cell = Cell(runs: runs, left: min(current.cells[0].left, rows[next].cells[0].left),
-                                right: max(current.cells[0].right, rows[next].cells[0].right))
+                                right: max(current.cells[0].right, rows[next].cells[0].right),
+                                breaks: current.cells[0].breaks + [current.cells[0].runs.count])
                 let bottom = rows[next].top + rows[next].height
                 current = Row(top: current.top, height: max(current.height, bottom - current.top), cells: [cell])
                 next += 1
@@ -206,7 +216,8 @@ struct WordLayout {
         guard first.cells.count == 1, second.cells.count == 1 else { return false }
         let left = first.cells[0], right = second.cells[0]
         guard abs(left.left - right.left) <= 80 else { return false }
-        guard second.top - first.top <= max(first.height, second.height) * 2 else { return false }
+        guard second.top - (first.top + first.height) <= second.height,
+              left.breaks.count < 63 else { return false }
         let leftAmount = left.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
         let rightAmount = right.runs.last.map { $0.looksLikeAmount || $0.text.last?.isNumber == true } ?? false
         return !leftAmount && !rightAmount

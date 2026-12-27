@@ -25,6 +25,8 @@ final class PDFToolIntegrityTests: XCTestCase {
         }
         let left = try XCTUnwrap(job.first)
         let right = try XCTUnwrap(job.second)
+        XCTAssertEqual(left.name, "amount-before.pdf")
+        XCTAssertEqual(right.name, "amount-after.pdf")
         XCTAssertNotEqual(left.url.deletingLastPathComponent(), right.url.deletingLastPathComponent())
         let report = try PDFDiff.compare(before: PDFDiffView.pages(in: left.url), after: PDFDiffView.pages(in: right.url))
         XCTAssertEqual(report.changedPages, [1])
@@ -33,6 +35,16 @@ final class PDFToolIntegrityTests: XCTestCase {
         job.pick(.second)
         job.presented = false
         XCTAssertEqual(job.first?.url, left.url)
+        XCTAssertEqual(job.second?.url, right.url)
+        job.pick(.first)
+        job.presented = false
+        job.selected(.success(try file("amount-after"))) {}
+        for _ in 0..<500 {
+            if !job.busy { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(job.first?.name, "amount-after.pdf")
+        XCTAssertNotEqual(job.first?.url, left.url)
         XCTAssertEqual(job.second?.url, right.url)
     }
 
@@ -47,10 +59,16 @@ final class PDFToolIntegrityTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         let before = try PDFPrivacyFile.snapshot(at: input)
         XCTAssertGreaterThan(before.annotationCount, 0)
+        XCTAssertGreaterThan(before.linkCount, 0)
+        XCTAssertGreaterThan(before.formFieldCount, 0)
         _ = try PDFPrivacyFile.scrub(input, removeAnnotations: true, to: output)
         let after = try PDFPrivacyFile.snapshot(at: output)
         XCTAssertEqual(after.annotationCount + after.formFieldCount + after.linkCount, 0)
         XCTAssertEqual(after.author, "")
+        let reopened = try XCTUnwrap(CGPDFDocument(output as CFURL))
+        let catalog = try XCTUnwrap(reopened.catalog)
+        var forms: CGPDFDictionaryRef?
+        XCTAssertFalse(CGPDFDictionaryGetDictionary(catalog, "AcroForm", &forms))
         XCTAssertEqual(try Data(contentsOf: input), original)
         XCTAssertThrowsError(try PDFPrivacyFile.scrub(input, removeAnnotations: true, to: input))
     }

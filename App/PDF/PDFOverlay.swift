@@ -4,7 +4,7 @@ import UIKit
 /// Core Graphics replays a page's content stream but not its annotations.
 /// Never silently drop a signature, link, field or even an unmarked page.
 enum PDFOverlay {
-    static func write(_ input: URL, to output: URL,
+    static func write(_ input: URL, to output: URL, strippingAnnotations: Bool = false,
                       paint: (Int, Int, CGSize, CGContext) -> Void) throws {
         guard !DocumentDisk.fm.fileExists(atPath: output.path) else { throw DocumentIssue.write }
         let document = try PDFProcessor.openForEditing(input)
@@ -15,6 +15,7 @@ enum PDFOverlay {
             guard let page = document.page(at: i), let ref = page.pageRef else {
                 throw PDFProcessor.Failure.missingPage(i + 1)
             }
+            if strippingAnnotations { continue }
             var annotations: CGPDFArrayRef?
             if !page.annotations.isEmpty || (ref.dictionary.map {
                 CGPDFDictionaryGetArray($0, "Annots", &annotations)

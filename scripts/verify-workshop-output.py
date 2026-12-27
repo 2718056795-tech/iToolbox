@@ -16,7 +16,7 @@ from docx import Document
 import fitz
 import numpy as np
 import openpyxl
-from PIL import Image
+from PIL import Image, ImageFilter
 
 if not __debug__:
     raise SystemExit("Use Python without -O to run the checks.")
@@ -231,6 +231,42 @@ def saved_photos():
 
 
 @check
+def mask_rotations():
+    original = Path(__file__).resolve().parents[1]/"DocumentTests/RedactionFixtures/mask-rotations.pdf"
+    with fitz.open(original) as source, fitz.open(root/"mask-rotations.pdf") as result:
+        assert len(source) == len(result) == 4
+        for page, out in zip(source, result):
+            assert not out.search_for("MASKME")
+            src = raster(source, page.number, 2).copy()
+            dst = raster(result, out.number, 2).copy()
+            assert src.shape == dst.shape, "Unexpected rotation or page size"
+            target, = page.search_for("MASKME")
+            rect = (target * page.rotation_matrix * fitz.Matrix(2, 2)).irect
+            x, y, r, b = tuple(rect)
+            # Every dark glyph pixel, including the first and last letter,
+            # must now sit inside a solid black mask. Probe white gaps too.
+            original_ink = src[y:b, x:r].max(axis=2) < 90
+            ys, xs = np.where(original_ink)
+            assert len(xs) > 50
+            covered = dst[y+ys.min():y+ys.max()+1, x+xs.min():x+xs.max()+1]
+            assert (covered.max(axis=2) < 35).mean() >= 0.998, ("incomplete mask", page.rotation)
+            src[y-14:b+14, x-14:r+14] = 255
+            dst[y-14:b+14, x-14:r+14] = 255
+            # Compare retained ink area on the rest of each page. This also
+            # catches a blank export or an entirely black page.
+            ink = (src.max(axis=2) < 128)
+            kept = (dst.max(axis=2) < 128)
+            assert ink.sum() > 50
+            # Allow a few pixels of font hinting difference between Quartz
+            # and MuPDF, but require similar density and location both ways.
+            def nearby(mask):
+                bitmap = Image.fromarray(mask.astype(np.uint8))
+                return np.asarray(bitmap.filter(ImageFilter.MaxFilter(7))) > 0
+            assert .65 * ink.sum() < kept.sum() < 1.35 * ink.sum(), ("retained ink", page.rotation)
+            assert nearby(kept)[ink].mean() >= .98 and nearby(ink)[kept].mean() >= .98, ("retained text", page.rotation)
+
+
+@check
 def word_output():
     if "--before-mixed" not in sys.argv:
         path = root/"mixed.docx"
@@ -307,6 +343,8 @@ def word_table():
 
 failed = []
 for case in cases:
+    if case.__name__ == "mask_rotations" and "--before-redaction" in sys.argv:
+        continue
     if case.__name__ == "word_table" and ("--before-table-word" in sys.argv or "--before-word" in sys.argv):
         continue
     if case.__name__ == "word_output" and "--before-word" in sys.argv:

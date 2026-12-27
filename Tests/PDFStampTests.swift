@@ -17,6 +17,24 @@ final class PDFStampTests: XCTestCase {
         XCTAssertEqual(PDFStamp.angle(-2), 0)
     }
 
+    func testLongRotatedStampCornersStayOnPaper() {
+        for page in [CGSize(width: 595, height: 842), CGSize(width: 180, height: 100)] {
+            for corner in PDFStamp.Corner.allCases {
+                for angle in [-15.0, 0.0, 15.0] {
+                    let box = PDFStamp.frame(page: page, corner: corner, title: String(repeating: "章", count: 16),
+                                             dated: true, angle: angle)
+                    let r = abs(angle) * .pi / 180
+                    let dx = (box.width * cos(r) + box.height * sin(r)) / 2
+                    let dy = (box.width * sin(r) + box.height * cos(r)) / 2
+                    XCTAssertGreaterThan(box.midX - dx, 0)
+                    XCTAssertGreaterThan(box.midY - dy, 0)
+                    XCTAssertLessThan(box.midX + dx, page.width)
+                    XCTAssertLessThan(box.midY + dy, page.height)
+                }
+            }
+        }
+    }
+
     func testStampFramesStayInsideThePage() {
         let page = CGSize(width: 595, height: 842)
         for corner in PDFStamp.Corner.allCases {

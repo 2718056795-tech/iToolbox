@@ -51,6 +51,10 @@ publish() {
 
 # Rolling tag keeps one stable download URL. Assets are replaced in place.
 # The tag itself is not force-moved, so branch history stays untouched.
+if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/dev" --jq '.commit.sha')" != "$GITHUB_SHA" ]]; then
+    echo "A newer commit reached dev. Skipping publication."
+    exit 0
+fi
 publish dev-latest "$compatible" "$standalone" "$sums"
 # Each verified build keeps its own pre-release for later review.
 if gh release view "$archive" >/dev/null 2>&1; then

@@ -55,8 +55,12 @@ final class RedactionTests: XCTestCase {
         for index in targets.indices {
             let ref = try XCTUnwrap(written.page(at: index)?.pageRef)
             let image = try XCTUnwrap(PDFRaster.png.render(ref))
-            let target = try darkness(image, center: targets[index], radius: 4)
-            XCTAssertGreaterThan(target, 0.98)
+            for offset in [-29.0, 0.0, 29.0] {
+                let target = CGPoint(x: targets[index].x + (index % 2 == 0 ? offset : 0),
+                                     y: targets[index].y + (index % 2 != 0 ? offset : 0))
+                let ink = try darkness(image, center: target, radius: 4)
+                XCTAssertGreaterThan(ink, 0.98)
+            }
             let retained = try darkness(image, center: keep[index], radius: 22)
             XCTAssertGreaterThan(retained, 0.02)
             XCTAssertLessThan(retained, 0.4)

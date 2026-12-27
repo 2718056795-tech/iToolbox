@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 /// Draw a vector status stamp onto a copy. The source file stays unchanged.
 enum PDFStampFile {
     static func stamp(_ source: URL, options: PDFStamp.Options, to output: URL) throws {
+        guard options.text.trimmingCharacters(in: .whitespacesAndNewlines).count <= 16 else {
+            throw DocumentIssue("印章文案不能超过 16 个字符。", "Limit stamp text to 16 characters.")
+        }
         let title = PDFStamp.cleaned(options.text)
         let date = PDFStamp.dateLine(includeDate: options.includeDate, date: options.date)
         try PDFOverlay.write(source, to: output) { index, count, size, context in
@@ -21,13 +24,16 @@ enum PDFStampFile {
         // owns `c`, but that context is not always the current one.
         UIGraphicsPushContext(c)
         defer { UIGraphicsPopContext() }
-        let frame = PDFStamp.frame(page: page, corner: options.corner, title: title, dated: date != nil)
+        let frame = PDFStamp.frame(page: page, corner: options.corner, title: title, dated: date != nil, angle: options.angle)
         let rgb = PDFStamp.rgb(options.ink)
         let ink = UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 0.92)
         c.saveGState()
         c.translateBy(x: frame.midX, y: frame.midY)
         c.rotate(by: PDFStamp.angle(options.angle) * .pi / 180)
-        let local = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
+        let factor = frame.height / (date == nil ? 42 : 56)
+        c.scaleBy(x: factor, y: factor)
+        let size = CGSize(width: frame.width / factor, height: frame.height / factor)
+        let local = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
         let outer = UIBezierPath(roundedRect: local, cornerRadius: 4)
         let inner = UIBezierPath(roundedRect: local.insetBy(dx: 3.5, dy: 3.5), cornerRadius: 2)
         ink.setStroke()
@@ -70,7 +76,7 @@ struct PDFStampView: View {
                     HStack {
                         Text("PDF")
                         Spacer()
-                        Text(job.first?.url.lastPathComponent ?? tr("选择 PDF", "Choose PDF"))
+                        Text(job.first?.name ?? tr("选择 PDF", "Choose PDF"))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -164,7 +170,7 @@ private struct PDFStampPreview: View {
     var body: some View {
         let page = CGSize(width: 220, height: 148)
         let dated = options.includeDate
-        let box = PDFStamp.frame(page: page, corner: options.corner, title: title, dated: dated)
+        let box = PDFStamp.frame(page: page, corner: options.corner, title: title, dated: dated, angle: options.angle)
         let rgb = PDFStamp.rgb(options.ink)
         let ink = Color(red: rgb.0, green: rgb.1, blue: rgb.2)
         ZStack(alignment: .topLeading) {
@@ -181,7 +187,7 @@ private struct PDFStampPreview: View {
                     .stroke(ink, lineWidth: 1)
                     .padding(3.5)
                 VStack(spacing: 2) {
-                    Text(PDFStamp.cleaned(title))
+                    Text(PDFStamp.cleaned(title)).lineLimit(1).minimumScaleFactor(0.3)
                         .font(.system(size: 13, weight: .semibold))
                     if dated {
                         Text(Date.now, format: .dateTime.year().month(.twoDigits).day(.twoDigits))

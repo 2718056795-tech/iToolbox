@@ -62,30 +62,26 @@ enum PDFStamp {
     }
 
     /// Stamp box in page points, top-left origin. The box stays inside the page.
-    static func frame(page: CGSize, corner: Corner, title: String, dated: Bool) -> CGRect {
-        let width = min(page.width - 36, max(108, CGFloat(cleaned(title).count) * 22 + 36))
+    static func frame(page: CGSize, corner: Corner, title: String, dated: Bool, angle: Double = 0) -> CGRect {
+        let width = max(108, CGFloat(cleaned(title).count) * 22 + 36)
         let height: CGFloat = dated ? 56 : 42
-        let inset: CGFloat = 22
-        let x: CGFloat
-        let y: CGFloat
+        let radians = abs(Self.angle(angle)) * .pi / 180
+        let w = width * cos(radians) + height * sin(radians)
+        let h = width * sin(radians) + height * cos(radians)
+        let inset = min(22, max(0, min(page.width, page.height) * 0.08))
+        let scale = max(0, min(1, (page.width - 2 * inset) / w, (page.height - 2 * inset) / h))
+        let left = inset + w * scale / 2
+        let top = inset + h * scale / 2
+        let center: CGPoint
         switch corner {
-        case .topLeft:
-            x = inset
-            y = inset
-        case .topRight:
-            x = max(inset, page.width - width - inset)
-            y = inset
-        case .bottomLeft:
-            x = inset
-            y = max(inset, page.height - height - inset)
-        case .bottomRight:
-            x = max(inset, page.width - width - inset)
-            y = max(inset, page.height - height - inset)
-        case .center:
-            x = max(inset, (page.width - width) / 2)
-            y = max(inset, (page.height - height) / 2)
+        case .topLeft: center = CGPoint(x: left, y: top)
+        case .topRight: center = CGPoint(x: page.width - left, y: top)
+        case .bottomLeft: center = CGPoint(x: left, y: page.height - top)
+        case .bottomRight: center = CGPoint(x: page.width - left, y: page.height - top)
+        case .center: center = CGPoint(x: page.width / 2, y: page.height / 2)
         }
-        return CGRect(x: x, y: y, width: width, height: height)
+        return CGRect(x: center.x - width * scale / 2, y: center.y - height * scale / 2,
+                      width: width * scale, height: height * scale)
     }
 
     static func rgb(_ ink: Ink) -> (CGFloat, CGFloat, CGFloat) {

@@ -1,4 +1,8 @@
-# iToolbox 第 51 版开发交接
+# iToolbox 第 52 版开发交接
+
+当前版本为 0.3.32 (52)。本轮在 PR #1 源分支追加修复，未合并。参见 [第 52 版复验方法](Docs/Build52.md)。下方保留第 51 版历史记录。
+
+## 第 51 版开发交接
 
 **在 `2718056795-tech/iToolbox` 的 `dev` 分支继续。** 版本号为 `0.3.31 (51)`。不要改 `main`。详细审核记录见 [Docs/AI_REVIEW_LOG.md](Docs/AI_REVIEW_LOG.md)。
 

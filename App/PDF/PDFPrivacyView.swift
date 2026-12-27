@@ -17,7 +17,7 @@ struct PDFPrivacyView: View {
                     HStack {
                         Text("PDF")
                         Spacer()
-                        Text(job.first?.url.lastPathComponent ?? "选择 PDF")
+                        Text(job.first?.name ?? "选择 PDF")
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -25,6 +25,11 @@ struct PDFPrivacyView: View {
                 }
                 .accessibilityIdentifier("pdf-privacy-pick")
                 Toggle("同时移除批注、链接和表单", isOn: $removeAnnotations)
+                    .disabled(job.busy)
+                    .onChange(of: removeAnnotations) { _, _ in
+                        cleaned = nil
+                        summary = nil
+                    }
                     .frame(minHeight: 44)
                 Button(job.busy ? "正在处理…" : "开始体检") { inspect() }
                     .toolboxProminent()
@@ -80,6 +85,10 @@ struct PDFPrivacyView: View {
                 Section("清除结果") {
                     if let cleaned {
                         Button("分享已清理的副本") { job.share = cleaned }
+                    }
+                    ForEach(summary.after.findings.filter(\.exposed)) { finding in
+                        Text(finding.title + " · " + finding.detail)
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     Text(summary.confirmation)
                         .accessibilityIdentifier("pdf-privacy-result")
@@ -147,9 +156,9 @@ enum PDFPrivacyFile {
             try Task.checkCancellation()
             guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
             for annotation in page.annotations {
-                switch annotation.type {
-                case "Link": links += 1
-                case "Widget": forms += 1
+                switch (annotation.type ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() {
+                case "link": links += 1
+                case "widget": forms += 1
                 default: annotations += 1
                 }
             }
@@ -173,19 +182,19 @@ enum PDFPrivacyFile {
         guard !FileManager.default.fileExists(atPath: output.path) else { throw DocumentIssue.write }
         let document = try PDFProcessor.openForEditing(url)
         let before = try snapshot(document)
-        document.documentAttributes = [:]
-        if removeAnnotations {
-            for index in 0..<document.pageCount {
-                try Task.checkCancellation()
-                guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
-                for annotation in page.annotations.reversed() {
-                    page.removeAnnotation(annotation)
-                }
-            }
-        }
         var complete = false
         defer { if !complete { DocumentDisk.clean(output) } }
-        guard document.write(to: output) else { throw DocumentIssue.write }
+        if removeAnnotations {
+            // Removing page widgets alone can leave their values in the
+            // document catalog. Replay visible page content into a fresh PDF.
+            try PDFOverlay.write(url, to: output, strippingAnnotations: true) { _, _, _, _ in }
+            guard let pdf = CGPDFDocument(output as CFURL), let root = pdf.catalog else { throw DocumentIssue.write }
+            var forms: CGPDFDictionaryRef?
+            guard !CGPDFDictionaryGetDictionary(root, "AcroForm", &forms) else { throw DocumentIssue.write }
+        } else {
+            document.documentAttributes = [:]
+            guard document.write(to: output) else { throw DocumentIssue.write }
+        }
         try DocumentDisk.verify(output, pages: document.pageCount)
         let after = try snapshot(at: output)
         guard after.author.isEmpty, after.title.isEmpty, after.subject.isEmpty, after.keywords.isEmpty,
