@@ -14,12 +14,13 @@ import VisionKit
     func adopt() { adopted = true }
 
     nonisolated func contains(_ file: URL) -> Bool {
-        file.pathComponents.starts(with: folder.pathComponents)
+        file.standardizedFileURL.pathComponents.starts(with: folder.standardizedFileURL.pathComponents)
     }
     deinit {
         guard adopted else { return }
-        let path = folder
-        Task.detached(priority: .utility) { DocumentDisk.clean(path) }
+        // Remove the directory before the last owner returns, so a released
+        // checkpoint cannot remain visible to the next recovery check.
+        DocumentDisk.clean(folder)
     }
 }
 
