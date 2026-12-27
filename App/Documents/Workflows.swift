@@ -107,9 +107,15 @@ struct Recipe: Identifiable, Codable {
         var archiveTree: ArchiveEngine.Tree? = nil
         var pageSources: PageSources?
         var jobs = [DocumentJob]()
+        // A thrown Swift error may be bridged and retained beyond its catch.
+        // Until a session actually accepts the checkpoint it must only borrow
+        // the writer's references. The error is not the owner of any folder.
+        var borrowed = [DocumentJobScope.Scope]()
 
         mutating func retainInputs(from candidates: [DocumentJob]) {
-            for job in candidates where inputs.contains(where: job.contains) && !jobs.contains(where: { $0 === job }) {
+            let owners = candidates + borrowed.compactMap(\.job)
+            borrowed.removeAll()
+            for job in owners where inputs.contains(where: job.contains) && !jobs.contains(where: { $0 === job }) {
                 jobs.append(job)
             }
         }
@@ -207,7 +213,7 @@ struct Recipe: Identifiable, Codable {
                 var failure = Interruption(recipe: self, index: i, inputs: previous.files, earlierMiss: previous.missed,
                                            reason: error.localizedDescription, archiveTree: previousTree,
                                            pageSources: previous.pageSources)
-                failure.retainInputs(from: previous.jobs)
+                failure.borrowed = previous.jobs.map(DocumentJobScope.Scope.init)
                 throw failure
             }
         }

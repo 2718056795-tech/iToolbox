@@ -37,11 +37,17 @@ final class DocumentSessionOutputTests: XCTestCase {
     private func retryTwice(_ recipe: Recipe, _ inputs: [URL], in session: DocumentSession) async throws -> URL {
         var failure: Recipe.Interruption?
         session.process { folder, progress in
-            try await recipe.run(inputs, folder: folder, progress: progress)
+            do {
+                return try await recipe.run(inputs, folder: folder, progress: progress)
+            } catch let error as Recipe.Interruption {
+                XCTAssertTrue(error.jobs.isEmpty)
+                throw error
+            }
         } ready: { _ in XCTFail("Invalid insertion succeeded") } interrupted: { failure = $0 }
         await session.work?.value
         XCTAssertEqual(failure?.index, 2)
         let checkpoint = try XCTUnwrap(failure?.inputs.first)
+        XCTAssertTrue(failure?.jobs.contains(where: { $0.contains(checkpoint) }) == true)
         try DocumentDisk.verify(checkpoint, pages: 1)
         var failedFolder: URL?
         do {
@@ -54,6 +60,7 @@ final class DocumentSessionOutputTests: XCTestCase {
         }
         try await assertRemoved([XCTUnwrap(failedFolder)])
         XCTAssertEqual(failure?.inputs, [checkpoint])
+        XCTAssertTrue(failure?.jobs.contains(where: { $0.contains(checkpoint) }) == true)
         do {
             let retry = try XCTUnwrap(failure)
             var fixed = retry.step

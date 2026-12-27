@@ -18,9 +18,17 @@ import VisionKit
     }
     deinit {
         guard adopted else { return }
-        // Remove the directory before the last owner returns, so a released
-        // checkpoint cannot remain visible to the next recovery check.
-        DocumentDisk.clean(folder)
+        // A job may contain hundreds of converted pages. Retire it with one
+        // rename, then remove its contents away from the main actor.
+        let retired = folder.deletingLastPathComponent().appending(path: "Retired-" + UUID().uuidString)
+        let path: URL
+        do {
+            try FileManager.default.moveItem(at: folder, to: retired)
+            path = retired
+        } catch {
+            path = folder
+        }
+        Task.detached(priority: .utility) { DocumentDisk.clean(path) }
     }
 }
 
@@ -141,6 +149,10 @@ enum DocumentJobScope {
                 return .failure(failure)
             }
         } commit: { result in
+            // Retrying an earlier checkpoint can fail again before producing
+            // new files. Keep the caller's captured checkpoint alive until the
+            // next owner has claimed all files, including that first stage.
+            defer { withExtendedLifetime(operation) {} }
             switch result {
             case .failure(var failure):
                 failure.retainInputs(from: dependencies)
