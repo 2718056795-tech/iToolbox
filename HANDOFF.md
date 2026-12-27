@@ -27,6 +27,7 @@
 | 10 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1b25d6431efa15177084083b976e854588a9fb9c](https://github.com/2718056795-tech/iToolbox/commit/1b25d6431efa15177084083b976e854588a9fb9c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 10 轮审核记录与历史链接索引 |
 | 11 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [06afd7418d79f72e060c294429263cd67178921b](https://github.com/2718056795-tech/iToolbox/commit/06afd7418d79f72e060c294429263cd67178921b) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 单页页脚边距与 PDF 专业页码 |
 | 11 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d8266caf46a06d8004954e258fda5eba24838579](https://github.com/2718056795-tech/iToolbox/commit/d8266caf46a06d8004954e258fda5eba24838579) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 11 轮审核记录与历史链接索引 |
+| 12 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4dda630923a931fd208798e21dd2c2dde822ee63](https://github.com/2718056795-tech/iToolbox/commit/4dda630923a931fd208798e21dd2c2dde822ee63) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | PDF 矢量印章与主按钮层级 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 

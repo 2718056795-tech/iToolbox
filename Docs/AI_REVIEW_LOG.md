@@ -29,6 +29,7 @@
 | 10 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1b25d6431efa15177084083b976e854588a9fb9c](https://github.com/2718056795-tech/iToolbox/commit/1b25d6431efa15177084083b976e854588a9fb9c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 10 轮记录与提交索引 |
 | 11 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [06afd7418d79f72e060c294429263cd67178921b](https://github.com/2718056795-tech/iToolbox/commit/06afd7418d79f72e060c294429263cd67178921b) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 单页页脚边距与 PDF 专业页码 |
 | 11 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d8266caf46a06d8004954e258fda5eba24838579](https://github.com/2718056795-tech/iToolbox/commit/d8266caf46a06d8004954e258fda5eba24838579) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 11 轮记录与提交索引 |
+| 12 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [4dda630923a931fd208798e21dd2c2dde822ee63](https://github.com/2718056795-tech/iToolbox/commit/4dda630923a931fd208798e21dd2c2dde822ee63) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | PDF 矢量印章与主按钮层级 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -526,7 +527,7 @@ PDF 工具新增「PDF 矢量印章」。预设有「已审核」「机密」「
 
 差异对比、隐私体检和专业页码的主按钮改用已有的实心操作样式。按钮文案和 accessibilityIdentifier 没有改。涂黑脱敏和防盗水印仍走原来的工坊页。
 
-实测：Linux `swift test` 512 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。印章墨迹和仅首页模式要等本提交的 macOS CI。新增测试只用合成文字。
+实测：Linux `swift test` 512 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。印章墨迹和仅首页模式要等 `4dda630` 的 macOS CI。新增测试只用合成文字。
 
 ## 10. 下一轮优先级
 
