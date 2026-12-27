@@ -189,12 +189,12 @@ blob = body + "\n" + "\n".join(cells) + "\n" + footer
 for token in ("金额", "Amount", "1,250.00", "00125", "(17.25)", "請求書"):
     assert token in blob, token
 assert blob.index("金额") < blob.index("Amount") < blob.index("請求書")
-sizes = []
+font_sizes = []
 blocks = list(mixed.paragraphs) + [p for table in mixed.tables for row in table.rows for cell in row.cells for p in cell.paragraphs]
 for paragraph in blocks:
     if paragraph.text in {"金额", "Amount"}:
-        sizes.extend(run.font.size.pt for run in paragraph.runs if run.font.size)
-assert sizes and min(sizes) >= 6, sizes
+        font_sizes.extend(run.font.size.pt for run in paragraph.runs if run.font.size)
+assert font_sizes and min(font_sizes) >= 6, font_sizes
 with ZipFile("mixed.docx") as archive:
     pngs = [name for name in archive.namelist() if name.startswith("word/media/") and name.endswith(".png")]
     assert len(pngs) == 1, pngs
@@ -222,8 +222,16 @@ import fitz
 
 profile = (Path.cwd() / "lo-profile").as_uri()
 subprocess.run([soffice, f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",
-                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx", "tables.docx", "tables-edited.docx"],
+                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx", "tables.docx", "tables-edited.docx", "mixed.docx"],
                check=True, timeout=90)
+
+with fitz.open("mixed.pdf") as printed:
+    assert len(printed) == 1, "unexpected trailing page"
+    content = "".join(printed[0].get_text().split())
+    for value in ["1,250.00", "00125", "(17.25)", "Amount", "請求書"]:
+        assert content.count(value) == 1, (value, content)
+    assert printed[0].get_image_info(), "missing logo"
+    print("PASS mixed.pdf: single page, logo, amounts, footer")
 
 for name, copies in [("tables.pdf", 2), ("tables-edited.pdf", 1)]:
     with fitz.open(name) as pdf:

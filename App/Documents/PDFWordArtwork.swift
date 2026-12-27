@@ -3,7 +3,7 @@ import UIKit
 /// Separate the editable PDF text from the artwork underneath it. All pixel
 /// ranges are half-open and measured from the top left, like WordLine.rect.
 enum PDFWordArtwork {
-    static func compose(_ image: CGImage, points: CGSize, lines: [WordLine], natives: [WordGraphic] = [],
+    static func compose(_ image: CGImage, points: CGSize, lines: [WordLine],
                         shapes: [WordShape] = []) throws -> WordPage {
         try Task.checkCancellation()
         let width = image.width, height = image.height
@@ -12,8 +12,8 @@ enum PDFWordArtwork {
               width * height <= 8_000_000 else { throw PDFProcessor.Failure.invalid }
 
         func original() throws -> WordPage {
-            let graphic = WordGraphic(png: try png(image), rect: CGRect(origin: .zero, size: points))
-            return WordPage(points: points, lines: [], graphics: natives.isEmpty ? [graphic] : natives, shapes: shapes)
+            let graphic = WordGraphic(png: try PDFWordImages.png(image), rect: CGRect(origin: .zero, size: points))
+            return WordPage(points: points, lines: [], graphics: [graphic])
         }
         guard (1...1024).contains(lines.count) else { return try original() }
         let bitmap = try Bitmap(image, points: points)
@@ -36,8 +36,14 @@ enum PDFWordArtwork {
             budget -= box.x.count * box.y.count
             guard budget >= 0 else { return try original() }
             guard let paint = bitmap.palette(in: box) else { continue }
-            edits.append((box, paint))
-            editable.append(WordLine(text: line.text, rect: line.rect, fontSize: line.fontSize,
+            // PDFKit sometimes shifts the first reported glyph right by a
+            // character for each synthetic line break. Match the visible run,
+            // including disconnected leading digits, before splitting pictures.
+            let inkBox = bitmap.coverage(box, paint: paint, size: line.fontSize, characters: line.text.count)
+            edits.append((inkBox, paint))
+            let left = min(line.rect.minX, CGFloat(inkBox.x.lowerBound) / bitmap.sx)
+            let aligned = CGRect(x: left, y: line.rect.minY, width: line.rect.maxX - left, height: line.rect.height)
+            editable.append(WordLine(text: line.text, rect: aligned, fontSize: line.fontSize,
                                      bold: line.bold, italic: line.italic, color: paint.ink.packedRGB))
         }
         // A hidden, stale or misaligned text layer must never be superimposed
@@ -45,28 +51,16 @@ enum PDFWordArtwork {
         guard WordPageAssembly.keepsEditableText(sampled: editable.count, total: lines.count) else {
             return try original()
         }
-        for native in natives {
-            try Task.checkCancellation()
-            if let box = bitmap.box(native.rect) { bitmap.clear(box) }
-        }
-        for shape in shapes {
-            try Task.checkCancellation()
-            if let box = bitmap.box(shape.rect.insetBy(dx: -0.6, dy: -0.6)) { bitmap.clear(box) }
-        }
         for (box, paint) in edits {
             try Task.checkCancellation()
             try bitmap.erase(box, paint: paint)
         }
-        return WordPage(points: points, lines: editable, graphics: natives + (try bitmap.graphics()), shapes: shapes)
-    }
-
-    private static func png(_ image: CGImage) throws -> Data {
-        try Task.checkCancellation()
-        guard let data = autoreleasepool(invoking: { UIImage(cgImage: image).pngData() }) else {
-            throw PDFProcessor.Failure.write
+        var vectors = [WordShape]()
+        for shape in shapes {
+            try Task.checkCancellation()
+            if bitmap.removeVerifiedShape(shape) { vectors.append(shape) }
         }
-        try Task.checkCancellation()
-        return data
+        return WordPage(points: points, lines: editable, graphics: try bitmap.graphics(from: image), shapes: vectors)
     }
 
     private struct Box {
@@ -107,6 +101,8 @@ enum PDFWordArtwork {
             self.context = context
             // Drawing CGImage directly into a Quartz bitmap preserves its
             // scanline order. The first RGBA row is the displayed top row.
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             pixels = UnsafeMutableBufferPointer(start: data.bindMemory(to: Pixel.self, capacity: width * height),
                                                 count: width * height)
@@ -195,13 +191,52 @@ enum PDFWordArtwork {
             return result
         }
 
-        /// Cover a native image with paper so later crops keep rules and
-        /// banners, not a second resampled copy of the same logo.
-        func clear(_ box: Box) {
-            let paper = Pixel(255, 255, 255, 255)
-            for y in box.y {
-                for x in box.x { pixels[y * width + x] = paper }
+        /// Walk to the next gap between words, not the next empty pixel
+        /// column. Never cross a vertical rule or a different ink color.
+        func coverage(_ box: Box, paint: Palette, size: CGFloat, characters: Int) -> Box {
+            let em = min(CGFloat(width), max(CGFloat(box.y.count), size * sx))
+            let limit = min(width, Int(ceil(em * min(8, CGFloat(characters)))))
+            let gap = min(width, max(2, Int(ceil(em * 0.38))))
+            func extend(_ start: Int, step: Int) -> Int {
+                var last = start
+                var x = start + step
+                while x >= 0 && x < width && abs(x - start) <= limit && abs(x - last) <= gap {
+                    var marks = 0
+                    for y in box.y {
+                        let p = pixels[y * width + x]
+                        let delta = p.distance(to: paint.paper)
+                        if delta <= 4 { continue }
+                        guard p.isBlend(paint.paper, paint.ink, fraction: delta,
+                                        scale: paint.ink.distance(to: paint.paper)) else { return last }
+                        marks += 1
+                    }
+                    if marks * 10 >= box.y.count * 9 { break }
+                    if marks > 0 { last = x }
+                    x += step
+                }
+                return last
             }
+            return Box(x: extend(box.x.lowerBound, step: -1)..<(extend(box.x.upperBound - 1, step: 1) + 1), y: box.y)
+        }
+
+        /// Only replace uniform, visible fills. A stroke-only rectangle may
+        /// surround a photo or a signature: keep its interior and the stroke
+        /// in the raster instead of clearing the entire bounding rectangle.
+        func removeVerifiedShape(_ shape: WordShape) -> Bool {
+            guard shape.stroke == nil, let color = shape.fill,
+                  let region = box(shape.rect), region.x.count * region.y.count <= 2_000_000 else { return false }
+            let ink = Pixel(UInt8((color >> 16) & 255), UInt8((color >> 8) & 255), UInt8(color & 255), 255)
+            let paper = Pixel(repeating: 255)
+            guard ink.distance(to: paper) > 4 else { return false }
+            var matches = 0
+            for y in region.y {
+                for x in region.x where pixels[y * width + x].distance(to: ink) <= 8 { matches += 1 }
+            }
+            guard matches * 10 >= region.x.count * region.y.count * 8 else { return false }
+            for y in region.y {
+                for x in region.x where pixels[y * width + x].distance(to: ink) <= 8 { pixels[y * width + x] = paper }
+            }
+            return true
         }
 
         /// Grow only through ink touching an edge. Stop at a clear scanline
@@ -244,17 +279,17 @@ enum PDFWordArtwork {
             }
         }
 
-        func graphics() throws -> [WordGraphic] {
+        func graphics(from image: CGImage) throws -> [WordGraphic] {
             var regions = [Box]()
             var splits = 127
             try partition(Box(x: 0..<width, y: 0..<height), depth: 0, splits: &splits, into: &regions)
             guard !regions.isEmpty else { return [] }
-            guard let clean = context.makeImage() else { throw PDFProcessor.Failure.write }
+            defer { withExtendedLifetime(context) {} }
             return try regions.map { region in
-                guard let crop = clean.cropping(to: region.rect) else { throw PDFProcessor.Failure.write }
+                let data = try PDFWordImages.crop(image, rect: region.rect, edited: pixels)
                 let rect = CGRect(x: CGFloat(region.x.lowerBound) / sx, y: CGFloat(region.y.lowerBound) / sy,
                                   width: CGFloat(region.x.count) / sx, height: CGFloat(region.y.count) / sy)
-                return WordGraphic(png: try png(crop), rect: rect)
+                return WordGraphic(png: data, rect: rect)
             }
         }
 

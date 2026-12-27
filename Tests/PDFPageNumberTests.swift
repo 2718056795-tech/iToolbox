@@ -15,6 +15,13 @@ final class PDFPageNumberTests: XCTestCase {
         XCTAssertEqual(PDFPageNumber.displayNumber(pageIndex: 0, pageCount: 3, skipCover: false, start: 1), 1)
     }
 
+    func testNonDefaultStartUsesOneDenominator() {
+        let last = PDFPageNumber.lastNumber(pageCount: 3, skipCover: false, start: 4)
+        XCTAssertEqual((4...6).map { PDFPageNumber.label(format: .slash, number: $0, total: last) },
+                       ["4 / 6", "5 / 6", "6 / 6"])
+        XCTAssertEqual(PDFPageNumber.lastNumber(pageCount: 3, skipCover: true, start: 4), 5)
+    }
+
     func testSixCornersStayInsideThePage() {
         let page = CGSize(width: 595, height: 842)
         let text = CGSize(width: 48, height: 12)

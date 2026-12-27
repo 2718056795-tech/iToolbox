@@ -56,8 +56,11 @@ enum PDFPageNumber {
         max(0, skipCover ? pageCount - 1 : pageCount)
     }
 
+    static func lastNumber(pageCount: Int, skipCover: Bool, start: Int) -> Int {
+        startNumber(start) + max(0, numberedCount(pageCount: pageCount, skipCover: skipCover) - 1)
+    }
+
     static func label(format: Format, number: Int, total: Int) -> String {
-        let total = max(number, total)
         switch format {
         case .slash: return "\(number) / \(total)"
         case .chineseTotal: return "第 \(number) 页 / 共 \(total) 页"

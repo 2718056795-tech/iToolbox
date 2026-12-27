@@ -38,7 +38,7 @@ enum PDFProcessor {
         }
     }
 
-    private static func openForCopying(_ file: URL) throws -> PDFDocument {
+    static func openForCopying(_ file: URL) throws -> PDFDocument {
         try Task.checkCancellation()
         guard file.isFileURL, let document = PDFDocument(url: file) else { throw Failure.invalid }
         guard !document.isLocked else { throw Failure.locked }
@@ -47,7 +47,7 @@ enum PDFProcessor {
         return document
     }
 
-    private static func openForEditing(_ file: URL) throws -> PDFDocument {
+    static func openForEditing(_ file: URL) throws -> PDFDocument {
         let document = try openForCopying(file)
         guard !document.isEncrypted else { throw Failure.encrypted }
         guard document.allowsDocumentAssembly else { throw Failure.assemblyRestricted }

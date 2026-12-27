@@ -57,9 +57,13 @@ struct WordLayout {
     let height: Int
     let scale: CGFloat
     let rows: [Row]
+    let footerRows: [[WordLine]]
+    let bottomMargin: Int
+    let footerDistance: Int
+    static let footerLineHeight = 200
 
-    /// `reserveBottom` is the twips kept clear at the page foot. A footer uses
-    /// `WordPageAssembly.footerMarginTwips` so the last body row stays on page one.
+    /// Reserve the current section's footer and its closing paragraph before
+    /// positioning body rows. Even the final page needs a paragraph after a table.
     init(_ page: WordPage, reserveBottom: Int = 20) throws {
         let size = page.points
         guard size.width.isFinite, size.height.isFinite, min(size.width, size.height) > 0,
@@ -91,14 +95,35 @@ struct WordLayout {
         }
         var remaining = WordDocument.xmlLimit
         var lines = [WordLine]()
+        var footer = [WordLine]()
         for line in page.lines {
             try Task.checkCancellation()
             try validate(line.rect)
             guard line.fontSize > 0, line.fontSize < 30_000 else { throw WordDocument.invalid }
             remaining -= line.text.utf8.count
             guard remaining >= 0 else { throw WordDocument.large }
-            if !line.text.isEmpty { lines.append(line) }
+            guard !line.text.isEmpty else { continue }
+            if WordPageAssembly.isFooter(lineTop: line.rect.minY, lineHeight: line.rect.height, pageHeight: size.height) {
+                footer.append(line)
+            } else {
+                lines.append(line)
+            }
         }
+
+        // Separate fragments on one baseline (e.g. a label and page number)
+        // share a single footer line. Keep repeated text at distinct positions.
+        var groups = [[WordLine]]()
+        for line in footer.sorted(by: { $0.rect.midY < $1.rect.midY }) {
+            if let first = groups.last?.first, line.rect.midY - first.rect.midY <= 5 {
+                groups[groups.count - 1].append(line)
+            } else {
+                groups.append([line])
+            }
+        }
+        footerRows = groups.map { $0.sorted { $0.rect.minX < $1.rect.minX } }
+        footerDistance = groups.isEmpty ? 0 : 280
+        bottomMargin = groups.isEmpty ? 0 : max(WordPageAssembly.footerMarginTwips,
+                                                footerDistance + groups.count * Self.footerLineHeight)
 
         // Compare with the first fragment, so small baseline jitter cannot
         // chain several consecutive lines into one row. Same-column stacks
@@ -137,8 +162,7 @@ struct WordLayout {
         // Reserve a tiny paragraph at each end for drawings and section breaks.
         // Split tight leading between neighbours and never accumulate rounding
         // errors by independently rounding all the inter-line gaps.
-        let floor = max(20, min(reserveBottom, height / 3))
-        let bottom = height - max(60, floor)
+        let bottom = height - max(reserveBottom, bottomMargin) - 60
         guard bands.count * 20 <= bottom - 20 else { throw WordDocument.large }
         var result = [Row]()
         var cursor = 20
@@ -151,13 +175,6 @@ struct WordLayout {
             let top = min(limit - leading, max(cursor, band.center - leading / 2))
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
-        }
-        // Keep the last body line above the page foot and any footer margin.
-        // Exact Word rows that cross that edge create a second printed page.
-        if var last = result.last, last.top + last.height > height - floor {
-            let heightLeft = max(20, height - floor - last.top)
-            last = Row(top: last.top, height: heightLeft, cells: last.cells)
-            result[result.count - 1] = last
         }
         rows = Self.mergeWrappedParagraphs(result)
     }

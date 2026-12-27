@@ -4,23 +4,20 @@ import UniformTypeIdentifiers
 
 /// Read privacy fields from one local PDF, then export a cleaned copy.
 struct PDFPrivacyView: View {
-    @State private var source: URL?
-    @State private var picking = false
-    @State private var removeAnnotations = true
+    @StateObject private var job = PDFToolSession()
+    @State private var removeAnnotations = false
+    @State private var cleaned: PDFToolFile?
     @State private var report: PDFPrivacyAudit.Report?
     @State private var summary: PDFPrivacyAudit.ScrubSummary?
-    @State private var issue: String?
-    @State private var busy = false
-    @State private var share: URL?
 
     var body: some View {
         List {
             Section {
-                Button { picking = true } label: {
+                Button { job.pick() } label: {
                     HStack {
                         Text("PDF")
                         Spacer()
-                        Text(source?.lastPathComponent ?? "选择 PDF")
+                        Text(job.first?.url.lastPathComponent ?? "选择 PDF")
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -29,9 +26,9 @@ struct PDFPrivacyView: View {
                 .accessibilityIdentifier("pdf-privacy-pick")
                 Toggle("同时移除批注、链接和表单", isOn: $removeAnnotations)
                     .frame(minHeight: 44)
-                Button(busy ? "正在处理…" : "开始体检") { inspect() }
+                Button(job.busy ? "正在处理…" : "开始体检") { inspect() }
                     .toolboxProminent()
-                    .disabled(source == nil || busy)
+                    .disabled(job.first == nil || job.busy)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-privacy-run")
             } footer: {
@@ -70,43 +67,33 @@ struct PDFPrivacyView: View {
                     }
                 }
                 Section {
-                    Button("清除元数据与批注并导出") { scrub() }
-                        .disabled(busy)
+                    Button(removeAnnotations ? "清除元数据与批注" : "清除元数据") { scrub() }
+                        .disabled(job.busy)
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("pdf-privacy-scrub")
-                    Button("导出体检报告") { export(report) }
+                    Button("导出体检报告") { job.exportReport({ report.markdown }, named: "PDF隐私体检.md") }
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("pdf-privacy-export")
                 }
             }
             if let summary {
                 Section("清除结果") {
+                    if let cleaned {
+                        Button("分享已清理的副本") { job.share = cleaned }
+                    }
                     Text(summary.confirmation)
                         .accessibilityIdentifier("pdf-privacy-result")
                     Text("清除后仍暴露 \(summary.after.exposedCount) 项，风险\(summary.after.risk.label)。")
                         .foregroundStyle(.secondary)
                 }
             }
-            if let issue {
+            if let issue = job.issue {
                 Text(issue).foregroundStyle(.red)
             }
         }
         .navigationTitle("PDF 隐私体检")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in
-            switch result {
-            case .success(let url):
-                source = url
-                report = nil
-                summary = nil
-                issue = nil
-            case .failure:
-                issue = "没有选到 PDF。"
-            }
-        }
-        .sheet(isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } })) {
-            if let share { MediaShare(files: [share]) }
-        }
+        .pdfToolSession(job) { report = nil; summary = nil; cleaned = nil }
     }
 
     private func color(_ risk: PDFPrivacyAudit.Risk) -> Color {
@@ -118,80 +105,47 @@ struct PDFPrivacyView: View {
     }
 
     private func inspect() {
-        guard let source else { return }
-        busy = true
-        issue = nil
+        guard let source = job.first else { return }
+        cleaned = nil
         summary = nil
-        Task.detached(priority: .userInitiated) {
-            let accessed = source.startAccessingSecurityScopedResource()
-            defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-            do {
-                let snapshot = try PDFPrivacyFile.snapshot(at: source)
-                let result = PDFPrivacyAudit.audit(snapshot)
-                await MainActor.run {
-                    report = result
-                    busy = false
-                }
-            } catch {
-                await MainActor.run {
-                    issue = "无法读取这份 PDF。"
-                    busy = false
-                }
-            }
-        }
+        job.run({ PDFPrivacyAudit.audit(try PDFPrivacyFile.snapshot(at: source.url)) }) { report = $0 }
     }
 
     private func scrub() {
-        guard let source else { return }
-        busy = true
-        issue = nil
-        let dropAnnotations = removeAnnotations
-        Task.detached(priority: .userInitiated) {
-            let accessed = source.startAccessingSecurityScopedResource()
-            defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-            do {
-                let output = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("PDF隐私清除.pdf")
-                let result = try PDFPrivacyFile.scrub(source, removeAnnotations: dropAnnotations, to: output)
-                await MainActor.run {
-                    summary = result
-                    report = result.after
-                    share = output
-                    busy = false
-                }
-            } catch {
-                await MainActor.run {
-                    issue = "无法写出清除后的 PDF。"
-                    busy = false
-                }
+        guard let source = job.first else { return }
+        let drop = removeAnnotations
+        cleaned = nil
+        summary = nil
+        job.run({
+            let file = try PDFToolFile.write("PDF隐私清除.pdf", pages: source.pages) { output in
+                _ = try PDFPrivacyFile.scrub(source.url, removeAnnotations: drop, to: output)
             }
-        }
-    }
-
-    private func export(_ report: PDFPrivacyAudit.Report) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("PDF隐私体检.md")
-        do {
-            try report.markdown.write(to: url, atomically: true, encoding: .utf8)
-            share = url
-        } catch {
-            issue = "无法写出体检报告。"
+            return (file, try PDFPrivacyFile.snapshot(at: file.url))
+        }) { result in
+            let after = PDFPrivacyAudit.audit(result.1)
+            if let report {
+                let cleared = report.findings.filter { old in
+                    old.exposed && after.findings.contains { $0.kind == old.kind && !$0.exposed }
+                }.count
+                summary = PDFPrivacyAudit.ScrubSummary(before: report, after: after, clearedCount: cleared)
+            }
+            cleaned = result.0
         }
     }
 }
 
 enum PDFPrivacyFile {
     static func snapshot(at url: URL) throws -> PDFPrivacyAudit.Snapshot {
-        guard let document = PDFDocument(url: url), document.pageCount > 0 else {
-            throw DocumentIssue.invalid
-        }
-        return snapshot(document)
+        let document = try PDFProcessor.openForCopying(url)
+        return try snapshot(document)
     }
 
-    static func snapshot(_ document: PDFDocument) -> PDFPrivacyAudit.Snapshot {
+    static func snapshot(_ document: PDFDocument) throws -> PDFPrivacyAudit.Snapshot {
         let attributes = document.documentAttributes ?? [:]
         var annotations = 0, links = 0, forms = 0
         for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
+            try Task.checkCancellation()
+            guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
             for annotation in page.annotations {
                 switch annotation.type {
                 case "Link": links += 1
@@ -216,24 +170,31 @@ enum PDFPrivacyFile {
     }
 
     static func scrub(_ url: URL, removeAnnotations: Bool, to output: URL) throws -> PDFPrivacyAudit.ScrubSummary {
-        guard let document = PDFDocument(url: url), document.pageCount > 0 else {
-            throw DocumentIssue.invalid
-        }
-        let before = snapshot(document)
+        guard !FileManager.default.fileExists(atPath: output.path) else { throw DocumentIssue.write }
+        let document = try PDFProcessor.openForEditing(url)
+        let before = try snapshot(document)
         document.documentAttributes = [:]
         if removeAnnotations {
             for index in 0..<document.pageCount {
-                guard let page = document.page(at: index) else { continue }
+                try Task.checkCancellation()
+                guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
                 for annotation in page.annotations.reversed() {
                     page.removeAnnotation(annotation)
                 }
             }
         }
-        if FileManager.default.fileExists(atPath: output.path) {
-            try FileManager.default.removeItem(at: output)
-        }
-        guard document.write(to: output) else { throw DocumentIssue.invalid }
+        var complete = false
+        defer { if !complete { DocumentDisk.clean(output) } }
+        guard document.write(to: output) else { throw DocumentIssue.write }
+        try DocumentDisk.verify(output, pages: document.pageCount)
         let after = try snapshot(at: output)
+        guard after.author.isEmpty, after.title.isEmpty, after.subject.isEmpty, after.keywords.isEmpty,
+              after.annotationCount == (removeAnnotations ? 0 : before.annotationCount),
+              after.formFieldCount == (removeAnnotations ? 0 : before.formFieldCount),
+              after.linkCount == (removeAnnotations ? 0 : before.linkCount) else {
+            throw DocumentIssue("清除结果未通过核验，已停止导出。", "Could not verify the cleaned copy.")
+        }
+        complete = true
         return PDFPrivacyAudit.compare(before: before, after: after)
     }
 

@@ -37,19 +37,23 @@ enum PDFRaster {
     }
 
     #if canImport(PDFKit)
-    func render(_ page: CGPDFPage, rotation: Int = 0) -> CGImage? {
+    func render(_ page: CGPDFPage, rotation: Int = 0, transparent: Bool = false) -> CGImage? {
         guard let (crop, target) = layout(mediaBox: page.getBoxRect(.mediaBox),
                                           cropBox: page.getBoxRect(.cropBox),
                                           sourceRotation: Int(page.rotationAngle), rotation: rotation),
               let context = CGContext(data: nil, width: Int(target.width), height: Int(target.height),
                                       bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+                                      bitmapInfo: (transparent ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue) else { return nil }
         // Keep the white paper separate from the PDF graphics state. A page
         // may rely on the default black fill for its first text or path.
         context.saveGState()
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(target)
+        if transparent {
+            context.clear(target)
+        } else {
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(target)
+        }
         context.restoreGState()
         // Source and edit are both clockwise in PDF space. Rotate once
         // around the intersection of the original CropBox and MediaBox.

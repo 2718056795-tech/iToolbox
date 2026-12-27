@@ -45,6 +45,10 @@ struct ImportItem {
         }
     }
 
+    static func hasInboxComponent(_ url: URL) -> Bool {
+        url.standardizedFileURL.pathComponents.contains { $0 == "Inbox" || $0 == "LiveContainer-Inbox" }
+    }
+
     #if canImport(UniformTypeIdentifiers)
     // Some hosts map HOME/Inbox to a per-app subdirectory of TMPDIR. Only
     // resolve aliases of our known roots, never the selected file itself.
@@ -95,7 +99,7 @@ struct ImportItem {
     /// Treat any Inbox segment as a short-lived copy, not only the sandbox root.
     private static func isTransientProviderCopy(_ url: URL, parent: String) -> Bool {
         if transientRoots.contains(where: { parent == $0 || parent.hasPrefix($0 + "/") }) { return true }
-        return url.standardizedFileURL.path.split(separator: "/").contains("Inbox")
+        return hasInboxComponent(url)
     }
 
     private static func coordinated(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {

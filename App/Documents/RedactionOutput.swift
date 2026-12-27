@@ -1,0 +1,103 @@
+import PDFKit
+
+enum RedactionOutput {
+    /// Stream only marked pages. The PDF context receives a single opaque,
+    /// already-masked bitmap per page and never sees the original objects.
+    static func flatten(_ source: PDFDocument, plan: RedactionPlan, marks: [[CGRect]],
+                        to url: URL, progress: Progress) throws {
+        var media = CGRect(origin: .zero, size: plan.layouts[0].points)
+        guard let pdf = CGContext(url as CFURL, mediaBox: &media, nil) else { throw DocumentIssue.write }
+        defer { pdf.closePDF() }
+        for index in marks.indices {
+            try PDFProcessor.check(progress)
+            defer { progress.completedUnitCount += 1 }
+            guard !marks[index].isEmpty else { continue }
+            try autoreleasepool {
+                let layout = plan.layouts[index]
+                guard let ref = source.page(at: index)?.pageRef, let original = PDFRaster.png.render(ref),
+                      let bitmap = buffer(layout) else { throw DocumentIssue.invalid }
+                bitmap.draw(original, in: layout.pixels)
+                guard let data = bitmap.data else { throw DocumentIssue.write }
+                let pixels = UnsafeRawBufferPointer(start: data, count: bitmap.bytesPerRow * bitmap.height)
+                for box in plan.marks[index] {
+                    guard PDFRedaction.hasVisibleDetail(pixels, width: bitmap.width, height: bitmap.height, box: box)
+                    else {
+                        throw DocumentIssue("第 \(index + 1) 页的匹配位置看不到文字，请检查原页或改用手动框选。",
+                                            "No visible detail at a match on page \(index + 1). Check the page or draw a box.")
+                    }
+                }
+                bitmap.setFillColor(gray: 0, alpha: 1)
+                bitmap.setShouldAntialias(false)
+                for box in marks[index] {
+                    bitmap.fill(CGRect(x: box.minX, y: layout.pixels.height - box.maxY,
+                                       width: box.width, height: box.height))
+                }
+                guard let image = bitmap.makeImage() else { throw DocumentIssue.write }
+                var box = CGRect(origin: .zero, size: layout.points)
+                pdf.beginPage(mediaBox: &box)
+                pdf.draw(image, in: box)
+                pdf.endPage()
+            }
+        }
+    }
+
+    private static func buffer(_ layout: PDFRedaction.Layout) -> CGContext? {
+        let width = Int(layout.pixels.width)
+        return CGContext(data: nil, width: width, height: Int(layout.pixels.height),
+                         bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                         bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue)
+    }
+
+    static func verify(_ url: URL, source: PDFDocument, plan: RedactionPlan, marks: [[CGRect]],
+                       progress: Progress) throws {
+        try DocumentDisk.verify(url, pages: source.pageCount)
+        guard let output = PDFDocument(url: url), !output.isLocked, output.pageCount == source.pageCount,
+              output.pageCount == marks.count else { throw DocumentIssue.write }
+        for hit in plan.hits {
+            try PDFProcessor.check(progress)
+            guard output.findString(hit.phrase, fromSelection: nil, withOptions: [.caseInsensitive]) == nil else {
+                throw DocumentIssue("涂黑后仍能检索到原文，已停止导出。", "Redacted text is still searchable. Export stopped.")
+            }
+        }
+        for index in marks.indices {
+            try PDFProcessor.check(progress)
+            try autoreleasepool {
+                let layout = plan.layouts[index]
+                guard let ref = source.page(at: index)?.pageRef, let page = output.page(at: index),
+                      let written = page.pageRef, page.annotations.isEmpty,
+                      let actual = PDFRedaction.Layout(media: written.getBoxRect(.mediaBox),
+                                                       crop: written.getBoxRect(.cropBox),
+                                                       rotation: Int(written.rotationAngle)),
+                      abs(actual.points.width - layout.points.width) < 0.01,
+                      abs(actual.points.height - layout.points.height) < 0.01,
+                      let original = PDFRaster.png.render(ref), let before = buffer(layout), let after = buffer(layout)
+                else { throw DocumentIssue.write }
+                before.draw(original, in: layout.pixels)
+                if marks[index].isEmpty {
+                    guard let rendered = PDFRaster.png.render(written) else { throw DocumentIssue.write }
+                    after.draw(rendered, in: layout.pixels)
+                } else {
+                    // Map the flattened image back onto its exact pixel grid.
+                    // A second crop/centering pass could shift fractional pages.
+                    guard actual.rotation == 0, page.numberOfCharacters == 0 else { throw DocumentIssue.write }
+                    after.setFillColor(gray: 1, alpha: 1)
+                    after.fill(layout.pixels)
+                    after.scaleBy(x: layout.pixels.width / actual.points.width,
+                                  y: layout.pixels.height / actual.points.height)
+                    after.translateBy(x: -actual.crop.minX, y: -actual.crop.minY)
+                    after.interpolationQuality = .none
+                    after.drawPDFPage(written)
+                }
+                guard let a = before.data, let b = after.data,
+                      PDFRedaction.verifiedPixels(
+                        before: UnsafeRawBufferPointer(start: a, count: before.bytesPerRow * before.height),
+                        after: UnsafeRawBufferPointer(start: b, count: after.bytesPerRow * after.height),
+                        width: before.width, height: before.height, marks: marks[index]) else {
+                    throw DocumentIssue("第 \(index + 1) 页的遮盖或保留区域未通过核对，已停止导出。",
+                                        "Page \(index + 1) failed the mask or retained content check. Export stopped.")
+                }
+            }
+            progress.completedUnitCount += 1
+        }
+    }
+}

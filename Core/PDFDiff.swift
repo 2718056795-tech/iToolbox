@@ -60,15 +60,14 @@ enum PDFDiff {
     }
 
     static func compare(before: [String], after: [String], ignoreWhitespace: Bool = true) -> Report {
-        let beforePages = before.map { lines(in: $0, ignoreWhitespace: ignoreWhitespace) }
-        let afterPages = after.map { lines(in: $0, ignoreWhitespace: ignoreWhitespace) }
-        let count = max(beforePages.count, afterPages.count)
+        let count = max(before.count, after.count)
         var pages = [Page]()
         var added = 0, removed = 0, modified = 0
         var changed = [Int]()
         for index in 0..<count {
-            let left = index < beforePages.count ? beforePages[index] : []
-            let right = index < afterPages.count ? afterPages[index] : []
+            if Task.isCancelled { break }
+            let left = index < before.count ? lines(in: before[index], ignoreWhitespace: ignoreWhitespace) : []
+            let right = index < after.count ? lines(in: after[index], ignoreWhitespace: ignoreWhitespace) : []
             let hunks = diff(left, right)
             for hunk in hunks {
                 switch hunk.kind {
@@ -129,12 +128,29 @@ enum PDFDiff {
         let n = before.count, m = after.count
         if n == 0 { return after.map { Step(kind: .added, text: $0) } }
         if m == 0 { return before.map { Step(kind: .removed, text: $0) } }
-        let max = n + m
+        // Only the active diagonals are needed. Bound trace storage to about
+        // 1 MiB per invocation, even for disjoint long paragraphs.
+        let max = min(n + m, 256)
+        func replacement() -> [Step] {
+            var steps = [Step]()
+            for i in 0..<Swift.max(n, m) {
+                if Task.isCancelled { return [] }
+                if i < n && i < m && before[i] == after[i] {
+                    steps.append(Step(kind: .unchanged, text: before[i]))
+                } else {
+                    if i < n { steps.append(Step(kind: .removed, text: before[i])) }
+                    if i < m { steps.append(Step(kind: .added, text: after[i])) }
+                }
+            }
+            return steps
+        }
+        if abs(m - n) > max { return replacement() }
         var trace = [[Int]]()
         var v = Array(repeating: 0, count: 2 * max + 1)
         let offset = max
-        var distance = 0
+        var distance = -1
         search: for d in 0...max {
+            if Task.isCancelled { return [] }
             for k in stride(from: -d, through: d, by: 2) {
                 var x: Int
                 if k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) {
@@ -156,6 +172,7 @@ enum PDFDiff {
             }
             trace.append(v)
         }
+        if distance < 0 { return replacement() }
         var x = n, y = m
         var steps = [Step]()
         for d in stride(from: distance, through: 0, by: -1) {
@@ -190,20 +207,30 @@ enum PDFDiff {
     }
 
     private static func words(_ before: String, _ after: String) -> [Span] {
-        let left = tokens(before)
-        let right = tokens(after)
-        return myers(left, right).map { Span(kind: $0.kind, text: $0.text) }
+        if before.utf8.count + after.utf8.count > 4096 {
+            return [Span(kind: .removed, text: before), Span(kind: .added, text: after)]
+        }
+        let changes = myers(tokens(before), tokens(after))
+        var result = [Span]()
+        for change in changes {
+            if change.kind == result.last?.kind {
+                result[result.count - 1].text += change.text
+            } else {
+                result.append(Span(kind: change.kind, text: change.text))
+            }
+        }
+        return result
     }
 
     private static func tokens(_ text: String) -> [String] {
         var result = [String]()
         var current = ""
         for character in text {
-            if character.isWhitespace || character.isPunctuation || character.isNumber || character.isLetter && character.isASCII {
-                if !current.isEmpty { result.append(current); current = "" }
-                if !character.isWhitespace { result.append(String(character)) }
-            } else {
+            if character.isASCII && character.isLetter {
                 current.append(character)
+            } else {
+                if !current.isEmpty { result.append(current); current = "" }
+                result.append(String(character))
             }
         }
         if !current.isEmpty { result.append(current) }

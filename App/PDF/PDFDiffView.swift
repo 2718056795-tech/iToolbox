@@ -5,35 +5,26 @@ import UniformTypeIdentifiers
 
 /// Compare two local PDFs. Text stays on device. The report can be copied or shared.
 struct PDFDiffView: View {
-    @State private var before: URL?
-    @State private var after: URL?
-    @State private var picking: Side?
+    @StateObject private var job = PDFToolSession()
     @State private var ignoreWhitespace = true
     @State private var onlyChanges = true
     @State private var report: PDFDiff.Report?
-    @State private var issue: String?
-    @State private var busy = false
-    @State private var share: URL?
-
-    private enum Side: String, Identifiable {
-        case before, after
-        var id: String { rawValue }
-    }
 
     var body: some View {
         List {
             Section {
-                fileRow("原版", url: before, side: .before)
-                fileRow("新版", url: after, side: .after)
+                fileRow("原版", url: job.first?.url, side: .first)
+                fileRow("新版", url: job.second?.url, side: .second)
                 Toggle("忽略多余空白", isOn: $ignoreWhitespace)
+                    .onChange(of: ignoreWhitespace) { _, _ in report = nil }
                     .frame(minHeight: 44)
-                Button(busy ? "正在对比…" : "开始对比") { compare() }
+                Button(job.busy ? "正在对比…" : "开始对比") { compare() }
                     .toolboxProminent()
-                    .disabled(before == nil || after == nil || busy)
+                    .disabled(job.first == nil || job.second == nil || job.busy)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-diff-run")
             } footer: {
-                Text("只比较本机提取的文字。扫描件没有文字层时，这一页会显示为空白。")
+                Text("只比较本机提取的文字。扫描件请先转成可搜索 PDF。")
             }
             if let report {
                 Section {
@@ -64,40 +55,26 @@ struct PDFDiffView: View {
                 }
                 Section {
                     Button("复制差异报告") {
-                        UIPasteboard.general.string = report.markdown
+                        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: report.markdown]], options: [.localOnly: true])
                     }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("pdf-diff-copy")
-                    Button("导出差异报告") { export(report) }
+                    Button("导出差异报告") { job.exportReport({ report.markdown }, named: "PDF差异.md") }
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("pdf-diff-export")
                 }
             }
-            if let issue {
+            if let issue = job.issue {
                 Text(issue).foregroundStyle(.red)
             }
         }
         .navigationTitle("PDF 差异对比")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }),
-                      allowedContentTypes: [.pdf]) { result in
-            guard let side = picking else { return }
-            picking = nil
-            switch result {
-            case .success(let url):
-                if side == .before { before = url } else { after = url }
-                report = nil
-            case .failure:
-                issue = "没有选到 PDF。"
-            }
-        }
-        .sheet(isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } })) {
-            if let share { MediaShare(files: [share]) }
-        }
+        .pdfToolSession(job) { report = nil }
     }
 
-    private func fileRow(_ title: String, url: URL?, side: Side) -> some View {
-        Button { picking = side } label: {
+    private func fileRow(_ title: String, url: URL?, side: PDFToolSession.Slot) -> some View {
+        Button { job.pick(side) } label: {
             HStack {
                 Text(title)
                 Spacer()
@@ -107,7 +84,7 @@ struct PDFDiffView: View {
             }
             .frame(minHeight: 44)
         }
-        .accessibilityIdentifier(side == .before ? "pdf-diff-before" : "pdf-diff-after")
+        .accessibilityIdentifier(side == .first ? "pdf-diff-before" : "pdf-diff-after")
     }
 
     private func stat(_ title: String, _ count: Int, _ color: Color) -> some View {
@@ -138,48 +115,37 @@ struct PDFDiffView: View {
     }
 
     private func compare() {
-        guard let before, let after else { return }
-        busy = true
-        issue = nil
+        guard let before = job.first, let after = job.second else { return }
         let ignore = ignoreWhitespace
-        Task.detached(priority: .userInitiated) {
-            let accessedBefore = before.startAccessingSecurityScopedResource()
-            let accessedAfter = after.startAccessingSecurityScopedResource()
-            defer {
-                if accessedBefore { before.stopAccessingSecurityScopedResource() }
-                if accessedAfter { after.stopAccessingSecurityScopedResource() }
-            }
-            do {
-                let left = try Self.pages(in: before)
-                let right = try Self.pages(in: after)
-                let result = PDFDiff.compare(before: left, after: right, ignoreWhitespace: ignore)
-                await MainActor.run {
-                    report = result
-                    busy = false
-                }
-            } catch {
-                await MainActor.run {
-                    issue = "无法读取这两份 PDF。"
-                    busy = false
-                }
-            }
-        }
+        report = nil
+        job.run({
+            let left = try Self.pages(in: before.url)
+            let right = try Self.pages(in: after.url)
+            let result = PDFDiff.compare(before: left, after: right, ignoreWhitespace: ignore)
+            try Task.checkCancellation()
+            return result
+        }) { report = $0 }
     }
 
-    private static func pages(in url: URL) throws -> [String] {
-        guard let document = PDFDocument(url: url), document.pageCount > 0 else {
-            throw DocumentIssue.invalid
-        }
-        return (0..<document.pageCount).map { document.page(at: $0)?.string ?? "" }
-    }
-
-    private func export(_ report: PDFDiff.Report) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("PDF差异.md")
-        do {
-            try report.markdown.write(to: url, atomically: true, encoding: .utf8)
-            share = url
-        } catch {
-            issue = "无法写出差异报告。"
+    nonisolated static func pages(in url: URL) throws -> [String] {
+        let document = try PDFProcessor.openForCopying(url)
+        guard document.pageCount <= PDFBook.limit else { throw PDFProcessor.Failure.limit }
+        var remaining = 2_000_000
+        var rows = 50_000
+        return try (0..<document.pageCount).map { index in
+            try Task.checkCancellation()
+            guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
+            let text = page.string ?? ""
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DocumentIssue("第 \(index + 1) 页缺少文字，无法可靠对比。请先识别扫描件。",
+                                    "Page \(index + 1) has no text. Run OCR first.")
+            }
+            remaining -= text.utf8.count
+            rows -= 1 + text.utf8.filter { $0 == 10 || $0 == 13 }.count
+            guard remaining >= 0 && rows >= 0 else {
+                throw DocumentIssue("文字过多，请拆分后再对比。", "Too much text. Split the files first.")
+            }
+            return text
         }
     }
 }

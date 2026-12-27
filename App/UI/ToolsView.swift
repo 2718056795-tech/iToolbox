@@ -7,24 +7,15 @@ struct FileToolsView: View {
     @AppStorage("document.pinned") private var pins = ""
 
     private var favorites: [Tool] {
-        Tool.favorites(pins).filter { Tool.files.contains($0) }
-    }
-
-    private var rows: [Tool.FileRow] {
-        let key = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Tool.fileRows.compactMap { row in
-            if key.isEmpty { return row }
-            let matches = row.tools.filter { row.title.localizedCaseInsensitiveContains(key) || $0.matches(key) }
-            guard let first = matches.first else { return nil }
-            return Tool.FileRow(row.title, first, matches.dropFirst().first)
-        }
+        Tool.favorites(pins).filter { $0.canPin }
     }
 
     var body: some View {
+        let rows = Tool.fileRows(matching: query)
         VStack(spacing: 16) {
             if rows.isEmpty { ContentUnavailableView.search(text: query) }
             ForEach(rows) { row in
-                ToolGroup(row.title, row.first, row.second, featured: row.first == .download)
+                ToolGroup(row, featured: row.tools.first == .download, launch: $launch)
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索文件工具")
@@ -68,30 +59,67 @@ struct ToolsView: View {
 
 enum Tool: String {
     case scan, cards, copies, flows
+    case pdfPages, pdfSplit, pdfCrop, pdfCompress, pdfWord, pdfImages, pdfText, imagesPDF, pdfSearchable
+    case pdfNumber, pdfStamp, pdfWatermark, pdfSign, pdfInk, pdfDiff, pdfPrivacy, pdfRedact
     case download, drive, pdf, notes, imageText, table, compression, conversion, bluetooth, cad, optics
     #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
     case nfc
     #endif
 
-    var info: (name: String, detail: String, symbol: String) {
+    struct Info {
+        let name: String
+        let detail: String
+        let symbol: String
+        let editor: DocumentTool?
+
+        init(_ name: String, _ detail: String, _ symbol: String, editor: DocumentTool? = nil) {
+            self.name = name
+            self.detail = detail
+            self.symbol = symbol
+            self.editor = editor
+        }
+
+        init(_ editor: DocumentTool, _ detail: String) {
+            self.init(editor.name, detail, editor.symbol, editor: editor)
+        }
+    }
+
+    var info: Info {
         switch self {
-        case .scan: return ("扫描文稿", "连续扫描、去灰底与增强", "doc.viewfinder")
-        case .cards: return ("证件排版", "正反面排到 A4，添加用途水印", "person.text.rectangle")
-        case .flows: return ("工作流", "组合步骤，重复处理文件", "square.stack.3d.up")
-        case .copies: return ("本地副本", "处理记录、批量重命名与 ZIP", "folder")
-        case .download: return ("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle")
-        case .drive: return ("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below")
-        case .pdf: return ("PDF 工具", "图片互转、转 Word、整理、压缩与签名", "doc.on.doc")
-        case .notes: return ("笔记与转写", "文档摘要、音视频转文字与字幕", "note.text")
-        case .imageText: return ("批量识字", "识别多张图片，合并为一份笔记", "text.viewfinder")
-        case .table: return ("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells")
-        case .compression: return ("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left")
-        case .conversion: return ("媒体转换", "抠图、转码、提取音频与实况照片转换", "photo.stack")
-        case .bluetooth: return ("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right")
-        case .cad: return ("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube")
-        case .optics: return ("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture")
+        case .scan: return .init("扫描文稿", "连续扫描、去灰底与增强", "doc.viewfinder", editor: .filter)
+        case .cards: return .init("证件排版", "正反面排到 A4，添加用途水印", "person.text.rectangle", editor: .cards)
+        case .flows: return .init("工作流", "组合步骤，重复处理文件", "square.stack.3d.up")
+        case .copies: return .init("本地副本", "处理记录、批量重命名与 ZIP", "folder")
+        case .download: return .init("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle")
+        case .drive: return .init("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below")
+        case .pdf: return .init("PDF 工具", "图片互转、转 Word、整理、压缩与签名", "doc.on.doc")
+        case .pdfPages: return .init("整理与合并 PDF", "排序、旋转、删除或提取页面", "rectangle.grid.2x2")
+        case .pdfImages: return .init(MediaJob.fromPDF.rawValue, "PNG、JPG、长图", "photo")
+        case .imagesPDF: return .init(MediaJob.toPDF.rawValue, "排序、纸张、大小", "photo.stack")
+        case .pdfNumber: return .init(tr("PDF 专业页码", "PDF page numbers"), "格式与位置", "number")
+        case .pdfStamp: return .init(tr("PDF 矢量印章", "PDF stamp"), "状态章与签章", "seal")
+        case .pdfDiff: return .init("PDF 差异对比", "原版与新版", "arrow.left.arrow.right")
+        case .pdfPrivacy: return .init("PDF 隐私体检", "元数据与批注", "checkmark.shield")
+        case .pdfWord: return .init(.word, "DOCX")
+        case .pdfText: return .init(.extractText, "TXT")
+        case .pdfSearchable: return .init(.searchable, "扫描件识字")
+        case .pdfSplit: return .init(.split, "每页一个 PDF")
+        case .pdfCrop: return .init(.crop, "调整页面边距")
+        case .pdfCompress: return .init(.compress, "设定文件大小上限")
+        case .pdfWatermark: return .init(.watermark, "平铺或页眉页脚")
+        case .pdfSign: return .init(.sign, "在 PDF 上签字")
+        case .pdfInk: return .init(.ink, "从图片提取")
+        case .pdfRedact: return .init(.redact, "遮盖敏感内容")
+        case .notes: return .init("笔记与转写", "文档摘要、音视频转文字与字幕", "note.text")
+        case .imageText: return .init("批量识字", "识别多张图片，合并为一份笔记", "text.viewfinder")
+        case .table: return .init("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells")
+        case .compression: return .init("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left")
+        case .conversion: return .init("媒体转换", "抠图、转码、提取音频与实况照片转换", "photo.stack")
+        case .bluetooth: return .init("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right")
+        case .cad: return .init("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube")
+        case .optics: return .init("光学文件", "Zemax、CODE V 截面与光路", "camera.aperture")
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
-        case .nfc: return ("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle")
+        case .nfc: return .init("NFC 标签", "读取标签，写入文本或网址", "wave.3.right.circle")
         #endif
         }
     }
@@ -100,7 +128,15 @@ enum Tool: String {
         switch self {
         case .copies: LocalCopiesView()
         case .flows: WorkflowShelf()
-        case .scan, .cards:
+        case .pdfPages: PDFWorkspace(pagesOnly: true)
+        case .pdfImages: MediaJob.fromPDF.destination
+        case .imagesPDF: MediaJob.toPDF.destination
+        case .pdfNumber: PDFPageNumberView()
+        case .pdfStamp: PDFStampView()
+        case .pdfDiff: PDFDiffView()
+        case .pdfPrivacy: PDFPrivacyView()
+        case .scan, .cards, .pdfSplit, .pdfCrop, .pdfCompress, .pdfWord, .pdfText, .pdfSearchable,
+             .pdfWatermark, .pdfSign, .pdfInk, .pdfRedact:
             if let request { Composer(launch: request).environment(DocumentLibrary()) }
         case .download: LinkDownloadView()
         case .drive: DriveView()
@@ -120,21 +156,29 @@ enum Tool: String {
     }
 }
 
-// Each operation has one home. Older individual action pins now open that home.
 extension Tool {
     struct FileRow: Identifiable {
         let title: String
-        let first: Tool
-        let second: Tool?
+        let tools: [Tool]
         var id: String { title }
-        var tools: [Tool] { [first, second].compactMap { $0 } }
 
         init(_ title: String, _ first: Tool, _ second: Tool?) {
+            self.init(title, tools: [first, second].compactMap { $0 })
+        }
+
+        init(_ title: String, tools: [Tool]) {
             self.title = title
-            self.first = first
-            self.second = second
+            self.tools = tools
         }
     }
+
+    static let pdfGroups = [
+        FileRow("页面与压缩", tools: [.pdfPages, .pdfSplit, .pdfCrop, .pdfCompress]),
+        FileRow("格式转换", tools: [.pdfWord, .pdfImages, .pdfText, .imagesPDF]),
+        FileRow("识别与表格", tools: [.pdfSearchable, .table]),
+        FileRow("标注与签署", tools: [.pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk]),
+        FileRow("核对与隐私", tools: [.pdfDiff, .pdfPrivacy, .pdfRedact])
+    ]
 
     @MainActor static var fileRows: [FileRow] {
         [
@@ -147,12 +191,23 @@ extension Tool {
     }
     @MainActor static var files: [Self] { fileRows.flatMap(\.tools) }
 
-    var request: DocumentLaunch? {
-        switch self {
-        case .scan: return DocumentLaunch(tool: .filter, scan: true)
-        case .cards: return DocumentLaunch(tool: .cards)
-        default: return nil
+    @MainActor var canPin: Bool {
+        Tool.files.contains(self) || Tool.pdfGroups.contains { $0.tools.contains(self) }
+    }
+
+    @MainActor static func fileRows(matching query: String) -> [FileRow] {
+        let key = query.filter { !$0.isWhitespace }
+        guard !key.isEmpty else { return fileRows }
+        if let group = pdfGroups.first(where: { $0.title == key }) { return [group] }
+        return fileRows.compactMap { row in
+            if row.title.localizedCaseInsensitiveContains(key) { return row }
+            let results = row.tools.flatMap { $0.results(for: key) }
+            return results.isEmpty ? nil : FileRow(row.title, tools: results)
         }
+    }
+
+    var request: DocumentLaunch? {
+        info.editor.map { DocumentLaunch(tool: $0, scan: self == .scan) }
     }
 
     static func owner(of action: DocumentTool) -> Tool {
@@ -167,34 +222,66 @@ extension Tool {
     }
 
     func matches(_ query: String) -> Bool {
-        let titles = DocumentTool.allCases.filter { Tool.owner(of: $0) == self }
-            .map { $0.info.0 + " " + $0.info.1 }
+        !results(for: query.filter { !$0.isWhitespace }).isEmpty
+    }
+
+    private func results(for key: String) -> [Tool] {
+        if self == .pdf {
+            if key.lowercased() == "pdf" { return [.pdf] }
+            // The table extractor already has a Files entry. Keep only one hit.
+            let children = Tool.pdfGroups.flatMap(\.tools).filter { $0 != .table && $0.matchesTerm(key) }
+            if !children.isEmpty { return children }
+        }
+        return matchesTerm(key) ? [self] : []
+    }
+
+    private func matchesTerm(_ key: String) -> Bool {
         let aliases: [String]
         switch self {
-        case .pdf:
-            aliases = [MediaJob.toPDF.rawValue, MediaJob.fromPDF.rawValue, "文档转换", "PDF 转 TXT", "PDF 转 DOCX",
-                       "图片合成 PDF", "PDF 转 JPEG", "PDF 转照片", "拆分 PDF", "压缩 PDF", "PDF 压缩",
-                       "删除页面", "旋转页面", "页面排序", "PDF 识字", "扫描版 PDF", "PDF 水印", "PDF 签名",
-                       "DOCX", "Word", "图文混排", "仅文字", "整页识字", "整页图片", "PDF 转 Word",
-                       "转换体检", "质量体检", "原样对照", "涂黑", "脱敏", "遮盖隐私", "PDF 涂黑",
-                       "对比", "差异", "比对", "合同对比", "diff", "PDF 差异",
-                       "隐私", "元数据", "清除元数据", "metadata", "体检", "隐私体检",
-                       "防盗印", "防盗水印", "watermark",
-                       "页码", "编号", "page number", "PDF 页码", "PDF 专业页码",
-                       "印章", "盖章", "签章", "stamp", "PDF 矢量印章"]
-        // Bare "DOCX" opens PDF 转 Word. Table export stays under 表格转 Word.
-        case .table: aliases = ["表格转 Word", "PDF 转 Excel", "图片转 Excel", "PDF 转表格", "XLSX"]
+        case .pdf: aliases = ["文档转换"]
+        case .pdfPages:
+            aliases = ["PDF 合并", "删除页面", "旋转页面", "页面排序", "页面提取", "提取页面", "整理页面"]
+        case .pdfSplit: aliases = ["拆分 PDF", "PDF 拆分"]
+        case .pdfCrop: aliases = ["裁剪 PDF", "PDF 裁剪"]
+        case .pdfCompress: aliases = ["压缩 PDF", "PDF 压缩"]
+        case .pdfImages: aliases = ["PDF 转 JPEG", "PDF 转照片", "PDF to JPEG", "PDF to images"]
+        case .imagesPDF: aliases = ["图片合成 PDF"]
+        case .pdfText: aliases = ["PDF 转 TXT", "PDF to TXT", "提取文字"]
+        case .pdfWord:
+            aliases = ["PDF 转 DOCX", "PDF to DOCX", "图文混排", "仅文字", "整页识字", "整页图片",
+                       "转换体检", "质量体检", "原样对照"]
+        case .pdfSearchable: aliases = ["PDF 识字", "扫描版 PDF", "PDF OCR"]
+        case .pdfNumber: aliases = ["编号", "PDF page numbers", "PDF 页码", "PDF 专业页码"]
+        case .pdfStamp: aliases = ["印章", "盖章", "签章", "PDF stamp", "PDF 印章", "PDF 矢量印章"]
+        case .pdfWatermark: aliases = ["PDF 水印", "用途水印", "防盗印", "防盗水印"]
+        case .pdfSign: aliases = ["PDF 签名"]
+        case .pdfInk: aliases = ["提取签名"]
+        case .pdfRedact: aliases = ["遮盖隐私", "PDF 涂黑", "PDF 脱敏"]
+        case .pdfDiff: aliases = ["比对", "合同对比", "PDF diff", "PDF 对比"]
+        case .pdfPrivacy: aliases = ["清除元数据", "PDF metadata", "PDF privacy"]
+        case .table:
+            aliases = ["表格转 Word", "表格转 CSV", "PDF 转 Excel", "PDF 转 CSV", "图片转 Excel",
+                       "PDF 转表格", "PDF 转 XLSX", "PDF to Excel", "PDF to CSV"]
         case .imageText: aliases = ["OCR", "图片转文字", "文字识别"]
         case .notes: aliases = ["文档识字", "转写", "摘要", "字幕"]
         case .copies: aliases = ["文件管理", "历史记录", "解压缩", "文件重命名"]
         case .compression: aliases = ["图片压缩", "视频压缩", "按大小压缩"]
         default: aliases = []
         }
-        let terms = [info.name, info.detail] + titles + aliases
-        let key = query.filter { !$0.isWhitespace }
+        let info = self.info
+        let actions: [DocumentTool]
+        switch self {
+        case .pdfPages: actions = [.merge, .pages]
+        case .pdfImages: actions = [.png, .jpg, .long]
+        case .imagesPDF: actions = [.compose]
+        case .table, .imageText, .copies: actions = DocumentTool.allCases.filter { Tool.owner(of: $0) == self }
+        default: actions = info.editor.map { [$0] } ?? []
+        }
+        let terms = [info.name, info.detail] + aliases + actions.flatMap { [$0.info.0, $0.info.1] }
         return terms.contains { $0.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(key) }
     }
 
+    // New child pins use dedicated keys. Preserve the migration of legacy action pins.
     static func favorites(_ stored: String) -> [Self] {
         var result: [Self] = []
         for key in stored.split(separator: ",").map(String.init) {
@@ -206,19 +293,15 @@ extension Tool {
     }
 }
 
-/// Two same-size destinations share a row. At large text sizes they use
-/// the full-width list layout so descriptions never need to be truncated.
+/// Featured pairs can use tiles. Search results and large text use the full-width list.
 private struct ToolGroup: View {
-    let title: String
-    let first: Tool
-    let second: Tool?
+    let row: Tool.FileRow
     let featured: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var hasRoomForTiles = true
-    @State private var launch: DocumentLaunch?
-    @AppStorage("document.pinned") private var pins = ""
+    @Binding private var launch: DocumentLaunch?
 
-    private var usesTiles: Bool { featured && second != nil && typeSize < .xxLarge && hasRoomForTiles }
+    private var usesTiles: Bool { featured && row.tools.count == 2 && typeSize < .xxLarge && hasRoomForTiles }
 
     private var layout: AnyLayout {
         usesTiles
@@ -227,25 +310,29 @@ private struct ToolGroup: View {
     }
 
     init(_ title: String, _ first: Tool, _ second: Tool?, featured: Bool = false) {
-        self.title = title
-        self.first = first
-        self.second = second
+        self.init(Tool.FileRow(title, first, second), featured: featured, launch: .constant(nil))
+    }
+
+    init(_ row: Tool.FileRow, featured: Bool, launch: Binding<DocumentLaunch?>) {
+        self.row = row
         self.featured = featured
+        _launch = launch
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxDetail)
+            Text(row.title).font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxDetail)
                 .padding(.leading, 16).accessibilityAddTraits(.isHeader)
             layout {
-                link(first, tile: usesTiles)
-                    .overlay(alignment: .bottom) {
-                        if !usesTiles && second != nil {
-                            Divider().padding(.leading, 48)
-                                .allowsHitTesting(false).accessibilityHidden(true)
+                ForEach(row.tools, id: \.self) { tool in
+                    link(tool, tile: usesTiles)
+                        .overlay(alignment: .bottom) {
+                            if !usesTiles && tool != row.tools.last {
+                                Divider().padding(.leading, 48)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
                         }
-                    }
-                if let second { link(second, tile: usesTiles) }
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, usesTiles ? 0 : 16)
@@ -257,7 +344,6 @@ private struct ToolGroup: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(item: $launch) { request in Composer(launch: request).environment(DocumentLibrary()) }
         .onGeometryChange(for: Bool.self) { geometry in
             // Leave at least 150 points for each tile and 12 between them.
             geometry.size.width >= 312
@@ -269,7 +355,7 @@ private struct ToolGroup: View {
         let icon = Image(systemName: info.symbol)
             .font(.system(size: tile ? 24 : 20, weight: .medium))
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(Color.toolboxTint)
+            .foregroundStyle(Color.toolboxDetail)
             .frame(width: tile ? 32 : 36, height: tile ? 36 : 40, alignment: tile ? .leading : .center)
             .accessibilityHidden(true)
         let arrow = Image(systemName: "chevron.right").font(.footnote.bold())
@@ -300,17 +386,28 @@ private struct ToolGroup: View {
                 .contentShape(Rectangle())
             }
         }
-        return Group {
-            if tool.request != nil {
-                Button { launch = tool.request } label: { content() }
+        return ToolLink(tool: tool, launch: $launch) { content() }
+            .accessibilityIdentifier("tool-" + info.name)
+    }
+}
+
+struct ToolLink<Label: View>: View {
+    let tool: Tool
+    @Binding var launch: DocumentLaunch?
+    @ViewBuilder let label: () -> Label
+    @AppStorage("document.pinned") private var pins = ""
+
+    var body: some View {
+        Group {
+            if let request = tool.request {
+                Button { launch = request } label: { label() }
             } else {
-                NavigationLink { tool.destination } label: { content() }
+                NavigationLink { tool.destination } label: { label() }
             }
         }
         .buttonStyle(PanelButtonStyle())
-        .accessibilityIdentifier("tool-" + info.name)
         .contextMenu {
-            if Tool.files.contains(tool) {
+            if tool.canPin {
                 let current = Tool.favorites(pins)
                 let active = current.contains(tool)
                 Button(active ? "移出常用" : "添加到常用", systemImage: active ? "star.slash" : "star") {

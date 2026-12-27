@@ -81,8 +81,16 @@ struct ResultPreview: View {
             }
             if let baseline = product.baseline, baseline.isPDF, product.files.first?.pathExtension.lowercased() == "docx" {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(tr("原 PDF 对照", "Original PDF")).font(.subheadline.weight(.semibold))
-                    ResultPDFView(url: baseline).frame(minHeight: 220)
+                    HStack {
+                        Text(tr("原 PDF 对照", "Original PDF")).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if let result = files.first {
+                            Button(tr("预览 Word", "Preview Word")) { quick = result }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("word-open-export")
+                        }
+                    }
+                    ResultPDFView(url: baseline).frame(minHeight: 110, maxHeight: 220)
                 }
                 .padding(.horizontal)
                 .accessibilityIdentifier("word-original-preview")
@@ -178,9 +186,9 @@ private struct WordQualityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(tr("转换质量体检", "Conversion check")).font(.subheadline.weight(.semibold))
+            Text(tr("文档结构", "Document structure")).font(.subheadline.weight(.semibold))
             qualityRow(tr("页数", "Pages"), "\(report.pages)")
-            qualityRow(tr("保留原图", "Original images"), "\(report.nativeImages)")
+            qualityRow(tr("图像块", "Image regions"), "\(report.nativeImages)")
             qualityRow(tr("矢量图形", "Vector shapes"), "\(report.vectorShapes)")
             qualityRow(tr("可编辑段落", "Editable paragraphs"), "\(report.editableParagraphs)")
             qualityRow(tr("表格", "Tables"), "\(report.tables)")

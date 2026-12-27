@@ -31,16 +31,15 @@ enum WordExport {
                     try autoreleasepool {
                         try PDFProcessor.check(progress)
                         if mode == .mixed {
-                            guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref) else {
+                            guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref, transparent: true) else {
                                 throw PDFProcessor.Failure.render(index + 1)
                             }
                             let points = try PageEngine.dimensions(page)
                             let lines = try PDFWordLines.read(page, points: points) ?? []
                             try PDFProcessor.check(progress)
-                            let natives = (try? PDFWordImages.extract(page, points: points)) ?? []
                             let shapes = (try? PDFWordVectors.extract(page, points: points)) ?? []
                             let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines,
-                                                                  natives: natives, shapes: shapes)
+                                                                  shapes: shapes)
                             try quality.add(mixed)
                             if mixed.lines.isEmpty {
                                 imagePages += 1
@@ -95,7 +94,7 @@ enum WordExport {
             note += imagePages > 0
                 ? tr("需要编辑扫描件文字时请选择「整页识字」。", "Use OCR all pages to edit scanned text.")
                 : tr("请核对图文位置、列对齐和数字。", "Check placement, columns and numbers.")
-            result.notice = quality.pages > 0 ? quality.summary : note
+            result.notice = note
             result.quality = quality
         } else if mode == .layout {
             result.notice = tr("每页为一张图片，无法逐字编辑。", "Pages are images without editable text.")

@@ -6,29 +6,11 @@ import UniformTypeIdentifiers
 /// Draw a vector status stamp onto a copy. The source file stays unchanged.
 enum PDFStampFile {
     static func stamp(_ source: URL, options: PDFStamp.Options, to output: URL) throws {
-        guard let document = PDFDocument(url: source), document.pageCount > 0 else {
-            throw DocumentIssue.invalid
-        }
-        let pageCount = document.pageCount
         let title = PDFStamp.cleaned(options.text)
         let date = PDFStamp.dateLine(includeDate: options.includeDate, date: options.date)
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
-        try renderer.writePDF(to: output) { context in
-            for index in 0..<pageCount {
-                guard let page = document.page(at: index), let ref = page.pageRef else { continue }
-                let box = page.bounds(for: .cropBox)
-                let rect = CGRect(origin: .zero, size: box.size)
-                context.beginPage(withBounds: rect, pageInfo: [:])
-                let c = context.cgContext
-                c.saveGState()
-                c.translateBy(x: 0, y: box.height)
-                c.scaleBy(x: 1, y: -1)
-                c.concatenate(ref.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
-                c.drawPDFPage(ref)
-                c.restoreGState()
-                guard PDFStamp.applies(pageIndex: index, pageCount: pageCount, scope: options.scope) else { continue }
-                draw(title: title, date: date, page: box.size, options: options, context: c)
-            }
+        try PDFOverlay.write(source, to: output) { index, count, size, context in
+            guard PDFStamp.applies(pageIndex: index, pageCount: count, scope: options.scope) else { return }
+            draw(title: title, date: date, page: size, options: options, context: context)
         }
     }
 
@@ -71,14 +53,10 @@ enum PDFStampFile {
 }
 
 struct PDFStampView: View {
-    @State private var source: URL?
-    @State private var picking = false
+    @StateObject private var job = PDFToolSession()
     @State private var preset = PDFStamp.Preset.reviewed
     @State private var custom = ""
     @State private var options = PDFStamp.Options()
-    @State private var issue: String?
-    @State private var busy = false
-    @State private var share: URL?
 
     private var stampText: String {
         let typed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,11 +66,11 @@ struct PDFStampView: View {
     var body: some View {
         List {
             Section {
-                Button { picking = true } label: {
+                Button { job.pick() } label: {
                     HStack {
                         Text("PDF")
                         Spacer()
-                        Text(source?.lastPathComponent ?? tr("选择 PDF", "Choose PDF"))
+                        Text(job.first?.url.lastPathComponent ?? tr("选择 PDF", "Choose PDF"))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -143,39 +121,25 @@ struct PDFStampView: View {
                     .accessibilityIdentifier("pdf-stamp-preview")
             }
             Section {
-                Button(busy ? tr("正在写入…", "Writing…") : tr("导出带印章的 PDF", "Export stamped PDF")) {
+                Button(job.busy ? tr("正在写入…", "Writing…") : tr("导出带印章的 PDF", "Export stamped PDF")) {
                     export()
                 }
                 .toolboxProminent()
-                .disabled(source == nil || busy)
+                .disabled(job.first == nil || job.busy)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityIdentifier("pdf-stamp-export")
             }
-            if let issue {
+            if let issue = job.issue {
                 Text(issue).foregroundStyle(.red)
             }
         }
         .navigationTitle(tr("PDF 矢量印章", "PDF stamp"))
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf]) { result in
-            switch result {
-            case .success(let url):
-                source = url
-                issue = nil
-                share = nil
-            case .failure:
-                issue = tr("没有选到 PDF。", "No PDF was selected.")
-            }
-        }
-        .sheet(isPresented: Binding(get: { share != nil }, set: { if !$0 { share = nil } })) {
-            if let share { MediaShare(files: [share]) }
-        }
+        .pdfToolSession(job)
     }
 
     private func export() {
-        guard let source else { return }
-        busy = true
-        issue = nil
+        guard let source = job.first else { return }
         var chosen = options
         chosen.text = stampText
         if chosen.includeDate {
@@ -185,23 +149,11 @@ struct PDFStampView: View {
             formatter.dateFormat = "yyyy-MM-dd"
             chosen.date = formatter.string(from: Date())
         }
-        Task.detached(priority: .userInitiated) {
-            let accessed = source.startAccessingSecurityScopedResource()
-            defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-            do {
-                let output = FileManager.default.temporaryDirectory.appendingPathComponent("PDF印章.pdf")
-                try PDFStampFile.stamp(source, options: chosen, to: output)
-                await MainActor.run {
-                    share = output
-                    busy = false
-                }
-            } catch {
-                await MainActor.run {
-                    issue = tr("无法写入印章。", "Could not write the stamp.")
-                    busy = false
-                }
+        job.run({
+            try PDFToolFile.write("PDF印章.pdf", pages: source.pages) { output in
+                try PDFStampFile.stamp(source.url, options: chosen, to: output)
             }
-        }
+        }) { job.share = $0 }
     }
 }
 
@@ -232,7 +184,7 @@ private struct PDFStampPreview: View {
                     Text(PDFStamp.cleaned(title))
                         .font(.system(size: 13, weight: .semibold))
                     if dated {
-                        Text("2026-12-27")
+                        Text(Date.now, format: .dateTime.year().month(.twoDigits).day(.twoDigits))
                             .font(.system(size: 8, weight: .medium))
                     }
                 }

@@ -1,0 +1,93 @@
+#if canImport(iToolbox) && os(iOS)
+import XCTest
+
+@testable import iToolbox
+
+final class PDFToolSearchTests: XCTestCase {
+    @MainActor
+    private func results(_ text: String) -> [Tool] {
+        Tool.fileRows(matching: text).flatMap(\.tools)
+    }
+
+    @MainActor
+    func testWordSearchLaunchesEditorWithoutOpeningWorkspace() throws {
+        for query in ["DOCX", "  dOcX\n", "PDF 转 DOCX", "PDF to DOCX", "PDF转Word", "图文混排", "质量体检"] {
+            let hits = results(query)
+            XCTAssertEqual(hits, [.pdfWord], query)
+            let result = try XCTUnwrap(hits.first)
+            let launch = try XCTUnwrap(result.request)
+            XCTAssertEqual(launch.tool, .word)
+            XCTAssertEqual(result.info.name, launch.tool.name)
+            XCTAssertTrue(launch.files.isEmpty)
+            XCTAssertFalse(launch.scan)
+            XCTAssertNil(launch.recipe)
+        }
+        XCTAssertEqual(results("表格转 Word"), [.table])
+        XCTAssertEqual(results("PDF 转 Excel"), [.table])
+        XCTAssertEqual(results("CSV"), [.table])
+        XCTAssertEqual(results("PDF 转 CSV"), [.table])
+        XCTAssertEqual(results("PDF 转 XLSX"), [.table])
+    }
+
+    @MainActor
+    func testSearchUsesTheSameChildrenAsTheFiveWorkspaceGroups() {
+        let groups = Tool.pdfGroups
+        XCTAssertEqual(groups.map(\.title), ["页面与压缩", "格式转换", "识别与表格", "标注与签署", "核对与隐私"])
+        XCTAssertEqual(groups.map(\.tools), [
+            [.pdfPages, .pdfSplit, .pdfCrop, .pdfCompress],
+            [.pdfWord, .pdfImages, .pdfText, .imagesPDF],
+            [.pdfSearchable, .table],
+            [.pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk],
+            [.pdfDiff, .pdfPrivacy, .pdfRedact]
+        ])
+        let children = groups.flatMap(\.tools)
+        XCTAssertEqual(children.count, Set(children).count)
+        for group in groups {
+            XCTAssertEqual(results(group.title), group.tools)
+        }
+        for child in children {
+            XCTAssertTrue(results(child.info.name).contains(child), child.info.name)
+            XCTAssertEqual(Tool.favorites(child.rawValue), [child])
+        }
+    }
+
+    @MainActor
+    func testSearchAndFavoritesUseTheSameEditor() {
+        let editors: [(Tool, DocumentTool)] = [
+            (.pdfSplit, .split), (.pdfCrop, .crop), (.pdfCompress, .compress), (.pdfWord, .word),
+            (.pdfText, .extractText), (.pdfSearchable, .searchable), (.pdfWatermark, .watermark),
+            (.pdfSign, .sign), (.pdfInk, .ink), (.pdfRedact, .redact)
+        ]
+        for (tool, editor) in editors {
+            XCTAssertEqual(results(editor.name).first?.request?.tool, editor)
+            XCTAssertEqual(Tool.favorites(tool.rawValue).first?.request?.tool, editor)
+        }
+        XCTAssertEqual(Tool.favorites("word,pdfWord,pdfWord,pdfStamp,notes"), [.pdf, .pdfWord, .pdfStamp, .notes])
+        XCTAssertTrue(Tool.scan.request?.scan == true)
+        XCTAssertEqual(Tool.cards.request?.tool, .cards)
+    }
+
+    @MainActor
+    func testSpecificQueriesKeepTheirDestinationAndBroadQueriesKeepAllHits() {
+        let cases: [(String, Tool)] = [
+            ("合并 PDF", .pdfPages), ("页面排序", .pdfPages), ("旋转", .pdfPages), ("提取页", .pdfPages),
+            ("逐页拆分", .pdfSplit), ("裁剪", .pdfCrop), ("压缩 PDF", .pdfCompress),
+            ("PDF 转 JPEG", .pdfImages), ("PDF 转长图", .pdfImages), ("图片转 PDF", .imagesPDF),
+            ("TXT", .pdfText), ("可搜索 PDF", .pdfSearchable), ("page number", .pdfNumber),
+            ("签章", .pdfStamp), ("watermark", .pdfWatermark), ("手写签名", .pdfSign),
+            ("提取签名", .pdfInk), ("合同对比", .pdfDiff), ("metadata", .pdfPrivacy), ("脱敏", .pdfRedact)
+        ]
+        for (text, tool) in cases {
+            XCTAssertEqual(results(text), [tool], text)
+        }
+        XCTAssertEqual(results("体检"), [.pdfWord, .pdfPrivacy])
+        XCTAssertEqual(results("PDF 转"), [.pdfWord, .pdfImages, .pdfText, .table])
+        XCTAssertEqual(results("PDF 工具"), [.pdf])
+        XCTAssertEqual(results(" \n "), Tool.files)
+        XCTAssertEqual(results("文档处理"), [.pdf, .notes])
+        XCTAssertEqual(results("文档识字"), [.notes])
+        XCTAssertEqual(results("图片识字"), [.imageText])
+        XCTAssertTrue(results("no such tool").isEmpty)
+    }
+}
+#endif

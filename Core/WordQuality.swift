@@ -49,7 +49,7 @@ struct WordQualityReport: Equatable, Sendable {
     }
 
     var summary: String {
-        var text = "共 \(pages) 页，保留原图 \(nativeImages) 张，矢量图形 \(vectorShapes) 个，可编辑段落 \(editableParagraphs) 段，表格 \(tables) 个。"
+        var text = "共 \(pages) 页，图像块 \(nativeImages) 个，矢量图形 \(vectorShapes) 个，可编辑段落 \(editableParagraphs) 段，表格 \(tables) 个。"
         if scannedPages > 0 {
             text += "其中 \(scannedPages) 页没有可提取文字，需要整页识字才能编辑。"
         }

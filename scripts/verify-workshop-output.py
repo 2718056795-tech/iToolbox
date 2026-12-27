@@ -238,10 +238,22 @@ def word_output():
             assert z.testzip() is None
             pngs = [np.asarray(Image.open(BytesIO(z.read(k))).convert("RGB"))
                     for k in z.namelist() if k.startswith("word/media/") and k.endswith(".png")]
-        assert len(pngs) >= 4
+            xml = z.read("word/document.xml")
+        assert len(pngs) >= 2
+        # Two logos and a banner in this fixture. No placed picture may
+        # intersect its four editable cells (the old output retained "17").
+        from lxml import etree
+        node = etree.fromstring(xml)
+        for anchor in node.xpath('//*[local-name()="anchor"][.//*[local-name()="blip"]]'):
+            y = int(anchor.xpath('./*[local-name()="positionV"]/*[local-name()="posOffset"]/text()')[0]) / 12700
+            height = int(anchor.xpath('./*[local-name()="extent"]/@cy')[0]) / 12700
+            # The second, landscape page contains just its full-page graphic.
+            if height < 300:
+                assert y >= 225 or y + height <= 150, ("bitmap on editable cells", y, height)
+
         assert any(im.shape[0] < 200 and (im[:, :, 0] > 240).mean() > .9
                    and (im[:, :, 2] < 20).mean() > .9 for im in pngs), "Logo not separate"
-        assert any((im[:, :, 2] > 230).mean() > .9 and (im[:, :, 0] < 25).mean() > .9
+        assert (b"wps:wsp" in xml and b'val="0000FF"' in xml) or any((im[:, :, 2] > 230).mean() > .9 and (im[:, :, 0] < 25).mean() > .9
                    and im.shape[0] > 50 for im in pngs), "Blue banner missing"
         doc = Document(path)
         assert len(doc.sections) == 2 and doc.sections[1].page_width > doc.sections[1].page_height

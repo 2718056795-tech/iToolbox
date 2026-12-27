@@ -6,6 +6,13 @@ import UniformTypeIdentifiers
 @testable import ToolboxCore
 
 final class ImportItemTests: XCTestCase {
+    func testInboxComponentOutsideTempRoots() {
+        for name in ["Inbox", "LiveContainer-Inbox", "Archive", "OtherInbox", "Inbox.pdf"] {
+            let file = URL(fileURLWithPath: "/provider/guest/\(name)/file.pdf")
+            XCTAssertEqual(ImportItem.hasInboxComponent(file), ["Inbox", "LiveContainer-Inbox"].contains(name))
+        }
+    }
+
     func testOnlyAnUnansweredFileRequestChangesTheNextTransfer() {
         var picker = PickerTransfer()
         for format in [ImportFormat.pdf, .subtitles, .drive, .zemax, .codeV, .cad] {

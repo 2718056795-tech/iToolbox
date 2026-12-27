@@ -165,7 +165,7 @@ struct Composer: View {
                     Section("步骤") { Text(recipe.summary).font(.subheadline) }
                 } else {
                     options
-                    ExtraOptions(step: $step)
+                    ExtraOptions(step: $step, files: session.files)
                 }
                 if !session.files.isEmpty {
                     Section {

@@ -50,4 +50,20 @@ final class PDFDiffTests: XCTestCase {
         XCTAssertTrue(report.pages[0].hunks.contains { $0.kind == .added && $0.after == "乙方确认" })
         XCTAssertTrue(report.markdown.contains("乙方确认"))
     }
+
+    func testLargeChangesKeepBothInputsWithoutAnUnboundedTrace() {
+        for n in [260, 1500, 8000] {
+            let old = String(repeating: "甲", count: n)
+            let new = String(repeating: "乙", count: n)
+            let report = PDFDiff.compare(before: [old], after: [new])
+            let spans = report.pages[0].hunks[0].spans
+            XCTAssertEqual(spans.filter { $0.kind != .added }.map(\.text).joined(), old)
+            XCTAssertEqual(spans.filter { $0.kind != .removed }.map(\.text).joined(), new)
+        }
+        let source = (1...600).map(String.init)
+        let target = (601...1200).map(String.init)
+        let report = PDFDiff.compare(before: [source.joined(separator: "\n")], after: [target.joined(separator: "\n")])
+        XCTAssertEqual(report.pages.first?.hunks.map(\.before), source)
+        XCTAssertEqual(report.pages.first?.hunks.map(\.after), target)
+    }
 }

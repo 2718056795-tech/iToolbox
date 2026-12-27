@@ -27,8 +27,7 @@ enum WordDocument {
         fileprivate var graphicCount = 0
         fileprivate var drawingCount = 0
         fileprivate(set) var quality = WordQualityReport()
-        fileprivate var footerLines = [String]()
-        fileprivate var hasFooter: Bool { !footerLines.isEmpty }
+        fileprivate var footerCount = 0
 
         mutating func append(text input: String) throws {
             try Task.checkCancellation()
@@ -51,7 +50,12 @@ enum WordDocument {
 
         /// Text pages already split paragraphs. Inside a cell, keep breaks in the same run.
         private mutating func appendRunText(_ input: some StringProtocol) throws {
+            if try Self.appendRunText(input, to: &text) { hasEditableContent = true }
+        }
+
+        private static func appendRunText(_ input: some StringProtocol, to text: inout String) throws -> Bool {
             guard input.utf8.count <= xmlLimit else { throw large }
+            var visible = false
             var previous: Unicode.Scalar?
             for (index, scalar) in input.unicodeScalars.enumerated() {
                 if index % 16_384 == 0 { try Task.checkCancellation() }
@@ -67,9 +71,10 @@ enum WordDocument {
                     guard scalar.value >= 32, scalar.value != 0xfffe, scalar.value != 0xffff else { continue }
                     text.unicodeScalars.append(scalar)
                 }
-                if !scalar.properties.isWhitespace { hasEditableContent = true }
+                if !scalar.properties.isWhitespace { visible = true }
                 guard text.utf8.count <= xmlLimit else { throw large }
             }
+            return visible
         }
 
         /// Claim a whole rectangle or none of it. Only the current rows contain
@@ -108,21 +113,8 @@ enum WordDocument {
             // Integer boundaries keep merged widths and the grid in exact agreement.
             let edges = (0...width).map { $0 * available / width }
             if count > 0 { text += "<w:p/>" } // Word joins adjacent tables without a paragraph.
-            text += """
-                <w:tbl><w:tblPr><w:tblW w:w="\(available)" w:type="dxa"/><w:tblBorders>
-                """
-            for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
-                text += "<w:\(edge) w:val=\"single\" w:sz=\"4\" w:color=\"auto\"/>"
-            }
-            text += """
-                </w:tblBorders><w:tblLayout w:type="fixed"/>
-                <w:tblCellMar><w:left w:w="36" w:type="dxa"/><w:right w:w="36" w:type="dxa"/></w:tblCellMar>
-                </w:tblPr><w:tblGrid>
-                """
-            for c in 0..<width {
-                text += "<w:gridCol w:w=\"\(edges[c + 1] - edges[c])\"/>"
-            }
-            text += "</w:tblGrid>"
+            try startTable(edges: edges, width: available, padding: 36,
+                           border: #"w:val="single" w:sz="4" w:color="auto""#)
             for (r, row) in table.rows.enumerated() {
                 try Task.checkCancellation()
                 text += "<w:tr>"
@@ -130,14 +122,11 @@ enum WordDocument {
                 while c < width {
                     let merge = merges[r][c].map { table.merged[$0] }
                     let span = merge?.columns.count ?? 1
-                    let size = edges[c + span] - edges[c]
-                    text += "<w:tc><w:tcPr><w:tcW w:w=\"\(size)\" w:type=\"dxa\"/>"
-                    if span > 1 { text += "<w:gridSpan w:val=\"\(span)\"/>" }
+                    var vertical: String?
                     if let merge, merge.rows.count > 1 {
-                        let value = r == merge.rows.lowerBound ? "restart" : "continue"
-                        text += "<w:vMerge w:val=\"\(value)\"/>"
+                        vertical = r == merge.rows.lowerBound ? "restart" : "continue"
                     }
-                    text += "</w:tcPr>"
+                    text += cellStart(edges, columns: c..<(c + span), vertical: vertical)
                     if row[c].isEmpty {
                         text += "<w:p/>"
                     } else {
@@ -162,31 +151,21 @@ enum WordDocument {
             try Task.checkCancellation()
             guard count == 0 || mixedSection != nil else { throw invalid }
             guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
-            let footer = page.lines.filter {
-                WordPageAssembly.isFooter(lineTop: $0.rect.minY, lineHeight: $0.rect.height, pageHeight: page.points.height)
-            }
-            let bodyLines = page.lines.filter { line in !footer.contains { $0.text == line.text && $0.rect == line.rect } }
-            for line in footer where !footerLines.contains(line.text) { footerLines.append(line.text) }
-            let bodyPage = WordPage(points: page.points, lines: bodyLines, graphics: page.graphics, shapes: page.shapes)
-            let reserve = footer.isEmpty ? 20 : WordPageAssembly.footerMarginTwips
-            let layout = try WordLayout(bodyPage, reserveBottom: reserve)
+            let layout = try WordLayout(page)
             try quality.add(page)
             if let section = mixedSection {
                 text += spacer(20, section: section)
             }
             let orientation = layout.width > layout.height ? "landscape" : "portrait"
-            let footerRef = hasFooter
-                ? #"<w:footerReference w:type="default" r:id="rIdFooter"/>"#
-                : ""
-            let bottom = hasFooter ? 560 : 0
+            let footerRef = try appendFooter(layout)
             mixedSection = """
-                <w:sectPr><w:type w:val="nextPage"/>\(footerRef)<w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
-                <w:pgMar w:top="0" w:right="0" w:bottom="\(bottom)" w:left="0" w:header="0" w:footer="280" w:gutter="0"/></w:sectPr>
+                <w:sectPr>\(footerRef)<w:type w:val="nextPage"/><w:pgSz w:w="\(layout.width)" w:h="\(layout.height)" w:orient="\(orientation)"/>
+                <w:pgMar w:top="0" w:right="0" w:bottom="\(layout.bottomMargin)" w:left="0" w:header="0" w:footer="\(layout.footerDistance)" w:gutter="0"/></w:sectPr>
                 """
             count += 1
             // One page-relative anchor per crop, independent of the text flow.
             text += paragraphStart(20)
-            for image in bodyPage.graphics {
+            for image in page.graphics {
                 try Task.checkCancellation()
                 graphicCount += 1
                 drawingCount += 1
@@ -212,7 +191,7 @@ enum WordDocument {
                     """
                 guard text.utf8.count <= xmlLimit else { throw large }
             }
-            for shape in bodyPage.shapes {
+            for shape in page.shapes {
                 try Task.checkCancellation()
                 drawingCount += 1
                 let id = drawingCount
@@ -253,7 +232,7 @@ enum WordDocument {
                     let nextTable = index + 1 < layout.rows.count && layout.rows[index + 1].cells.count > 1
                     let wide = cell.right - cell.left > layout.width / 2
                     let centered = abs((cell.left + cell.right) / 2 - layout.width / 2) < layout.width / 6
-                    if nextTable && (wide || centered) {
+                    if nextTable && layout.rows[index + 1].top - row.top <= row.height * 3 && (wide || centered) {
                         let table = layout.table(at: index + 1)
                         try appendRows(layout, range: index..<table.end, edges: table.edges, shapes: page.shapes)
                         index = table.end
@@ -271,17 +250,49 @@ enum WordDocument {
                 guard text.utf8.count <= xmlLimit else { throw large }
             }
             guard text.utf8.count <= xmlLimit else { throw large }
-            // A trailing spacer that reaches the media box, or the footer
-            // margin, is enough for Word to emit a blank second page.
-            let limit = layout.height - reserve
-            if cursor < limit {
-                text += spacer(min(20, limit - cursor))
-            }
         }
 
-        private func paragraphStart(_ height: Int, alignment: String = "", section: String = "") -> String {
+        private func footerID(_ number: Int) -> String {
+            number == 1 ? "rIdFooter" : "rIdFooter\(number)"
+        }
+
+        /// An omitted reference inherits the previous section. After the first
+        /// footer, even a page without footer text needs its own empty part.
+        private mutating func appendFooter(_ layout: WordLayout) throws -> String {
+            guard !layout.footerRows.isEmpty || footerCount > 0 else { return "" }
+            footerCount += 1
+            var xml = """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <w:ftr xmlns:w="\(word)">
+                """
+            if layout.footerRows.isEmpty { xml += spacer(20) }
+            for row in layout.footerRows {
+                try Task.checkCancellation()
+                let positions = row.map { max(0, Int(($0.rect.minX * layout.scale * 20).rounded())) }
+                let tabs = positions.dropFirst().map { "<w:tab w:val=\"left\" w:pos=\"\($0)\"/>" }.joined()
+                let stops = tabs.isEmpty ? "" : "<w:tabs>\(tabs)</w:tabs>"
+                xml += paragraphStart(WordLayout.footerLineHeight, tabs: stops,
+                                      alignment: "<w:ind w:left=\"\(positions[0])\"/>")
+                for (index, line) in row.enumerated() {
+                    xml += """
+                        <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC"/><w:sz w:val="16"/></w:rPr>
+                        """
+                    if index > 0 { xml += "<w:tab/>" }
+                    xml += #"<w:t xml:space="preserve">"#
+                    _ = try Self.appendRunText(line.text, to: &xml)
+                    xml += "</w:t></w:r>"
+                }
+                xml += "</w:p>"
+            }
+            xml += "</w:ftr>"
+            guard xml.utf8.count <= xmlLimit else { throw large }
+            try archive.add("word/footer\(footerCount).xml", xml)
+            return "<w:footerReference w:type=\"default\" r:id=\"\(footerID(footerCount))\"/>"
+        }
+
+        private func paragraphStart(_ height: Int, tabs: String = "", alignment: String = "", section: String = "") -> String {
             """
-            <w:p><w:pPr><w:widowControl w:val="0"/><w:snapToGrid w:val="0"/>
+            <w:p><w:pPr><w:widowControl w:val="0"/>\(tabs)<w:snapToGrid w:val="0"/>
             <w:spacing w:before="0" w:after="0" w:line="\(height)" w:lineRule="exact"/>
             \(alignment)<w:rPr><w:sz w:val="2"/></w:rPr>\(section)</w:pPr>
             """
@@ -291,32 +302,40 @@ enum WordDocument {
             paragraphStart(height, section: section) + "</w:p>"
         }
 
-        private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int], shapes: [WordShape]) throws {
+        /// Both reviewed tables and positioned PDF rows use the same fixed
+        /// twip boundaries for the table, grid, empty cells and merged cells.
+        private mutating func startTable(edges: [Int], width: Int, padding: Int, border: String) throws {
+            guard edges.first == 0, edges.last == width else { throw invalid }
             text += """
-                <w:tbl><w:tblPr><w:tblW w:w="\(layout.width)" w:type="dxa"/><w:tblBorders>
+                <w:tbl><w:tblPr><w:tblW w:w="\(width)" w:type="dxa"/><w:tblBorders>
                 """
+            for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+                text += "<w:\(edge) \(border)/>"
+            }
+            text += """
+                </w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar>
+                <w:top w:w="0" w:type="dxa"/><w:left w:w="\(padding)" w:type="dxa"/>
+                <w:bottom w:w="0" w:type="dxa"/><w:right w:w="\(padding)" w:type="dxa"/>
+                </w:tblCellMar></w:tblPr><w:tblGrid>
+                """
+            for (left, right) in zip(edges, edges.dropFirst()) {
+                guard right > left else { throw invalid }
+                text += "<w:gridCol w:w=\"\(right - left)\"/>"
+            }
+            text += "</w:tblGrid>"
+        }
+
+        private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int], shapes: [WordShape]) throws {
             // Column edges already follow the PDF gaps. Draw a hairline only
             // when a source rule sits on the table, so a statement without a
             // grid does not gain borders it never had.
             let ruled = shapes.contains { shape in
                 shape.rect.height <= 3 && shape.rect.width > 40
             }
-            for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
-                if ruled {
-                    text += "<w:\(edge) w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"B7C3D0\"/>"
-                } else {
-                    text += "<w:\(edge) w:val=\"nil\"/>"
-                }
-            }
-            text += "</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar>"
-            for edge in ["top", "left", "bottom", "right"] {
-                text += "<w:\(edge) w:w=\"0\" w:type=\"dxa\"/>"
-            }
-            text += "</w:tblCellMar></w:tblPr><w:tblGrid>"
-            for (left, right) in zip(edges, edges.dropFirst()) {
-                text += "<w:gridCol w:w=\"\(right - left)\"/>"
-            }
-            text += "</w:tblGrid>"
+            let border = ruled
+                ? #"w:val="single" w:sz="4" w:space="0" w:color="B7C3D0""#
+                : #"w:val="nil""#
+            try startTable(edges: edges, width: layout.width, padding: 0, border: border)
             for i in range {
                 try Task.checkCancellation()
                 let row = layout.rows[i]
@@ -329,28 +348,30 @@ enum WordDocument {
                 // in the first column wraps the heading and shifts later amounts.
                 if row.cells.count == 1, edges.count > 2 {
                     let cell = row.cells[0]
-                    text += cellStart(edges[edges.count - 1] - edges[0], span: edges.count - 1,
+                    text += cellStart(edges, columns: 0..<(edges.count - 1),
                                       fill: shading(cell, row: row, layout: layout, shapes: shapes))
-                    try paragraph(cell, height: row.height, left: edges[0], right: edges[edges.count - 1], scale: layout.scale)
+                    try paragraph(cell, height: row.height, left: 0, right: layout.width,
+                                  scale: layout.scale, spanningTitle: true)
                     text += "</w:tc></w:tr>"
                     guard text.utf8.count <= xmlLimit else { throw large }
                     continue
                 }
                 for cell in row.cells {
                     while column + 2 < edges.count, edges[column + 1] <= cell.left {
-                        text += cellStart(edges[column + 1] - edges[column], span: 1) + spacer(20) + "</w:tc>"
+                        text += cellStart(edges, columns: column..<(column + 1)) + spacer(20) + "</w:tc>"
                         column += 1
                     }
                     let first = column
                     while column + 2 < edges.count, edges[column + 1] < cell.right { column += 1 }
                     let left = edges[first], right = edges[column + 1]
-                    text += cellStart(right - left, span: column - first + 1, fill: shading(cell, row: row, layout: layout, shapes: shapes))
+                    text += cellStart(edges, columns: first..<(column + 1),
+                                      fill: shading(cell, row: row, layout: layout, shapes: shapes))
                     try paragraph(cell, height: row.height, left: left, right: right, scale: layout.scale)
                     text += "</w:tc>"
                     column += 1
                 }
                 while column + 1 < edges.count {
-                    text += cellStart(edges[column + 1] - edges[column], span: 1) + spacer(20) + "</w:tc>"
+                    text += cellStart(edges, columns: column..<(column + 1)) + spacer(20) + "</w:tc>"
                     column += 1
                 }
                 text += "</w:tr>"
@@ -359,10 +380,12 @@ enum WordDocument {
             text += "</w:tbl>"
         }
 
-        private func cellStart(_ width: Int, span: Int, fill: String? = nil) -> String {
-            let merge = span > 1 ? "<w:gridSpan w:val=\"\(span)\"/>" : ""
+        private func cellStart(_ edges: [Int], columns: Range<Int>, vertical: String? = nil, fill: String? = nil) -> String {
+            let width = edges[columns.upperBound] - edges[columns.lowerBound]
+            let merge = columns.count > 1 ? "<w:gridSpan w:val=\"\(columns.count)\"/>" : ""
+            let continuation = vertical.map { "<w:vMerge w:val=\"\($0)\"/>" } ?? ""
             let shade = fill.map { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\($0)\"/>" } ?? ""
-            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)\(shade)</w:tcPr>"
+            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)\(continuation)\(shade)</w:tcPr>"
         }
 
         /// Shade a cell when a PDF fill covers most of that cell. The fill
@@ -386,7 +409,7 @@ enum WordDocument {
         }
 
         private mutating func paragraph(
-            _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat
+            _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat, spanningTitle: Bool = false
         ) throws {
             let numeric = cell.runs.last.map {
                 $0.looksLikeAmount || $0.text.last?.isNumber == true
@@ -398,17 +421,18 @@ enum WordDocument {
             let span = max(1, right - left)
             // A short column title that ends on the same edge as the amounts
             // below it stays right-aligned, so the header does not drift left.
-            let header = !amount && !label.isEmpty && label.count <= 12
+            let header = left > 0 && !amount && !label.isEmpty && label.count <= 12
                 && label.allSatisfy { !$0.isNumber }
                 && cell.right * 2 > left + right
                 && right - cell.right <= 3600
-            let trailing = amount || header
-            let centered = !trailing && cell.left - left > span / 5 && right - cell.right > span / 5
+            // A wide centered title can have very little whitespace on either side.
+            let title = spanningTitle && abs(cell.left - (right - cell.right)) <= span / 10
+            let trailing = !title && (amount || header)
+            let centered = title || (!trailing && cell.left - left > span / 5 && right - cell.right > span / 5)
             let indent = trailing ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
             let alignment = trailing ? "right" : (centered ? "center" : "left")
-            text += paragraphStart(height, alignment: """
-                <w:ind w:\(alignment)="\(indent)"/><w:jc w:val="\(alignment)"/>
-                """)
+            let indentation = centered ? "" : "<w:ind w:\(alignment)=\"\(indent)\"/>"
+            text += paragraphStart(height, alignment: indentation + "<w:jc w:val=\"\(alignment)\"/>")
             let percent = try cell.widthPercent(available: right - left - indent, height: height, scale: scale)
             let stretch = percent < 100 ? "<w:w w:val=\"\(percent)\"/>" : ""
             var previous: WordLine?
@@ -486,7 +510,7 @@ enum WordDocument {
             }
             let body =
                 sizes.isEmpty
-                ? text + (mixedSection ?? """
+                ? text + (mixedSection.map { spacer(20) + $0 } ?? """
                     <w:sectPr><w:pgSz w:w="\(pageWidth)" w:h="15840"/>
                     <w:pgMar w:top="\(margin)" w:right="\(margin)" w:bottom="\(margin)" w:left="\(margin)" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
                     """) : imageBody()
@@ -496,6 +520,12 @@ enum WordDocument {
                 \(body)</w:body></w:document>
                 """
             guard xml.utf8.count <= xmlLimit else { throw large }
+            var footerTypes = ""
+            for index in 0..<footerCount {
+                footerTypes += """
+                    <Override PartName="/word/footer\(index + 1).xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
+                    """
+            }
             try archive.add(
                 "[Content_Types].xml",
                 """
@@ -505,7 +535,7 @@ enum WordDocument {
                 <Default Extension="png" ContentType="image/png"/>
                 <Default Extension="jpg" ContentType="image/jpeg"/>
                 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-                \(hasFooter ? #"<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"# : "")
+                \(footerTypes)
                 </Types>
                 """)
             try archive.add(
@@ -513,7 +543,7 @@ enum WordDocument {
                 """
                 <Relationships xmlns="\(rels)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="word/document.xml"/></Relationships>
                 """)
-            if !sizes.isEmpty || graphicCount > 0 || hasFooter {
+            if !sizes.isEmpty || graphicCount > 0 || footerCount > 0 {
                 var links = "<Relationships xmlns=\"\(rels)\">"
                 if !sizes.isEmpty || graphicCount > 0 {
                     for number in 1...(graphicCount > 0 ? graphicCount : count) {
@@ -523,23 +553,10 @@ enum WordDocument {
                             """
                     }
                 }
-                if hasFooter {
+                for index in 0..<footerCount {
                     links += """
-                        <Relationship Id="rIdFooter" Type="\(office)/footer" Target="footer1.xml"/>
+                        <Relationship Id="\(footerID(index + 1))" Type="\(office)/footer" Target="footer\(index + 1).xml"/>
                         """
-                    var footerBody = ""
-                    for line in footerLines {
-                        footerBody += "<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Helvetica Neue\" w:hAnsi=\"Helvetica Neue\" w:eastAsia=\"PingFang SC\"/><w:sz w:val=\"16\"/></w:rPr><w:t xml:space=\"preserve\">"
-                        footerBody += line.replacingOccurrences(of: "&", with: "&amp;")
-                            .replacingOccurrences(of: "<", with: "&lt;")
-                            .replacingOccurrences(of: ">", with: "&gt;")
-                        footerBody += "</w:t></w:r></w:p>"
-                    }
-                    let footerXML = """
-                        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-                        <w:ftr xmlns:w="\(word)">\(footerBody)</w:ftr>
-                        """
-                    try archive.add("word/footer1.xml", Data(footerXML.utf8))
                 }
                 try archive.add("word/_rels/document.xml.rels", links + "</Relationships>")
             }

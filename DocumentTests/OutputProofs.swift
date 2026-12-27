@@ -507,7 +507,19 @@
             }
             XCTAssertEqual(xml.components(separatedBy: "A001").count, 2)
             let rels = try OfficeText.archiveMember(data, name: "word/_rels/document.xml.rels")
-            XCTAssertGreaterThanOrEqual(String(decoding: rels, as: UTF8.self).components(separatedBy: ".png").count, 5)
+            // No count incentive for retaining fragments of editable digits.
+            XCTAssertGreaterThanOrEqual(String(decoding: rels, as: UTF8.self).components(separatedBy: ".png").count, 3)
+            let portrait = try XCTUnwrap(xml.components(separatedBy: "<w:sectPr>").first)
+            for part in portrait.components(separatedBy: "<wp:anchor").dropFirst() {
+                let object = try XCTUnwrap(part.components(separatedBy: "</wp:anchor>").first)
+                guard object.contains("<pic:pic>") else { continue }
+                let offsets = object.components(separatedBy: "<wp:posOffset>")
+                guard offsets.count == 3 else { return XCTFail("Missing image position") }
+                let top = try XCTUnwrap(Double(String(offsets[2].prefix { $0 != "<" }))) / 12700
+                let rawHeight = try XCTUnwrap(object.components(separatedBy: " cy=\"").dropFirst().first)
+                let h = try XCTUnwrap(Double(String(rawHeight.prefix { $0 != "\"" }))) / 12700
+                XCTAssertFalse(top < 225 && top + h > 150, "Bitmap on editable text")
+            }
             XCTAssertEqual(original, try Data(contentsOf: input))
         }
 
