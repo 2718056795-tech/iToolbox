@@ -5,12 +5,14 @@ import XCTest
 
 final class WordBlendTests: XCTestCase {
     private let body = "BT /F1 24 Tf 32 128 Td (VISIBLE) Tj ET BT /F1 18 Tf 170 128 Td (17.25) Tj ET"
-    private let glyph = "BT /F2 24 Tf 32 54 Td <4E2D> Tj ET"
+    private var glyph: String { "BT /F2 24 Tf 32 54 Td <\(CIDFontFixture.face.code)> Tj ET" }
     private let cell = "16 30 64 64 re W n"
     private let line = "1 g 0 0 320 180 re f 0 g 12 62 296 1 re f"
-    // The small white mark sits in the left counter of 中. It supplies
-    // contrast inside the glyph box but does not come from the text.
-    private let dark = "0 g 16 30 64 64 re f 1 g 38 63 3 2 re f 0 g"
+    // The small white mark sits in a counter of 中. It supplies contrast
+    // inside the glyph box but does not come from the text.
+    private func dark(mark: String) -> String {
+        "0 g 16 30 64 64 re f 1 g \(mark) re f 0 g"
+    }
 
     private func pdf(_ commands: String, blend: String = "/Normal") -> Data {
         func stream(_ text: String) -> String {
@@ -19,31 +21,28 @@ final class WordBlendTests: XCTestCase {
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 180] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> /ExtGState << /Blend 10 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 180] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> /ExtGState << /Blend 11 0 R >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
             stream(commands),
-            "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>",
-            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /FontDescriptor 9 0 R >>",
-            stream("""
-            /CIDInit /ProcSet findresource begin 12 dict begin begincmap
-            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-            /CMapName /TestUnicode def /CMapType 2 def
-            1 begincodespacerange <0000> <FFFF> endcodespacerange
-            1 beginbfchar <4E2D> <4E2D> endbfchar
-            endcmap CMapName currentdict /CMap defineresource pop end end
-            """),
-            "<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+            CIDFontFixture.type0(descendant: 7, toUnicode: 8),
+            CIDFontFixture.descendant(descriptor: 9),
+            stream(CIDFontFixture.toUnicode()),
+            CIDFontFixture.descriptor(file: 10),
+            "",
             "<< /Type /ExtGState /BM \(blend) >>"
         ]
-        var source = "%PDF-1.5\n"
+        var source = Data("%PDF-1.5\n".utf8)
         var xref = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for (i, object) in objects.enumerated() {
-            xref += String(format: "%010d 00000 n \n", source.utf8.count)
-            source += "\(i + 1) 0 obj\n\(object)\nendobj\n"
+            if i == 9 {
+                CIDFontFixture.appendFontFile(10, to: &source, xref: &xref)
+            } else {
+                CIDFontFixture.appendObject(i + 1, object, to: &source, xref: &xref)
+            }
         }
-        let offset = source.utf8.count
-        source += "\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n"
-        return Data(source.utf8)
+        let offset = source.count
+        source.append(Data("\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n".utf8))
+        return source
     }
 
     private func pixels(_ data: Data, scale: Int) throws -> Data {
@@ -122,11 +121,49 @@ final class WordBlendTests: XCTestCase {
     }
 
     func testBlackOnBlackCellNeedsIndependentGlyphContribution() throws {
-        let prefix = "\(dark) \(body) q"
+        let mark = try counterMark()
+        let prefix = "\(dark(mark: mark)) \(body) q"
         try checkHidden(pdf("\(prefix) \(cell) \(glyph) Q"),
                         unclipped: pdf("\(prefix) \(glyph) Q"),
                         omitted: pdf("\(prefix) \(cell) Q"),
                         visible: pdf("\(prefix) \(cell) 1 g \(glyph) Q"), expectsClipProof: true)
+    }
+
+    /// Place the white mark in a counter of 中, using the embedded font's
+    /// own outline rather than STSong metrics.
+    private func counterMark() throws -> String {
+        let paper = pdf("0 g \(glyph)")
+        let document = try XCTUnwrap(PDFDocument(data: paper))
+        defer { withExtendedLifetime(document) {} }
+        let page = try XCTUnwrap(document.page(at: 0))
+        let text = try XCTUnwrap(page.string)
+        let index = try XCTUnwrap(text.utf16.firstIndex(of: 0x4E2D).map { text.utf16.distance(from: text.utf16.startIndex, to: $0) })
+        let box = page.characterBounds(at: index)
+        XCTAssertFalse(box.isEmpty)
+        let scale = 4
+        let raw = try pixels(paper, scale: scale)
+        let width = 320 * scale
+        var chosen: (Int, Int)?
+        raw.withUnsafeBytes { bytes in
+            let pixels = bytes.bindMemory(to: UInt8.self)
+            let left = max(0, Int(box.minX) * scale)
+            let right = min(width - 1, Int(box.maxX) * scale)
+            let top = max(0, Int((180 - box.maxY) * CGFloat(scale)))
+            let bottom = min(180 * scale - 1, Int((180 - box.minY) * CGFloat(scale)))
+            for y in top..<bottom where chosen == nil {
+                for x in left..<right {
+                    let offset = (y * width + x) * 4
+                    if pixels[offset] > 240, pixels[offset + 1] > 240, pixels[offset + 2] > 240 {
+                        chosen = (x, y)
+                        break
+                    }
+                }
+            }
+        }
+        let point = try XCTUnwrap(chosen)
+        let x = CGFloat(point.0) / CGFloat(scale)
+        let y = 180 - CGFloat(point.1 + 2) / CGFloat(scale)
+        return "\(x) \(y) 1.5 1.5"
     }
 
     func testOnlyOrdinaryBlendChoicesPreserveNativeText() throws {

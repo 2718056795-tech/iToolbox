@@ -24,29 +24,26 @@ final class WordClipVisibilityTests: XCTestCase {
             stream(body),
             stream("q /Inner Do Q", "/Type /XObject /Subtype /Form /Matrix [1 0 0 1 14 20] /BBox [0 0 280 130] /Resources << /XObject << /Inner 7 0 R >> >>"),
             stream(inner, "/Type /XObject /Subtype /Form /Matrix [1 0 0 1 10 12] /BBox [\(bbox)] /Resources << \(fonts) >>"),
-            "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [9 0 R] /ToUnicode 12 0 R >>",
-            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /FontDescriptor 13 0 R >>",
+            CIDFontFixture.type0(descendant: 9, toUnicode: 12),
+            CIDFontFixture.descendant(descriptor: 13),
             "<< /Type /Font /Subtype /TrueType /BaseFont /ArialMT /Encoding /WinAnsiEncoding /FirstChar 65 /LastChar 90 /Widths [667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611] /FontDescriptor 11 0 R >>",
             "<< /Type /FontDescriptor /FontName /ArialMT /Flags 32 /FontBBox [-665 -325 2000 1040] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80 >>",
-            stream("""
-            /CIDInit /ProcSet findresource begin 12 dict begin begincmap
-            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-            /CMapName /TestUnicode def /CMapType 2 def
-            1 begincodespacerange <0000> <FFFF> endcodespacerange
-            1 beginbfchar <4E2D> <4E2D> endbfchar
-            endcmap CMapName currentdict /CMap defineresource pop end end
-            """),
-            "<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>"
+            stream(CIDFontFixture.toUnicode()),
+            CIDFontFixture.descriptor(file: 14),
+            ""
         ]
-        var data = "%PDF-1.5\n"
+        var data = Data("%PDF-1.5\n".utf8)
         var xref = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for (i, object) in objects.enumerated() {
-            xref += String(format: "%010d 00000 n \n", data.utf8.count)
-            data += "\(i + 1) 0 obj\n\(object)\nendobj\n"
+            if i == 13 {
+                CIDFontFixture.appendFontFile(14, to: &data, xref: &xref)
+            } else {
+                CIDFontFixture.appendObject(i + 1, object, to: &data, xref: &xref)
+            }
         }
-        let offset = data.utf8.count
-        data += "\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n"
-        return Data(data.utf8)
+        let offset = data.count
+        data.append(Data("\(xref)trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(offset)\n%%EOF\n".utf8))
+        return data
     }
 
     private func check(_ data: Data, _ expected: Bool, contains text: String = "SECRET",
@@ -134,7 +131,7 @@ final class WordClipVisibilityTests: XCTestCase {
     func testOnlyAnUnchangedCellClipMayKeepUnknownFontCodesEditable() throws {
         let root = try DocumentDisk.job()
         defer { DocumentDisk.clean(root) }
-        let text = "BT /F2 24 Tf 32 54 Td <4E2D> Tj ET"
+        let text = "BT /F2 24 Tf 32 54 Td <\(CIDFontFixture.face.code)> Tj ET"
         let amount = "BT /F1 18 Tf 170 128 Td (17.25) Tj ET"
         let original = "\(rule) \(label) \(amount)"
         for (name, clip, accepted) in [("cell", cell, true), ("thin", "0 62 320 1 re W n", false),
@@ -166,7 +163,7 @@ final class WordClipVisibilityTests: XCTestCase {
     }
 
     func testMixedFontsRequireEveryLocalCandidateToFit() throws {
-        let heading = "q 0 0 320 180 re W n BT /F2 24 Tf 32 128 Td <4E2D> Tj ET Q"
+        let heading = "q 0 0 320 180 re W n BT /F2 24 Tf 32 128 Td <\(CIDFontFixture.face.code)> Tj ET Q"
         let text = "BT /F3 24 Tf 32 54 Td [(SEC) 0 (RET)] TJ ET"
         let good = pdf("\(heading) q \(cell) \(text) Q")
         XCTAssertTrue(try XCTUnwrap(PDFDocument(data: good)?.string).contains("中"))
