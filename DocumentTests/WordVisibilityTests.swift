@@ -12,10 +12,11 @@ final class WordVisibilityTests: XCTestCase {
     override func setUpWithError() throws { root = try DocumentDisk.job() }
     override func tearDownWithError() throws { if let root { DocumentDisk.clean(root) } }
 
-    private func file(_ name: String, _ commands: String, crop: String = "", form: String = "") throws -> URL {
+    private func file(_ name: String, _ commands: String, crop: String = "", form: String = "",
+                      prefix: String = "") throws -> URL {
         let resources = "/Font << /F1 4 0 R >>"
         let base = "BT /F1 18 Tf 24 120 Td (VISIBLE) Tj ET\n"
-        let page = base + commands
+        let page = prefix + base + commands
         func stream(_ content: String, attrs: String = "") -> String {
             "<< \(attrs) /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
         }
@@ -146,6 +147,36 @@ final class WordVisibilityTests: XCTestCase {
             XCTAssertFalse(try PDFTextVisibility.mayIndex(XCTUnwrap(doc.page(at: 0))))
             let xml = try mixed(input, keep: "visibility-" + name)
             XCTAssertFalse(xml.contains("SECRET"), name)
+        }
+    }
+
+    func testStrokeClipAndSameColorNeverExposeHiddenWords() throws {
+        let body = "BT /F1 20 Tf 24 40 Td (SECRET) Tj ET"
+        for (key, prefix, command) in [
+            ("stroke", "", "1 G BT /F1 20 Tf 1 Tr 24 40 Td (SECRET) Tj ET"),
+            ("clip", "", "q 0 100 320 60 re W n \(body) Q"),
+            ("flat", "0 g 12 8 260 76 re f\n", body)
+        ] {
+            let url = try file(key, command, prefix: prefix)
+            let doc = try XCTUnwrap(PDFDocument(url: url))
+            let page = try XCTUnwrap(doc.page(at: 0))
+            XCTAssertFalse(try PDFTextVisibility.mayIndex(page), key)
+            guard case .text(let visible, let recognized) = try PDFPageText.read(page) else {
+                return XCTFail("Missing visible text on \(key)")
+            }
+            XCTAssertTrue(recognized, key)
+            XCTAssertFalse(visible.localizedCaseInsensitiveContains("SECRET"), key)
+        }
+        let normal = try file("normal-clip", "Q", prefix: "q 0 0 320 160 re W n\n")
+        let doc = try XCTUnwrap(PDFDocument(url: normal))
+        XCTAssertTrue(try PDFTextVisibility.mayIndex(XCTUnwrap(doc.page(at: 0))))
+    }
+
+    func testLogoBeforeTextKeepsNativeWordsAndBackgroundScanDoesNot() throws {
+        for (size, expected) in [(18, true), (140, false)] {
+            let input = try file("backdrop-\(size)", "", prefix: "q 310 0 0 \(size) 0 0 cm /Cover Do Q\n")
+            let doc = try XCTUnwrap(PDFDocument(url: input))
+            XCTAssertEqual(try PDFTextVisibility.mayIndex(XCTUnwrap(doc.page(at: 0))), expected)
         }
     }
 

@@ -28,7 +28,7 @@ enum PDFProcessor {
             case .changesRestricted: return "此 PDF 不允许修改文档内容，无法编辑。"
             case .empty: return "请至少选择一页 PDF。"
             case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
-            case .covered(let page): return "第 \(page) 页含批注或表单。为避免露出被遮挡的内容，请使用已扁平化并核对过的副本。"
+            case .covered(let page): return "第 \(page) 页含批注、表单、图层或动态内容。为避免露出被遮挡的内容，请使用已扁平化并核对过的副本。"
             case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
             case .render(let page): return "无法将第 \(page) 页转为图片，请检查页面尺寸或可用内存。"
             case .noText: return "所选页面没有可提取的文字层，本机文字识别也没有找到清晰的文字。"

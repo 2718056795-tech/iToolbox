@@ -25,7 +25,7 @@ final class IntentDocumentTests: XCTestCase {
         let disk = IntentFile(fileURL: source, filename: "same.pdf", type: .pdf)
         let memory = IntentFile(data: pdf(["THIRD"]), filename: "same.pdf", type: .pdf)
 
-        var merge = MergePDFsIntent()
+        let merge = MergePDFsIntent()
         merge.files = [memory, disk, memory]
         let response = try await merge.perform()
         let result = try XCTUnwrap(response.value)
@@ -38,7 +38,7 @@ final class IntentDocumentTests: XCTestCase {
             XCTAssertTrue(reopened.page(at: index)?.string?.contains(label) == true)
         }
 
-        var extract = ExtractPDFTextIntent()
+        let extract = ExtractPDFTextIntent()
         extract.file = result
         let extracted = try await extract.perform()
         let text = try XCTUnwrap(extracted.value)
@@ -50,6 +50,38 @@ final class IntentDocumentTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["source.pdf"])
     }
 
+    func testExtractReadsBodyOfScanUnderNativeHeader() async throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        let image = Imaging.canvas(CGSize(width: 640, height: 800)) { context in
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 800))
+            ("ALPINE RECEIPT" as NSString).draw(at: CGPoint(x: 42, y: 280), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 54, weight: .bold), .foregroundColor: UIColor.black
+            ])
+        }
+        let url = root.appending(path: "scan.pdf")
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 400)
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+            context.beginPage()
+            image.draw(in: bounds)
+        }
+        let stage = try DocumentDisk.directory(root.appending(path: "title"))
+        var step = DocumentStep(tool: .runningTitle)
+        step.layout.header = "REFERENCE"
+        let product = try PrintLayoutEngine.run([url], step: step, in: stage, progress: Progress(totalUnitCount: 1))
+        let output = try XCTUnwrap(product.files.first)
+        let doc = try XCTUnwrap(PDFDocument(url: output))
+        XCTAssertTrue(doc.string?.contains("REFERENCE") == true)
+        XCTAssertFalse(try PDFTextVisibility.mayIndex(XCTUnwrap(doc.page(at: 0))))
+        let intent = ExtractPDFTextIntent()
+        intent.file = IntentFile(fileURL: output, type: .pdf)
+        let result = try await intent.perform()
+        let text = try XCTUnwrap(String(data: XCTUnwrap(result.value).data, encoding: .utf8))
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("ALPINE"))
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("RECEIPT"))
+    }
+
     func testStillImagesBecomeDistinctA4Pages() async throws {
         let bounds = CGRect(x: 0, y: 0, width: 60, height: 90)
         let files = [UIColor.red, UIColor.blue].map { color in
@@ -59,7 +91,7 @@ final class IntentDocumentTests: XCTestCase {
             }
             return IntentFile(data: bytes, filename: "same.png", type: .png)
         }
-        var action = ImagesToPDFIntent()
+        let action = ImagesToPDFIntent()
         action.images = files
         let response = try await action.perform()
         let result = try XCTUnwrap(response.value)

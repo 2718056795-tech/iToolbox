@@ -111,11 +111,28 @@ actor TableReader {
     }
 
     func write(_ tables: [ExtractedTable], into directory: URL) throws -> [URL] {
-        try tables.map { table in
-            try Task.checkCancellation()
-            let url = directory.appendingPathComponent("第\(table.page)页-表\(table.number).csv")
-            try table.csv().write(to: url, options: .atomic)
-            return url
+        guard !tables.isEmpty else { throw MediaFailure("没有可以导出的表格。") }
+        var outputs = [URL]()
+        var complete = false
+        defer {
+            if !complete { for output in outputs { DocumentDisk.clean(output) } }
         }
+        for table in tables {
+            try Task.checkCancellation()
+            guard (1...500).contains(table.rows.count), (1...64).contains(table.width),
+                  table.rows.allSatisfy({ $0.count == table.width }) else { throw DocumentIssue.invalid }
+            let url = try DocumentDisk.available(directory, "第\(table.page)页-表\(table.number)", "csv")
+            let temporary = directory.appending(path: UUID().uuidString)
+            let bytes = table.csv()
+            try bytes.write(to: temporary, options: .withoutOverwriting)
+            defer { DocumentDisk.clean(temporary) }
+            guard try temporary.bytes() == bytes.count else { throw DocumentIssue.write }
+            try Task.checkCancellation()
+            try FileManager.default.moveItem(at: temporary, to: url)
+            outputs.append(url)
+        }
+        try Task.checkCancellation()
+        complete = true
+        return outputs
     }
 }

@@ -6,8 +6,8 @@ import PDFKit
 enum PDFWordVisibility {
     static func checkOverlays(_ page: PDFPage, index: Int) throws {
         let issue = DocumentIssue(
-            "第 \(index + 1) 页含批注或表单。为避免导出被遮住的内容，请先提供已扁平化且核对过的副本。",
-            "Page \(index + 1) has annotations or fields. Use a checked, flattened copy to avoid exposing covered content.")
+            "第 \(index + 1) 页含批注、表单、图层或动态内容。为避免导出被遮住的内容，请先提供已扁平化且核对过的副本。",
+            "Page \(index + 1) has annotations, fields, layers or dynamic content. Use a checked, flattened copy to avoid exposing covered content.")
         guard try PDFTextVisibility.isUncovered(page) else { throw issue }
     }
 }

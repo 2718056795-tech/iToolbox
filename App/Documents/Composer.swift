@@ -28,24 +28,69 @@ private final class DocumentJobs {
     var failure: String?
     var progress = Progress(totalUnitCount: 1)
     var work: Task<Void, Never>?
+    var saving = false
+    var busy: Bool { work != nil || saving }
     private let jobs = DocumentJobs()
-    func start(_ operation: @escaping (URL, Progress) async throws -> Void) {
-        guard work == nil else { return }
+
+    /// Only adopt a job after returning to the main actor. Cancelling during
+    /// the last write must not append inputs or present an unfinished preview.
+    func start<Value>(_ operation: @escaping @MainActor (URL, Progress) async throws -> Value,
+                      commit: @escaping @MainActor (Value) -> Void,
+                      onCancel: @escaping @MainActor () -> Void = {}) {
+        guard !busy else { return }
         progress = Progress(totalUnitCount: 1)
+        failure = nil
         work = Task {
             defer { work = nil }
+            var pending: URL?
             do {
+                try PDFProcessor.check(progress)
                 let folder = try DocumentDisk.job()
+                pending = folder
+                let value = try await operation(folder, progress)
+                try PDFProcessor.check(progress)
                 jobs.locations.append(folder)
-                try await operation(folder, progress)
-            } catch is CancellationError {} catch { failure = error.localizedDescription }
+                commit(value)
+            } catch {
+                // Earlier jobs can contain the inputs of a retry or an open
+                // review. Remove only this attempt, after its writers stopped.
+                if let pending {
+                    await Task.detached(priority: .utility) { DocumentDisk.clean(pending) }.value
+                }
+                if error is CancellationError || Task.isCancelled || progress.isCancelled {
+                    onCancel()
+                } else {
+                    failure = error.localizedDescription
+                }
+            }
         }
     }
+    func addInputs(_ operation: @escaping @MainActor (URL, Progress) async throws -> [URL]) {
+        start(operation, commit: { self.files += $0 })
+    }
+    func process(_ operation: @escaping @MainActor (URL, Progress) async throws -> DocumentProduct,
+                 ready: @escaping @MainActor (DocumentProduct) -> Void,
+                 interrupted: @escaping @MainActor (Recipe.Interruption) -> Void,
+                 onCancel: @escaping @MainActor () -> Void = {}) {
+        start { folder, progress -> Result<DocumentProduct, Recipe.Interruption> in
+            do {
+                return .success(try await operation(folder, progress))
+            } catch let failure as Recipe.Interruption {
+                // A checkpoint is a usable result. Retain its completed stages
+                // so the recovery sheet can resume without re-importing.
+                return .failure(failure)
+            }
+        } commit: { result in
+            switch result {
+            case .failure(let failure): interrupted(failure)
+            case .success(let output):
+                self.preview = output
+                ready(output)
+            }
+        } onCancel: { onCancel() }
+    }
     func load(_ urls: [URL]) {
-        start { folder, _ in
-            let imported = try await Self.copy(urls, folder)
-            self.files += imported
-        }
+        addInputs { folder, _ in try await Self.copy(urls, folder) }
     }
     nonisolated static func copy(_ urls: [URL], _ folder: URL) async throws -> [URL] {
         try urls.map { url in
@@ -54,12 +99,11 @@ private final class DocumentJobs {
         }
     }
     func receive(_ items: [ImportItem]) {
-        start { folder, progress in
+        addInputs { folder, progress in
             // Each picker request has a different job directory. ZIP entries
             // share one namespace across all selections in this session.
             let names = Set(self.files.map { $0.lastPathComponent.lowercased() })
-            let batch = try await Self.stage(items, in: folder, progress: progress, excluding: names)
-            self.files += batch
+            return try await Self.stage(items, in: folder, progress: progress, excluding: names)
         }
     }
     nonisolated static func stage(_ items: [ImportItem], in folder: URL, progress: Progress,
@@ -94,28 +138,35 @@ private final class DocumentJobs {
         complete = true
         return files
     }
-    func finish() {
+    func cancel() {
         work?.cancel()
         progress.cancel()
+    }
+    func finish() {
+        cancel()
         jobs.dispose(after: work)
     }
     func loadPhotos(_ items: [PhotosPickerItem]) {
-        start { folder, progress in
-            self.files += try await Self.photos(items, folder, progress)
+        addInputs { folder, progress in
+            let names = Set(self.files.map { $0.lastPathComponent.lowercased() })
+            return try await Self.photos(items, folder, progress, excluding: names)
         }
     }
-    nonisolated static func photos(_ items: [PhotosPickerItem], _ folder: URL, _ progress: Progress) async throws
+    nonisolated static func photos(_ items: [PhotosPickerItem], _ folder: URL, _ progress: Progress,
+                                   excluding names: Set<String>) async throws
         -> [URL]
     {
         var result = [URL]()
         progress.totalUnitCount = Int64(items.count)
         for (index, item) in items.enumerated() {
-            try Task.checkCancellation()
-            guard let data = try await item.loadTransferable(type: Data.self),
+            try PDFProcessor.check(progress)
+            let loaded = try await item.loadTransferable(type: Data.self)
+            try PDFProcessor.check(progress)
+            guard let data = loaded,
                 let src = CGImageSourceCreateWithData(data as CFData, nil),
                 let uti = CGImageSourceGetType(src), let ext = UTType(uti as String)?.preferredFilenameExtension
             else { throw DocumentIssue.invalid }
-            let url = folder.appending(path: "Photo \(index+1).\(ext)")
+            let url = try DocumentDisk.available(folder, "Photo \(index+1)", ext, excluding: names)
             try data.write(to: url, options: .completeFileProtection)
             result.append(url)
             progress.completedUnitCount += 1
@@ -125,6 +176,7 @@ private final class DocumentJobs {
 }
 struct Composer: View {
     let launch: DocumentLaunch
+    private let onPublished: (@MainActor (DocumentRecord) async -> Void)?
     @State var session = DocumentSession()
     @State var step: DocumentStep
     @State private var scanPDF = true
@@ -140,8 +192,9 @@ struct Composer: View {
     @State private var retry: (Recipe.Interruption, DocumentStep)?
     @Environment(DocumentLibrary.self) var library
     @Environment(\.dismiss) var dismiss
-    init(launch: DocumentLaunch) {
+    init(launch: DocumentLaunch, onPublished: (@MainActor (DocumentRecord) async -> Void)? = nil) {
         self.launch = launch
+        self.onPublished = onPublished
         _step = State(
             initialValue: DocumentStep(
                 tool: launch.tool, target: launch.tool == .compress ? 2_000_000 : 0,
@@ -215,12 +268,12 @@ struct Composer: View {
                         }
                     }
                 }
-            }.disabled(session.work != nil)
+            }.disabled(session.busy)
                 .scrollContentBackground(.hidden).background(ToolboxBackdrop())
                 .navigationTitle(launch.scan ? "扫描文稿" : (launch.recipe?.name ?? tool.name)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(tr("关闭", "Close")) { dismiss() }.disabled(session.work != nil)
+                        Button(tr("关闭", "Close")) { dismiss() }.disabled(session.busy)
                     }
                 }
                 .safeAreaInset(edge: .bottom) { bottom }
@@ -231,7 +284,7 @@ struct Composer: View {
                         scanning = false
                         switch result {
                         case .success(let scan):
-                            session.start { folder, p in session.files += try await Camera.write(scan, folder, p) }
+                            session.addInputs { folder, p in try await Camera.write(scan, folder, p) }
                         case .failure(let e): if !(e is CancellationError) { session.failure = e.localizedDescription }
                         }
                     }.ignoresSafeArea()
@@ -250,11 +303,15 @@ struct Composer: View {
                                 let record = try await Repository.shared.publish(
                                     preview.files, name: name,
                                     operation: launch.recipe == nil ? tool.rawValue : "workflow", start: sequenceStart)
+                                await onPublished?(record)
                                 await library.reload()
                                 return record
-                            }, name: defaultName, sequenceStart: sequenceStart
+                            }, name: defaultName, sequenceStart: sequenceStart, saving: $session.saving
                         )
-                        .toolbar { Button(tr("完成", "Done")) { dismiss() }.accessibilityIdentifier("done") }
+                        .toolbar {
+                            Button(tr("完成", "Done")) { dismiss() }
+                                .disabled(session.busy).accessibilityIdentifier("done")
+                        }
                     }
                 }
                 .sheet(item: $failedStep, onDismiss: resumeWorkflow) { problem in
@@ -270,7 +327,9 @@ struct Composer: View {
                                 PageSorter(book: book) { pages in
                                     review = false
                                     session.start { folder, p in
-                                        session.preview = try await Self.extract(pages, folder, p)
+                                        try await Self.extract(pages, folder, p)
+                                    } commit: { output in
+                                        session.preview = output
                                         showOutput = true
                                     }
                                 }
@@ -289,7 +348,7 @@ struct Composer: View {
                 }
                 .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
-        .interactiveDismissDisabled(session.work != nil)
+        .interactiveDismissDisabled(session.busy)
         .task {
             guard !didStart else { return }
             didStart = true
@@ -298,8 +357,8 @@ struct Composer: View {
             if !launch.files.isEmpty { session.load(launch.files) }
             #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-itb-document-fixture"), tool == .compose {
-                    session.start { folder, _ in
-                        session.files = try (1...2).map { n in
+                    session.addInputs { folder, _ in
+                        try (1...2).map { n in
                             let url = folder.appending(path: "Page \(n).png")
                             let img = Imaging.canvas(CGSize(width: n == 1 ? 720 : 980, height: 920)) { _ in
                                 ("iToolbox  /  \(n)\n\n文档扫描 · Invoice\n¥ 128.50" as NSString).draw(
@@ -343,7 +402,7 @@ struct Composer: View {
             Section(tr("页面", "Page")) {
                 Picker(tr("尺寸", "Size"), selection: $step.paper) {
                     ForEach(Paper.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
+                }.accessibilityIdentifier("compose-paper")
                 if step.paper != .fit { Toggle(tr("横向", "Landscape"), isOn: $step.horizontal) }
             }
         }
@@ -373,10 +432,7 @@ struct Composer: View {
         if session.work != nil {
             HStack {
                 ProgressView(session.progress)
-                Button(tr("取消", "Cancel")) {
-                    session.work?.cancel()
-                    session.progress.cancel()
-                }
+                Button(tr("取消", "Cancel")) { session.cancel() }
             }.padding().background(.regularMaterial)
         } else if !session.files.isEmpty {
             Button { run() } label: {
@@ -395,10 +451,9 @@ struct Composer: View {
     }
     private func exportTables(_ tables: [ExtractedTable], _ format: TableOutput) {
         guard review, pendingTableOutput == nil else { return }
-        session.start { folder, progress in
-            try PDFProcessor.check(progress)
-            let output = try await Self.workbook(tables, format, folder)
-            try PDFProcessor.check(progress)
+        session.start { folder, _ in
+            try await Self.workbook(tables, format, folder)
+        } commit: { output in
             pendingTableOutput = output
             review = false
         }
@@ -425,21 +480,20 @@ struct Composer: View {
         if launch.scan { action.tool = scanPDF ? .compose : .filter }
         action.target = target
         let files = session.files
-        session.start { folder, progress in
-            do {
-                if let (failure, replacement) = retry {
-                    session.preview = try await failure.resume(replacement, folder: folder, progress: progress)
-                } else if let recipe = launch.recipe {
-                    session.preview = try await recipe.run(files, folder: folder, progress: progress)
-                } else {
-                    session.preview = try await action.run(files, in: folder, progress: progress)
-                }
-            } catch let failure as Recipe.Interruption {
-                failedStep = failure
-                return
+        session.process { folder, progress in
+            if let (failure, replacement) = retry {
+                return try await failure.resume(replacement, folder: folder, progress: progress)
             }
-            try Task.checkCancellation()
-            if session.preview?.files.isEmpty == true { review = true } else { showOutput = true }
+            if let recipe = launch.recipe {
+                return try await recipe.run(files, folder: folder, progress: progress)
+            }
+            return try await action.run(files, in: folder, progress: progress)
+        } ready: { output in
+            if output.files.isEmpty { review = true } else { showOutput = true }
+        } interrupted: { failure in
+            failedStep = failure
+        } onCancel: {
+            if let retry { failedStep = retry.0 }
         }
     }
 }

@@ -138,10 +138,18 @@ enum ExcelWorkbook {
             cols += "<col min=\"\(c + 1)\" max=\"\(c + 1)\" width=\"\(size)\" customWidth=\"1\"/>"
         }
         var spans = [String]()
+        var occupied = Array(repeating: false, count: table.rows.count * width)
         for cell in table.merged {
+            try Task.checkCancellation()
             let r = cell.rows, c = cell.columns
             guard r.lowerBound >= 0, c.lowerBound >= 0, r.upperBound < table.rows.count, c.upperBound < width,
-                  r.allSatisfy({ i in c.allSatisfy { j in (i == r.lowerBound && j == c.lowerBound) || table.rows[i][j].isEmpty } }) else { continue }
+                  r.count > 1 || c.count > 1 else { continue }
+            // Excel repairs overlapping or repeated spans by discarding
+            // merges. Keep every edited value and emit only valid regions.
+            guard r.allSatisfy({ i in c.allSatisfy { j in
+                !occupied[i * width + j] && ((i == r.lowerBound && j == c.lowerBound) || table.rows[i][j].isEmpty)
+            } }) else { continue }
+            for i in r { for j in c { occupied[i * width + j] = true } }
             spans.append("<mergeCell ref=\"\(columns[c.lowerBound])\(r.lowerBound+1):\(columns[c.upperBound])\(r.upperBound+1)\"/>")
         }
         let merges = spans.isEmpty ? "" : "<mergeCells count=\"\(spans.count)\">\(spans.joined())</mergeCells>"

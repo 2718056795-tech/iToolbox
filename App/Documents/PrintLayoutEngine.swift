@@ -54,8 +54,9 @@ enum PrintLayoutEngine {
                         }
                         let name = String(format: "%03d-", number + 1) + label + ".pdf"
                         let url = stage.appendingPathComponent(name)
-                        imagePages += try renderer.write(output.sheets, to: url)
-                        try renderer.verify(output.sheets, at: url)
+                        let proof = try renderer.write(output.sheets, to: url)
+                        try renderer.verify(output.sheets, at: url, against: proof)
+                        imagePages += proof.imagePages
                         product.files.append(url)
                     }
                 }

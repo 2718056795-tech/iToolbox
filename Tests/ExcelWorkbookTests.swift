@@ -126,3 +126,20 @@ final class ExcelWorkbookTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 }
+
+extension ExcelWorkbookTests {
+    func testDuplicateOverlapAndDegenerateRangesDoNotDamageSheet() throws {
+        let span = ExtractedTable.Cell(rows: 0...0, columns: 0...1, text: "Area")
+        let original = ExtractedTable(page: 1, number: 1, estimated: false,
+            rows: [["Area", "", ""], ["000123", "1.2E-7", "-17.25"]],
+            merged: [span, span, .init(rows: 0...0, columns: 1...2, text: ""),
+                     .init(rows: 1...1, columns: 1...1, text: ""),
+                     .init(rows: 0...Int.max, columns: 1...2, text: "")])
+        let output = try ExcelWorkbook.write([original], into: directory())
+        let xml = try part(Data(contentsOf: output), "xl/worksheets/sheet1.xml")
+        XCTAssertTrue(xml.contains("<mergeCells count=\"1\"><mergeCell ref=\"A1:B1\"/></mergeCells>"))
+        XCTAssertTrue(xml.contains("000123"))
+        XCTAssertTrue(xml.contains("1.2E-7"))
+        XCTAssertTrue(xml.contains("-17.25"))
+    }
+}

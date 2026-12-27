@@ -55,13 +55,36 @@ struct BarcodeReport: Sendable {
         count += codes.count
     }
 
+    // One physical line per field. A QR can itself contain a format name,
+    // a blank line or a fake page heading. JSON preserves the original text.
+    private static func field(_ value: String) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        guard let data = try? encoder.encode(value) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{85}", with: "\\u0085")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
+
     /// Plain text only. No clickable links, HTML, spreadsheet expressions or network requests.
     func text(empty: String, unreadable: String) -> String {
         sheets.enumerated().map { number, sheet in
-            var rows = ["[\(number + 1)] \(sheet.title)"]
+            let title = sheet.title
+            let heading = title.contains(where: \.isNewline)
+                ? Self.field(title) ?? "Base64 " + Data(title.utf8).base64EncodedString() : title
+            var rows = ["[\(number + 1)] \(heading)"]
             if sheet.codes.isEmpty && sheet.unreadable == 0 { rows.append(empty) }
             for code in sheet.codes {
-                rows += [code.label, code.payload]
+                if code.payload.contains(where: \.isNewline) {
+                    if let field = Self.field(code.payload) {
+                        rows += [code.label + " · JSON", field]
+                    } else {
+                        rows += [code.label + " · UTF-8 Base64", Data(code.payload.utf8).base64EncodedString()]
+                    }
+                } else {
+                    rows += [code.label, code.payload]
+                }
             }
             if sheet.unreadable > 0 { rows.append("\(unreadable) × \(sheet.unreadable)") }
             return rows.joined(separator: "\n")

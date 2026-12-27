@@ -43,17 +43,32 @@ struct ExtractedTable: Sendable {
               cells.contains(where: { !$0.text.isEmpty }) else { return nil }
         var rows = Array(repeating: Array(repeating: "", count: lastColumn + 1), count: lastRow + 1)
         var flagged = Set<Position>()
-        // The same merged cell can appear in multiple rows. Write only its top left.
+        // Vision can repeat a spanning cell on each covered row. Accept
+        // empty repeats, but never let them erase content. Preserve one
+        // transcription and flag disagreements for manual review.
+        var merged = [Cell]()
+        var geometry = [Position: Int]()
         for cell in cells {
-            rows[cell.rows.lowerBound][cell.columns.lowerBound] = cell.text
-            if !cell.text.isEmpty, needsCheck(cell.confidence) {
-                flagged.insert(Position(row: cell.rows.lowerBound, column: cell.columns.lowerBound))
+            let r = cell.rows.lowerBound, c = cell.columns.lowerBound
+            let position = Position(row: r, column: c)
+            if !cell.text.isEmpty {
+                if !rows[r][c].isEmpty && rows[r][c] != cell.text {
+                    flagged.insert(position)
+                } else {
+                    rows[r][c] = cell.text
+                    if needsCheck(cell.confidence) { flagged.insert(position) }
+                }
             }
-        }
-        var seen = Set<String>()
-        let merged = cells.filter { cell in
-            (cell.rows.count > 1 || cell.columns.count > 1) &&
-            seen.insert("\(cell.rows.lowerBound)-\(cell.columns.lowerBound)").inserted
+            if cell.rows.count > 1 || cell.columns.count > 1 {
+                if let first = geometry[position] {
+                    if merged[first].rows != cell.rows || merged[first].columns != cell.columns {
+                        flagged.insert(position)
+                    }
+                } else {
+                    geometry[position] = merged.count
+                    merged.append(cell)
+                }
+            }
         }
         return Self(page: page, number: number, estimated: false, rows: rows, merged: merged, flagged: flagged)
     }
@@ -137,7 +152,16 @@ extension ExtractedTable {
     /// Only an explicit user request can combine pages. Require a matching,
     /// non-empty header and never remove a body row or split a header span.
     static func joined(_ pages: [Self]) -> Self? {
+        // Dropping row zero of a vertically merged heading would turn
+        // the next row into ordinary data, even on the very first sheet.
         guard var result = pages.first, pages.count > 1, let header = result.rows.first,
+              (1...64).contains(header.count), pages.allSatisfy({ page in
+                  (1...500).contains(page.rows.count) && page.merged.allSatisfy {
+                      $0.rows.lowerBound >= 0 && $0.rows.upperBound < page.rows.count
+                          && $0.columns.lowerBound >= 0 && $0.columns.upperBound < header.count
+                          && ($0.rows.lowerBound > 0 || $0.rows.upperBound == 0)
+                  }
+              }),
               header.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
               result.rows.allSatisfy({ $0.count == header.count }) else { return nil }
         for page in pages.dropFirst() {
@@ -158,6 +182,10 @@ extension ExtractedTable {
                 result.flagged.insert(Position(row: cell.row == 0 ? 0 : cell.row + offset, column: cell.column))
             }
             result.rows += page.rows.dropFirst()
+        }
+        if !result.estimated, pages.contains(where: { $0.estimated }) {
+            return Self(page: result.page, number: result.number, estimated: true,
+                        rows: result.rows, merged: result.merged, flagged: result.flagged)
         }
         return result
     }

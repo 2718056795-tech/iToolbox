@@ -211,6 +211,44 @@ final class PrintLayoutTests: XCTestCase {
         XCTAssertFalse(check.matches("Total 17.25 file Total 17.2"))
     }
 
+    func testNumberOrderAndCellAssociationSurviveReorderedExtraction() {
+        var check = PrintLayout.TextCheck()
+        check.include("Total 17.25 · 1,240.00")
+        XCTAssertFalse(check.matches("Total 71.25 · 1,240.00"))
+        XCTAssertFalse(check.matches("Total 17.25 · 1,204.00"))
+        XCTAssertTrue(check.matches("1,240.00 · Total 17.25"))
+        typealias Check = PrintLayout.TextCheck
+        let a = "Alpha 17.25", b = "Beta 44.00"
+        XCTAssertTrue(Check.matches(b + "\n" + a, regions: [(a, a), (b, b)]))
+        XCTAssertTrue(Check.matches(b + "\nAlpha 1 7 . 2 5", regions: [(a, "Alpha 1 7 . 2 5"), (b, b)]))
+        XCTAssertTrue(Check.matches("Alpha 1 7 . 2 5", regions: [(a, nil)]))
+        XCTAssertFalse(Check.matches("+17.25 -44.00", regions: [("-17.25 +44.00", nil)]))
+        XCTAssertTrue(Check.matches("Beta Alpha 44.00 17.25", regions: [(a, nil), (b, b)]))
+        XCTAssertFalse(Check.matches("Alpha 44.00 Beta 17.25", regions: [(a, "Alpha 44.00"), (b, "Beta 17.25")]))
+        XCTAssertFalse(Check.matches("Beta Alpha 44.00 71.25", regions: [(a, nil), (b, nil)]))
+        XCTAssertFalse(Check.matches(a, regions: [(a, a), (b, nil)]))
+    }
+
+    func testPixelCheckRejectsBlankDisplacedOrRecolouredContent() throws {
+        typealias Pixels = PrintLayout.PixelCheck
+        func sample(_ start: Int?, channel: Int = 0, level: UInt8 = 0) throws -> Pixels {
+            var bytes = [UInt8](repeating: 255, count: Pixels.edge * Pixels.edge * 4)
+            if let start {
+                for y in 30..<170 {
+                    for x in start..<(start + 96) { bytes[(y * Pixels.edge + x) * 4 + channel] = level }
+                }
+            }
+            return try bytes.withUnsafeBytes { try Pixels(rgbx: $0) }
+        }
+        let blank = try sample(nil), original = try sample(40)
+        XCTAssertTrue(blank.matches(blank))
+        XCTAssertTrue(original.matches(try sample(41, level: 3)))
+        XCTAssertFalse(original.matches(blank))
+        XCTAssertFalse(blank.matches(original))
+        XCTAssertFalse(original.matches(try sample(220)))
+        XCTAssertFalse(original.matches(try sample(40, channel: 2)))
+    }
+
     func testSettingsRoundTripAndRejectInvalidGeometry() throws {
         settings.paper = .a5
         settings.header = "报告 {page}"

@@ -15,6 +15,9 @@ enum PDFOverlay {
             guard let page = document.page(at: i), let ref = page.pageRef else {
                 throw PDFProcessor.Failure.missingPage(i + 1)
             }
+            guard PDFTextVisibility.hasStableAppearance(page, keepingForm: strippingAnnotations) else {
+                throw PDFProcessor.Failure.covered(i + 1)
+            }
             if strippingAnnotations {
                 guard try PDFAnnotationRemoval.canRemove(from: page) else {
                     throw DocumentIssue("第 \(i + 1) 页的批注可能遮挡内容，请保留批注，或先在副本中完成脱敏并核对。",

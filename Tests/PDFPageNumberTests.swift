@@ -22,6 +22,20 @@ final class PDFPageNumberTests: XCTestCase {
         XCTAssertEqual(PDFPageNumber.lastNumber(pageCount: 3, skipCover: true, start: 4), 5)
     }
 
+    func testMeasuredBoundsRejectOverflowsOnEitherAxis() {
+        let label = CGSize(width: 48.2, height: 11.4)
+        for corner in PDFPageNumber.Corner.allCases {
+            func frame(_ w: CGFloat, _ h: CGFloat) -> CGRect? {
+                PDFPageNumber.frame(corner: corner, page: CGSize(width: w, height: h), text: label, fontSize: 10)
+            }
+            XCTAssertNil(frame(240, 16))
+            XCTAssertNil(frame(84, 200))
+            XCTAssertNil(frame(85, 47))
+            XCTAssertNil(frame(.nan, 100))
+            XCTAssertEqual(frame(85, 48), CGRect(x: 18, y: 18, width: 49, height: 12))
+        }
+    }
+
     func testSixCornersStayInsideThePage() {
         let page = CGSize(width: 595, height: 842)
         let text = CGSize(width: 48, height: 12)

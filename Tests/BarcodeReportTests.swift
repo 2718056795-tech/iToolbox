@@ -11,14 +11,12 @@ final class BarcodeReportTests: XCTestCase {
         try report.append(source: "B.jpg", page: nil, codes: [line], unreadable: 1)
         let expected = """
         [1] A.pdf · 2
-        QR
-        中文
-        00017.25
+        QR · JSON
+        "中文\\n00017.25"
         EAN-8
         01234565
-        QR
-        中文
-        00017.25
+        QR · JSON
+        "中文\\n00017.25"
 
         [2] A.pdf · 3
         none
@@ -31,6 +29,24 @@ final class BarcodeReportTests: XCTestCase {
         """
         XCTAssertEqual(report.count, 4)
         XCTAssertEqual(report.text(empty: "none", unreadable: "failed"), expected)
+    }
+
+    func testMultilinePayloadCannotInjectCodesOrSheetHeadings() throws {
+        func report(_ values: [String]) throws -> String {
+            var result = BarcodeReport()
+            let codes = try values.map { try XCTUnwrap(BarcodeReport.Code(format: "QR", text: $0, data: nil)) }
+            try result.append(source: "labels.pdf", page: 1, codes: codes)
+            return result.text(empty: "none", unreadable: "error")
+        }
+        let pair = try report(["one", "two"])
+        XCTAssertEqual(pair, "[1] labels.pdf · 1\nQR\none\nQR\ntwo\n")
+        XCTAssertNotEqual(try report(["one\nQR\ntwo"]), pair)
+        for value in ["one\nQR\ntwo", "line\r\n\r\n[2] fake\nQR", "\r\u{85}\u{2028}\u{2029}\"\\中文"] {
+            let lines = try report([value]).split(whereSeparator: \.isNewline)
+            XCTAssertEqual(lines.count, 3)
+            XCTAssertEqual(lines[1], "QR · JSON")
+            XCTAssertEqual(try JSONDecoder().decode(String.self, from: Data(lines[2].utf8)), value)
+        }
     }
 
     func testBinaryPayloadIsLabeledAndReversible() throws {

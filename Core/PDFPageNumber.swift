@@ -85,6 +85,17 @@ enum PDFPageNumber {
         return CGPoint(x: x, y: y)
     }
 
+    /// Use the measured single-line label and the displayed (rotated) crop.
+    /// Never clamp an overflowing label onto the edge of a small page.
+    static func frame(corner: Corner, page: CGSize, text: CGSize, fontSize: CGFloat) -> CGRect? {
+        guard [page.width, page.height, text.width, text.height, fontSize].allSatisfy({ $0.isFinite && $0 > 0 })
+        else { return nil }
+        let size = CGSize(width: ceil(text.width), height: ceil(text.height))
+        let inset = max(18, fontSize)
+        guard size.width + 2 * inset <= page.width, size.height + 2 * inset <= page.height else { return nil }
+        return CGRect(origin: origin(corner: corner, page: page, text: size, fontSize: fontSize), size: size)
+    }
+
     static func gray(_ ink: Ink) -> CGFloat {
         ink == .light ? 0.62 : 0.28
     }

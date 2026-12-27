@@ -32,10 +32,24 @@ struct MediaPicker: UIViewControllerRepresentable {
 }
 
 enum MediaSources {
-    static func documents(_ items: [ImportItem], in folder: URL) async throws -> [URL] {
+    static func documents(_ items: [ImportItem], in folder: URL, forArrangement: Bool = false) async throws -> [URL] {
         var paths = [URL]()
+        var reserved = Set<String>()
         for item in items {
-            do { paths.append(try await item.copy(into: folder).url) }
+            do {
+                let copy = try await item.copy(into: folder)
+                guard forArrangement else { paths.append(copy.url); continue }
+                // Only rename the private copy. Never use a provider-supplied
+                // path as the destination, even if the extension is valid.
+                let proposed = URL(fileURLWithPath: copy.name, isDirectory: false)
+                let stem = (try? DocumentDisk.safe(proposed.stem)) ?? "Image \(paths.count + 1)"
+                let ext = proposed.pathExtension.lowercased() == copy.url.pathExtension.lowercased()
+                    ? proposed.pathExtension : copy.url.pathExtension
+                let target = try DocumentDisk.available(folder, stem, ext, excluding: reserved)
+                try FileManager.default.moveItem(at: copy.url, to: target)
+                reserved.insert(target.lastPathComponent.lowercased())
+                paths.append(target)
+            } catch is CancellationError { throw CancellationError() }
             catch { throw MediaFailure(item.describe(error)) }
         }
         return paths
@@ -47,7 +61,8 @@ enum MediaSources {
         for result in results {
             try Task.checkCancellation()
             let provider = result.itemProvider
-            let path = folder.appendingPathComponent(String(startingAt + files.count))
+            let number = startingAt + files.count
+            let path = folder.appendingPathComponent(job == .toPDF ? "Photo \(number + 1)" : String(number))
             let url: URL
             if job.isLive {
                 url = try await pairedMovie(of: provider, at: path)

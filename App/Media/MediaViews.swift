@@ -128,7 +128,7 @@ struct MediaFailure: LocalizedError {
 }
 
 struct MediaFile: Identifiable {
-    let url: URL
+    private(set) var url: URL
     let bytes: Int64
     var selectionNumber: Int?
     var id: URL { url }
@@ -144,6 +144,13 @@ struct MediaFile: Identifiable {
         }
         bytes = amount
     }
+
+    /// A verified byte-for-byte copy can reuse the measured size.
+    func copied(to destination: URL) -> Self {
+        var copy = self
+        copy.url = destination
+        return copy
+    }
 }
 
 /// Keep input copies and exports out of Documents. In-flight operations retain their own folder.
@@ -156,55 +163,49 @@ final class MediaFolder: Sendable {
 }
 
 /// Keep the directory alive for every displayed batch and any active share sheet.
-private struct MediaResult: Identifiable {
-    let folder: MediaFolder
+struct MediaResult: Identifiable {
+    let id: URL
+    private(set) var folder: MediaFolder?
     let inputDirectory: URL?
     let background: SubjectBackground?
     var files: [MediaFile]
-    var id: URL { folder.url }
-}
+    var stored: Bool { folder == nil }
 
-private struct SavePDFImagesLocally: View {
-    let batch: MediaResult
-    let format: DocumentTool
-    @State private var saving = false
-    @State private var saved = false
-    @State private var failure: String?
+    init(folder: MediaFolder, inputDirectory: URL? = nil, background: SubjectBackground? = nil, files: [MediaFile]) {
+        id = folder.url
+        self.folder = folder
+        self.inputDirectory = inputDirectory
+        self.background = background
+        self.files = files
+    }
 
-    var body: some View {
-        if saved {
-            Label(tr("已存入本地副本", "Saved in Local Copies"), systemImage: "checkmark")
-                .accessibilityIdentifier("pdf-images-stored")
-        } else {
-            Button {
-                guard !saving else { return }
-                saving = true
-                Task { [batch, format] in
-                    // The user may change formats before the copy completes.
-                    defer { withExtendedLifetime(batch.folder) {}; saving = false }
-                    do {
-                        _ = try await Repository.shared.publish(batch.files.map(\.url), name: nil, operation: format.rawValue)
-                        saved = true
-                    } catch { failure = error.localizedDescription }
-                }
-            } label: {
-                if saving { ProgressView() } else {
-                    Label(tr("保存到本地副本", "Save in Local Copies"), systemImage: "folder.badge.plus")
-                }
-            }
-            .disabled(saving).accessibilityIdentifier("pdf-images-store")
-            .problem($failure)
-        }
+    init(savedPDF record: DocumentRecord) async throws {
+        guard record.names.count == 1, let url = record.files.first, url.isPDF else { throw DocumentIssue.invalid }
+        id = record.folder
+        folder = nil
+        inputDirectory = nil
+        background = nil
+        files = [try MediaFile(url)]
+    }
+
+    /// Keep the section identity (including its Photos receipt) across a
+    /// local save. All subsequent previews and shares use the published URLs.
+    mutating func use(_ record: DocumentRecord) {
+        files = zip(files, record.files).map { $0.0.copied(to: $0.1) }
+        folder = nil
     }
 }
 
 @MainActor
-private final class MediaSession: ObservableObject {
+final class MediaSession: ObservableObject {
     @Published var inputs = [MediaFile]()
     @Published private(set) var results = [MediaResult]()
     @Published var size = ""
     @Published var multiplier = 1_000_000
     @Published var busy = false
+    @Published private(set) var exporting = false
+    @Published var exportFailure: String?
+    var locked: Bool { busy || exporting }
     @Published var failure: String?
     @Published var status = "正在处理…"
     @Published private(set) var progress: Progress?
@@ -212,10 +213,51 @@ private final class MediaSession: ObservableObject {
     @Published var outputIssues = [String]()
     private var originals: MediaFolder?
     private(set) var latestResultID: URL?
-    private var work: Task<Void, Never>?
+    private(set) var work: Task<Void, Never>?
+
+    /// Invoked only after the editor has published successfully. Never leave
+    /// a quick PDF in the current slot if the saved file becomes unreadable.
+    func acceptLayout(_ record: DocumentRecord) async {
+        guard !locked else { return }
+        resetResults()
+        exporting = true
+        defer { exporting = false }
+        do {
+            let batch = try await MediaResult(savedPDF: record)
+            publish(batch, partial: false)
+        } catch { failure = error.localizedDescription }
+    }
+
+    /// Lock before launching the task so a second tap or a format switch
+    /// cannot replace the section that owns this export.
+    @discardableResult
+    func export(_ batch: MediaResult, operation: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
+        guard !locked, results.contains(where: { $0.id == batch.id && $0.stored == batch.stored }) else { return nil }
+        exporting = true
+        exportFailure = nil
+        return Task {
+            defer { exporting = false }
+            do { try await operation() }
+            catch { exportFailure = error.localizedDescription }
+        }
+    }
+
+    @discardableResult
+    func store(_ batch: MediaResult, name: String, format: DocumentTool,
+               repository: Repository = .shared) -> Task<Void, Never>? {
+        guard !batch.stored else { return nil }
+        return export(batch) {
+            let urls = batch.files.map(\.url)
+            let base = try DocumentOutputName.base(name, files: urls)
+            let record = try await repository.publish(urls, name: base, operation: format.rawValue)
+            if let index = self.results.firstIndex(where: { $0.id == batch.id }) {
+                self.results[index].use(record)
+            }
+        }
+    }
 
     func resetResults() {
-        guard !busy else { return }
+        guard !locked else { return }
         results = []
         latestResultID = nil
         failure = nil
@@ -223,7 +265,7 @@ private final class MediaSession: ObservableObject {
     }
 
     func settingsChanged() {
-        guard !busy else { return }
+        guard !locked else { return }
         latestResultID = nil
         failure = nil
     }
@@ -257,7 +299,7 @@ private final class MediaSession: ObservableObject {
     func perform(importing: Bool, individually count: Int? = nil, background: SubjectBackground? = nil,
                  progress: Progress? = nil, clearOnImport: Bool = false,
                  operation: @escaping (URL, Item?) async throws -> [URL]) {
-        guard !busy else { return }
+        guard !locked else { return }
         // Keep the current source and completed outputs until a replacement is ready.
         failure = nil
         outputIssues = []
@@ -460,9 +502,9 @@ struct MediaWorkbench: View {
             options.disabled(session.busy)
             if mode == .toPDF {
                 Button {
-                    layoutRequest = DocumentLaunch(tool:.compose,files:session.inputs.map(\.url))
+                    layoutRequest = DocumentLaunch(tool: .compose, files: session.inputs.map(\.url))
                 } label: {
-                    Label("调整顺序、纸张与大小",systemImage:"rectangle.stack")
+                    Label("调整顺序、纸张与大小", systemImage: "rectangle.stack")
                 }
                 .disabled(session.busy)
                 .accessibilityIdentifier("media-arrange")
@@ -486,13 +528,26 @@ struct MediaWorkbench: View {
                         .foregroundStyle(.red)
                 }
             } footer: {
-                Text(mode == .cutout ? "整批抠图成功后会替换之前的结果。请在重新抠图或离开此页前保存需要的图片。" : "原件不会改动。离开此页前，请将需要的副本保存到“文件”。")
+                if mode == .toPDF, !session.inputs.isEmpty, session.results.first?.stored == true {
+                    Text(tr("下方可分享已保存的 PDF。重新快速生成将使用最初选择的图片顺序和默认纸张。",
+                            "Share the saved PDF below. Quick generation uses the original selection order and default paper."))
+                } else if mode == .toPDF || mode == .fromPDF {
+                    Text(tr("点文件可预览。可填写文件名，留空则保留原名。", "Tap a file to preview it. Leave the name blank to keep the original names."))
+                } else {
+                    Text(mode == .cutout ? "整批抠图成功后会替换之前的结果。请在重新抠图或离开此页前保存需要的图片。" : "原件不会改动。离开此页前，请将需要的副本保存到“文件”。")
+                }
             }
             if !session.outputIssues.isEmpty {
                 CutoutIssues(title: "未能抠图", items: session.outputIssues)
             }
             ForEach(session.results) { batch in
-                outputSection(batch).disabled(session.busy)
+                if mode == .fromPDF || mode == .toPDF {
+                    MediaDocumentOutput(session: session, batch: batch,
+                                        format: mode == .toPDF ? .compose : pageImage, share: $share)
+                        .id(batch.id).disabled(session.busy)
+                } else {
+                    outputSection(batch).disabled(session.busy)
+                }
             }
             if mode == .cutout, !session.results.isEmpty {
                 Section {
@@ -507,6 +562,10 @@ struct MediaWorkbench: View {
                 }
             }
         }
+        .disabled(session.exporting)
+        .interactiveDismissDisabled(session.exporting)
+        .navigationBarBackButtonHidden(session.exporting)
+        .problem($session.exportFailure)
         .scrollContentBackground(.hidden)
         .background { if ownsBackdrop { ToolboxBackdrop() } }
         .navigationBarTitleDisplayMode(.inline)
@@ -533,7 +592,8 @@ struct MediaWorkbench: View {
         .modifier(DocumentImport(route: $documents, format: mode.fileFormat, multiple: mode.multi,
                                  issue: $session.failure, receive: receive))
         .sheet(item: $layoutRequest) { request in
-            Composer(launch:request).environment(DocumentLibrary())
+            Composer(launch: request, onPublished: session.acceptLayout)
+                .environment(DocumentLibrary())
         }
         .sheet(item: $share) { batch in MediaShare(files: batch.files.map(\.url)) }
         .onExitTool { session.cancel() }
@@ -553,8 +613,8 @@ struct MediaWorkbench: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            if [.jpg, .png, .fromPDF, .cutout, .liveGIF].contains(mode) {
-                SaveImagesButton(files: batch.files, folder: batch.folder)
+            if [.jpg, .png, .cutout, .liveGIF].contains(mode), let folder = batch.folder {
+                SaveImagesButton(files: batch.files, folder: folder)
                     .id(batch.id)
             }
             Button { share = batch } label: {
@@ -563,9 +623,6 @@ struct MediaWorkbench: View {
                     .contentShape(Rectangle())
             }
             .accessibilityIdentifier("media-share")
-            if mode == .fromPDF {
-                SavePDFImagesLocally(batch: batch, format: pageImage).id(batch.id)
-            }
             ForEach(batch.files) { output in
                 ShareLink(item: output.url) {
                     ResponsiveRow {
@@ -611,7 +668,8 @@ struct MediaWorkbench: View {
         photos = false
         guard !results.isEmpty else { return }
         let job = mode
-        session.perform(importing: true, individually: job == .cutout ? results.count : nil) { folder, item in
+        session.perform(importing: true, individually: job == .cutout ? results.count : nil,
+                        clearOnImport: job == .toPDF) { folder, item in
             let selection = item.map { [results[$0.index]] } ?? results
             return try await MediaSources.photos(selection, job: job, in: folder, startingAt: item?.number ?? 0)
         }
@@ -622,9 +680,11 @@ struct MediaWorkbench: View {
             session.failure = items.isEmpty ? "没有收到文件，请重新选择。" : "请一次选择一份文件。"
             return
         }
-        session.perform(importing: true, individually: mode == .cutout ? items.count : nil,
-                        clearOnImport: mode == .fromPDF) { folder, item in
-            try await MediaSources.documents(item.map { [items[$0.index]] } ?? items, in: folder)
+        let job = mode
+        session.perform(importing: true, individually: job == .cutout ? items.count : nil,
+                        clearOnImport: job == .fromPDF || job == .toPDF) { folder, item in
+            try await MediaSources.documents(item.map { [items[$0.index]] } ?? items, in: folder,
+                                             forArrangement: job == .toPDF)
         }
     }
 
@@ -634,7 +694,7 @@ struct MediaWorkbench: View {
                 Picker("图片格式", selection: Binding(
                     get: { pageImage },
                     set: { next in
-                        guard next != pageImage else { return }
+                        guard !session.locked, next != pageImage else { return }
                         pageImage = next
                         // Clear the previous pages in the same turn as the
                         // format change. Waiting for onChange left the share

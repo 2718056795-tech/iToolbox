@@ -45,7 +45,7 @@ struct PDFPrivacyView: View {
             } footer: {
                 Text(removeAnnotations
                      ? "仅移除无外观的链接和空白处的墨迹、文本框表单。批注可能挡住内容时会停止。导出后请逐页核对副本。"
-                     : "只在本机读取元数据、批注、链接和表单。导出的是副本，原文件不变。")
+                     : "本机检查文档与页面属性、批注、链接、表单和附件结构。请另行核对正文和图片。只导出副本。")
             }
             if let report {
                 Section {
@@ -84,9 +84,17 @@ struct PDFPrivacyView: View {
                         .disabled(job.busy)
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("pdf-privacy-scrub")
-                    Button("导出体检报告") { job.exportReport({ report.markdown }, named: "PDF隐私体检.md") }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("pdf-privacy-export")
+                    Menu("导出体检报告") {
+                        Button("仅导出检查结果") {
+                            job.exportReport({ report.markdown(includingValues: false) }, named: "PDF隐私体检.md")
+                        }
+                        Button("包含作者、标题等原值") {
+                            job.exportReport({ report.markdown }, named: "PDF隐私体检详情.md")
+                        }
+                    }
+                    .disabled(job.busy)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("pdf-privacy-export")
                 }
             }
             if let summary {
@@ -161,15 +169,42 @@ enum PDFPrivacyFile {
     }
 
     static func snapshot(_ document: PDFDocument) throws -> PDFPrivacyAudit.Snapshot {
+        guard let root = document.page(at: 0)?.pageRef?.document?.catalog else { throw DocumentIssue.invalid }
+        func has(_ dictionary: CGPDFDictionaryRef, _ key: String) -> Bool {
+            var object: CGPDFObjectRef?
+            return CGPDFDictionaryGetObject(dictionary, key, &object)
+        }
+        // Metadata streams are distinct from PDFKit's standard Info fields.
+        // Check for their presence without decoding XML or following any links.
+        var metadata = has(root, "Metadata") ? 1 : 0
+        var attachments = has(root, "AF") || has(root, "Collection")
+        var names: CGPDFDictionaryRef?
+        if CGPDFDictionaryGetDictionary(root, "Names", &names), let names {
+            attachments = attachments || has(names, "EmbeddedFiles")
+        }
+        var fields: CGPDFArrayRef?
+        var form: CGPDFDictionaryRef?
+        var topLevelFields = 0
+        if CGPDFDictionaryGetDictionary(root, "AcroForm", &form), let form {
+            if CGPDFDictionaryGetArray(form, "Fields", &fields), let fields {
+                topLevelFields = CGPDFArrayGetCount(fields)
+            }
+            if has(form, "XFA") { topLevelFields = max(1, topLevelFields) }
+        }
         let attributes = document.documentAttributes ?? [:]
         var annotations = 0, links = 0, forms = 0
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
-            guard let page = document.page(at: index) else { throw PDFProcessor.Failure.missingPage(index + 1) }
+            guard let page = document.page(at: index), let dictionary = page.pageRef?.dictionary else {
+                throw PDFProcessor.Failure.missingPage(index + 1)
+            }
+            if has(dictionary, "Metadata") { metadata += 1 }
+            attachments = attachments || has(dictionary, "AF")
             for annotation in page.annotations {
                 switch (annotation.type ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() {
                 case "link": links += 1
                 case "widget": forms += 1
+                case "fileattachment": attachments = true; annotations += 1
                 default: annotations += 1
                 }
             }
@@ -185,7 +220,9 @@ enum PDFPrivacyFile {
             modified: date(attributes, PDFDocumentAttribute.modificationDateAttribute),
             annotationCount: annotations,
             linkCount: links,
-            formFieldCount: forms
+            formFieldCount: max(forms, topLevelFields),
+            extendedMetadataCount: metadata,
+            hasAttachments: attachments
         )
     }
 
@@ -193,21 +230,38 @@ enum PDFPrivacyFile {
         guard !FileManager.default.fileExists(atPath: output.path) else { throw DocumentIssue.write }
         let document = try PDFProcessor.openForEditing(url)
         let before = try snapshot(document)
+        guard !before.hasAttachments else {
+            throw DocumentIssue("检测到附件结构，无法验证附件隐私。请先另存一份不含附件的 PDF。",
+                                "Attachments cannot be verified. First save a copy without attachments.")
+        }
         var complete = false
         defer { if !complete { DocumentDisk.clean(output) } }
-        if removeAnnotations {
+        let replayMetadata = before.extendedMetadataCount > 0 && before.linkCount == 0
+            && before.annotationCount == 0 && before.formFieldCount == 0
+        if removeAnnotations || replayMetadata {
             // Removing page widgets alone can leave their values in the
             // document catalog. Replay visible page content into a fresh PDF.
-            try PDFOverlay.write(url, to: output, strippingAnnotations: true) { _, _, _, _ in }
+            try PDFOverlay.write(url, to: output, strippingAnnotations: removeAnnotations) { _, _, _, _ in }
             guard let pdf = CGPDFDocument(output as CFURL), let root = pdf.catalog else { throw DocumentIssue.write }
             var forms: CGPDFDictionaryRef?
             guard !CGPDFDictionaryGetDictionary(root, "AcroForm", &forms) else { throw DocumentIssue.write }
         } else {
+            for index in 0..<document.pageCount {
+                try Task.checkCancellation()
+                guard let page = document.page(at: index),
+                      PDFTextVisibility.hasStableAppearance(page, keepingForm: true) else {
+                    throw PDFProcessor.Failure.covered(index + 1)
+                }
+            }
             document.documentAttributes = [:]
             guard document.write(to: output) else { throw DocumentIssue.write }
         }
         try DocumentDisk.verify(output, pages: document.pageCount)
         let after = try snapshot(at: output)
+        guard !after.hasAttachments, after.extendedMetadataCount == 0 else {
+            throw DocumentIssue("副本仍有扩展元数据或附件结构，已停止导出。",
+                                "Extended metadata or attachments remain. Export stopped.")
+        }
         guard after.author.isEmpty, after.title.isEmpty, after.subject.isEmpty, after.keywords.isEmpty,
               after.annotationCount == (removeAnnotations ? 0 : before.annotationCount),
               after.formFieldCount == (removeAnnotations ? 0 : before.formFieldCount),

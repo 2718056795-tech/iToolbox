@@ -87,19 +87,67 @@ struct Thumbnail: View {
     }
     private struct ThumbnailID: Equatable { let url: URL; let page: Int }
 }
+/// The repository appends the extension and numbers batches. Accept a pasted
+/// filename as well as a stem without duplicating a matching extension.
+enum DocumentOutputName {
+    static func base(_ text: String, files: [URL], start: Int = 1) throws -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var name = trimmed
+        if let ext = files.first?.pathExtension, !ext.isEmpty,
+           trimmed.lowercased().hasSuffix("." + ext.lowercased()),
+           files.allSatisfy({ $0.pathExtension.caseInsensitiveCompare(ext) == .orderedSame }) {
+            name = String(trimmed.dropLast(ext.count + 1))
+        }
+        let base = try DocumentDisk.safe(name)
+        if files.count > 1 {
+            _ = try DocumentDisk.safe(base + String(format: "-%03d", start + files.count - 1))
+        }
+        return base
+    }
+}
+
+struct DocumentNameField: View {
+    @Binding var name: String
+    let files: [URL]
+    var sequenceStart = 1
+    var identifier = "outputName"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField(tr("保留原名", "Keep names"), text: $name)
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    .textInputAutocapitalization(.never).submitLabel(.done)
+                    .accessibilityLabel(files.count > 1 ? tr("文件名前缀", "Filename prefix") : tr("文件名", "Filename"))
+                    .accessibilityIdentifier(identifier)
+                if files.count == 1, let ext = files.first?.pathExtension, !ext.isEmpty,
+                   !name.lowercased().hasSuffix("." + ext.lowercased()) {
+                    Text("." + ext).foregroundStyle(.secondary)
+                }
+            }
+            if files.count > 1, let base = try? DocumentOutputName.base(name, files: files, start: sequenceStart) {
+                Text(tr("按顺序编号", "Numbered in order") + " · \(base)-" + String(format: "%03d", sequenceStart) + "…")
+                    .font(.caption).lineLimit(2).truncationMode(.middle)
+                    .accessibilityIdentifier("output-sequence")
+            }
+        }
+    }
+}
+
 struct ResultPreview: View {
     var product: DocumentProduct
     var saved: DocumentRecord?
-    var commit: ((String?) async throws -> DocumentRecord)?
+    var commit: (@MainActor (String?) async throws -> DocumentRecord)?
     @State var name: String
     var sequenceStart = 1
+    @Binding var saving: Bool
     @State private var original = false
     @State private var inspectingQuality = false
     @State private var exportingTree = false
     @State private var treeSaved = false
     @State private var quick: URL?
     @State private var published: DocumentRecord?
-    @State private var saving = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
     var sizeSummary: String {
@@ -161,6 +209,7 @@ struct ResultPreview: View {
                                 + (product.files.count == 1 ? " · 实际 \(product.after) 字节" : " · \(product.misses) 个未达标")
                         )
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .accessibilityIdentifier("result-target")
                     }
                     if product.missed {
                         Label(
@@ -215,31 +264,27 @@ struct ResultPreview: View {
             }
             if let commit, published == nil {
                 VStack {
-                    HStack {
-                        TextField(tr("保留原名", "Keep names"), text: $name).textFieldStyle(.roundedBorder)
-                            .accessibilityIdentifier("outputName")
-                        if files.count == 1 {
-                            Text("." + (files.first?.pathExtension ?? "")).foregroundStyle(.secondary)
-                        }
-                    }
-                    if files.count > 1 && !name.isEmpty {
-                        Text(tr("按顺序编号", "Numbered in order") + " · \(name)-" + String(format: "%03d", sequenceStart) + "…")
-                            .font(.caption).lineLimit(2).truncationMode(.middle)
-                            .accessibilityIdentifier("output-sequence")
-                    }
+                    DocumentNameField(name: $name, files: files, sequenceStart: sequenceStart)
                     Button {
+                        guard !saving, !original else { return }
+                        let snapshot = name
                         saving = true
-                        Task {
+                        Task { @MainActor in
                             defer { saving = false }
                             do {
-                                published = try await commit(name.isEmpty ? nil : name)
+                                let base = try DocumentOutputName.base(snapshot, files: files, start: sequenceStart)
+                                published = try await commit(base)
                                 original = false
                             } catch { self.error = error.localizedDescription }
                         }
                     } label: {
-                        Label(product.archiveFolder == nil ? tr("保存副本", "Save copy")
-                              : tr("逐个保存到本地副本", "Save Individual Copies"),
-                              systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
+                        if saving {
+                            ProgressView().frame(maxWidth: .infinity)
+                        } else {
+                            Label(product.archiveFolder == nil ? tr("保存副本", "Save copy")
+                                  : tr("逐个保存到本地副本", "Save Individual Copies"),
+                                  systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
+                        }
                     }.toolboxProminent().controlSize(.large).disabled(saving || original)
                         .accessibilityIdentifier("save")
                 }.padding(.horizontal)
@@ -254,6 +299,7 @@ struct ResultPreview: View {
             published != nil ? tr("已保存", "Saved") : saved?.names.first ?? tr("预览", "Preview")
         )
         .navigationBarTitleDisplayMode(.inline)
+        .disabled(saving)
         .navigationBarBackButtonHidden(saving)
         .toolbar {
             if files.count == 1, let file = files.first, file.isPDF, !original {

@@ -172,20 +172,27 @@ struct Recipe: Identifiable, Codable {
 
 struct WorkflowShelf: View {
     @State private var library = DocumentLibrary()
-    @State private var saved = [Recipe]()
+    @State private var store = WorkflowStore(
+        file: URL.applicationSupportDirectory.appending(path: "DocumentWorkflows").appending(path: "Recipes.json"))
     @State private var draft: Recipe?
     @State private var error: String?
     @State private var removing: Recipe?
-    private var file: URL {
-        URL.applicationSupportDirectory.appending(path: "DocumentWorkflows").appending(path: "Recipes.json")
-    }
     var body: some View {
         @Bindable var library = library
         List {
-            if !saved.isEmpty {
+            if let issue = store.issue {
+                Section {
+                    Label(issue, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                    Button(tr("重新加载工作流", "Reload Workflows")) { store.reload() }
+                }
+            }
+            if !store.recipes.isEmpty {
                 Section("我的工作流") {
-                    ForEach(saved) { recipe in
-                        entry(recipe).swipeActions { Button("删除", role: .destructive) { removing = recipe } }
+                    ForEach(store.recipes) { recipe in
+                        entry(recipe).swipeActions {
+                            if store.canWrite { Button("删除", role: .destructive) { removing = recipe } }
+                        }
                     }
                 }
             }
@@ -200,16 +207,11 @@ struct WorkflowShelf: View {
         }
         .toolbar {
             Button("新建", systemImage: "plus") { draft = Recipe(name: "", steps: []) }
+                .disabled(!store.canWrite)
         }
         .sheet(item: $draft) { recipe in
             RecipeEditor(recipe: recipe) { changed in
-                var next = saved
-                if let i = next.firstIndex(where: { $0.id == changed.id }) {
-                    next[i] = changed
-                } else {
-                    next.append(changed)
-                }
-                persist(next)
+                try store.save(changed)
                 draft = nil
             }
         }
@@ -217,36 +219,26 @@ struct WorkflowShelf: View {
             "删除这条工作流？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing
         ) { item in
-            Button("删除", role: .destructive) { persist(saved.filter { $0.id != item.id }) }
+            Button("删除", role: .destructive) {
+                do { try store.remove(item.id) }
+                catch { self.error = error.localizedDescription }
+            }
         }
-        .onAppear {
-            do {
-                if DocumentDisk.fm.fileExists(atPath: file.path) {
-                    saved = try JSONDecoder().decode([Recipe].self, from: Data(contentsOf: file))
-                }
-            } catch { self.error = error.localizedDescription }
-        }.problem($error)
-    }
-    private func persist(_ list: [Recipe]) {
-        do {
-            _ = try DocumentDisk.directory(URL.applicationSupportDirectory.appending(path: "DocumentWorkflows"))
-            let data = try JSONEncoder().encode(list)
-            try data.write(to: file, options: [.atomic, .completeFileProtection])
-            saved = list
-        } catch { self.error = error.localizedDescription }
+        .onAppear { if draft == nil && removing == nil { store.reload() } }
+        .problem($error)
     }
     private func entry(_ item: Recipe) -> some View {
         HStack {
             Button {
                 var copy = item
-                if !saved.contains(where: { $0.id == item.id }) { copy.id = UUID() }
+                if !store.recipes.contains(where: { $0.id == item.id }) { copy.id = UUID() }
                 draft = copy
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.name).font(.headline)
                     Text(item.summary).font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).disabled(!store.canWrite)
             Button {
                 if let tool = item.steps.first?.tool { library.selection = DocumentLaunch(tool: tool, recipe: item) }
             } label: {
@@ -258,7 +250,8 @@ struct WorkflowShelf: View {
 }
 struct RecipeEditor: View {
     @State var recipe: Recipe
-    let save: (Recipe) -> Void
+    let save: (Recipe) throws -> Void
+    @State private var error: String?
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -310,9 +303,13 @@ struct RecipeEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save(recipe) }.disabled(recipe.failure != nil)
+                    Button("保存") {
+                        do { try save(recipe) }
+                        catch { self.error = error.localizedDescription }
+                    }.disabled(recipe.failure != nil)
                 }
             }
+            .problem($error)
         }
     }
 }

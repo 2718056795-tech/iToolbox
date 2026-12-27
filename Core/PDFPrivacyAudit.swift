@@ -17,7 +17,7 @@ enum PDFPrivacyAudit {
 
     enum Kind: String, Equatable, Sendable, CaseIterable {
         case author, title, subject, keywords, creator, producer
-        case created, modified, annotations, links, forms
+        case created, modified, annotations, links, forms, extendedMetadata, attachments
     }
 
     struct Snapshot: Equatable, Sendable {
@@ -32,10 +32,13 @@ enum PDFPrivacyAudit {
         var annotationCount = 0
         var linkCount = 0
         var formFieldCount = 0
+        var extendedMetadataCount = 0
+        var hasAttachments = false
 
         init(author: String = "", title: String = "", subject: String = "", keywords: String = "",
              creator: String = "", producer: String = "", created: String = "", modified: String = "",
-             annotationCount: Int = 0, linkCount: Int = 0, formFieldCount: Int = 0) {
+             annotationCount: Int = 0, linkCount: Int = 0, formFieldCount: Int = 0,
+             extendedMetadataCount: Int = 0, hasAttachments: Bool = false) {
             self.author = author
             self.title = title
             self.subject = subject
@@ -47,6 +50,8 @@ enum PDFPrivacyAudit {
             self.annotationCount = max(0, annotationCount)
             self.linkCount = max(0, linkCount)
             self.formFieldCount = max(0, formFieldCount)
+            self.extendedMetadataCount = max(0, extendedMetadataCount)
+            self.hasAttachments = hasAttachments
         }
     }
 
@@ -64,7 +69,11 @@ enum PDFPrivacyAudit {
         var risk: Risk
         var exposedCount: Int
 
-        var markdown: String {
+        var markdown: String { markdown(includingValues: true) }
+
+        /// Keep the exported report free of identifying field values unless
+        /// explicitly requested. PDF metadata is untrusted Markdown input.
+        func markdown(includingValues: Bool) -> String {
             var lines = [
                 "# PDF 隐私体检",
                 "",
@@ -74,9 +83,35 @@ enum PDFPrivacyAudit {
             ]
             for finding in findings {
                 let mark = finding.exposed ? "有" : "无"
-                lines.append("- \(finding.title)：\(mark)。\(finding.detail)")
+                let detail: String
+                switch finding.kind {
+                case .author, .title, .subject, .keywords, .creator, .producer, .created, .modified:
+                    if finding.exposed && !includingValues {
+                        detail = "已省略原值。"
+                    } else {
+                        detail = Self.literal(finding.detail)
+                    }
+                case .annotations, .links, .forms, .extendedMetadata, .attachments:
+                    detail = finding.detail
+                }
+                lines.append("- \(finding.title)：\(mark)。\(detail)")
             }
+            lines += ["", "仅检查所列字段和结构。请另行核对正文、图片、签名和附件内容。"]
             return lines.joined(separator: "\n")
+        }
+
+        private static func literal(_ value: String) -> String {
+            var output = ""
+            for scalar in value.unicodeScalars {
+                if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
+                    output += " "
+                } else if scalar.isASCII && !CharacterSet.alphanumerics.contains(scalar) && scalar != " " {
+                    output += "&#\(scalar.value);"
+                } else {
+                    output.unicodeScalars.append(scalar)
+                }
+            }
+            return output
         }
     }
 
@@ -132,6 +167,12 @@ enum PDFPrivacyAudit {
             return count(kind, "外链", snapshot.linkCount, unit: "个", risk: .medium)
         case .forms:
             return count(kind, "表单字段", snapshot.formFieldCount, unit: "个", risk: .high)
+        case .extendedMetadata:
+            return count(kind, "文档与页面扩展元数据", snapshot.extendedMetadataCount, unit: "处", risk: .high)
+        case .attachments:
+            return Finding(kind: kind, title: "附件或关联文件",
+                           detail: snapshot.hasAttachments ? "检测到附件结构，未读取附件内容。" : "未检测到附件结构。",
+                           exposed: snapshot.hasAttachments, risk: snapshot.hasAttachments ? .high : .low)
         }
     }
 

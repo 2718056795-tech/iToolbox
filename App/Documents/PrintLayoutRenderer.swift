@@ -17,15 +17,46 @@ struct PrintLayoutRenderer {
         monochrome || settings.imageOnly || sources[index].cropped
     }
 
-    func write(_ sheets: [PrintLayout.Sheet], to url: URL) throws -> Int {
+    struct Proof {
+        var imagePages = 0
+        var pixels = [PrintLayout.PixelCheck]()
+    }
+
+    /// Reference and readback have identical sampling geometry. Only compact
+    /// RGB tiles survive past each sheet, never the full-size source images.
+    private func canvas(_ size: CGSize) throws -> CGContext {
+        let edge = PrintLayout.PixelCheck.edge
+        guard let context = CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8,
+            bytesPerRow: edge * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw DocumentIssue.write }
+        context.scaleBy(x: CGFloat(edge) / size.width, y: CGFloat(edge) / size.height)
+        context.saveGState()
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(origin: .zero, size: size))
+        context.restoreGState()
+        return context
+    }
+
+    private func pixels(_ context: CGContext) throws -> PrintLayout.PixelCheck {
+        try PDFProcessor.check(progress)
+        context.flush()
+        guard let data = context.data else { throw DocumentIssue.write }
+        return try withExtendedLifetime(context) {
+            try PrintLayout.PixelCheck(rgbx: UnsafeRawBufferPointer(start: data, count: context.bytesPerRow * context.height))
+        }
+    }
+
+    func write(_ sheets: [PrintLayout.Sheet], to url: URL) throws -> Proof {
         try PDFProcessor.check(progress)
         guard let first = sheets.first else { throw DocumentIssue.invalid }
         var media = CGRect(origin: .zero, size: first.size)
         guard let pdf = CGContext(url as CFURL, mediaBox: &media, nil) else { throw DocumentIssue.write }
         defer { pdf.closePDF() }
-        var imagePages = 0
+        var proof = Proof()
         for (number, sheet) in sheets.enumerated() {
             try PDFProcessor.check(progress)
+            let reference = try canvas(sheet.size)
             var bounds = CGRect(origin: .zero, size: sheet.size)
             pdf.beginPage(mediaBox: &bounds)
             defer { pdf.endPage() }
@@ -39,28 +70,35 @@ struct PrintLayoutRenderer {
                     let rect = pdfRect(placement.rect, height: sheet.size.height)
                     if asImage(index) {
                         let image = try raster(ref, page: index + 1)
-                        pdf.saveGState()
-                        if monochrome && settings.tone == .binary { pdf.interpolationQuality = .none }
-                        pdf.draw(image, in: rect)
-                        pdf.restoreGState()
-                        imagePages += 1
+                        for target in [pdf, reference] {
+                            target.saveGState()
+                            if monochrome && settings.tone == .binary { target.interpolationQuality = .none }
+                            target.draw(image, in: rect)
+                            target.restoreGState()
+                        }
+                        proof.imagePages += 1
                     } else {
                         draw(ref, source: sources[index], in: rect, context: pdf)
+                        draw(ref, source: sources[index], in: rect, context: reference)
                     }
                     if let border = placement.border {
-                        pdf.saveGState()
-                        pdf.setStrokeColor(gray: 0.55, alpha: 1)
-                        pdf.stroke(pdfRect(border, height: sheet.size.height).insetBy(dx: 0.25, dy: 0.25), width: 0.5)
-                        pdf.restoreGState()
+                        for target in [pdf, reference] {
+                            target.saveGState()
+                            target.setStrokeColor(gray: 0.55, alpha: 1)
+                            target.stroke(pdfRect(border, height: sheet.size.height).insetBy(dx: 0.25, dy: 0.25), width: 0.5)
+                            target.restoreGState()
+                        }
                     }
                 }
             }
             for title in sheet.titles {
                 try draw(title, on: sheet.size, page: number + 1, context: pdf)
+                try draw(title, on: sheet.size, page: number + 1, context: reference, tag: false)
             }
+            proof.pixels.append(try pixels(reference))
             progress.completedUnitCount += 1
         }
-        return imagePages
+        return proof
     }
 
     private func pdfRect(_ rect: CGRect, height: CGFloat) -> CGRect {
@@ -98,7 +136,7 @@ struct PrintLayoutRenderer {
         return image
     }
 
-    private func draw(_ title: PrintLayout.Title, on size: CGSize, page: Int, context: CGContext) throws {
+    private func draw(_ title: PrintLayout.Title, on size: CGSize, page: Int, context: CGContext, tag: Bool = true) throws {
         let band = pdfRect(title.band, height: size.height)
         let value = NSAttributedString(string: title.text, attributes: [
             .font: UIFont.systemFont(ofSize: CGFloat(settings.fontSize)), .foregroundColor: UIColor.black
@@ -121,15 +159,16 @@ struct PrintLayoutRenderer {
         context.textMatrix = .identity
         context.textPosition = CGPoint(x: x, y: band.midY - (ascent - descent) / 2)
         context.setTextDrawingMode(.fill)
-        CGPDFContextBeginTag(context, .span, [CGPDFTagProperty.actualText: title.text] as CFDictionary)
+        if tag { CGPDFContextBeginTag(context, .span, [CGPDFTagProperty.actualText: title.text] as CFDictionary) }
         CTLineDraw(line, context)
-        CGPDFContextEndTag(context)
+        if tag { CGPDFContextEndTag(context) }
     }
 
-    func verify(_ sheets: [PrintLayout.Sheet], at url: URL) throws {
+    func verify(_ sheets: [PrintLayout.Sheet], at url: URL, against proof: Proof) throws {
         try PDFProcessor.check(progress)
         try DocumentDisk.verify(url, pages: sheets.count)
-        guard let output = PDFDocument(url: url), !output.isLocked, output.pageCount == sheets.count else {
+        guard proof.pixels.count == sheets.count, let output = PDFDocument(url: url),
+              !output.isLocked, output.pageCount == sheets.count else {
             throw DocumentIssue.write
         }
         for (index, sheet) in sheets.enumerated() {
@@ -141,14 +180,26 @@ struct PrintLayoutRenderer {
                     guard abs(box.width - sheet.size.width) < 0.02, abs(box.height - sheet.size.height) < 0.02
                     else { throw DocumentIssue.write }
                 }
-                var expected = PrintLayout.TextCheck()
+                let actual = try canvas(sheet.size)
+                actual.drawPDFPage(ref)
+                guard try proof.pixels[index].matches(pixels(actual)) else {
+                    throw DocumentIssue("输出第 \(index + 1) 页的画面与排版不符，已停止导出。请核对原件。",
+                                        "Sheet \(index + 1) did not match its layout. Export stopped. Check the source.")
+                }
+                var regions = [(expected: String, selected: String?)]()
+                let separate = sheet.placements.count + sheet.titles.count > 1
+                func selection(_ rect: CGRect) -> String? {
+                    guard separate else { return nil }
+                    return page.selection(for: pdfRect(rect, height: sheet.size.height))?.string
+                }
+                let body = try text(page, limit: 1_000_000)
                 for placement in sheet.placements where !asImage(placement.index) {
                     try PDFProcessor.check(progress)
                     guard let source = document.page(at: placement.index) else { throw DocumentIssue.invalid }
-                    expected.include(try text(source, limit: 100_000))
+                    regions.append((try text(source, limit: 100_000), selection(placement.rect)))
                 }
-                for title in sheet.titles { expected.include(title.text) }
-                guard try expected.matches(text(page, limit: 1_000_000)) else {
+                for title in sheet.titles { regions.append((title.text, selection(title.band))) }
+                guard PrintLayout.TextCheck.matches(body, regions: regions) else {
                     throw DocumentIssue("输出第 \(index + 1) 页的可选文字未通过核对。请检查原件，或选择将正文转为图像。",
                                         "Selectable text did not verify on sheet \(index + 1). Check the source or export the body as images.")
                 }

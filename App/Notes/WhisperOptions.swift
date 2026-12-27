@@ -68,14 +68,10 @@ private enum WhisperModelVerification {
     static func confirm(_ file: URL) async throws {
         let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         let stamp = (file.path, values.fileSize ?? -1, values.contentModificationDate ?? .distantPast)
-        lock.lock()
-        let cached = confirmed
-        lock.unlock()
+        let cached = lock.withLock { confirmed }
         if let cached, cached.path == stamp.0, cached.size == stamp.1, cached.modified == stamp.2 { return }
         try await WhisperModelFile.check(file)
-        lock.lock()
-        confirmed = stamp
-        lock.unlock()
+        lock.withLock { confirmed = stamp }
     }
 }
 

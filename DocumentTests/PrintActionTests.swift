@@ -61,6 +61,7 @@ final class PrintActionTests: XCTestCase {
             stream("0 g 0 0 220 45 re f", attributes: "/Type /XObject /Subtype /Form /BBox [0 0 220 45] /Resources << >>"),
             "<< /FT /Tx /T (Example) /V (Field) >>",
             "<< /Type /OCG /Name (Layer) /Usage << /Print << /PrintState /OFF >> >> >>",
+            stream("<metadata>ITB-FIXTURE-ONLY</metadata>", attributes: "/Type /Metadata /Subtype /XML"),
         ]
         var body = "%PDF-1.7\n"
         var table = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
@@ -174,6 +175,66 @@ final class PrintActionTests: XCTestCase {
                 XCTAssertEqual(failure, .interactive)
             }
         }
+    }
+
+    func testCopiesCannotDetourAroundOriginalCatalogProtection() throws {
+        let folder = try DocumentDisk.job()
+        defer { DocumentDisk.clean(folder) }
+        for root in ["/OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>",
+                     "/AcroForm << /Fields [9 0 R] >>", "/OpenAction << /S /SetOCGState >>",
+                     "/Names << /EmbeddedFiles << /Names [] >> >>"] {
+            let source = folder.appending(path: UUID().uuidString + ".pdf")
+            let input = sample(catalog: root)
+            try input.write(to: source)
+            let pages = try PDFProcessor.inspect(source, name: "fixture")
+            var leaf = try XCTUnwrap(pages.last)
+            leaf.rotation = 90
+            let output = try DocumentDisk.directory(folder.appending(path: UUID().uuidString))
+            for format in [PDFOutput.combined, .split, .compressed, .images, .searchable, .text] {
+                XCTAssertThrowsError(try PDFProcessor.export([leaf], as: format, to: output,
+                                                              progress: Progress(totalUnitCount: 1))) { failure in
+                    guard case PDFProcessor.Failure.covered(1) = failure else {
+                        return XCTFail("Unexpected rewrite failure: \(failure)")
+                    }
+                }
+                XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+                XCTAssertEqual(try Data(contentsOf: source), input)
+            }
+        }
+    }
+
+    func testPrivacyChecksCatalogAndPageMetadataBeforePublishing() throws {
+        let folder = try DocumentDisk.job()
+        defer { DocumentDisk.clean(folder) }
+        let input = folder.appending(path: "metadata.pdf")
+        let output = folder.appending(path: "clean.pdf")
+        let bytes = sample(catalog: "/Metadata 11 0 R", pageKeys: "/Metadata 11 0 R")
+        try bytes.write(to: input)
+        XCTAssertEqual(try PDFPrivacyFile.snapshot(at: input).extendedMetadataCount, 2)
+        let result = try PDFPrivacyFile.scrub(input, removeAnnotations: false, to: output)
+        XCTAssertTrue(result.before.findings.contains { $0.kind == .extendedMetadata && $0.exposed })
+        XCTAssertEqual(try PDFPrivacyFile.snapshot(at: output).extendedMetadataCount, 0)
+        let pdf = try XCTUnwrap(PDFDocument(url: output))
+        XCTAssertTrue(pdf.page(at: 1)?.string?.contains("COVERED SAMPLE") == true)
+        XCTAssertNil(try Data(contentsOf: output).range(of: Data("ITB-FIXTURE-ONLY".utf8)))
+        XCTAssertEqual(try Data(contentsOf: input), bytes)
+    }
+
+    func testPrivacyDetectsNonWidgetFieldsAndDoesNotPublishWithAttachments() throws {
+        let folder = try DocumentDisk.job()
+        defer { DocumentDisk.clean(folder) }
+        let input = folder.appending(path: "files.pdf")
+        let output = folder.appending(path: "clean.pdf")
+        let bytes = sample(catalog: "/AcroForm << /Fields [9 0 R] >> /Names << /EmbeddedFiles << /Names [] >> >>")
+        try bytes.write(to: input)
+        let inspected = try PDFPrivacyFile.snapshot(at: input)
+        XCTAssertTrue(inspected.hasAttachments)
+        XCTAssertEqual(inspected.formFieldCount, 1)
+        for remove in [false, true] {
+            XCTAssertThrowsError(try PDFPrivacyFile.scrub(input, removeAnnotations: remove, to: output))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        }
+        XCTAssertEqual(try Data(contentsOf: input), bytes)
     }
 
     func testRemovingASecondPageMaskDoesNotProduceAShareableCopy() throws {

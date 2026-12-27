@@ -47,18 +47,50 @@
             tap("pdf-toPDF")
             tap("media-arrange")
             tap("up")
+            let first = app.staticTexts["Page 1.png"].firstMatch
+            let second = app.staticTexts["Page 2.png"].firstMatch
+            let swapped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                first.exists && second.exists && second.frame.midY < first.frame.midY
+            }, object: app)
+            wait(for: [swapped], timeout: 8)
+            // Exercise the actual menu choices instead of accepting the two defaults.
+            tap("compose-paper")
+            let letter = app.buttons["Letter"].firstMatch
+            XCTAssertTrue(letter.waitForExistence(timeout: 8))
+            letter.tap()
+            tap("target")
+            let limit = app.buttons["2 MB"].firstMatch
+            XCTAssertTrue(limit.waitForExistence(timeout: 8))
+            limit.tap()
             capture("Order")
             tap("process")
             XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 20))
             let size = app.staticTexts["result-size"].firstMatch
             XCTAssertTrue(size.waitForExistence(timeout: 10))
             XCTAssertFalse(size.label.contains("−0%"))
+            let target = app.staticTexts["result-target"].firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 10))
+            XCTAssertTrue(target.label.filter(\.isNumber).hasPrefix("2000000"))
             capture("Preview")
+            let name = app.textFields["outputName"].firstMatch
+            XCTAssertTrue(name.waitForExistence(timeout: 8))
+            guard let previous = name.value as? String, !previous.isEmpty else { return XCTFail("没有默认文件名") }
+            name.tap()
+            name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count + 1))
+            name.typeText("5320\n")
+            XCTAssertEqual(name.value as? String, "5320")
             tap("save")
             XCTAssertTrue(app.buttons["share"].waitForExistence(timeout: 20))
             capture("Saved")
             tap("done")
             XCTAssertTrue(app.navigationBars["多图转 PDF"].waitForExistence(timeout: 8))
+            let published = app.buttons.matching(identifier: "media-preview")
+                .matching(NSPredicate(format: "label CONTAINS %@", "5320.pdf")).firstMatch
+            if !published.waitForExistence(timeout: 4) || !published.isHittable { app.swipeUp() }
+            XCTAssertTrue(published.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["media-share"].firstMatch.isEnabled)
+            XCTAssertFalse(app.buttons["media-pdf-store"].firstMatch.exists)
+            capture("SavedBatch")
             app.navigationBars["多图转 PDF"].buttons.element(boundBy: 0).tap()
             app.navigationBars["PDF 工具"].buttons.firstMatch.tap()
             tap("tool-工作流")

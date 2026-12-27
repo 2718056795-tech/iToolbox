@@ -35,6 +35,23 @@ final class PDFPrivacyAuditTests: XCTestCase {
         XCTAssertEqual(report.findings.first { $0.kind == .title }?.risk, .medium)
     }
 
+    func testSharedSummaryOmitsMetadataAndFullReportTreatsItAsPlainText() {
+        let report = PDFPrivacyAudit.audit(.init(author: "FixtureAuthor\n![link](outside)",
+                                                title: "<tag> & text", extendedMetadataCount: 2,
+                                                hasAttachments: true))
+        XCTAssertEqual(report.risk, .high)
+        XCTAssertEqual(report.exposedCount, 4)
+        let summary = report.markdown(includingValues: false)
+        XCTAssertFalse(summary.contains("FixtureAuthor"))
+        XCTAssertFalse(summary.contains("outside"))
+        XCTAssertTrue(summary.contains("2 处"))
+        XCTAssertTrue(summary.contains("检测到附件结构"))
+        XCTAssertTrue(report.markdown.contains("FixtureAuthor"))
+        XCTAssertFalse(report.markdown.contains("!["))
+        XCTAssertFalse(report.markdown.contains("<tag>"))
+        XCTAssertFalse(report.markdown.contains("\n!"))
+    }
+
     func testScrubSummaryCountsOnlyFieldsThatDisappeared() {
         let before = PDFPrivacyAudit.Snapshot(
             author: "财务", title: "季度说明", creator: "Pages",

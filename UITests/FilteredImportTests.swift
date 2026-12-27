@@ -104,6 +104,32 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertTrue(row("已生成 1 个文件", in: app).exists)
         XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
         capture("ImagesToPDF")
+
+        // Start with an existing quick export, then publish from the editor.
+        // The source row must keep the Files name and the parent must offer
+        // the published file when the editor closes.
+        let arrange = app.buttons["media-arrange"].firstMatch
+        for _ in 0..<3 where !arrange.isHittable { app.swipeDown() }
+        XCTAssertTrue(arrange.isHittable)
+        arrange.tap()
+        XCTAssertTrue(waitForRow(name, in: app, timeout: 15).exists)
+        let process = app.buttons["process"].firstMatch
+        XCTAssertTrue(process.waitForExistence(timeout: 10))
+        process.tap()
+        let output = app.textFields["outputName"].firstMatch
+        XCTAssertTrue(output.waitForExistence(timeout: 20))
+        guard let base = output.value as? String, !base.isEmpty else { return XCTFail("预览未提供默认 PDF 文件名") }
+        let save = app.buttons["save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout: 20))
+        app.buttons["done"].firstMatch.tap()
+        let stored = app.descendants(matching: .any)["media-pdf-stored"].firstMatch
+        if !stored.waitForExistence(timeout: 5) || !stored.isHittable { app.swipeUp() }
+        XCTAssertTrue(stored.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForRow(base + ".pdf", in: app, timeout: 10).exists)
+        XCTAssertFalse(row("图片合集.pdf", in: app).exists)
+        XCTAssertTrue(app.buttons["media-share"].firstMatch.exists)
     }
 
     @MainActor
@@ -170,7 +196,23 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertFalse(row("长图.png", in: app).exists)
         XCTAssertFalse(app.buttons["document-files"].firstMatch.exists)
         capture("JPEG")
-
+        let prefix = app.textFields["pdf-images-name"].firstMatch
+        if !prefix.isHittable { app.swipeDown() }
+        XCTAssertTrue(prefix.waitForExistence(timeout: 10))
+        prefix.tap()
+        prefix.typeText("5301\n")
+        if !store.isHittable { app.swipeUp() }
+        XCTAssertTrue(store.waitForExistence(timeout: 10) && store.isHittable)
+        store.tap()
+        XCTAssertTrue(waitForRow("已存入本地副本", in: app, timeout: 15).exists)
+        if !row("5301-002.jpg", in: app).exists { app.swipeUp() }
+        for filename in ["5301-001.jpg", "5301-002.jpg"] {
+            let preview = app.buttons.matching(identifier: "media-preview")
+                .matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
+            XCTAssertTrue(preview.waitForExistence(timeout: 8), filename)
+        }
+        XCTAssertFalse(row("第001页.jpg", in: app).exists)
+        XCTAssertTrue(share.exists)
     }
 
     @MainActor
