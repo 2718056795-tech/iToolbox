@@ -433,7 +433,11 @@ final class FileImportTests: XCTestCase {
                 capture("Selected")
                 open.tap()
             } else if !singleSelection {
-                return fail("选中 \(filename) 后系统「打开」按钮不可操作")
+                // A thumbnail tap can close Files and finish the import before
+                // Open becomes hittable. The later checks still require the document.
+                guard result.exists || ready(result, timeout: 8) else {
+                    return fail("选中 \(filename) 后系统「打开」按钮不可操作")
+                }
             }
         }
 
