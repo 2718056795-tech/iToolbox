@@ -136,7 +136,11 @@ enum LibrarySearch {
         let ext = url.pathExtension.lowercased()
         guard ["txt", "docx", "md", "markdown", "pdf"].contains(ext) else { return .unsupported }
         guard url.isFileURL else { throw Failure.unavailable }
-        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        // The same URL may already have been searched. Foundation can keep the
+        // previous fileSizeKey after the file is replaced with shorter bytes.
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        let info = try fresh.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize, size > 0 else {
             throw Failure.unavailable
         }

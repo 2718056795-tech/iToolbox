@@ -35,8 +35,10 @@ enum DocumentMarkdown {
         case "txt", "md", "markdown", "json", "tsv", "csv": megabytes = 4
         default: throw Failure("请选择 PDF、DOCX、TXT、Markdown、JSON、CSV 或 TSV 文件。")
         }
-        guard url.isFileURL,
-              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+        guard url.isFileURL else { throw Failure("无法读取本地文件。") }
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        guard let info = try? fresh.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               info.isRegularFile == true, let size = info.fileSize else { throw Failure("无法读取本地文件。") }
         guard size <= megabytes * 1024 * 1024 else {
             throw Failure("此类文件最多支持 \(megabytes) MB，请先拆分文件。")

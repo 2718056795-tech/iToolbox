@@ -145,6 +145,7 @@ final class LibraryFilesTests: XCTestCase {
         XCTAssertTrue(excerpt.contains("第 52 ⻚"))
         try Data("第 52 页".utf8).write(to: item.url)
         let report = try LibrarySearch.search([item], query: "⻚", scope: .contents)
+        XCTAssertEqual(report.unreadable, 0)
         XCTAssertEqual(report.hits.count, 1)
         XCTAssertEqual(try String(contentsOf: item.url, encoding: .utf8), "第 52 页")
     }
