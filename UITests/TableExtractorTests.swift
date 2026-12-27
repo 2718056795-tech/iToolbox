@@ -304,7 +304,9 @@ final class TableExtractorTests: XCTestCase {
         reveal(cell)
         cell.tap()
         let alert = app.alerts.firstMatch
-        let editor = controls["table-cell-editor"].firstMatch
+        // The enclosing sheet can inherit the same identifier. Only the
+        // TextView owns the keyboard even after tapping its visible wrapper.
+        let editor = app.textViews["table-cell-editor"].firstMatch
         let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             alert.exists || editor.exists
         }, object: app)
@@ -312,8 +314,10 @@ final class TableExtractorTests: XCTestCase {
         let sheet = editor.exists
         if largeText { XCTAssertTrue(sheet) }
         let field = sheet ? editor : alert.textFields.firstMatch
+        XCTAssertTrue(field.isHittable)
         field.tap()
         field.typeText("99")
+        XCTAssertTrue((field.value as? String)?.contains("99") == true)
         let confirm = sheet ? app.navigationBars.buttons["确定"].firstMatch : alert.buttons["确定"].firstMatch
         if largeText {
             let bar = app.navigationBars["第 1 行 · 第 1 列"].firstMatch

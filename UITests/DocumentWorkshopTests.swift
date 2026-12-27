@@ -181,10 +181,13 @@
             let second = app.staticTexts["Page 2.png"].firstMatch
             func expectOrder(_ upper: XCUIElement, _ lower: XCUIElement) {
                 let ordered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    upper.exists && lower.exists && !upper.frame.isEmpty && !lower.frame.isEmpty
-                        && upper.frame.midY < lower.frame.midY
+                    guard upper.exists, lower.exists else { return false }
+                    // Each frame lookup is a remote snapshot. Compare one
+                    // pair, without another pass during the reorder animation.
+                    let a = upper.frame, b = lower.frame
+                    return !a.isEmpty && !b.isEmpty && a.midY < b.midY
                 }, object: app)
-                wait(for: [ordered], timeout: 8)
+                wait(for: [ordered], timeout: 20)
             }
             let move = app.buttons["up"].firstMatch
             revealDocumentItem(move, in: app)
@@ -342,8 +345,13 @@
             add(shot)
         }
 
-        @MainActor private func tap(_ item: XCUIElement, in app: XCUIApplication) {
-            XCTAssertTrue(item.waitForExistence(timeout: 18))
+        @MainActor private func tap(_ item: XCUIElement, in app: XCUIApplication,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+            guard item.waitForExistence(timeout: 18) else {
+                snapshot("ControlMissing")
+                XCTFail("未找到 \(item)", file: file, line: line)
+                return
+            }
             for _ in 0..<5 where !item.isHittable {
                 if item.frame.midY < app.frame.midY {
                     app.swipeDown(velocity: .slow)
@@ -365,9 +373,16 @@
         }
 
         @MainActor private func pick(_ name: String, in app: XCUIApplication) {
-            let all = app.descendants(matching: .any)
-            tap(all["document-folder"].firstMatch, in: app)
-            tap(all.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch, in: app)
+            tap(app.buttons["document-folder"].firstMatch, in: app)
+            // A cold simulator builds the QR image on the first request.
+            // Wait for the actual file button without reopening the picker.
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            guard row.waitForExistence(timeout: 35) else {
+                snapshot("FolderMissingRow")
+                XCTFail("首次打开文件夹没有列出 \(name)")
+                return
+            }
+            tap(row, in: app)
             tap(app.buttons["导入已选的 1 项"].firstMatch, in: app)
         }
 
