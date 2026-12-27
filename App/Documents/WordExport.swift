@@ -38,15 +38,20 @@ enum WordExport {
                         try PDFProcessor.check(progress)
                         try PDFWordVisibility.checkOverlays(page, index: index)
                         if mode == .mixed {
+                            var askedForProof = false
                             let native = try PDFTextVisibility.useNativeText(page) {
-                                try clipProof.isUnchanged(page)
+                                askedForProof = true
+                                return try clipProof.isUnchanged(page)
                             }
                             guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref, transparent: native) else {
                                 throw PDFProcessor.Failure.render(index + 1)
                             }
                             let points = try PageEngine.dimensions(page)
                             var lines = native ? try PDFWordLines.read(page, points: points) ?? [] : []
-                            if lines.isEmpty, page.numberOfCharacters > 0 {
+                            // Recover only when the scanner stopped at a clip
+                            // or ink proof. Paint that covers a glyph still
+                            // keeps the whole page as an image.
+                            if !native, askedForProof, lines.isEmpty, page.numberOfCharacters > 0 {
                                 lines = try clipProof.visibleText(page, points: points)
                             }
                             try PDFProcessor.check(progress)

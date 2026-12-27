@@ -66,12 +66,20 @@ final class PDFWordClipProof {
               views.withoutText != decoded else { return [] }
         let position = original.index(for: page)
         guard (0..<original.pageCount).contains(position),
+              let opened = try index.replacingSingleStream(encodedLength: input.length,
+                                                           flate: input.flate, with: views.unclipped),
+              let openDoc = PDFDocument(data: opened), openDoc.pageCount == original.pageCount,
+              let unclipped = openDoc.page(at: position)?.pageRef,
               let bytes = try index.replacingSingleStream(encodedLength: input.length,
                                                           flate: input.flate, with: views.withoutText),
               let doc = PDFDocument(data: bytes), doc.pageCount == original.pageCount,
               let noText = doc.page(at: position)?.pageRef else { return [] }
-        defer { withExtendedLifetime(doc) {} }
-        return try PDFWordClipInk.keepingVisible(lines, on: page, withoutText: noText)
+        defer {
+            withExtendedLifetime(openDoc) {}
+            withExtendedLifetime(doc) {}
+        }
+        let kept = try PDFWordClipInk.keepingVisible(lines, on: page, unclipped: unclipped, withoutText: noText)
+        return kept.count == lines.count ? kept : []
     }
 
     private func compare(_ page: PDFPage) throws -> Bool {

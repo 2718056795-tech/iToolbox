@@ -26,6 +26,23 @@ final class WordVisibleRecoveryTests: XCTestCase {
         XCTAssertTrue(xml.contains("<w:t"))
     }
 
+    func testInsetPageClipStillExportsVisibleText() throws {
+        let body = """
+        q 0.01 0 320.38 180.2 re W n
+        BT /F1 18 Tf 24 120 Td (VISIBLE) Tj ET
+        BT /F1 14 Tf 24 80 Td (17.25) Tj ET
+        Q
+        """
+        let folder = try DocumentDisk.job()
+        defer { DocumentDisk.clean(folder) }
+        let file = folder.appending(path: "inset-clip.pdf")
+        try pdf(body).write(to: file)
+        let xml = try mixed(file)
+        XCTAssertTrue(xml.contains("VISIBLE"))
+        XCTAssertTrue(xml.contains("17.25"))
+        XCTAssertTrue(xml.contains("<w:t"))
+    }
+
     func testInvisibleRenderingModeStillKeepsThePageImage() throws {
         let body = "BT /F1 18 Tf 3 Tr 24 120 Td (SECRET) Tj ET"
         let folder = try DocumentDisk.job()
