@@ -119,12 +119,18 @@ struct LibraryBatchPreview: View {
     @Environment(\.dismiss) private var dismiss
     let batch: DocumentRecord
     @State private var quick: URL?
+    @State private var wordSheet: WordSheet?
     @State private var error: String?
 
     var body: some View {
         NavigationStack {
             List(batch.entries) { file in
                 Button {
+                    if file.url.pathExtension.lowercased() == "docx" {
+                        wordSheet = WordSheet(url: file.url)
+                        library.change(file.id, .opened(Date()))
+                        return
+                    }
                     guard QLPreviewController.canPreview(file.url as NSURL) else {
                         error = tr("无法预览此格式，可直接分享文件。", "Preview unavailable. You can share this file.")
                         return
@@ -153,6 +159,7 @@ struct LibraryBatchPreview: View {
                 }
             }
             .quickLookPreview($quick)
+            .sheet(item: $wordSheet) { WordFullscreen(url: $0.url) }
             .problem($error)
         }
     }

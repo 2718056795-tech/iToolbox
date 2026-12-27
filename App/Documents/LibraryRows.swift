@@ -53,7 +53,10 @@ private struct LibraryRow: View {
     var body: some View {
         HStack(alignment: grid ? .top : .center, spacing: 4) {
             Button {
-                if file.url.isPDF {
+                if file.url.pathExtension.lowercased() == "docx" {
+                    library.preview = hit
+                    library.change(file.id, .opened(Date()))
+                } else if file.url.isPDF {
                     library.preview = hit
                 } else if QLPreviewController.canPreview(file.url as NSURL) {
                     library.quick = file.url

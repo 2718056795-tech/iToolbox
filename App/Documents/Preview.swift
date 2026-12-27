@@ -158,6 +158,7 @@ struct ResultPreview: View {
     @State private var exportingTree = false
     @State private var treeSaved = false
     @State private var quick: URL?
+    @State private var wordSheet: WordSheet?
     @State private var published: DocumentRecord?
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -282,7 +283,7 @@ struct ResultPreview: View {
             }
             if files.count == 1, let source = product.baseline, source.isPDF, let file = files.first,
                file.pathExtension.lowercased() == "docx" {
-                WordComparison(source: source, output: file, quick: $quick)
+                WordComparison(source: source, output: file, quick: $quick, mixed: product.quality != nil)
             } else if let report = product.barcodes {
                 BarcodeResults(report: report)
             } else if files.count == 1, let file = files.first, file.isPDF {
@@ -291,7 +292,9 @@ struct ResultPreview: View {
             } else {
                 List(Array(files.enumerated()), id: \.element) { index, file in
                     Button {
-                        if QLPreviewController.canPreview(file as NSURL) {
+                        if file.pathExtension.lowercased() == "docx" {
+                            wordSheet = WordSheet(url: file)
+                        } else if QLPreviewController.canPreview(file as NSURL) {
                             quick = file
                         } else {
                             error = tr("系统无法预览此格式，可保存副本后分享。", "Preview unavailable. Save and share a copy.")
@@ -368,6 +371,7 @@ struct ResultPreview: View {
             }
         }
         .quickLookPreview($quick)
+        .sheet(item: $wordSheet) { WordFullscreen(url: $0.url, mixed: product.quality != nil) }
         .problem($error)
     }
 }

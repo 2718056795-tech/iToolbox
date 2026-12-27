@@ -61,7 +61,13 @@ struct LocalCopiesView: View {
         }
         .sheet(item: $library.selection) { request in Composer(launch: request).environment(library) }
         .sheet(item: $library.viewing) { batch in LibraryBatchPreview(batch: batch) }
-        .sheet(item: $library.preview) { hit in LibraryPDFPreview(hit: hit) }
+        .sheet(item: $library.preview) { hit in
+            if hit.file.url.pathExtension.lowercased() == "docx" {
+                WordFullscreen(url: hit.file.url)
+            } else {
+                LibraryPDFPreview(hit: hit)
+            }
+        }
         .quickLookPreview($library.quick)
         .sheet(item: $library.editing) { file in LibraryTagEditor(file: file) }
         .sheet(isPresented: $choosingTag) { tagPicker }

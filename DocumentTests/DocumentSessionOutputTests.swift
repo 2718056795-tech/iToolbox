@@ -31,19 +31,10 @@ final class DocumentSessionOutputTests: XCTestCase {
         XCTFail("Expired job still present", file: file, line: line)
     }
 
+    // End the async recovery frame (including copies held by XCTest and the
+    // retry closures) before checking that no preview retained the checkpoint.
     @MainActor
-    func testOddOnlyRetryAndPageExtractionDoNotReleaseSkippedScan() async throws {
-        let root = try DocumentDisk.job()
-        let session = DocumentSession()
-        defer { session.finish(); DocumentDisk.clean(root) }
-        let inputs = try await scans(2, in: session)
-        let skipped = try Data(contentsOf: inputs[1])
-        var odd = DocumentStep(tool: .oddEven)
-        odd.layout.parity = .odd
-        var blank = DocumentStep(tool: .insertBlank)
-        blank.layout.insertion = .before
-        blank.layout.page = 23
-        let recipe = Recipe(name: "Select", steps: [.init(tool: .compose), odd, blank, .init(tool: .pages)])
+    private func retryTwice(_ recipe: Recipe, _ inputs: [URL], in session: DocumentSession) async throws -> URL {
         var failure: Recipe.Interruption?
         session.process { folder, progress in
             try await recipe.run(inputs, folder: folder, progress: progress)
@@ -73,7 +64,24 @@ final class DocumentSessionOutputTests: XCTestCase {
             await session.work?.value
             try DocumentDisk.verify(checkpoint, pages: 1)
         }
-        failure = nil
+        XCTAssertFalse(session.preview?.jobs.contains(where: { $0.contains(checkpoint) }) ?? true)
+        return checkpoint
+    }
+
+    @MainActor
+    func testOddOnlyRetryAndPageExtractionDoNotReleaseSkippedScan() async throws {
+        let root = try DocumentDisk.job()
+        let session = DocumentSession()
+        defer { session.finish(); DocumentDisk.clean(root) }
+        let inputs = try await scans(2, in: session)
+        let skipped = try Data(contentsOf: inputs[1])
+        var odd = DocumentStep(tool: .oddEven)
+        odd.layout.parity = .odd
+        var blank = DocumentStep(tool: .insertBlank)
+        blank.layout.insertion = .before
+        blank.layout.page = 23
+        let recipe = Recipe(name: "Select", steps: [.init(tool: .compose), odd, blank, .init(tool: .pages)])
+        let checkpoint = try await retryTwice(recipe, inputs, in: session)
         try await assertRemoved([checkpoint])
         let book = try XCTUnwrap(session.preview?.book)
         let map = try XCTUnwrap(session.preview?.pageSources)

@@ -37,7 +37,7 @@ enum OfficeText {
 
     /// Only read one exact member into memory. Never follow a path or use
     /// any archive-provided name as a destination in the filesystem.
-    static func archiveMember(_ data: Data, name: String) throws -> Data {
+    static func archiveMember(_ data: Data, name: String, limit maximum: Int = 8 * 1024 * 1024) throws -> Data {
         let part = Data(name.utf8)
         // Bounds are checked on the whole fixed header before reading any fields within it.
         func u16(_ p: Int) -> Int { Int(data[p]) | Int(data[p + 1]) << 8 }
@@ -72,7 +72,7 @@ enum OfficeText {
               local + 30 <= directory, u32(local) == 0x04034b50,
               u16(local + 6) == flags, u16(local + 8) == method,
               u16(local + 26) == part.count else { throw invalid }
-        guard size <= 8 * 1024 * 1024 else { throw limit }
+        guard size <= maximum else { throw limit }
         // Bit 3 indicates a trailing data descriptor instead of sizes in the local header.
         if flags & 8 == 0 {
             guard u32(local + 14) == checksum, u32(local + 18) == compressed,

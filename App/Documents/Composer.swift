@@ -26,7 +26,14 @@ import VisionKit
 enum DocumentJobScope {
     // Products created by async engines keep their job even when presented
     // independently of session.preview (for example a table export).
-    @TaskLocal static var current: DocumentJob?
+    // Child tasks can inherit a task-local long after a conversion returns.
+    // Only the writer and the products it returns should own a directory.
+    final class Scope: @unchecked Sendable {
+        weak var job: DocumentJob?
+        init(_ job: DocumentJob) { self.job = job }
+    }
+    @TaskLocal static var scope: Scope?
+    static var current: DocumentJob? { scope?.job }
 }
 
 @MainActor @Observable final class DocumentSession {
@@ -93,7 +100,7 @@ enum DocumentJobScope {
                 let folder = try DocumentDisk.job()
                 pending = folder
                 let job = DocumentJob(folder)
-                let value = try await DocumentJobScope.$current.withValue(job) {
+                let value = try await DocumentJobScope.$scope.withValue(.init(job)) {
                     try await operation(folder, progress)
                 }
                 try PDFProcessor.check(progress)

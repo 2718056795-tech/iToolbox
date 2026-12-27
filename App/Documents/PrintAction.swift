@@ -41,7 +41,7 @@ struct PrintAction: View {
                     .accessibilityHint(available ? hint : PrintActionFailure.unavailable.notice)
                     .accessibilityIdentifier("document-print-preview")
                 }
-                .background(PrintButtonAnchor(session: session).allowsHitTesting(false))
+                .background(PrintButtonAnchor(session: session).allowsHitTesting(false).accessibilityHidden(true))
                 .alert(tr("无法打印", "Unable to Print"), isPresented: Binding(
                     get: { session.failure != nil },
                     set: { if !$0 { session.dismissFailure() } }
@@ -53,19 +53,24 @@ struct PrintAction: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     if available {
-                        Button { session.start(url) } label: {
-                            HStack {
-                                Label(title, systemImage: "printer")
-                                Spacer()
-                                if session.busy { ProgressView() }
-                            }.frame(minHeight: 44).contentShape(Rectangle())
+                        // Keep the popover's UIView out of the button's accessibility
+                        // subtree. Otherwise a noninteractive "Other" can shadow it.
+                        ZStack {
+                            Button { session.start(url) } label: {
+                                HStack {
+                                    Label(title, systemImage: "printer")
+                                    Spacer()
+                                    if session.busy { ProgressView() }
+                                }.frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(session.busy)
+                            .accessibilityLabel(title)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("document-print-preview")
+                            .accessibilityHint(hint)
                         }
-                        .buttonStyle(.borderless)
-                        .disabled(session.busy)
-                        .background(PrintButtonAnchor(session: session).allowsHitTesting(false))
-                        .accessibilityIdentifier("document-print-preview")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityHint(hint)
+                        .background(PrintButtonAnchor(session: session).allowsHitTesting(false).accessibilityHidden(true))
                     }
                     if let failure = available ? session.failure : .unavailable {
                         Label(failure.notice, systemImage: "info.circle")
@@ -87,6 +92,8 @@ private struct PrintButtonAnchor: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
         session.anchor = view
         return view
     }

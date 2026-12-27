@@ -69,6 +69,15 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.hasSuffix("</w:sectPr></w:body></w:document>"))
         XCTAssertTrue(doc.contains(#"<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>"#))
         XCTAssertEqual(doc.components(separatedBy: #"w:orient="portrait""#).count - 1, 3)
+        let readback = try WordProof(bytes)
+        XCTAssertEqual(readback.pages.map(\.size), [portrait, CGSize(width: 792, height: 612), portrait, portrait])
+        XCTAssertEqual(readback.pages[0].lines.first?.runs.first?.text, title.text)
+        XCTAssertEqual(readback.pages[0].lines.first?.runs.first?.bold, true)
+        XCTAssertEqual(readback.pages[3].lines.first?.runs.first?.text, "Body")
+        XCTAssertEqual(readback.pages[0].drawings.map(\.frame), [banner.rect, logo.rect])
+        XCTAssertEqual(readback.pages[1].drawings.first?.frame, rule.rect)
+        XCTAssertEqual(try readback.picture(XCTUnwrap(readback.pages[0].drawings.last?.part)), orange)
+        XCTAssertThrowsError(try WordProof(bytes.dropLast(2)))
     }
 
     func testEditableTableReadingOrderGapsAndAmounts() throws {
@@ -82,6 +91,11 @@ final class WordLayoutTests: XCTestCase {
         try WordDocument.write(to: url) { try $0.append(mixed: page) }
         let doc = try xml(Data(contentsOf: url))
         XCTAssertEqual(doc.components(separatedBy: "<w:tbl>").count - 1, 1)
+        let grid = try XCTUnwrap(WordProof(Data(contentsOf: url)).pages.first)
+        let columns = grid.lines.filter { ["Item", "Qty", "Amount"].contains($0.runs.first?.text ?? "") }
+        XCTAssertEqual(columns.count, 3)
+        XCTAssertEqual(Set(columns.map(\.y)).count, 1)
+        XCTAssertEqual(Set(columns.map(\.column)).count, 3)
         XCTAssertEqual(doc.components(separatedBy: "<w:tr>").count - 1, 3)
         XCTAssertEqual(doc.components(separatedBy: "<w:tc>").count - 1, 9)
         XCTAssertTrue(doc.contains(#"<w:tblLayout w:type="fixed"/>"#))

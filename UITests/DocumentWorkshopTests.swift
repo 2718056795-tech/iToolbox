@@ -242,7 +242,7 @@
             capture("Flows")
         }
 
-        /// Quick Look can still be displaying its spinner when the share
+        /// The DOCX readback can still be displaying its spinner when the share
         /// button is enabled. Require the synthetic first page on screen.
         /// The filename, segmented control and navigation bar cannot pass.
         @MainActor private func renderedPage(named name: String, ledger: Bool) throws {
@@ -281,7 +281,7 @@
             try checkWordPreview(ledger: false)
         }
 
-        /// Capture the real Quick Look render on both sides of publication.
+        /// Capture the DOCX readback on both sides of publication.
         /// The independent reader also verifies the two-tone logo in the
         /// preview region of each screen.
         @MainActor func testWordShowsLedgerPictureBeforeAndAfterSaving() throws {

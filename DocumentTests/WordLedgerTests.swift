@@ -56,6 +56,28 @@ final class WordLedgerTests: XCTestCase {
     }
 
     #if DEBUG
+    func testWordPreviewCanReopenWithoutTheSourcePDF() throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        let source = root.appending(path: "input.pdf")
+        try LedgerFixture.make().write(to: source)
+        let result = try WordExport.convert([source], mode: .mixed, into: root, progress: Progress(totalUnitCount: 1))
+        let output = try XCTUnwrap(result.files.first)
+        let original = try Data(contentsOf: output)
+        try FileManager.default.removeItem(at: source)
+        let proof = try WordProofRender(output)
+        defer { withExtendedLifetime(proof) {} }
+        let pdf = try XCTUnwrap(PDFDocument(url: proof.url))
+        XCTAssertEqual(pdf.pageCount, 1)
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertEqual(page.bounds(for: .mediaBox).size, CGSize(width: 595, height: 842))
+        let text = try XCTUnwrap(page.string)
+        for marker in ["SAMPLE", "000123", "17.25", "135.60", "ARCHIVE"] {
+            XCTAssertTrue(text.contains(marker), marker)
+        }
+        XCTAssertEqual(try Data(contentsOf: output), original)
+    }
+
     func testEditableA4WithSoftMaskAmountsAndFooter() throws {
         let root = try DocumentDisk.job()
         defer { DocumentDisk.clean(root) }
