@@ -304,7 +304,10 @@ final class CADAndOpticsTests: XCTestCase {
         let prescriptionCenter = prescription.coordinate(withNormalizedOffset: center)
         let apertureCenter = aperture.coordinate(withNormalizedOffset: center)
         XCTAssertTrue(prescription.isHittable && prescription.isSelected)
-        prescriptionCenter.press(forDuration: 0.1, thenDragTo: apertureCenter)
+        // The system segmented control commits the new column when the drag
+        // ends on the destination segment. A short lift can leave 处方 selected.
+        prescriptionCenter.press(forDuration: 0.2, thenDragTo: apertureCenter,
+                                 withVelocity: .slow, thenHoldForDuration: 0.3)
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", radii),
                                              object: item)], timeout: 12)
         XCTAssertTrue(aperture.isSelected)
@@ -315,7 +318,8 @@ final class CADAndOpticsTests: XCTestCase {
         capture("OpticsGlassAperture")
 
         XCTAssertTrue(aperture.isHittable && prescription.isHittable)
-        apertureCenter.press(forDuration: 0.1, thenDragTo: prescriptionCenter)
+        apertureCenter.press(forDuration: 0.2, thenDragTo: prescriptionCenter,
+                             withVelocity: .slow, thenHoldForDuration: 0.3)
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value),
                                              object: item)], timeout: 12)
         XCTAssertTrue(prescription.isSelected)
