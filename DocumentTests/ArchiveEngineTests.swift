@@ -178,7 +178,8 @@ final class ArchiveEngineTests: XCTestCase {
         defer { DocumentDisk.clean(job) }
         let target = try DocumentDisk.directory(job.appending(path: "out"))
         let zip = try archive([("one/a.txt", "good")], in: job)
-        let progress = CancelAfterFirst(totalUnitCount: 2)
+        let progress = CancelAfterFirst()
+        progress.totalUnitCount = 2
         XCTAssertThrowsError(try ArchiveEngine.unpack([zip, zip], into: target, progress: progress)) {
             XCTAssertTrue($0 is CancellationError)
         }
