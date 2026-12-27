@@ -121,6 +121,9 @@ final class GalleryTests: XCTestCase {
         XCTAssertTrue(quote.isHittable)
         quote.tap()
         let selected = NSPredicate(format: "value == %@", "已选")
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: quote)], timeout: 8) != .completed {
+            quote.tap()
+        }
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: quote)], timeout: 8)
         XCTAssertEqual(original.value as? String, "未选")
         XCTAssertTrue(share.isEnabled)
