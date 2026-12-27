@@ -50,8 +50,13 @@ enum PDFWordArtwork {
                 $0.properties.isIdeographic || (0x3000...0x30ff).contains($0.value)
                     || (0xac00...0xd7af).contains($0.value) || (0xff01...0xff60).contains($0.value)
             }
-            let inkBox = fullWidth ? box : bitmap.coverage(box, paint: paint, size: line.fontSize,
-                                                           characters: line.text.count)
+            let inkBox: Box
+            if fullWidth {
+                inkBox = box
+            } else {
+                guard let recovered = bitmap.coverage(box, paint: paint, line: line) else { continue }
+                inkBox = recovered
+            }
             guard bitmap.hasVisibleEnding(line, in: box, recovered: inkBox, paint: paint,
                                           fullWidth: fullWidth) else { continue }
             edits.append((inkBox, paint))
@@ -282,23 +287,58 @@ enum PDFWordArtwork {
             return result
         }
 
-        /// Walk to the next gap between words, not the next empty pixel
-        /// column. Never cross a vertical rule or a different ink color.
-        func coverage(_ box: Box, paint: Palette, size: CGFloat, characters: Int) -> Box {
-            let em = min(CGFloat(width), max(CGFloat(box.y.count), size * sx))
+        /// Count separate projections of strong ink. Antialiasing alone can
+        /// bridge two letters. Once the run is accounted for, an isolated
+        /// mark beyond its bounds cannot be claimed as another character.
+        func inkGroups(_ box: Box, paint: Palette) -> Int {
+            let contrast = paint.ink.distance(to: paint.paper)
+            var count = 0
+            var previous = false
+            for x in box.x {
+                let ink = box.y.contains { y in
+                    pixels[y * width + x].distance(to: paint.paper) * 2 >= contrast
+                }
+                if ink && !previous { count += 1 }
+                previous = ink
+            }
+            return count
+        }
+
+        /// Recover missing glyphs from the leading side first. Never take
+        /// part of a detached graphic, or retype a run joined to artwork
+        /// that cannot be separated from its ink.
+        func coverage(_ box: Box, paint: Palette, line: WordLine) -> Box? {
+            let em = min(CGFloat(width), max(CGFloat(box.y.count), line.fontSize * sx))
+            let characters = line.text.count
             let limit = min(width, Int(ceil(em * min(8, CGFloat(characters)))))
+            let strokeLimit = Int(ceil(em))
             let gap = min(width, max(2, Int(ceil(em * 0.38))))
-            func extend(_ start: Int, step: Int) -> Int {
+            let contrast = paint.ink.distance(to: paint.paper)
+            var remaining: Int?
+            func extend(_ start: Int, step: Int) -> Int? {
                 var last = start
+                var accepted = start
+                var connected = box.y.contains { pixels[$0 * width + start].distance(to: paint.paper) > 4 }
+                var span = 0
+                var top = box.y.upperBound, bottom = box.y.lowerBound
+                // Check the island's full extent even if it ends at the
+                // page edge. A sloping shaft can cross many scanlines.
+                func isLongStroke() -> Bool {
+                    span * 2 >= strokeLimit && span >= 2 * (bottom - top)
+                }
                 var x = start + step
-                while x >= 0 && x < width && abs(x - start) <= limit && abs(x - last) <= gap {
+                while x >= 0 && x < width && abs(x - last) <= gap {
                     var marks = 0
                     for y in box.y {
                         let p = pixels[y * width + x]
                         let delta = p.distance(to: paint.paper)
                         if delta <= 4 { continue }
-                        guard p.isBlend(paint.paper, paint.ink, fraction: delta,
-                                        scale: paint.ink.distance(to: paint.paper)) else { return last }
+                        guard abs(x - start) <= limit,
+                              p.isBlend(paint.paper, paint.ink, fraction: delta, scale: contrast) else {
+                            return connected && span > 0 ? nil : accepted
+                        }
+                        top = min(top, y)
+                        bottom = max(bottom, y + 1)
                         marks += 1
                     }
                     // PDFKit can give the exact cap height. The stems of
@@ -310,12 +350,35 @@ enum PDFWordArtwork {
                        pixels[(box.y.upperBound + 1) * width + x].distance(to: paint.paper) > 4 {
                         break
                     }
-                    if marks > 0 { last = x }
+                    if marks > 0 {
+                        if span == 0 && !connected {
+                            if remaining == nil {
+                                let glyphs = line.text.lazy.filter { !$0.isWhitespace }.count
+                                remaining = glyphs - inkGroups(box, paint: paint)
+                            }
+                            guard let available = remaining, available > 0 else { return accepted }
+                            remaining = available - 1
+                        }
+                        span += 1
+                        if span > strokeLimit { return connected ? nil : accepted }
+                        last = x
+                    } else {
+                        if isLongStroke() { return connected ? nil : accepted }
+                        accepted = last
+                        connected = false
+                        span = 0
+                        top = box.y.upperBound
+                        bottom = box.y.lowerBound
+                        if abs(x - start) >= limit { break }
+                    }
                     x += step
                 }
+                if isLongStroke() { return connected ? nil : accepted }
                 return last
             }
-            return Box(x: extend(box.x.lowerBound, step: -1)..<(extend(box.x.upperBound - 1, step: 1) + 1), y: box.y)
+            guard let left = extend(box.x.lowerBound, step: -1),
+                  let right = extend(box.x.upperBound - 1, step: 1) else { return nil }
+            return Box(x: left..<(right + 1), y: box.y)
         }
 
         /// Only replace uniform, visible fills. A stroke-only rectangle may

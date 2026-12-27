@@ -583,6 +583,25 @@ def word_output():
 
 
 @check
+def word_bands():
+    with ZipFile(root/"bands.docx") as archive:
+        assert archive.testzip() is None
+    doc = Document(root/"bands.docx")
+    table, = doc.tables
+    assert len(table.columns) == 2 and len(table.rows) == 5
+    assert [cell.text for cell in table.rows[2].cells] == ["ITEM", "TOTAL"]
+    assert not table._tbl.xpath(".//w:tcPr/w:shd")
+    footer = "".join(p.text for p in doc.sections[0].footer.paragraphs)
+    assert "".join(footer.split()) == "FORM08"
+    table.cell(2, 1).text = "REVISED"
+    modified = BytesIO()
+    doc.save(modified)
+    reopened = Document(modified)
+    assert reopened.tables[0].cell(2, 1).text == "REVISED"
+    assert reopened.tables[0].cell(3, 1).text == "56.25"
+
+
+@check
 def word_table():
     path = root/"reviewed.docx"
     with ZipFile(path) as z:

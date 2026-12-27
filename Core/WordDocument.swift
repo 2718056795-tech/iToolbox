@@ -274,16 +274,27 @@ enum WordDocument {
                 <w:ftr xmlns:w="\(word)">
                 """
             if layout.footerRows.isEmpty { xml += spacer(20) }
-            for row in layout.footerRows {
+            for (row, placement) in zip(layout.footerRows, layout.footerPlacements) {
                 try Task.checkCancellation()
+                if placement.before > 0 { xml += spacer(placement.before) }
                 let positions = row.map { max(0, Int(($0.rect.minX * layout.scale * 20).rounded())) }
                 let tabs = positions.dropFirst().map { "<w:tab w:val=\"left\" w:pos=\"\($0)\"/>" }.joined()
                 let stops = tabs.isEmpty ? "" : "<w:tabs>\(tabs)</w:tabs>"
-                xml += paragraphStart(WordLayout.footerLineHeight, tabs: stops,
+                xml += paragraphStart(placement.height, tabs: stops,
                                       alignment: "<w:ind w:left=\"\(positions[0])\"/>")
                 for (index, line) in row.enumerated() {
+                    let right = Int((line.rect.maxX * layout.scale * 20).rounded())
+                    let cell = WordLayout.Cell(runs: [line], left: positions[index], right: right)
+                    let edge = index + 1 < positions.count ? positions[index + 1] : layout.width
+                    let halfPoints = cell.halfPoints(line, height: placement.height, scale: layout.scale)
+                    let percent = try cell.widthPercent(available: max(1, edge - positions[index]),
+                                                        height: placement.height, scale: layout.scale)
+                    let style = (line.bold ? "<w:b/>" : "") + (line.italic ? "<w:i/>" : "")
+                    let color = String(format: "%06X", line.color & 0xffffff)
+                    let stretch = percent < 100 ? "<w:w w:val=\"\(percent)\"/>" : ""
                     xml += """
-                        <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC"/><w:sz w:val="16"/></w:rPr>
+                        <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC"/>\(style)
+                        <w:color w:val="\(color)"/>\(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr>
                         """
                     if index > 0 { xml += "<w:tab/>" }
                     xml += #"<w:t xml:space="preserve">"#
@@ -312,13 +323,14 @@ enum WordDocument {
 
         /// Both reviewed tables and positioned PDF rows use the same fixed
         /// twip boundaries for the table, grid, empty cells and merged cells.
-        private mutating func startTable(edges: [Int], width: Int, padding: Int, border: String) throws {
+        private mutating func startTable(edges: [Int], width: Int, padding: Int, border: String,
+                                         edgeRules: [String: String] = [:]) throws {
             guard edges.first == 0, edges.last == width else { throw invalid }
             text += """
                 <w:tbl><w:tblPr><w:tblW w:w="\(width)" w:type="dxa"/><w:tblBorders>
                 """
             for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
-                text += "<w:\(edge) \(border)/>"
+                text += "<w:\(edge) \(edgeRules[edge] ?? border)/>"
             }
             text += """
                 </w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar>
@@ -358,16 +370,24 @@ enum WordDocument {
         }
 
         private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int], shapes: [WordShape]) throws {
-            // Column edges already follow the PDF gaps. Draw a hairline only
-            // when a source rule sits on the table, so a statement without a
-            // grid does not gain borders it never had.
-            let ruled = shapes.contains { shape in
-                shape.rect.height <= 3 && shape.rect.width > 40
+            // A page-wide rule can supply the matching editable outer edge.
+            // Inset strokes and internal rules retain their exact DrawingML
+            // locations. A decorative rule must never create a grid.
+            let unit = layout.scale * 20
+            let first = layout.rows[range.lowerBound], last = layout.rows[range.upperBound - 1]
+            var rules = [String: String]()
+            for shape in shapes where shape.rect.height <= 3 && shape.rect.width > 40 {
+                guard let fill = shape.fill, shape.rect.minX * unit <= 1,
+                      shape.rect.maxX * unit >= CGFloat(layout.width - 1) else { continue }
+                let y = Int((shape.rect.midY * unit).rounded())
+                let size = Int((shape.rect.height * layout.scale * 8).rounded())
+                guard size >= 2 else { continue }
+                let color = String(format: "%06X", fill & 0xffffff)
+                let rule = "w:val=\"single\" w:sz=\"\(size)\" w:space=\"0\" w:color=\"\(color)\""
+                if abs(y - first.top) <= 1 { rules["top"] = rule }
+                if abs(y - last.top - last.height) <= 1 { rules["bottom"] = rule }
             }
-            let border = ruled
-                ? #"w:val="single" w:sz="4" w:space="0" w:color="B7C3D0""#
-                : #"w:val="nil""#
-            try startTable(edges: edges, width: layout.width, padding: 0, border: border)
+            try startTable(edges: edges, width: layout.width, padding: 0, border: #"w:val="nil""#, edgeRules: rules)
             for i in range {
                 try Task.checkCancellation()
                 let row = layout.rows[i]
@@ -380,10 +400,12 @@ enum WordDocument {
                 // in the first column wraps the heading and shifts later amounts.
                 if row.cells.count == 1, edges.count > 2 {
                     let cell = row.cells[0]
+                    let paint = shading(cell, row: row, left: 0, right: layout.width, height: height,
+                                        scale: layout.scale, shapes: shapes)
                     text += cellStart(edges, columns: 0..<(edges.count - 1),
-                                      fill: shading(cell, row: row, layout: layout, shapes: shapes))
+                                      fill: paint.cell)
                     try paragraph(cell, height: row.height, left: 0, right: layout.width,
-                                  scale: layout.scale, spanningTitle: true)
+                                  scale: layout.scale, spanningTitle: true, runFill: paint.run)
                     text += "</w:tc></w:tr>"
                     guard text.utf8.count <= xmlLimit else { throw large }
                     continue
@@ -396,9 +418,11 @@ enum WordDocument {
                     let first = column
                     while column + 2 < edges.count, edges[column + 1] < cell.right { column += 1 }
                     let left = edges[first], right = edges[column + 1]
-                    text += cellStart(edges, columns: first..<(column + 1),
-                                      fill: shading(cell, row: row, layout: layout, shapes: shapes))
-                    try paragraph(cell, height: row.height, left: left, right: right, scale: layout.scale)
+                    let paint = shading(cell, row: row, left: left, right: right, height: height,
+                                        scale: layout.scale, shapes: shapes)
+                    text += cellStart(edges, columns: first..<(column + 1), fill: paint.cell)
+                    try paragraph(cell, height: row.height, left: left, right: right, scale: layout.scale,
+                                  runFill: paint.run)
                     text += "</w:tc>"
                     column += 1
                 }
@@ -422,28 +446,40 @@ enum WordDocument {
             return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)\(continuation)\(shade)\(alignment)</w:tcPr>"
         }
 
-        /// Shade a cell when a PDF fill covers most of that cell. The fill
-        /// rectangle stays in the drawing layer as well, so print keeps the band
-        /// even if a reader ignores cell shading.
-        private func shading(_ cell: WordLayout.Cell, row: WordLayout.Row, layout: WordLayout, shapes: [WordShape]) -> String? {
-            let unit = layout.scale * 20
-            guard unit > 0 else { return nil }
-            let top = CGFloat(row.top) / unit
-            let bottom = CGFloat(row.top + row.height) / unit
-            let left = CGFloat(cell.left) / unit
-            let right = CGFloat(cell.right) / unit
-            let cellRect = CGRect(x: left, y: top, width: max(1, right - left), height: max(1, bottom - top))
-            for shape in shapes {
+        /// A Word table extends into the margins, and its row may include
+        /// the blank gap to the next baseline. Shade a whole cell only when
+        /// the source covers that *grid rectangle*, not merely its glyphs.
+        /// Otherwise keep the original page-relative shape, backing just its
+        /// label for readers that hide drawings behind a table.
+        private func shading(_ cell: WordLayout.Cell, row: WordLayout.Row, left: Int, right: Int,
+                             height: Int, scale: CGFloat, shapes: [WordShape]) -> (cell: String?, run: String?) {
+            let unit = scale * 20
+            guard unit > 0, !shapes.isEmpty else { return (nil, nil) }
+            let grid = CGRect(x: CGFloat(left) / unit, y: CGFloat(row.top) / unit,
+                              width: CGFloat(right - left) / unit, height: CGFloat(height) / unit)
+            let label = CGRect(x: CGFloat(cell.left) / unit, y: grid.minY,
+                               width: CGFloat(cell.right - cell.left) / unit, height: CGFloat(row.height) / unit)
+            for shape in shapes.reversed() {
                 guard let fill = shape.fill, shape.rect.height > 6 else { continue }
-                let overlap = shape.rect.intersection(cellRect)
-                guard !overlap.isNull, overlap.width * overlap.height >= cellRect.width * cellRect.height * 0.45 else { continue }
-                return String(format: "%06X", fill & 0xffffff)
+                // One twip for independently rounded edges.
+                let band = shape.rect.insetBy(dx: -1 / unit, dy: -1 / unit)
+                // Compare edges directly. On some Foundation versions
+                // CGRect.contains rounds a recomputed intersection size.
+                func covers(_ rect: CGRect) -> Bool {
+                    rect.minX >= band.minX && rect.maxX <= band.maxX &&
+                        rect.minY >= band.minY && rect.maxY <= band.maxY
+                }
+                if covers(grid) { return (String(format: "%06X", fill & 0xffffff), nil) }
+                if covers(label), cell.runs.allSatisfy({ covers($0.rect) }) {
+                    return (nil, String(format: "%06X", fill & 0xffffff))
+                }
             }
-            return nil
+            return (nil, nil)
         }
 
         private mutating func paragraph(
-            _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat, spanningTitle: Bool = false
+            _ cell: WordLayout.Cell, height: Int, left: Int, right: Int, scale: CGFloat, spanningTitle: Bool = false,
+            runFill: String? = nil
         ) throws {
             let numeric = cell.runs.last.map {
                 $0.looksLikeAmount || $0.text.last?.isNumber == true
@@ -470,10 +506,19 @@ enum WordDocument {
             let centered = title || (!trailing && balanced && leadingGap > span / 5 && trailingGap > span / 5)
             let indent = trailing ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
             let alignment = trailing ? "right" : (centered ? "center" : "left")
-            let indentation = centered ? "" : "<w:ind w:\(alignment)=\"\(indent)\"/>"
+            let indentation: String
+            if title, abs(leadingGap - trailingGap) > 200 {
+                // A heading may be centered *between* asymmetric columns.
+                // Anchor its center without moving it to the page midpoint.
+                let edge = leadingGap > trailingGap ? "left" : "right"
+                indentation = "<w:ind w:\(edge)=\"\(abs(leadingGap - trailingGap))\"/>"
+            } else {
+                indentation = centered ? "" : "<w:ind w:\(alignment)=\"\(indent)\"/>"
+            }
             // Word applies exact spacing to *each* line of a paragraph. Using
             // the full block height here repeated the leading at every break.
             let parts = cell.visualLines
+            let shade = runFill.map { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\($0)\"/>" } ?? ""
             let lineHeight = max(1, height / parts.count)
             text += paragraphStart(lineHeight, alignment: indentation + "<w:jc w:val=\"\(alignment)\"/>")
             for (index, part) in parts.enumerated() {
@@ -488,7 +533,7 @@ enum WordDocument {
                     let italic = line.italic ? "<w:i/>" : ""
                     text += """
                         <w:r><w:rPr><w:rFonts w:ascii="Helvetica Neue" w:hAnsi="Helvetica Neue" w:eastAsia="PingFang SC" w:cs="Helvetica Neue"/>\(bold)\(italic)<w:color w:val="\(color)"/>
-                        \(stretch)<w:sz w:val="\(halfPoints)"/></w:rPr><w:t xml:space="preserve">
+                        \(stretch)<w:sz w:val="\(halfPoints)"/>\(shade)</w:rPr><w:t xml:space="preserve">
                         """
                     if let previous, line.rect.minX - previous.rect.maxX > line.fontSize * 0.12,
                         previous.text.last?.isWhitespace == false, line.text.first?.isWhitespace == false { text += " " }

@@ -119,7 +119,8 @@ final class WordSectionTests: XCTestCase {
         let widths = doc.components(separatedBy: #"<w:tcW w:w=""#).dropFirst().compactMap {
             Int($0.prefix(while: \.isNumber))
         }
-        XCTAssertEqual(widths, [edges[3]] + (3..<7).map { edges[$0 + 1] - edges[$0] })
+        let unmerged: [Int] = (3..<7).map { edges[$0 + 1] - edges[$0] }
+        XCTAssertEqual(widths, [edges[3]] + unmerged)
     }
 
     func testShortLabelAfterLogoPreservesItsHorizontalOffset() throws {

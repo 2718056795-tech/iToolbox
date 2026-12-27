@@ -76,7 +76,8 @@ enum PDFTextVisibility {
     /// Native words on a page containing invisible text can be stale OCR or
     /// unrelated to the visible ink. Keep just the rendered page for mixed
     /// documents, or recognize the rendered pixels for explicit text output.
-    static func useNativeText(_ page: PDFPage, checkingPaint: Bool = false) throws -> Bool {
+    static func useNativeText(_ page: PDFPage, checkingPaint: Bool = false,
+                              confirmUnmappedClips: () throws -> Bool = { false }) throws -> Bool {
         try Task.checkCancellation()
         guard let ref = page.pageRef, let table = CGPDFOperatorTableCreate() else { return false }
         defer { CGPDFOperatorTableRelease(table) }
@@ -84,7 +85,7 @@ enum PDFTextVisibility {
         if let root = ref.document?.catalog, CGPDFDictionaryGetObject(root, "OCProperties", &object) {
             return false
         }
-        let state = Scan(table: table)
+        let state = Scan(table: table, checkingPaint: checkingPaint)
         CGPDFOperatorTableSetCallback(table, "Tr") { scanner, info in
             guard let state = Scan.get(info) else { return }
             var mode: CGPDFInteger = 0
@@ -99,58 +100,24 @@ enum PDFTextVisibility {
             Scan.get(info)?.inspectObject(scanner)
         }
         state.trackInk()
-        if !checkingPaint { state.trackMixedPaint() }
-        // A text-only export or a search snippet lacks the pixel checks in
-        // PDFWordArtwork. Drawing after text can conceal earlier glyphs even
-        // if it is a stroke, a transformed hairline or a nested image. Decide
-        // on paint, not path construction (a clip alone does not repaint).
-        if checkingPaint {
-            for op in ["Tj", "TJ", "'", "\""] {
-                CGPDFOperatorTableSetCallback(table, op) { _, info in
-                    guard let state = Scan.get(info) else { return }
-                    state.hasText = true
-                    if state.nearWhite { state.safe = false }
-                }
-            }
-            CGPDFOperatorTableSetCallback(table, "cm") { scanner, info in
-                Scan.get(info)?.scale(scanner)
-            }
-            CGPDFOperatorTableSetCallback(table, "W") { _, info in Scan.get(info)?.needsContrast = true }
-            // An even-odd clip can cut a hole around just the minus sign.
-            // Text-only results must use the rendered page in this case.
-            CGPDFOperatorTableSetCallback(table, "W*") { _, info in Scan.get(info)?.safe = false }
-            for op in ["BI", "ID", "EI"] {
-                CGPDFOperatorTableSetCallback(table, op) { _, info in
-                    guard let state = Scan.get(info) else { return }
-                    if state.hasText { state.safe = false }
-                    else { state.imageArea = .infinity }
-                }
-            }
-            for op in ["f", "f*", "F", "B", "B*", "b", "b*", "S", "s", "sh"] {
-                CGPDFOperatorTableSetCallback(table, op) { _, info in
-                    guard let state = Scan.get(info) else { return }
-                    if state.hasText { state.safe = false }
-                    else { state.needsContrast = true }
-                }
-            }
-        }
+        state.trackPaint()
         let content = CGPDFContentStreamCreateWithPage(ref)
         defer { CGPDFContentStreamRelease(content) }
         state.inspect(content)
         try Task.checkCancellation()
-        guard state.safe else { return false }
+        guard state.safe, try state.coverage.permits(page, confirmUnmappedClips: {
+            if checkingPaint { return false }
+            return try confirmUnmappedClips()
+        }) else { return false }
         let view = ref.getBoxRect(.cropBox).intersection(ref.getBoxRect(.mediaBox))
-        if let map = state.coverage {
-            guard try map.permits(page) else { return false }
-            if map.needsContrast { return try contrast(page, ref: ref, view: view) }
-            return true
+        if checkingPaint && state.coverage.printedText {
+            // A native folio or running header is not a transcript of a scan.
+            // Sample placement area rather than embedded image resolution.
+            guard state.imageArea < view.width * view.height * 0.20 else { return false }
         }
-        guard checkingPaint, state.hasText else { return true }
-        // A native folio or running header is not a transcript of a scan.
-        // Sample placement area rather than the embedded image resolution:
-        // even a high-resolution logo can occupy a small corner of a page.
-        guard state.imageArea < view.width * view.height * 0.20 else { return false }
-        if state.needsContrast { return try contrast(page, ref: ref, view: view) }
+        if state.coverage.needsContrast || (state.needsContrast && state.coverage.printedText) {
+            return try contrast(page, ref: ref, view: view)
+        }
         return true
     }
 
@@ -216,16 +183,18 @@ enum PDFTextVisibility {
         var safe = true
         var nearWhite = false
         var colored = false
-        var inks: [(Bool, Bool, CGFloat)] = []
-        var scaleArea: CGFloat = 1
+        var inks: [(Bool, Bool)] = []
         var imageArea: CGFloat = 0
         var needsContrast = false
-        var hasText = false
-        var coverage: PDFPaintCoverage?
+        let checkingPaint: Bool
+        let coverage = PDFPaintCoverage()
         private var depth = 0
         private var remaining = 256
 
-        init(table: CGPDFOperatorTableRef) { self.table = table }
+        init(table: CGPDFOperatorTableRef, checkingPaint: Bool) {
+            self.table = table
+            self.checkingPaint = checkingPaint
+        }
         static func get(_ pointer: UnsafeMutableRawPointer?) -> Scan? {
             pointer.map { Unmanaged<Scan>.fromOpaque($0).takeUnretainedValue() }
         }
@@ -237,14 +206,14 @@ enum PDFTextVisibility {
             CGPDFOperatorTableSetCallback(table, "q") { _, p in
                 guard let state = Scan.get(p), state.safe else { return }
                 guard state.inks.count < 256 else { state.safe = false; return }
-                state.inks.append((state.nearWhite, state.colored, state.scaleArea))
-                state.coverage?.save()
+                state.inks.append((state.nearWhite, state.colored))
+                state.coverage.save()
             }
             CGPDFOperatorTableSetCallback(table, "Q") { _, p in
                 guard let state = Scan.get(p), state.safe else { return }
                 guard let ink = state.inks.popLast() else { state.safe = false; return }
-                (state.nearWhite, state.colored, state.scaleArea) = ink
-                state.coverage?.restore()
+                (state.nearWhite, state.colored) = ink
+                state.coverage.restore()
             }
             CGPDFOperatorTableSetCallback(table, "g") { scanner, p in
                 Scan.get(p)?.inspectComponents(scanner, expected: 1)
@@ -265,17 +234,34 @@ enum PDFTextVisibility {
             }
         }
 
-        func trackMixedPaint() {
-            coverage = PDFPaintCoverage()
+        private func showText(_ scanner: CGPDFScannerRef, array: Bool) {
+            guard safe else { return }
+            if checkingPaint && nearWhite { safe = false; return }
+            coverage.beginText(scanner, array: array, colored: colored, nearWhite: nearWhite)
+        }
+
+        // Word can independently check patches against the final artwork.
+        // Search and plain text must still reject *any* paint after text.
+        private func paint(fill: Bool, stroke: Bool) {
+            if checkingPaint {
+                if coverage.printedText { safe = false }
+                needsContrast = true
+            }
+            coverage.finish(fill: fill, stroke: stroke)
+        }
+
+        func trackPaint() {
+            CGPDFOperatorTableSetCallback(table, "Tf") { scanner, p in
+                guard let state = Scan.get(p) else { return }
+                state.coverage.setASCIIFont(state.hasASCIIEncoding(scanner))
+            }
             for op in ["Tj", "'", "\""] {
                 CGPDFOperatorTableSetCallback(table, op) { scanner, p in
-                    guard let state = Scan.get(p) else { return }
-                    state.coverage?.beginText(scanner, array: false, colored: state.colored, nearWhite: state.nearWhite)
+                    Scan.get(p)?.showText(scanner, array: false)
                 }
             }
             CGPDFOperatorTableSetCallback(table, "TJ") { scanner, p in
-                guard let state = Scan.get(p) else { return }
-                state.coverage?.beginText(scanner, array: true, colored: state.colored, nearWhite: state.nearWhite)
+                Scan.get(p)?.showText(scanner, array: true)
             }
             CGPDFOperatorTableSetCallback(table, "cm") { scanner, p in
                 guard let map = Scan.get(p)?.coverage, let v = map.operands(scanner, 6) else { return }
@@ -285,36 +271,52 @@ enum PDFTextVisibility {
                 guard let map = Scan.get(p)?.coverage, let v = map.operands(scanner, 1) else { return }
                 map.lineWidth(v[0])
             }
-            CGPDFOperatorTableSetCallback(table, "m") { s, p in Scan.get(p)?.coverage?.append(s, count: 2, move: true) }
-            CGPDFOperatorTableSetCallback(table, "l") { s, p in Scan.get(p)?.coverage?.append(s, count: 2) }
-            CGPDFOperatorTableSetCallback(table, "h") { _, p in Scan.get(p)?.coverage?.closePath() }
+            CGPDFOperatorTableSetCallback(table, "m") { s, p in Scan.get(p)?.coverage.append(s, count: 2, move: true) }
+            CGPDFOperatorTableSetCallback(table, "l") { s, p in Scan.get(p)?.coverage.append(s, count: 2) }
+            CGPDFOperatorTableSetCallback(table, "h") { _, p in Scan.get(p)?.coverage.closePath() }
             for op in ["v", "y"] {
-                CGPDFOperatorTableSetCallback(table, op) { s, p in Scan.get(p)?.coverage?.append(s, count: 4) }
+                CGPDFOperatorTableSetCallback(table, op) { s, p in Scan.get(p)?.coverage.append(s, count: 4) }
             }
-            CGPDFOperatorTableSetCallback(table, "c") { s, p in Scan.get(p)?.coverage?.append(s, count: 6) }
+            CGPDFOperatorTableSetCallback(table, "c") { s, p in Scan.get(p)?.coverage.append(s, count: 6) }
             CGPDFOperatorTableSetCallback(table, "re") { s, p in
-                Scan.get(p)?.coverage?.append(s, count: 4, isRectangle: true)
+                Scan.get(p)?.coverage.append(s, count: 4, isRectangle: true)
             }
-            for op in ["W", "W*"] {
-                CGPDFOperatorTableSetCallback(table, op) { _, p in Scan.get(p)?.coverage?.clip() }
+            CGPDFOperatorTableSetCallback(table, "W") { _, p in
+                guard let state = Scan.get(p) else { return }
+                if state.checkingPaint { state.needsContrast = true }
+                state.coverage.clip()
             }
-            CGPDFOperatorTableSetCallback(table, "n") { _, p in Scan.get(p)?.coverage?.clear() }
+            CGPDFOperatorTableSetCallback(table, "W*") { _, p in
+                guard let state = Scan.get(p) else { return }
+                if state.checkingPaint { state.safe = false }
+                state.coverage.clip()
+            }
+            CGPDFOperatorTableSetCallback(table, "n") { _, p in Scan.get(p)?.coverage.clear() }
             for op in ["f", "F", "f*"] {
-                CGPDFOperatorTableSetCallback(table, op) { _, p in Scan.get(p)?.coverage?.finish(fill: true, stroke: false) }
+                CGPDFOperatorTableSetCallback(table, op) { _, p in Scan.get(p)?.paint(fill: true, stroke: false) }
             }
             CGPDFOperatorTableSetCallback(table, "S") { _, p in
-                Scan.get(p)?.coverage?.finish(fill: false, stroke: true)
+                Scan.get(p)?.paint(fill: false, stroke: true)
             }
             CGPDFOperatorTableSetCallback(table, "s") { _, p in
-                guard let map = Scan.get(p)?.coverage else { return }
-                map.closePath()
-                map.finish(fill: false, stroke: true)
+                guard let state = Scan.get(p) else { return }
+                state.coverage.closePath()
+                state.paint(fill: false, stroke: true)
             }
             for op in ["B", "b", "B*", "b*"] {
-                CGPDFOperatorTableSetCallback(table, op) { _, p in Scan.get(p)?.coverage?.finish(fill: true, stroke: true) }
+                CGPDFOperatorTableSetCallback(table, op) { _, p in Scan.get(p)?.paint(fill: true, stroke: true) }
             }
-            for op in ["BI", "ID", "EI", "sh"] {
-                CGPDFOperatorTableSetCallback(table, op) { _, p in Scan.get(p)?.coverage?.unknownPaint() }
+            for op in ["BI", "ID", "EI"] {
+                CGPDFOperatorTableSetCallback(table, op) { _, p in
+                    guard let state = Scan.get(p) else { return }
+                    state.imageArea = .infinity
+                    state.coverage.unknownPaint()
+                }
+            }
+            CGPDFOperatorTableSetCallback(table, "sh") { _, p in
+                guard let state = Scan.get(p) else { return }
+                if state.checkingPaint { state.needsContrast = true }
+                state.coverage.unknownPaint()
             }
         }
 
@@ -327,7 +329,7 @@ enum PDFTextVisibility {
                 CGPDFScannerRelease(scanner)
                 depth -= 1
             }
-            if !CGPDFScannerScan(scanner) { safe = false }
+            if !CGPDFScannerScan(scanner) || !inks.isEmpty || coverage.hasOpenPath { safe = false }
         }
 
         private func resource(_ scanner: CGPDFScannerRef, category: String) -> CGPDFObjectRef? {
@@ -336,15 +338,28 @@ enum PDFTextVisibility {
             return CGPDFContentStreamGetResource(CGPDFScannerGetContentStream(scanner), category, name)
         }
 
-        func scale(_ scanner: CGPDFScannerRef) {
-            guard safe else { return }
-            var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0, translation: CGPDFReal = 0
-            guard CGPDFScannerPopNumber(scanner, &translation), CGPDFScannerPopNumber(scanner, &translation),
-                  CGPDFScannerPopNumber(scanner, &d), CGPDFScannerPopNumber(scanner, &c),
-                  CGPDFScannerPopNumber(scanner, &b), CGPDFScannerPopNumber(scanner, &a)
-            else { safe = false; return }
-            scaleArea *= abs(a * d - b * c)
-            if !scaleArea.isFinite || scaleArea == 0 { safe = false }
+        // A CID or remapped byte can happen to spell an unrelated visible
+        // word. Only use the ASCII shortcut for known simple encodings.
+        private func hasASCIIEncoding(_ scanner: CGPDFScannerRef) -> Bool {
+            var size: CGPDFReal = 0
+            var font: CGPDFDictionaryRef?
+            var entry: CGPDFObjectRef?
+            guard CGPDFScannerPopNumber(scanner, &size), size.isFinite,
+                  let object = resource(scanner, category: "Font"),
+                  CGPDFObjectGetValue(object, .dictionary, &font), let font,
+                  !CGPDFDictionaryGetObject(font, "ToUnicode", &entry) else { return false }
+            func name(_ key: String) -> String? {
+                var value: UnsafePointer<CChar>?
+                guard CGPDFDictionaryGetName(font, key, &value), let value else { return nil }
+                return String(cString: value)
+            }
+            guard let subtype = name("Subtype"), subtype == "TrueType" || subtype == "Type1" else { return false }
+            if CGPDFDictionaryGetObject(font, "Encoding", &entry) {
+                return name("Encoding") == "WinAnsiEncoding" || name("Encoding") == "MacRomanEncoding"
+            }
+            guard subtype == "Type1", let base = name("BaseFont"),
+                  !CGPDFDictionaryGetObject(font, "FontDescriptor", &entry) else { return false }
+            return ["Helvetica", "Courier", "Times"].contains { base == $0 || base.hasPrefix($0 + "-") }
         }
 
         func inspectComponents(_ scanner: CGPDFScannerRef, expected: Int? = nil) {
@@ -369,10 +384,36 @@ enum PDFTextVisibility {
             }
         }
 
+        // Lighten can leave black text entirely invisible over an opaque
+        // backdrop, even when removing its clip changes no pixels. Compatible
+        // is the legacy synonym for Normal. For a fallback list, require
+        // every choice to be normal regardless of renderer support or order.
+        private func usesNormalBlend(_ entry: CGPDFDictionaryRef) -> Bool {
+            var object: CGPDFObjectRef?
+            guard CGPDFDictionaryGetObject(entry, "BM", &object) else { return true }
+            func normal(_ name: UnsafePointer<CChar>?) -> Bool {
+                guard let name else { return false }
+                let mode = String(cString: name)
+                return mode == "Normal" || mode == "Compatible"
+            }
+            var name: UnsafePointer<CChar>?
+            if CGPDFDictionaryGetName(entry, "BM", &name) { return normal(name) }
+            var list: CGPDFArrayRef?
+            guard CGPDFDictionaryGetArray(entry, "BM", &list), let list,
+                  (1...32).contains(CGPDFArrayGetCount(list)) else { return false }
+            for i in 0..<CGPDFArrayGetCount(list) {
+                guard CGPDFArrayGetName(list, i, &name), normal(name) else { return false }
+            }
+            return true
+        }
+
         func inspectGraphicsState(_ scanner: CGPDFScannerRef) {
             var entry: CGPDFDictionaryRef?
             guard let object = resource(scanner, category: "ExtGState"),
-                  CGPDFObjectGetValue(object, .dictionary, &entry), let entry else { safe = false; return }
+                  CGPDFObjectGetValue(object, .dictionary, &entry), let entry,
+                  usesNormalBlend(entry) else { safe = false; return }
+            var font: CGPDFObjectRef?
+            if CGPDFDictionaryGetObject(entry, "Font", &font) { coverage.setASCIIFont(false) }
             for key in ["ca", "CA"] {
                 var opacity: CGPDFReal = 1
                 if CGPDFDictionaryGetNumber(entry, key, &opacity), !opacity.isFinite || opacity < 0.05 { safe = false }
@@ -380,7 +421,7 @@ enum PDFTextVisibility {
             var mask: CGPDFDictionaryRef?
             if CGPDFDictionaryGetDictionary(entry, "SMask", &mask) { safe = false }
             var width: CGPDFReal = 0
-            if CGPDFDictionaryGetNumber(entry, "LW", &width) { coverage?.lineWidth(CGFloat(width)) }
+            if CGPDFDictionaryGetNumber(entry, "LW", &width) { coverage.lineWidth(CGFloat(width)) }
         }
 
         func inspectObject(_ scanner: CGPDFScannerRef) {
@@ -391,38 +432,45 @@ enum PDFTextVisibility {
                   let dict = CGPDFStreamGetDictionary(stream),
                   CGPDFDictionaryGetName(dict, "Subtype", &type), let type else { safe = false; return }
             guard String(cString: type) == "Form" else {
-                if let coverage {
-                    if String(cString: type) == "Image" { coverage.image() } else { safe = false }
-                    return
+                guard String(cString: type) == "Image" else { safe = false; return }
+                if checkingPaint {
+                    if coverage.printedText { safe = false }
+                    else { imageArea += coverage.scaleArea }
                 }
-                // hasText is only set by the strict, text-only scanner.
-                if hasText { safe = false }
-                else { imageArea += scaleArea }
+                coverage.image()
                 return
             }
+            guard !coverage.hasOpenPath else { safe = false; return }
             let priorInk = nearWhite
             let priorColor = colored
             let priorStack = inks
-            let priorScale = scaleArea
-            coverage?.save()
+            // A malformed Q in a form must not pop its implicit save or the
+            // enclosing stream's clip. Each stream balances its own q/Q.
+            inks = []
+            coverage.save()
             defer {
-                coverage?.restore()
-                nearWhite = priorInk; colored = priorColor; inks = priorStack; scaleArea = priorScale
+                coverage.restore()
+                nearWhite = priorInk; colored = priorColor; inks = priorStack
             }
-            var matrix: CGPDFArrayRef?
-            if CGPDFDictionaryGetArray(dict, "Matrix", &matrix), let matrix {
-                var a: CGPDFReal = 0, b: CGPDFReal = 0, c: CGPDFReal = 0, d: CGPDFReal = 0
-                guard CGPDFArrayGetNumber(matrix, 0, &a), CGPDFArrayGetNumber(matrix, 1, &b),
-                      CGPDFArrayGetNumber(matrix, 2, &c), CGPDFArrayGetNumber(matrix, 3, &d)
-                else { safe = false; return }
-                scaleArea *= abs(a * d - b * c)
-                if let coverage {
-                    var x: CGPDFReal = 0, y: CGPDFReal = 0
-                    guard CGPDFArrayGetNumber(matrix, 4, &x), CGPDFArrayGetNumber(matrix, 5, &y)
-                    else { safe = false; return }
-                    coverage.matrix(CGFloat(a), CGFloat(b), CGFloat(c), CGFloat(d), CGFloat(x), CGFloat(y))
+            func numbers(_ key: String, count: Int) -> [CGFloat]? {
+                var array: CGPDFArrayRef?
+                guard CGPDFDictionaryGetArray(dict, key, &array), let array,
+                      CGPDFArrayGetCount(array) == count else { return nil }
+                var result = [CGFloat]()
+                for i in 0..<count {
+                    var value: CGPDFReal = 0
+                    guard CGPDFArrayGetNumber(array, i, &value), value.isFinite else { return nil }
+                    result.append(CGFloat(value))
                 }
+                return result
             }
+            var entry: CGPDFObjectRef?
+            if CGPDFDictionaryGetObject(dict, "Matrix", &entry) {
+                guard let m = numbers("Matrix", count: 6) else { safe = false; return }
+                coverage.matrix(m[0], m[1], m[2], m[3], m[4], m[5])
+            }
+            guard let box = numbers("BBox", count: 4) else { safe = false; return }
+            coverage.clipForm(to: CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1]))
             var resources: CGPDFDictionaryRef?
             // With no local resource dictionary, use the enclosing stream's
             // resource lookup for any named objects that the form draws.

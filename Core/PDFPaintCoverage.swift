@@ -9,6 +9,7 @@ final class PDFPaintCoverage {
     private struct Style {
         var transform = CGAffineTransform.identity
         var width: CGFloat = 1
+        var asciiFont = false
         var complexClip = false
         var clip = CGRect.infinite
     }
@@ -17,6 +18,13 @@ final class PDFPaintCoverage {
         let rect: CGRect
         // Only an ordinary solid rectangle can be a cell background.
         let precedingText: Int?
+    }
+
+    private struct TextClip {
+        let rect: CGRect
+        // A missing range means that this font/string cannot be mapped
+        // locally. A full-page clip can still be proved geometrically.
+        let bytes: Range<Int>?
     }
 
     private var style = Style()
@@ -30,13 +38,21 @@ final class PDFPaintCoverage {
     private var edges = [CGRect]()
     private var straight = true
     private var subpaths = 0
-    private var printedText = false
+    private var pendingClip = false
+    private(set) var printedText = false
     private var hasBackdrop = false
     private var patches = [Patch]()
     private var textBytes = [UInt8]()
+    private var textClips = [TextClip]()
+    private var remainingBytes = 256_000
     private var canMatchOrder = true
     private var valid = true
     private(set) var needsContrast = false
+
+    var scaleArea: CGFloat {
+        let m = style.transform
+        return abs(m.a * m.d - m.b * m.c)
+    }
 
     func save() {
         guard valid, stack.count < 256 else { valid = false; return }
@@ -49,55 +65,88 @@ final class PDFPaintCoverage {
     }
 
     func beginText(_ scanner: CGPDFScannerRef, array: Bool, colored: Bool, nearWhite: Bool) {
-        if style.complexClip || style.clip.isEmpty { valid = false }
+        if pendingClip || style.complexClip || style.clip.isEmpty { valid = false }
         // White glyphs on bare paper cannot be authenticated by a speck of
         // neighbouring ink inside a rounded glyph box.
         if nearWhite && !hasBackdrop { valid = false }
         if colored || !style.clip.isInfinite { needsContrast = true }
         printedText = true
-        guard valid, canMatchOrder else { return }
-        // PDFKit may reorder text and insert whitespace. Only use the order
-        // of drawing commands if the full visible-character sequence agrees.
-        // A font-specific encoding must never be guessed from string length.
-        if array {
-            var items: CGPDFArrayRef?
-            guard CGPDFScannerPopArray(scanner, &items), let items, CGPDFArrayGetCount(items) <= 32_000
-            else { canMatchOrder = false; return }
-            for i in 0..<CGPDFArrayGetCount(items) {
-                var string: CGPDFStringRef?
-                var adjustment: CGPDFReal = 0
-                if CGPDFArrayGetString(items, i, &string), let string {
-                    appendText(string)
-                    if !canMatchOrder { return }
-                } else if !CGPDFArrayGetNumber(items, i, &adjustment) {
-                    canMatchOrder = false
-                    return
-                }
-            }
-        } else {
-            var string: CGPDFStringRef?
-            guard CGPDFScannerPopString(scanner, &string), let string else { canMatchOrder = false; return }
-            appendText(string)
+        guard valid else { return }
+        let start = textBytes.count
+        let ascii = readText(scanner, array: array)
+        if !ascii {
+            textBytes.removeSubrange(start...)
+            canMatchOrder = false
         }
+        guard !style.clip.isInfinite else { return }
+        if ascii && style.asciiFont && start == textBytes.count { return }
+        guard textClips.count < 32_000 else { valid = false; return }
+        let range = ascii && style.asciiFont ? start..<textBytes.count : nil
+        textClips.append(TextClip(rect: style.clip, bytes: range))
     }
 
-    private func appendText(_ string: CGPDFStringRef) {
+    func setASCIIFont(_ known: Bool) { style.asciiFont = known }
+
+    // Read subsequent runs independently even after a subset/CID string
+    // invalidates the page-wide order used to authenticate cell shading.
+    private func readText(_ scanner: CGPDFScannerRef, array: Bool) -> Bool {
+        if !array {
+            var string: CGPDFStringRef?
+            guard CGPDFScannerPopString(scanner, &string), let string else { return false }
+            return appendText(string)
+        }
+        var items: CGPDFArrayRef?
+        guard CGPDFScannerPopArray(scanner, &items), let items, CGPDFArrayGetCount(items) <= 32_000
+        else { return false }
+        for i in 0..<CGPDFArrayGetCount(items) {
+            var string: CGPDFStringRef?
+            var adjustment: CGPDFReal = 0
+            if CGPDFArrayGetString(items, i, &string), let string {
+                guard appendText(string) else { return false }
+            } else if !CGPDFArrayGetNumber(items, i, &adjustment) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func appendText(_ string: CGPDFStringRef) -> Bool {
         let count = CGPDFStringGetLength(string)
-        if count == 0 { return }
+        if count == 0 { return true }
         let bytes: UnsafePointer<UInt8>? = CGPDFStringGetBytePtr(string)
-        guard let bytes, count <= 32_000 - textBytes.count else { canMatchOrder = false; return }
+        guard let bytes, count <= remainingBytes else { return false }
+        remainingBytes -= count
         for byte in UnsafeBufferPointer(start: bytes, count: count) where byte != 32 {
-            guard (33...126).contains(byte) else { canMatchOrder = false; return }
+            guard (33...126).contains(byte), textBytes.count < 32_000 else { return false }
             textBytes.append(byte)
         }
+        return true
     }
 
     func matrix(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
         let m = CGAffineTransform(a: a, b: b, c: c, d: d, tx: x, ty: y).concatenating(style.transform)
-        guard [m.a, m.b, m.c, m.d, m.tx, m.ty].allSatisfy(\.isFinite),
-              m.a * m.d != m.b * m.c else { valid = false; return }
+        let determinant = m.a * m.d - m.b * m.c
+        guard [m.a, m.b, m.c, m.d, m.tx, m.ty, determinant].allSatisfy(\.isFinite),
+              determinant != 0 else { valid = false; return }
         style.transform = m
     }
+
+    // A Form XObject implicitly clips to its BBox in form coordinates.
+    // The bounding rectangle of a skewed quadrilateral would admit corners
+    // where no text was painted. Leave such runs to the raster instead.
+    func clipForm(to bounds: CGRect) {
+        let m = style.transform
+        guard (m.b == 0 && m.c == 0) || (m.a == 0 && m.d == 0) else {
+            style.complexClip = true
+            return
+        }
+        let box = bounds.standardized.applying(m)
+        guard !box.isInfinite, box.midX.isFinite, box.midY.isFinite else { valid = false; return }
+        style.clip = style.clip.intersection(box)
+    }
+
+    // A path does not cross the boundary between a page and a form stream.
+    var hasOpenPath: Bool { path != nil || pendingClip }
 
     func lineWidth(_ value: CGFloat) {
         guard value.isFinite, value >= 0 else { valid = false; return }
@@ -175,11 +224,21 @@ final class PDFPaintCoverage {
     }
 
     func clip() {
-        guard let path, rectangle else { style.complexClip = true; return }
-        style.clip = style.clip.intersection(path)
+        // W takes effect only after the path-ending operator. In particular
+        // a stroke on the same path can still paint outside the new clip.
+        pendingClip = true
     }
 
     func clear() {
+        if pendingClip {
+            closePath()
+            if let path, rectangle || enclosesRectangle(path) {
+                style.clip = style.clip.intersection(path)
+            } else {
+                style.complexClip = true
+            }
+            pendingClip = false
+        }
         path = nil
         currentPoint = nil
         firstPoint = nil
@@ -238,9 +297,9 @@ final class PDFPaintCoverage {
         }
     }
 
-    func permits(_ page: PDFPage) throws -> Bool {
-        guard valid, stack.isEmpty else { return false }
-        guard printedText, !patches.isEmpty else { return true }
+    func permits(_ page: PDFPage, confirmUnmappedClips: () throws -> Bool = { false }) throws -> Bool {
+        guard valid, stack.isEmpty, !pendingClip else { return false }
+        guard printedText, !patches.isEmpty || !textClips.isEmpty else { return true }
         let count = page.numberOfCharacters
         guard count > 0, count <= 32_000, count * patches.count <= 2_000_000,
               let text = page.string, text.utf16.count == count else { return false }
@@ -250,7 +309,9 @@ final class PDFPaintCoverage {
         guard indexing != .ambiguous else { return false }
         let ordered = canMatchOrder && text.filter { !$0.isWhitespace }.utf8.elementsEqual(textBytes)
         var index = 0
-        var ordinal = 0
+        var boxes = [CGRect]()
+        var symbols = [UInt8]()
+        var bounds = CGRect.null
         for char in text {
             if index % 128 == 0 { try Task.checkCancellation() }
             if char.isNewline, indexing == .compact { continue }
@@ -265,12 +326,54 @@ final class PDFPaintCoverage {
             for patch in patches where patch.rect.intersects(glyph) {
                 // A later full-cell background is benign only for text drawn
                 // on top of it. Require pixel evidence for every such page.
-                guard ordered, let prior = patch.precedingText, ordinal >= prior,
+                guard ordered, let prior = patch.precedingText, boxes.count >= prior,
                       patch.rect.contains(glyph) else { return false }
                 needsContrast = true
             }
-            ordinal += 1
+            boxes.append(glyph)
+            symbols.append(char.asciiValue ?? 0)
+            bounds = bounds.union(glyph)
         }
+        // A rule already on the page may supply contrast for every hidden
+        // glyph. Prove containment independently of that raster evidence.
+        var positions = [UInt8: [Int]]()
+        var budget = 2_000_000
+        var unresolved = false
+        // Compare endpoints directly: recomputing a fractional intersection
+        // can produce a slightly different width even for an interior box.
+        func contains(_ outer: CGRect, _ inner: CGRect) -> Bool {
+            !inner.isEmpty && inner.minX >= outer.minX && inner.maxX <= outer.maxX &&
+                inner.minY >= outer.minY && inner.maxY <= outer.maxY
+        }
+        for run in textClips where !contains(run.rect, bounds) {
+            try Task.checkCancellation()
+            guard let range = run.bytes, !range.isEmpty else {
+                unresolved = true
+                continue
+            }
+            // PDFKit can swap identical cells even when the byte sequence
+            // agrees. Check every candidate, without joining across a Unicode
+            // glyph or disqualifying a cell because of a Type0 heading.
+            if positions.isEmpty {
+                for (i, byte) in symbols.enumerated() { positions[byte, default: []].append(i) }
+            }
+            guard let starts = positions[textBytes[range.lowerBound]] else { return false }
+            var matched = false
+            for start in starts {
+                let end = start + range.count
+                if end > symbols.count { break }
+                budget -= range.count
+                guard budget >= 0 else { return false }
+                guard symbols[start..<end].elementsEqual(textBytes[range]) else { continue }
+                guard boxes[start..<end].allSatisfy({ contains(run.rect, $0) }) else { return false }
+                matched = true
+            }
+            if !matched { return false }
+        }
+        // Only font encodings that cannot be mapped may request this extra
+        // proof. A known partial glyph, an overlay or an invalid state above
+        // must reject the native layer regardless of the comparison.
+        if unresolved { return try confirmUnmappedClips() }
         return true
     }
 }

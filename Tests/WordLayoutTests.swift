@@ -249,6 +249,7 @@ final class WordLayoutTests: XCTestCase {
         let doc = try xml(Data(contentsOf: url))
         XCTAssertTrue(doc.contains("汇总"))
         XCTAssertTrue(doc.contains("<w:gridSpan"))
+        XCTAssertTrue(doc.contains(#"<w:ind w:right="640"/>"#))
         XCTAssertTrue(doc.contains(#"<w:jc w:val="center"/>"#))
         XCTAssertTrue(doc.contains("<w:tbl>"))
     }
@@ -280,7 +281,8 @@ final class WordLayoutTests: XCTestCase {
         let doc = try xml(bytes)
         XCTAssertTrue(doc.contains(#"<w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>"#))
         XCTAssertTrue(doc.contains(#"<w:footerReference w:type="default" r:id="rIdFooter"/>"#))
-        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="560" w:left="0" w:header="0" w:footer="280" w:gutter="0"/>"#))
+        // The 7.2 pt line uses 176 twips, centered at 822 pt on this A4 sheet.
+        XCTAssertTrue(doc.contains(#"<w:pgMar w:top="0" w:right="0" w:bottom="560" w:left="0" w:header="0" w:footer="310" w:gutter="0"/>"#))
         let footer = try xml(bytes, "word/footer1.xml")
         XCTAssertTrue(footer.contains("FOOT"))
         XCTAssertTrue(footer.contains("12"))
@@ -379,7 +381,8 @@ final class WordLayoutTests: XCTestCase {
         let url = try destination()
         let header = WordShape(rect: CGRect(x: 36, y: 90, width: 520, height: 28),
                                fill: 0x366092, stroke: nil, lineWidth: 0)
-        let rule = WordShape(rect: CGRect(x: 36, y: 150, width: 520, height: 1.5),
+        // A 1.5 pt rule centered on the bottom grid edge at 141.7 pt.
+        let rule = WordShape(rect: CGRect(x: 0, y: 140.95, width: 595.276, height: 1.5),
                              fill: 0x8AA0B8, stroke: nil, lineWidth: 0)
         let page = WordPage(points: CGSize(width: 595.276, height: 841.89), lines: [
             WordLine(text: "项目", rect: CGRect(x: 48, y: 96, width: 40, height: 14),
@@ -395,7 +398,11 @@ final class WordLayoutTests: XCTestCase {
         let doc = try xml(Data(contentsOf: url))
         XCTAssertTrue(doc.contains("<w:tbl>"))
         XCTAssertTrue(doc.contains("w:fill=\"366092\""))
-        XCTAssertTrue(doc.contains("w:val=\"single\""))
+        XCTAssertTrue(doc.contains(#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="8AA0B8"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: #"w:val="single""#).count - 1, 1)
+        XCTAssertEqual(doc.components(separatedBy: #"w:fill="366092""#).count - 1, 2)
+        XCTAssertTrue(doc.contains(#"w:fill="366092"/></w:rPr>"#))
+        XCTAssertFalse(doc.contains(#"w:fill="366092"/></w:tcPr>"#))
         XCTAssertTrue(doc.contains("<w:gridCol "))
         var report = WordQualityReport()
         try report.add(page)
@@ -411,6 +418,68 @@ final class WordLayoutTests: XCTestCase {
         ]))
         XCTAssertEqual(scan.scannedPages, 1)
         XCTAssertTrue(scan.summary.contains("整页识字"))
+    }
+
+    func testGeometricCellFillAndPageRulesDoNotLeakOutsideTheirBounds() throws {
+        let data = [line("ABC", 48, 96), line("DEF", 470, 96),
+                    line("GHI", 48, 128), line("123", 470, 128)]
+        func converted(_ rect: CGRect) throws -> String {
+            let url = try destination()
+            let fill = WordShape(rect: rect, fill: 0x366092, stroke: nil, lineWidth: 0)
+            let top = WordShape(rect: CGRect(x: 0, y: 12, width: 612, height: 1),
+                                fill: 0x8AA0B8, stroke: nil, lineWidth: 0)
+            let inset = WordShape(rect: CGRect(x: 36, y: 150, width: 520, height: 1.5),
+                                  fill: 0x8AA0B8, stroke: nil, lineWidth: 0)
+            let page = WordPage(points: portrait, lines: data, graphics: [], shapes: [top, inset, fill])
+            try WordDocument.write(to: url) { try $0.append(mixed: page) }
+            let doc = try xml(Data(contentsOf: url))
+            XCTAssertEqual(doc.components(separatedBy: "<wps:wsp>").count - 1, 3)
+            XCTAssertFalse(doc.contains(#"w:val="single""#))
+            return doc
+        }
+        let full = try converted(CGRect(x: 0, y: 94, width: 612, height: 34))
+        XCTAssertEqual(full.components(separatedBy: #"w:fill="366092"/></w:tcPr>"#).count - 1, 2)
+        XCTAssertFalse(full.contains(#"w:fill="366092"/></w:rPr>"#))
+        let partial = try converted(CGRect(x: 55, y: 95, width: 470, height: 18))
+        XCTAssertTrue(partial.contains(#"<a:srgbClr val="366092"/>"#))
+        XCTAssertFalse(partial.contains("<w:shd "))
+    }
+
+    func testDarkFooterHasSourceInkSizeAndPosition() throws {
+        let url = try destination()
+        let band = WordShape(rect: CGRect(x: 10, y: 761, width: 592, height: 26),
+                             fill: 0x112233, stroke: nil, lineWidth: 0)
+        let row = WordLine(text: "FORM 01", rect: CGRect(x: 34, y: 766, width: 65, height: 16),
+                           fontSize: 12, bold: true, italic: true, color: 0xFFFFFF)
+        let page = WordPage(points: portrait, lines: [row], graphics: [], shapes: [band])
+        let layout = try WordLayout(page)
+        let placement = try XCTUnwrap(layout.footerPlacements.first)
+        XCTAssertEqual(layout.footerDistance + placement.height / 2, 18 * 20, accuracy: 1)
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let footer = try xml(Data(contentsOf: url), "word/footer1.xml")
+        XCTAssertTrue(footer.contains(#"<w:color w:val="FFFFFF"/>"#))
+        XCTAssertTrue(footer.contains(#"<w:sz w:val="24"/>"#))
+        XCTAssertTrue(footer.contains("<w:b/><w:i/>"))
+        XCTAssertTrue(footer.contains("FORM 01"))
+    }
+
+    func testSmallFooterAmountsStayOnFourSeparateBaselines() throws {
+        let url = try destination()
+        var footer = [WordLine]()
+        let amounts = ["12.01", "22.02", "32.03", "42.04"]
+        for (index, text) in amounts.enumerated() {
+            let box = CGRect(x: 466, y: 760 + index * 5, width: 18, height: 5)
+            footer.append(WordLine(text: text, rect: box, fontSize: 5, bold: false, color: 0))
+        }
+        let page = WordPage(points: portrait, lines: footer, graphics: [])
+        let layout = try WordLayout(page)
+        XCTAssertEqual(layout.footerRows.map { $0.map(\.text) }, amounts.map { [$0] })
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let part = try xml(Data(contentsOf: url), "word/footer1.xml")
+        XCTAssertFalse(part.contains("<w:tabs>"))
+        XCTAssertFalse(part.contains(#"<w:w w:val="1"/>"#))
+        XCTAssertEqual(part.components(separatedBy: #"<w:sz w:val="10"/>"#).count - 1, 4)
+        for amount in amounts { XCTAssertTrue(part.contains(amount)) }
     }
 
     func testSplitAmountRunsStayContiguousInDocumentXML() throws {

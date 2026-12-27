@@ -20,6 +20,10 @@ on:
         description: Move the entire sample directory into place for comparison
         type: boolean
         default: false
+      files_unzip:
+        description: Have the system Files app unpack the seven samples in a separate setup test
+        type: boolean
+        default: false
       newer_runtime:
         description: Use the standard macOS 26 image for the Files suite
         type: boolean
@@ -66,7 +70,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       # Publish each item at its final URL through NSFileCoordinator. Retain
       # directory moves as a separate stress case on the same source bytes.
-      ITB_SAMPLE_CREATION: ${{ inputs.publish_folder && 'folder' || 'individual' }}
+      ITB_SAMPLE_CREATION: ${{ inputs.files_unzip && 'files-unzip' || inputs.publish_folder && 'folder' || 'individual' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,6 +89,7 @@ jobs:
         if: ${{ !cancelled() && matrix.suite == 'imports' }}
         run: |
           status=0
+          python3 -B scripts/test_check_note_handoff.py
           python3 scripts/check-note-handoff.py dist/navigation.log 53 > "$RUNNER_TEMP/selection.txt" || status=$?
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/selection.txt"
           exit "$status"

@@ -192,6 +192,61 @@ def verify_bilingual(folder):
     print("PASS bilingual caption font sizes, alignment, white title, Japanese footer and editable amount")
 
 
+def band_inputs(proof, profile):
+    source = proof / "bands.docx"
+    doc = Document(source)
+    table, = doc.tables
+    assert [[c.text for c in r.cells] for r in table.rows] == [
+        ["A101", "12.50"], ["A102", "34.75"], ["ITEM", "TOTAL"],
+        ["B201", "56.25"], ["B202", "78.90"]]
+    # Preserve run formatting while clearing both labels. Any white ink
+    # remaining on the blue band would be an old glyph baked into a picture.
+    for cell in table.rows[2].cells:
+        for p in cell.paragraphs:
+            for run in p.runs:
+                run.text = ""
+    for p in doc.sections[0].footer.paragraphs:
+        for run in p.runs:
+            run.text = ""
+    cleared = profile / "bands-cleared.docx"
+    doc.save(cleared)
+    return [source, cleared]
+
+
+def verify_bands(folder, proof):
+    for name, path in [("source", proof / "bands.pdf"), ("print", folder / "bands.pdf"),
+                       ("cleared", folder / "bands-cleared.pdf")]:
+        with fitz.open(path) as pdf:
+            assert len(pdf) == 1
+            page = pdf[0]
+            assert abs(page.rect.width - 595) < 1 and abs(page.rect.height - 842) < 1
+            text = "".join(page.get_text().split())
+            for label in ("ITEM", "TOTAL", "FORM08"):
+                assert text.count(label) == (name != "cleared"), (name, label)
+            for label in ("A101", "12.50", "A102", "34.75", "B201", "56.25", "B202", "78.90"):
+                assert text.count(label) == 1, (name, label)
+            pix = rgb(page)
+
+            def area(x1, y1, x2, y2):
+                return pix[2*y1:2*y2, 2*x1:2*x2]
+
+            # Compare actual printed pixels in page coordinates. Keep 2 pt
+            # clear of antialiased edges and avoid any glyphs in these strips.
+            for box in [(50, 162, 545, 164), (50, 188, 545, 190), (170, 162, 390, 190)]:
+                stripe = area(*box).astype(int)
+                assert np.max(abs(stripe - [0, 51, 102])) < 15, (name, "interrupted band", box)
+            for box in [(1, 160, 46, 204), (549, 160, 594, 204), (1, 194, 594, 206),
+                        (1, 811, 45, 837), (550, 811, 594, 837)]:
+                assert area(*box).min() > 245, (name, "fill in margin", box)
+            assert area(200, 813, 536, 834).max() < 15, (name, "missing black footer")
+            for box in [(56, 162, 161, 190), (392, 162, 514, 190), (56, 812, 165, 836)]:
+                white = (area(*box).min(axis=2) > 212).sum()
+                assert (white == 0 if name == "cleared" else white > 120), (name, "white type", box, white)
+            if name != "source":
+                page.get_pixmap(matrix=fitz.Matrix(2, 2)).save(str(path.with_suffix(".png")))
+    print("PASS inset table band, white margins, editable white captions and footer without residual ink")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("proof", type=Path)
@@ -213,6 +268,7 @@ def main():
         files = [proof / (n + ".docx") for n in ("mixed", "crop-image", "logo-curves-no-text")]
         files.extend(ledger_inputs(proof, profile))
         files.extend(bilingual_inputs(proof, profile))
+        files.extend(band_inputs(proof, profile))
         assert all(p.is_file() for p in files)
         subprocess.run(["soffice", "-env:UserInstallation=" + (profile / "lo").as_uri(),
                         "--headless", "--convert-to", "pdf", "--outdir", folder, *files, revised],
@@ -222,6 +278,7 @@ def main():
         verify_artwork(folder, proof)
         verify_ledger(folder, proof)
         verify_bilingual(folder)
+        verify_bands(folder, proof)
 
 
 if __name__ == "__main__":

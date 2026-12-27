@@ -133,10 +133,9 @@ extension BarcodeReport {
 
         // One independent pixel pass only when Vision repeats a Code 128.
         // Its checksum-confirmed anchors separate stacked and adjacent labels.
-        var regions = [Data: [CGRect]]()
-        var gray = [UInt8]()
+        var regions = [Data: [BarRegion]]()
         if groups.contains(where: { $0.key.format == "Code 128" && !$0.key.binary && $0.value.count > 1 }) {
-            gray = try pixels()
+            let gray = try pixels()
             let anchors = try Code128Reader.scan(gray, width: width, height: height, check: check)
             for anchor in anchors {
                 try check()
@@ -162,8 +161,8 @@ extension BarcodeReport {
                 try check()
                 let box = readings[index].bounds
                 let center = CGPoint(x: box.midX, y: box.midY)
-                if let region = regionIndex(for: box, center: center, in: boxes,
-                                            pixels: gray, width: width, height: height) {
+                if let region = boxes.firstIndex(where: { $0.ink.contains(center) })
+                    ?? boxes.firstIndex(where: { $0.containsPaddedScan(box) }) {
                     keep[index] = seen.insert(region).inserted
                     if keep[index] { distinct.append(box) }
                 } else if !box.isEmpty && box.midX.isFinite && box.midY.isFinite {
@@ -186,11 +185,28 @@ extension BarcodeReport {
         return readings.indices.compactMap { keep[$0] ? readings[$0].code : nil }
     }
 
+    private struct BarRegion {
+        let ink: CGRect
+        let padded: CGRect
+        let vertical: Bool
+
+        // A detector can sample the quiet rows above and below the bars.
+        // Only absorb aligned scanlines spanning most of a verified mark.
+        func containsPaddedScan(_ scan: CGRect) -> Bool {
+            guard padded.contains(CGPoint(x: scan.midX, y: scan.midY)) else { return false }
+            let long = vertical ? scan.height : scan.width
+            let short = vertical ? scan.width : scan.height
+            let span = vertical ? ink.height : ink.width
+            let offset = vertical ? abs(scan.midY - ink.midY) : abs(scan.midX - ink.midX)
+            return short <= max(2, span / 24) && long >= span * 0.7 && long <= span * 1.8 && offset <= span * 0.2
+        }
+    }
+
     /// Code128Reader supplies the first bar of a verified scan. Follow its
     /// stripe only while the ink is continuous, stopping at the first gap
     /// between labels. Both start and reversed stop begin with two modules.
     private static func barBounds(_ anchor: Code128Reader.Label, _ pixels: [UInt8],
-                                  width: Int, height: Int) -> CGRect? {
+                                  width: Int, height: Int) -> BarRegion? {
         for vertical in [false, true] {
             let start = vertical ? anchor.y : anchor.x
             let row = vertical ? anchor.x : anchor.y
@@ -225,60 +241,41 @@ extension BarcodeReport {
             }
             guard bars >= 13, x - end >= firstWidth * 3 else { continue }
             // A single probe pixel can leave the bar on a speckled raster.
-            // Keep the label while the row still has ink inside the symbol,
-            // and stop at the blank gap before the next label.
-            func ink(_ y: Int) -> Bool {
-                (start..<end).contains { dark($0, y) }
+            // Follow the stripe pattern across the row instead. A stray
+            // speck or a solid divider between labels is not a continuation.
+            func striped(_ y: Int) -> Bool {
+                var previous = false, count = 0
+                for x in start..<end {
+                    let painted = dark(x, y)
+                    if painted && !previous {
+                        count += 1
+                        if count == 3 { return true }
+                    }
+                    previous = painted
+                }
+                return false
             }
             var top = row, bottom = row + 1
-            while top > 0 && ink(top - 1) { top -= 1 }
-            while bottom < rows && ink(bottom) { bottom += 1 }
+            while top > 0 && striped(top - 1) { top -= 1 }
+            while bottom < rows && striped(bottom) { bottom += 1 }
             guard bottom - top >= 3 else { continue }
-                return vertical ? CGRect(x: top, y: start, width: bottom - top, height: end - start)
-                            : CGRect(x: start, y: top, width: end - start, height: bottom - top)
+            func box(_ from: Int, _ to: Int) -> CGRect {
+                vertical ? CGRect(x: from, y: start, width: to - from, height: end - start)
+                         : CGRect(x: start, y: from, width: end - start, height: to - from)
+            }
+            let ink = box(top, bottom)
+            // Never bridge across neighbouring ink, even if it cannot be
+            // decoded. Bound the margin by both bar height and module size.
+            let pad = min((bottom - top) / 4, firstWidth * 5, 128)
+            func blank(_ y: Int) -> Bool {
+                for x in start..<end where dark(x, y) { return false }
+                return true
+            }
+            let lower = max(0, top - pad), upper = min(rows, bottom + pad)
+            while top > lower && blank(top - 1) { top -= 1 }
+            while bottom < upper && blank(bottom) { bottom += 1 }
+            return BarRegion(ink: ink, padded: box(top, bottom), vertical: vertical)
         }
         return nil
-    }
-
-    /// Thin scanlines can sit just outside a shortened bar box. Join them
-    /// only when the same symbol's ink continues to that box.
-    private static func regionIndex(for box: CGRect, center: CGPoint, in boxes: [CGRect],
-                                    pixels: [UInt8], width: Int, height: Int) -> Int? {
-        if let index = boxes.firstIndex(where: { $0.contains(center) }) { return index }
-        guard !pixels.isEmpty, pixels.count == width * height, box.height <= 2 || box.width <= 2 else { return nil }
-        let vertical = box.width <= 2 && box.height > box.width
-        var best: (index: Int, distance: CGFloat)?
-        for (index, region) in boxes.enumerated() {
-            let overlaps = vertical
-                ? box.minY < region.maxY && region.minY < box.maxY
-                : box.minX < region.maxX && region.minX < box.maxX
-            guard overlaps else { continue }
-            let distance = vertical ? abs(center.x - region.midX) : abs(center.y - region.midY)
-            if best == nil || distance < best!.distance { best = (index, distance) }
-        }
-        guard let best, inkContinues(from: box, to: boxes[best.index], vertical: vertical,
-                                     pixels: pixels, width: width, height: height) else { return nil }
-        return best.index
-    }
-
-    private static func inkContinues(from box: CGRect, to region: CGRect, vertical: Bool,
-                                     pixels: [UInt8], width: Int, height: Int) -> Bool {
-        let start = vertical ? Int(box.midX.rounded(.down)) : Int(box.midY.rounded(.down))
-        let end = vertical ? Int(region.midX.rounded(.down)) : Int(region.midY.rounded(.down))
-        let lower = min(start, end), upper = max(start, end)
-        guard lower >= 0, upper < (vertical ? width : height) else { return false }
-        let span = vertical
-            ? max(0, Int(region.minY))..<min(height, Int(region.maxY))
-            : max(0, Int(region.minX))..<min(width, Int(region.maxX))
-        guard !span.isEmpty else { return false }
-        for position in lower...upper {
-            var ink = false
-            for offset in span {
-                let value = vertical ? pixels[offset * width + position] : pixels[position * width + offset]
-                if value < 128 { ink = true; break }
-            }
-            if !ink { return false }
-        }
-        return true
     }
 }

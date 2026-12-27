@@ -31,13 +31,16 @@ enum WordExport {
         for source in inputs {
             try PDFProcessor.check(progress)
             let url = try DocumentDisk.available(folder, source.stem, "docx", generated: true)
+            let clipProof = PDFWordClipProof(source: source)
             quality = try WordDocument.write(to: url, cumulative: quality) { writer in
                 try PDFProcessor.forEachTextPage(source, progress: progress) { index, page in
                     try autoreleasepool {
                         try PDFProcessor.check(progress)
                         try PDFWordVisibility.checkOverlays(page, index: index)
                         if mode == .mixed {
-                            let native = try PDFTextVisibility.useNativeText(page)
+                            let native = try PDFTextVisibility.useNativeText(page) {
+                                try clipProof.isUnchanged(page)
+                            }
                             guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref, transparent: native) else {
                                 throw PDFProcessor.Failure.render(index + 1)
                             }

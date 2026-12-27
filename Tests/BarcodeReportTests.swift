@@ -76,6 +76,42 @@ final class BarcodeReportTests: XCTestCase {
                                                        pixels: { Array(repeating: 255, count: 6000) }, check: {}), [a, a])
     }
 
+    func testOnePixelObservationsAcrossPaddedCode128Canvas() throws {
+        // A renderer may pad both ends of the bars. Detections over its
+        // quiet rows must not be counted again. Ink on a neighbour still
+        // interrupts the padding even if it does not decode.
+        let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
+        let row = stripe
+        let white = [UInt8](repeating: 255, count: row.count)
+        let padding = Array(repeating: white, count: 8)
+        let bars = Array(repeating: row, count: 40)
+        let label = padding + bars + padding
+        let step = 56.0 / 15.0
+        let first: [Double] = (0..<15).map { (Double($0) + 0.5) * step }
+        let second: [Double] = [61, 73, 84, 95, 106]
+        func count(_ rows: [[UInt8]], _ centers: [Double], vertical: Bool = false) throws -> Int {
+            let bounds = centers.map { y in
+                vertical ? CGRect(x: y - 0.5, y: 0, width: 1, height: Double(row.count)) :
+                    CGRect(x: 0, y: y - 0.5, width: Double(row.count), height: 1)
+            }
+            var pixels = Array(rows.joined())
+            if vertical { pixels = row.indices.flatMap { x in rows.map { $0[x] } } }
+            let readings = bounds.map { Reading(code: a, bounds: $0) }
+            return try BarcodeReport.physicalCodes(readings, width: vertical ? rows.count : row.count,
+                                                    height: vertical ? row.count : rows.count,
+                                                    pixels: { pixels }, check: {}).count
+        }
+        XCTAssertEqual(try count(label, first), 1)
+        XCTAssertEqual(try count(label + label, first + second), 2)
+        XCTAssertEqual(try count(label + label, first + second, vertical: true), 2)
+        let other = Array(repeating: [UInt8](repeating: 0, count: row.count), count: 5)
+        let partial = padding + bars + [white] + other
+        XCTAssertEqual(try count(partial, [16, 25, 34, 51]), 2)
+        // Close labels separated by only one blank row are independent.
+        XCTAssertEqual(try count(bars + [white] + bars, [1, 19, 38, 42, 77]), 2)
+        XCTAssertEqual(try count(label + Array(repeating: white, count: 40), [1, 38, 88]), 2)
+    }
+
     func testVerticalScanlinesAndUnverifiedSecondLocation() throws {
         let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
         let row = stripe

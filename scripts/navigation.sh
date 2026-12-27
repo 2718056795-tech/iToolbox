@@ -20,6 +20,27 @@ unzip -p Docs/WorkshopCheck.zip 05-transparent.png > build/ImportSamples/07-Tran
 test -s build/ImportSamples/07-Transparent.png
 test -s build/ImportSamples/05-Zemax.zmx
 test -s build/ImportSamples/06-CodeV.seq
+sample_creation=${ITB_SAMPLE_CREATION:-individual}
+case "$sample_creation" in
+    individual|folder|files-unzip) ;;
+    *) echo "Unsupported Files sample mode" >&2; exit 2 ;;
+esac
+if [[ "$sample_creation" == files-unzip && ( "$suite" == imports || "$suite" == all ) ]]; then
+    # No extra entries, Finder metadata or parent directory. The zip and the
+    # individual samples are test-only resources of the independent provider.
+    python3 - <<'PYTHON'
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+root = Path("build/ImportSamples")
+names = ("01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
+         "05-Zemax.zmx", "06-CodeV.seq", "07-Transparent.png")
+with ZipFile(root / "ImportCheck.zip", "w", compression=ZIP_DEFLATED) as z:
+    for name in names:
+        z.writestr(name, (root / name).read_bytes())
+with ZipFile(root / "ImportCheck.zip") as z:
+    assert tuple(z.namelist()) == names and z.testzip() is None
+PYTHON
+fi
 cp Config/App.plist build/FilesSource.plist
 # Only the app under test should register the optical file types.
 plutil -remove UTImportedTypeDeclarations build/FilesSource.plist
@@ -83,7 +104,28 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
     providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
     [[ "$providerID" == *.fixtures ]]
     xcrun simctl install "$phone" "$provider"
-    if [[ "${ITB_SAMPLE_CREATION:-individual}" == individual ]]; then
+    if [[ "$sample_creation" == files-unzip ]]; then
+        echo 'System Files creates the directory and items by extracting a verified ZIP'
+        xcrun simctl launch "$phone" "$providerID" -publish-zip
+        container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
+        python3 - "$container" <<'PYTHON'
+from pathlib import Path
+import sys, time
+root = Path(sys.argv[1])
+for attempt in range(120):
+    if (root / "tmp/unpack-ready").is_file():
+        break
+    time.sleep(.5)
+else:
+    raise SystemExit("The ZIP publisher did not confirm publication")
+archive = root / "Documents/ImportCheck.zip"
+assert archive.read_bytes() == Path("build/ImportSamples/ImportCheck.zip").read_bytes()
+assert not (root / "Documents/ImportCheck").exists()
+PYTHON
+        xcrun simctl terminate "$phone" "$providerID"
+        xcodebuild "${test_args[@]}" test-without-building -only-testing:NavigationTests/FilesSetupTests/testUnpackSamples
+        xcrun simctl launch "$phone" "$providerID" -finish-unzip
+    elif [[ "$sample_creation" == individual ]]; then
         echo 'Independent provider writes each file at its final URL'
         xcrun simctl launch "$phone" "$providerID" -publish-at-destination
     else
@@ -98,12 +140,14 @@ import sys, time
 container = Path(sys.argv[1])
 directory = container / "Documents" / "ImportCheck"
 ready = container / "tmp" / "import-ready"
-files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
+files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir()
+         if not file.name.startswith(".") and file.name != "ImportCheck.zip"}
 assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
                       "05-Zemax.zmx", "06-CodeV.seq", "07-Transparent.png"}
 for attempt in range(120):
     try:
         if ready.read_bytes() == b"ready" and all((directory / key).read_bytes() == data for key, data in files.items()):
+            assert not (directory.parent / "ImportCheck.zip").exists()
             print("Independent Files provider published seven verified documents")
             break
     except FileNotFoundError:
@@ -157,6 +201,10 @@ select_suite imports "${imports[@]}"
 select_suite media "${media[@]}"
 select_suite layout "${layout[@]}"
 select_suite documents "${documents[@]}"
+if [[ "$suite" == navigation || "$suite" == all ]]; then
+    # The setup test is only valid on a fresh device containing one ZIP.
+    filter_args+=(-skip-testing:NavigationTests/FilesSetupTests)
+fi
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
 run_suite() {

@@ -69,7 +69,11 @@ struct WordLayout {
     let footerRows: [[WordLine]]
     let bottomMargin: Int
     let footerDistance: Int
-    static let footerLineHeight = 200
+    struct FooterPlacement {
+        let before: Int
+        let height: Int
+    }
+    let footerPlacements: [FooterPlacement]
 
     /// Reserve the current section's footer and its closing paragraph before
     /// positioning body rows. Even the final page needs a paragraph after a table.
@@ -123,16 +127,42 @@ struct WordLayout {
         // share a single footer line. Keep repeated text at distinct positions.
         var groups = [[WordLine]]()
         for line in footer.sorted(by: { $0.rect.midY < $1.rect.midY }) {
-            if let first = groups.last?.first, line.rect.midY - first.rect.midY <= 5 {
+            try Task.checkCancellation()
+            if let row = groups.last, let first = row.first,
+               first.sharesBand(with: line) || (line.rect.midY - first.rect.midY <= 5 &&
+                   line.rect.midY - first.rect.midY <= min(first.fontSize, line.fontSize) * 0.75),
+               !row.contains(where: {
+                   // Never assign a second amount in the same column to
+                   // the same tab stop, even on a dense 5 pt baseline grid.
+                   min($0.rect.maxX, line.rect.maxX) - max($0.rect.minX, line.rect.minX)
+                       > 0.35 * min($0.rect.width, line.rect.width)
+               }) {
                 groups[groups.count - 1].append(line)
             } else {
                 groups.append([line])
             }
         }
-        footerRows = groups.map { $0.sorted { $0.rect.minX < $1.rect.minX } }
-        footerDistance = groups.isEmpty ? 0 : 280
-        bottomMargin = groups.isEmpty ? 0 : max(WordPageAssembly.footerMarginTwips,
-                                                footerDistance + groups.count * Self.footerLineHeight)
+        footerRows = groups.map { WordAmount.merge($0.sorted { $0.rect.minX < $1.rect.minX }) }
+        // The background is anchored to the PDF page. Keep the footer at
+        // the measured baseline, including the gaps between multiple rows.
+        let pageHeight = height
+        let centers = groups.map { group in Int((group[group.count / 2].rect.midY * unit).rounded()) }
+        var placements = [FooterPlacement]()
+        var previousEnd = 0
+        var total = 0
+        for (index, group) in groups.enumerated() {
+            let font = group.map { min($0.fontSize, $0.rect.height * 1.15) }.max() ?? 8
+            var leading = max(20, Int((font * unit * 1.22).rounded()))
+            if index + 1 < centers.count { leading = min(leading, max(20, centers[index + 1] - centers[index])) }
+            let top = max(previousEnd, min(pageHeight - leading, centers[index] - leading / 2))
+            let before = index == 0 ? 0 : top - previousEnd
+            placements.append(FooterPlacement(before: before, height: leading))
+            previousEnd = top + leading
+            total += before + leading
+        }
+        footerPlacements = placements
+        footerDistance = groups.isEmpty ? 0 : max(0, height - previousEnd)
+        bottomMargin = groups.isEmpty ? 0 : max(WordPageAssembly.footerMarginTwips, footerDistance + total)
 
         // Compare with the first fragment, so small baseline jitter cannot
         // chain several consecutive lines into one row. Same-column stacks
@@ -185,18 +215,38 @@ struct WordLayout {
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
         }
-        rows = Self.mergeWrappedParagraphs(result)
+        let artwork = page.graphics.map(\.rect) + page.shapes.map(\.rect)
+        rows = Self.mergeWrappedParagraphs(result, artwork: artwork, unit: unit)
     }
 
     /// Join naturally wrapped single-column lines into one editable paragraph.
     /// Table rows and numeric columns stay split so amounts keep their alignment.
-    private static func mergeWrappedParagraphs(_ rows: [Row]) -> [Row] {
+    private static func mergeWrappedParagraphs(_ rows: [Row], artwork: [CGRect], unit: CGFloat) -> [Row] {
         var merged = [Row]()
         var index = 0
         while index < rows.count {
             var current = rows[index]
             var next = index + 1
             while next < rows.count, canMerge(current, rows[next]) {
+                // A Word paragraph has just one exact line spacing. Compare
+                // the original rows, never the accumulated block height.
+                let prior = rows[next - 1], following = rows[next]
+                if next > index + 1 {
+                    let pitch = rows[index + 1].top - rows[index].top
+                    let interval = following.top - prior.top
+                    // Two independently rounded differences can vary by two twips.
+                    guard abs(interval - pitch) <= 2 else { break }
+                }
+                // A page-anchored illustration or rule cannot move with the
+                // text. Preserve the space allocated to it, even between two
+                // otherwise evenly spaced lines. Ignore unrelated columns.
+                let left = min(prior.cells[0].left, following.cells[0].left)
+                let right = max(prior.cells[0].right, following.cells[0].right)
+                let startY = prior.top + prior.height / 2
+                let endY = following.top + following.height / 2
+                let between = CGRect(x: CGFloat(left) / unit, y: CGFloat(startY) / unit,
+                                     width: CGFloat(right - left) / unit, height: CGFloat(endY - startY) / unit)
+                if artwork.contains(where: { $0.intersects(between) && !$0.contains(between) }) { break }
                 var runs = current.cells[0].runs
                 runs.append(contentsOf: rows[next].cells[0].runs)
                 let cell = Cell(runs: runs, left: min(current.cells[0].left, rows[next].cells[0].left),

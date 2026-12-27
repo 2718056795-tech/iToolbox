@@ -40,6 +40,13 @@ func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CG
              fontSize: size, bold: bold, italic: italic, color: color)
 }
 let mixedPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJklEQVR4nGM8ISfHgA8w4ZVlYGBgQWL/R5NjJMoEyhUgu4GRLBMA0E8CGQ2G8E8AAAAASUVORK5CYII=")!
+try WordDocument.write(to: folder.appendingPathComponent("dense.docx")) { writer in
+    var lines = [fragment("Totals", x: 24, y: 40, width: 60, height: 13, size: 11)]
+    for (i, text) in ["12.01", "22.02", "32.03", "42.04"].enumerated() {
+        lines.append(fragment(text, x: 480, y: CGFloat(810 + 5*i), width: 18, height: 5, size: 5))
+    }
+    try writer.append(mixed: WordPage(points: CGSize(width: 595, height: 842), lines: lines, graphics: []))
+}
 try WordDocument.write(to: folder.appendingPathComponent("mixed.docx")) { writer in
     try writer.append(mixed: WordPage(
         points: CGSize(width: 595.276, height: 841.89),
@@ -185,7 +192,11 @@ mixed = Document("mixed.docx")
 assert abs(mixed.sections[0].page_width.pt - 595.3) < 0.2
 assert abs(mixed.sections[0].page_height.pt - 841.89) < 0.2
 assert mixed.sections[0].left_margin.pt == 0
-assert mixed.sections[0].bottom_margin.pt in (0, 28)
+# The footer is centered at y=818 with 8.8 pt leading on a 841.9 pt page.
+assert mixed.sections[0].bottom_margin.twips == 566
+assert mixed.sections[0].footer_distance.twips == 390
+footer_run, = mixed.sections[0].footer.paragraphs[0].runs
+assert footer_run.text == "請求書" and footer_run.font.size.pt == 7
 body = "\n".join(p.text for p in mixed.paragraphs)
 cells = [cell.text for table in mixed.tables for row in table.rows for cell in row.cells]
 footer = "\n".join(p.text for section in mixed.sections for p in section.footer.paragraphs)
@@ -226,8 +237,18 @@ import fitz
 
 profile = (Path.cwd() / "lo-profile").as_uri()
 subprocess.run([soffice, f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",
-                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx", "tables.docx", "tables-edited.docx", "mixed.docx"],
+                "editable.docx", "editable-edited.docx", "layout.docx", "layout-edited.docx", "tables.docx", "tables-edited.docx", "mixed.docx", "dense.docx"],
                check=True, timeout=90)
+
+with fitz.open("dense.pdf") as printed:
+    assert len(printed) == 1
+    amount_rows = []
+    for i, value in enumerate(("12.01", "22.02", "32.03", "42.04")):
+        box, = printed[0].search_for(value)
+        assert abs(box.x0 - 480) < 2 and abs((box.y0 + box.y1) / 2 - (812.5 + i*5)) < 2, (value, box)
+        amount_rows.append(box.y0)
+    assert min(b-a for a, b in zip(amount_rows, amount_rows[1:])) > 4.5
+    print("PASS dense.pdf: four small footer amounts, same column, distinct positions")
 
 with fitz.open("mixed.pdf") as printed:
     assert len(printed) == 1, "unexpected trailing page"

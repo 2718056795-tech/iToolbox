@@ -221,11 +221,12 @@ final class FileImportTests: XCTestCase {
             let folderPredicate = NSPredicate(format: "label BEGINSWITH[c] %@", "ITBFiles")
             let samples = app.cells.matching(kit).firstMatch
             func enterSamples() -> Bool {
-                if !currentFolder.exists && !file.exists {
+                if !currentFolder.exists {
                     guard ready(samples, timeout: 12) else { return false }
                     samples.tap()
                 }
-                if selectDirectory { return currentFolder.waitForExistence(timeout: 12) }
+                guard currentFolder.waitForExistence(timeout: 12) else { return false }
+                if selectDirectory { return true }
                 if visible(file, timeout: 12), app.frame.contains(file.frame.centerForImport) { return true }
                 // The seventh item can be below the fold in list mode.
                 // Only scroll inside the external test directory.
@@ -236,14 +237,14 @@ final class FileImportTests: XCTestCase {
                 }
                 return false
             }
-            if samples.exists { return enterSamples() }
-            if selectDirectory && currentFolder.waitForExistence(timeout: 4) { return true }
-            if visible(file, timeout: 5) { return true }
+            // Recents can display a stale entry with the identical filename.
+            // The navigation bar, not a cell, establishes the source folder.
+            if currentFolder.exists || samples.exists { return enterSamples() }
             // Allow for the first-run Files introduction. The picker may use
             // the simulator language instead of the host app's language.
             for _ in 0..<2 {
                 guard choose(["继续", "Continue", "开始使用", "Get Started"], in: app.buttons) else { break }
-                if visible(file, timeout: 3) { return true }
+                if currentFolder.exists || samples.exists { return enterSamples() }
             }
             let folder = app.cells.matching(folderPredicate).firstMatch
             // Recents is empty on a new phone. Follow real Files controls to
@@ -252,7 +253,7 @@ final class FileImportTests: XCTestCase {
             let browse = ["浏览", "Browse"]
             let local = ["我的iPhone", "我的 iPhone", "On My iPhone"]
             for _ in 0..<3 {
-                if currentFolder.exists || file.exists || samples.exists { break }
+                if currentFolder.exists || samples.exists { break }
                 if folder.exists && ready(folder, timeout: 6) {
                     folder.tap()
                     break
@@ -260,7 +261,7 @@ final class FileImportTests: XCTestCase {
                 if !choose(browse, in: app.tabBars.buttons, timeout: 10) {
                     choose(browse, in: app.buttons, timeout: 5)
                 }
-                if currentFolder.exists || file.exists || samples.exists { break }
+                if currentFolder.exists || samples.exists { break }
                 if !folder.waitForExistence(timeout: 4) {
                     let items = app.descendants(matching: .any)
                     if !choose(local, in: items, timeout: 6) {
@@ -276,7 +277,8 @@ final class FileImportTests: XCTestCase {
             return enterSamples()
         }
 
-        func reopenPicker() -> Bool {
+        func reopenPicker(_ reason: String) -> Bool {
+            print("Synthetic Files reopen: reason=\(reason)")
             // Only restart a pending system sheet. Never clear an app error
             // or substitute a folder grant, paste or a pre-authorized URL.
             guard !error.exists, !result.exists, !(importer.exists && importer.isHittable) else { return false }
@@ -353,11 +355,11 @@ final class FileImportTests: XCTestCase {
             capture("ColdStart")
             if cancelBeforeSelection { return fail("未出现可取消的首次文件选择") }
             if notesSelection { return fail("系统选取器首次未显示 \(filename)") }
-            guard reopenPicker() else { return fail("重试后系统选取器仍未显示 \(filename)") }
+            guard reopenPicker("cold") else { return fail("重试后系统选取器仍未显示 \(filename)") }
         }
         if cancelBeforeSelection {
             capture("BeforeCancel")
-            guard reopenPicker() else { return fail("取消后无法重新打开系统文件选择器") }
+            guard reopenPicker("cancel") else { return fail("取消后无法重新打开系统文件选择器") }
             XCTAssertFalse(result.exists, "取消操作不应自动读取任何文件")
         }
         capture("Picker")
@@ -451,7 +453,7 @@ final class FileImportTests: XCTestCase {
                     if confirm { extraConfirmations += 1; open.tap() }
                     if !ready(result, timeout: 12), file.exists {
                         selections += 1
-                        guard reopenPicker(), tapDocument(file) else {
+                        guard reopenPicker("retry"), tapDocument(file) else {
                             return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
                                         : "点选 \(filename) 后未收到系统直选的导入结果")
                         }
@@ -468,7 +470,7 @@ final class FileImportTests: XCTestCase {
                     // A stale Files bookmark can survive another tap on Open.
                     // Cancel this system picker and select the original item
                     // again. Never grant directory access for a single file.
-                    guard reopenPicker(), visible(file, timeout: 10) else {
+                    guard reopenPicker("retry"), visible(file, timeout: 10) else {
                         return fail("重新打开系统选取器后未能定位文档")
                     }
                     capture("Reopened")
@@ -483,7 +485,7 @@ final class FileImportTests: XCTestCase {
                     // In single-select Files a stalled icon can ignore both a
                     // cell tap and a thumbnail tap. Start one fresh picker and
                     // locate the same named document again before retrying.
-                    guard reopenPicker() else { return fail("无法在系统选取器中重新定位 \(filename)") }
+                    guard reopenPicker("retry") else { return fail("无法在系统选取器中重新定位 \(filename)") }
                     capture("Reopened")
                     selections += 1
                     guard tapDocument(file, filenameOnly: true) else { return fail("无法在系统目录中选取 \(filename) 的文件名") }

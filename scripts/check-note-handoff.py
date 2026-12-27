@@ -5,7 +5,7 @@ retries Files or uses a document path. The XCTest itself checks body content.
 An incomplete trace is inconclusive and causes this check to exit nonzero.
 """
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 import re
 import sys
@@ -61,48 +61,137 @@ def check(log, version):
     return all_ok
 
 
-def current(log):
-    """Pair confirmation counters with the same test's final assertion.
+DIRECT = {
+    "PDFThroughFiles": "01-Pages",
+    "PDFThroughFilesAfterCancellingOpen": "01-Pages",
+    "PDFThroughHostedFiles": "01-Pages",
+    "NotesFromTextThroughFiles": "04-Windows",
+    "NotesFromTextThroughFilesAfterCancellingOpen": "04-Windows",
+    "NotesFromTextThroughHostedDirectButton": "04-Windows",
+    "NotesFromWordThroughFiles": "03-Word",
+    "NotesFromPDFThroughFiles": "01-Pages",
+    "WirelessDriveThroughFiles": "03-Word",
+    "TransparentPNGThroughFilesProducesPDF": "07-Transparent",
+    "ZemaxThroughFiles": "05-Zemax",
+    "CodeVThroughHostedFiles": "06-CodeV",
+}
+OTHERS = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
+          "WirelessDrivePasteWithoutSystemPicker")
 
-    Only test names and numeric counters enter the report. Both cancellation
-    tests cancel before making their first actual selection. Directory grants
-    and paste use other controls and have no tap counter.
-    """
-    direct = ("PDFThroughFiles", "PDFThroughFilesAfterCancellingOpen", "PDFThroughHostedFiles",
-              "NotesFromTextThroughFiles", "NotesFromTextThroughFilesAfterCancellingOpen",
-              "NotesFromTextThroughHostedDirectButton", "NotesFromWordThroughFiles",
-              "NotesFromPDFThroughFiles", "WirelessDriveThroughFiles",
-              "TransparentPNGThroughFilesProducesPDF", "ZemaxThroughFiles", "CodeVThroughHostedFiles")
-    others = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
-              "WirelessDrivePasteWithoutSystemPicker")
-    first = retried = other = 0
-    for name in direct + others:
-        test = re.escape(f"Test Case '-[NavigationTests.FileImportTests test{name}]'")
-        blocks = re.findall(test + r" started\.(.*?)" + test + r" (passed|failed|skipped) \(", log, re.S)
-        if len(blocks) != 1 or len(re.findall(test + r" started\.", log)) != 1:
-            print(name, "CHECK missing or repeated test")
+
+def picker_events(body, duration, events):
+    """navigation.sh appends optional simulator diagnostics after XCTest exits."""
+    inline = re.findall(r"\bITB_PICKER ([a-z-]+)", body)
+    start = re.search(r"Start Test at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)", body)
+    if inline or not (events and start and duration):
+        return inline
+    clock = datetime.fromisoformat(start[1])
+    span = timedelta(seconds=float(duration))
+    return [event for stamp, event in events
+            if (datetime.combine(clock.date(), stamp) - clock) % timedelta(days=1) < span]
+
+
+def audit_direct(name, body, flow):
+    """Record retry evidence even if a subsequent tap fails before the final print."""
+    planned = name.endswith("AfterCancellingOpen")
+    stages = list(re.finditer(
+        r"iToolbox-Files-[^'\n]*?-(ColdStart|Retry|Reopened|Failure|BeforeCancel|Selected|Imported)\b", body))
+    markers = [stage[1] for stage in stages]
+    attempts = list(re.finditer(r"Synthetic Files reopen: reason=(\w+)", body))
+    selections = list(re.finditer(r"Synthetic Files selection ([\w-]+),", body))
+    results = list(re.finditer(
+        r"Synthetic Files result: selections=([1-9]\d*) extraConfirmations=(0|[1-9]\d*)(?=\s|$)", body))
+    # XCTest prints the identifier or a localized label. These are additional
+    # signs of a retry, never mandatory proof of tapping a particular control.
+    opens = re.findall(r'Tap "(?:打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)'
+                       r'(?:\s*[（(]?[0-9]+[^"]*)?" Button', body)
+    presents = re.findall(r'Tap "(?:pdf-import|notes-import|media-files|drive-import|optics-import)" Button', body)
+    problems = []
+    retries = []
+    # The original counters start *after* the cold-start recovery. Only two
+    # tests intentionally reopen once, before touching the target document.
+    planned_cancel = (planned and len(attempts) == 1 and attempts[0][1] == "cancel"
+                      and selections and attempts[0].start() < selections[0].start())
+    if ("ColdStart" in markers or "Reopened" in markers or len(presents) > 1 + planned or
+            (attempts and not planned_cancel) or
+            sum(e in ("present-copy", "present-open") for e in flow) > 1 + planned or
+            flow.count("cancel") > planned):
+        retries.append("reopen")
+    if "Retry" in markers:
+        retries.append("retry")
+    if (len(selections) > 1 or len(re.findall(r"Files (?:grid|list) tap ", body)) > 1 or
+            any(result[1] != "1" for result in results)):
+        retries.append("reselection")
+    if len(opens) > 1 or markers.count("Selected") > 1 or any(result[2] != "0" for result in results):
+        retries.append("extra-confirmation")
+
+    if len(selections) != 1 or selections[0][1] != DIRECT[name] or body.count("Synthetic Files selection ") != 1:
+        problems.append("selection")
+    if body.count("Synthetic Files reopen:") != len(attempts):
+        problems.append("invalid-reopen")
+    if (len(results) != 1 or body.count("Synthetic Files result:") != 1 or
+            (selections and results[0].start() < selections[0].start())):
+        problems.append("result")
+    if markers.count("BeforeCancel") != int(planned) or any(
+            stage[1] == "BeforeCancel" and selections and stage.start() > selections[0].start() for stage in stages):
+        problems.append("unexpected-cancellation")
+    imported = [s for s in stages if s[1] == "Imported"]
+    if ("Failure" in markers or len(imported) != 1 or
+            not imported[0][0].endswith("-" + DIRECT[name] + "-Imported") or
+            (results and imported[0].start() < results[0].start())):
+        problems.append("import")
+    # A passing XCTest checks the decoded content/output. Cross-check the
+    # callback when diagnostic events are available, without requiring log
+    # show, a specific transfer mode or a destination-specific ready event.
+    if flow:
+        delivery = [event for event in flow if event in ("picked", "receive")]
+        if delivery != ["picked", "receive"] or any(
+                e in ("stale-picked", "stale-delivery", "host-dismantled", "present-folder")
+                or e.endswith(("-error", "-failed", "-cancel")) for e in flow):
+            problems.append("callback")
+    return retries, problems
+
+
+def current(log):
+    # Pair only adjacent XCTest boundaries. Never borrow a result from the
+    # next test or count a successful rerun of a failed or truncated case.
+    boundaries = list(re.finditer(
+        r"Test Case '-\[NavigationTests\.FileImportTests test(\w+)\]' "
+        r"(started\.|(?:passed|failed|skipped)(?= \())(?: \((\d+(?:\.\d+)?) seconds\))?", log))
+    events = [(time.fromisoformat(stamp), event)
+              for stamp, event in re.findall(r"(\d\d:\d\d:\d\d(?:\.\d+)?) ITB_PICKER ([a-z-]+)", log)]
+    first = recovered = other = failed = callback_issues = 0
+    counts = {}
+    for name in (*DIRECT, *OTHERS):
+        indexes = [i for i, match in enumerate(boundaries) if match[1] == name]
+        if (len(indexes) != 2 or indexes[1] != indexes[0] + 1 or
+                boundaries[indexes[0]][2] != "started." or boundaries[indexes[1]][2] == "started."):
+            print(name, "CHECK missing, repeated or incomplete test")
+            failed += name in DIRECT
             continue
-        body, status = blocks[0]
-        if status != "passed":
-            print(name, "CHECK", status)
+        start, end = (boundaries[i] for i in indexes)
+        status = end[2]
+        if name in OTHERS:
+            print(name, "PASS" if status == "passed" else "CHECK " + status)
+            other += status == "passed"
             continue
-        if name in others:
-            print(name, "PASS")
-            other += 1
-            continue
-        counters = re.findall(r"Synthetic Files result: selections=(\d+) extraConfirmations=(\d+)", body)
-        if len(counters) != 1 or counters[0][0] == "0":
-            print(name, "CHECK invalid or missing result")
-            continue
-        selected, extra = counters[0]
-        if selected == "1" and extra == "0":
+        body = log[start.end():end.start()]
+        retries, problems = audit_direct(name, body, picker_events(body, end[3], events))
+        callback_issues += "callback" in problems
+        for reason in retries:
+            counts[reason] = counts.get(reason, 0) + 1
+        if status != "passed" or problems:
+            failed += 1
+            print(name, "CHECK", status, *retries, *problems)
+        elif retries:
+            recovered += 1
+            print(name, "RETRY", *retries)
+        else:
             first += 1
             print(name, "FIRST")
-        else:
-            retried += 1
-            print(name, "RETRY selections", selected, "extra confirmations", extra)
-    print(f"Direct first selection {first}/{len(direct)}, recovered {retried}, folder or paste {other}/{len(others)}")
-    return first == len(direct) and other == len(others)
+    print(f"Direct first selection {first}/{len(DIRECT)}, recovered {recovered}, folder or paste {other}/{len(OTHERS)}")
+    print("Direct failed or inconclusive", failed, "callback issues", callback_issues, "retry evidence by case", counts)
+    return first == len(DIRECT) and other == len(OTHERS)
 
 
 if __name__ == "__main__":
