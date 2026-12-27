@@ -144,10 +144,40 @@ final class LibraryFilesTests: XCTestCase {
         guard case .body(let excerpt, nil) = match else { return XCTFail("No text excerpt") }
         XCTAssertTrue(excerpt.contains("第 52 ⻚"))
         try Data("第 52 页".utf8).write(to: item.url)
+        XCTAssertEqual(try DocumentMarkdown.convert(item.url, title: ""), "第 52 页")
         let report = try LibrarySearch.search([item], query: "⻚", scope: .contents)
         XCTAssertEqual(report.unreadable, 0)
         XCTAssertEqual(report.hits.count, 1)
         XCTAssertEqual(try String(contentsOf: item.url, encoding: .utf8), "第 52 页")
+    }
+
+    func testSameURLCanAlternateBetweenShortTextLongTextAndRejectedLinks() throws {
+        let root = try folder()
+        var url = root.appendingPathComponent("资料.txt")
+        let source = root.appendingPathComponent("原件.txt")
+        try Data("只在原件中".utf8).write(to: source)
+        try Data().write(to: url)
+        _ = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+        url.setTemporaryResourceValue(NSNumber(value: 0), forKey: .fileSizeKey)
+        let item = file(url)
+        for text in ["页", "第 52 页已核对，附英文摘要。", "页"] {
+            try Data(text.utf8).write(to: url, options: .atomic)
+            let found = try LibrarySearch.search([item], query: "⻚", scope: .contents)
+            XCTAssertEqual(found.unreadable, 0)
+            XCTAssertEqual(found.hits.map(\.match), [.body(excerpt: text, page: nil)])
+            XCTAssertEqual(try DocumentMarkdown.convert(item.url, title: ""), text)
+        }
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: source)
+        let blocked = try LibrarySearch.search([item], query: "原件", scope: .contents)
+        XCTAssertEqual(blocked.unreadable, 1)
+        XCTAssertTrue(blocked.hits.isEmpty)
+        XCTAssertThrowsError(try DocumentMarkdown.convert(item.url, title: ""))
+        try FileManager.default.removeItem(at: url)
+        try Data("重新可读".utf8).write(to: url)
+        let again = try LibrarySearch.search([item], query: "重新可读", scope: .contents)
+        XCTAssertEqual(again.hits.map(\.id), [item.id])
+        XCTAssertEqual(try Data(contentsOf: source), Data("只在原件中".utf8))
     }
 
     func testSearchRejectsSymlinksAndHistoryRejectsInvalidTerms() throws {

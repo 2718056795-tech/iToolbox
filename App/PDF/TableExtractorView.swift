@@ -25,16 +25,33 @@ enum TableOutput: String, CaseIterable, Sendable {
     }
 }
 
+/// Opt in so numeric-looking part codes remain literal by default.
+struct TableCalculationToggle: View {
+    @Binding var enabled: Bool
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            Text(tr("百分比和科学计数法按数值导出", "Export percentages and scientific notation as numbers"))
+                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minHeight: 44)
+        .accessibilityHint(tr("例如 12.5% 和 1.2E-7 可参与计算。含前导零的编号仍保留原文。",
+                              "Use values like 12.5% and 1.2E-7 in calculations. Codes with leading zeros stay as text."))
+        .accessibilityIdentifier("table-calculate-rates")
+    }
+}
+
 extension TableReader {
     /// Both table editors run all exports on the same serial worker as recognition.
-    func export(_ tables: [ExtractedTable], as format: TableOutput, into directory: URL) throws -> [URL] {
+    func export(_ tables: [ExtractedTable], as format: TableOutput, into directory: URL,
+                calculateRatesAndExponents: Bool = false) throws -> [URL] {
         try Task.checkCancellation()
         if let invalid = tables.first(where: { !$0.conflictingMerges.isEmpty }) {
             throw DocumentIssue("\(invalid.title) 的合并范围冲突，请先核对并取消冲突的合并。",
                                 "\(invalid.reviewTitle) has conflicting spans. Review and unmerge them first.")
         }
         switch format {
-        case .excel: return [try ExcelWorkbook.write(tables, into: directory)]
+        case .excel:
+            return [try ExcelWorkbook.write(tables, into: directory, calculateRatesAndExponents: calculateRatesAndExponents)]
         case .csv: return try write(tables, into: directory)
         case .word:
             let output = directory.appendingPathComponent("表格.docx")
@@ -45,30 +62,62 @@ extension TableReader {
 }
 
 @MainActor
-private final class TableSession: ObservableObject {
+final class TableSession: ObservableObject {
     struct Export: Identifiable {
         let folder: MediaFolder
         let files: [URL]
         var id: URL { folder.url }
     }
 
-    @Published var tables: [ExtractedTable] = []
+    @Published private(set) var tables: [ExtractedTable]
     @Published var selection = 0
     @Published private(set) var omissions = [String]()
     @Published var issue: String?
     @Published var exportIssue: String?
     @Published private(set) var savedFormat: TableOutput?
-    @Published var status = ""
+    @Published private(set) var status = ""
     @Published var export: Export?
     @Published private(set) var isCancelling = false
     var busy: Bool { !status.isEmpty }
     private let reader = TableReader()
+    private let repository: Repository
+    private var saved: [ExtractedTable]
     private var originals: MediaFolder?
     private var sources = [TableReader.Source]()
 
+    init(tables: [ExtractedTable] = [], repository: Repository = .shared) {
+        self.repository = repository
+        self.tables = tables
+        saved = tables
+    }
+
+    // The baseline shares unchanged rows with the grid. Confirming an OCR
+    // reading or changing the export options alone doesn't change the output data.
+    var hasUnsavedChanges: Bool {
+        zip(tables, saved).contains { table, baseline in
+            table.rows != baseline.rows || table.conflictingMerges != baseline.conflictingMerges
+        }
+    }
+
+    func correct(_ position: ExtractedTable.Position, to text: String) {
+        guard !busy, tables.indices.contains(selection),
+              tables[selection].rows.indices.contains(position.row),
+              tables[selection].rows[position.row].indices.contains(position.column) else { return }
+        if tables[selection].rows[position.row][position.column] != text { clearExportFeedback() }
+        tables[selection].correct(position, to: text)
+    }
+
+    func unmergeConflicts() {
+        guard !busy, tables.indices.contains(selection), !tables[selection].conflictingMerges.isEmpty else { return }
+        clearExportFeedback()
+        tables[selection].unmergeConflicts()
+    }
+
     func clear() {
+        guard !busy else { return }
         selection = 0
         tables = []
+        saved = []
         sources = []
         omissions = []
         originals = nil
@@ -119,7 +168,7 @@ private final class TableSession: ObservableObject {
     }
 
     private func run(_ title: String, exporting: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
+        guard !busy, exporting || tables.isEmpty else { return }
         if !exporting {
             issue = nil
             clearExportFeedback()
@@ -173,12 +222,15 @@ private final class TableSession: ObservableObject {
         }
         self.sources = references
         tables = found
+        saved = found
         selection = 0
         omissions = skipped
     }
 
-    func share(_ format: TableOutput, all: Bool, join: Bool = false, save: Bool = false) {
+    func share(_ format: TableOutput, all: Bool, join: Bool = false, save: Bool = false,
+               calculateRatesAndExponents: Bool = false) {
         guard tables.indices.contains(selection) else { return }
+        let selected = selection
         let items: [ExtractedTable]
         if all && join {
             guard let combined = ExtractedTable.joined(tables) else {
@@ -190,10 +242,13 @@ private final class TableSession: ObservableObject {
         } else { items = all ? tables : [tables[selection]] }
         run("正在生成 \(format.rawValue)", exporting: true) { [self] in
             let folder = try MediaFolder()
-            let files = try await reader.export(items, as: format, into: folder.url)
+            let files = try await reader.export(items, as: format, into: folder.url,
+                                                calculateRatesAndExponents: calculateRatesAndExponents)
             try Task.checkCancellation()
             if save {
-                _ = try await Repository.shared.publish(files, name: nil, operation: DocumentTool.table.rawValue)
+                _ = try await repository.publish(files, name: nil, operation: DocumentTool.table.rawValue)
+                // A share sheet (including a cancelled one) isn't a save receipt.
+                if all { saved = tables } else { saved[selected] = tables[selected] }
                 savedFormat = format
             } else {
                 export = Export(folder: folder, files: files)
@@ -212,10 +267,13 @@ struct TableExtractorView: View {
     @State private var route: ImportRoute?
     @State private var photos = false
     @State private var clear = false
+    @State private var discard = false
     @State private var join = false
+    @State private var calculateRates = false
     @State private var exportCheck: TableExportCheck?
     @State private var showOriginal = false
     @State private var image: UIImage?
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -224,6 +282,7 @@ struct TableExtractorView: View {
     private var inlineExport: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
 
     var body: some View {
+        let protectEdits = session.hasUnsavedChanges
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 16) {
@@ -254,20 +313,40 @@ struct TableExtractorView: View {
         .background(ToolboxBackdrop())
         .navigationTitle("提取表格")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(protectEdits)
+        .interactiveDismissDisabled(protectEdits)
         .onChange(of: output) { session.clearExportFeedback() }
+        .onChange(of: calculateRates) { session.clearExportFeedback() }
         .onChange(of: join) { session.clearExportFeedback() }
         .onChange(of: session.selection) { session.clearExportFeedback() }
         .tint(Color.toolboxTint)
         .toolbar {
+            if protectEdits {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { discard = true } label: {
+                        Label(tr("返回", "Back"), systemImage: "chevron.backward")
+                    }
+                    .disabled(session.busy)
+                    .accessibilityIdentifier("table-back")
+                }
+            }
             if pages.isEmpty && !session.tables.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("重新选择") { clear = true }.disabled(session.busy)
                 }
             }
         }
+        .alert(tr("放弃未保存的表格修改？", "Discard unsaved table edits?"), isPresented: $discard) {
+            Button(tr("放弃修改", "Discard edits"), role: .destructive) { dismiss() }
+            Button(tr("继续核对", "Keep reviewing"), role: .cancel) {}
+        } message: {
+            Text(tr("修改尚未保存到「本地副本」，返回后将无法恢复。",
+                    "These edits haven't been saved to Local Copies. Leaving will discard them."))
+        }
         .confirmationDialog("清除当前表格和未导出的编辑？", isPresented: $clear, titleVisibility: .visible) {
             Button("清除并重新选择", role: .destructive) {
                 join = false
+                calculateRates = false
                 showOriginal = false
                 image = nil
                 session.clear()
@@ -284,7 +363,8 @@ struct TableExtractorView: View {
         }
         .sheet(item: $session.export) { export in MediaShare(files: export.files) }
         .tableExportAlert($exportCheck, selection: $session.selection) { item in
-            session.share(output, all: item.only == nil, join: join, save: item.save)
+            session.share(output, all: item.only == nil, join: join, save: item.save,
+                          calculateRatesAndExponents: calculateRates)
         }
         .onAppear {
             guard !started else { return }
@@ -367,8 +447,7 @@ struct TableExtractorView: View {
             Text(explanation + (typeSize.isAccessibilitySize ? "点按一项即可修改。" : "横滑查看更多列，点单元格修改。"))
                 .font(.subheadline).foregroundStyle(.secondary)
             TableReviewNotice(table: table) {
-                session.clearExportFeedback()
-                session.tables[session.selection].unmergeConflicts()
+                session.unmergeConflicts()
             }
             DisclosureGroup("原图对照", isExpanded: $showOriginal) {
                 Group {
@@ -386,8 +465,7 @@ struct TableExtractorView: View {
                 catch { if !Task.isCancelled { showOriginal = false; session.issue = error.localizedDescription } }
             }
             TableGrid(table: table) { row, column, text in
-                session.clearExportFeedback()
-                session.tables[session.selection].correct(.init(row: row, column: column), to: text)
+                session.correct(.init(row: row, column: column), to: text)
             }
             .id(session.selection)
             if session.tables.count > 1 {
@@ -395,6 +473,9 @@ struct TableExtractorView: View {
                 if join && ExtractedTable.joined(session.tables) == nil {
                     Text("请核对首行、列数及合并单元格，总行数不能超过 500。").font(.footnote)
                 }
+            }
+            if output == .excel {
+                TableCalculationToggle(enabled: $calculateRates)
             }
             if let saved = session.savedFormat {
                 Label(tr("\(saved.rawValue) 已保存到「本地副本」。", "\(saved.rawValue) saved in Local Copies."),
@@ -418,7 +499,7 @@ struct TableExtractorView: View {
                                         save: save, omissions: session.omissions) {
             exportCheck = check
         } else {
-            session.share(output, all: all, join: join, save: save)
+            session.share(output, all: all, join: join, save: save, calculateRatesAndExponents: calculateRates)
         }
     }
 

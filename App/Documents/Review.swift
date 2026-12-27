@@ -55,16 +55,97 @@ struct PageSorter: View {
             }
     }
 }
+/// Keep corrections, the selected table, format and join setting alive while
+/// looking at an export. Leaving Quick Look or cancelling Save is reversible.
+struct WorkflowTableReview: View {
+    @Bindable var session: DocumentSession
+    @Binding var tables: [ReviewTable]
+    let name: String
+    let operation: String
+    let onPublished: (@MainActor (DocumentRecord) async -> Void)?
+    @Environment(DocumentLibrary.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var changed = false
+    @State private var saved = false
+    @State private var output: Output?
+
+    private struct Output: Hashable {
+        let id = UUID()
+        let product: DocumentProduct
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    var body: some View {
+        GridReview(items: $tables, changed: $changed, export: makePreview)
+            .disabled(session.work != nil)
+            .safeAreaInset(edge: .bottom) {
+                if session.work != nil {
+                    HStack {
+                        ProgressView(session.progress)
+                        Button(tr("取消", "Cancel")) { session.cancel() }
+                    }.padding().background(.regularMaterial)
+                }
+            }
+            .problem($session.failure)
+            .navigationDestination(item: $output) { preview in
+                ResultPreview(product: preview.product, commit: { base in
+                    // A spreadsheet does not preserve the original scans.
+                    let record = try await session.publish(preview.product.files, captures: [],
+                                                           name: base, operation: operation)
+                    changed = false
+                    saved = true
+                    await onPublished?(record)
+                    await library.reload()
+                    return record
+                }, name: name, saving: $session.saving)
+                .toolbar {
+                    if saved {
+                        Button(tr("完成", "Done")) { dismiss() }.disabled(session.busy)
+                            .accessibilityIdentifier("table-review-done")
+                    }
+                }
+            }
+    }
+
+    private func makePreview(_ sheets: [ExtractedTable], _ format: TableOutput, _ calculateRates: Bool) {
+        guard output == nil else { return }
+        session.tablePreview(sheets, as: format, calculateRatesAndExponents: calculateRates) { result in
+            saved = false
+            output = Output(product: result)
+        }
+    }
+}
+
+extension DocumentSession {
+    /// The preview owns its export independently. Do not replace the source
+    /// grid or its files when the user may still go back and correct a cell.
+    func tablePreview(_ sheets: [ExtractedTable], as format: TableOutput,
+                      calculateRatesAndExponents: Bool = false,
+                      ready: @escaping @MainActor (DocumentProduct) -> Void) {
+        guard !busy, preview?.tables.isEmpty == false else { return }
+        let earlierMiss = preview?.missed == true
+        start { folder, _ in
+            try await Composer.workbook(sheets, format, folder, calculateRatesAndExponents: calculateRatesAndExponents)
+        } commit: { product in
+            var result = product
+            result.earlierMiss = result.earlierMiss || earlierMiss
+            ready(result)
+        }
+    }
+}
+
 struct GridReview: View {
     @Binding var items: [ReviewTable]
-    var export: ([ExtractedTable], TableOutput) -> Void
+    @Binding var changed: Bool
+    var export: ([ExtractedTable], TableOutput, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var index = 0
     @State private var format: TableOutput = .excel
+    @State private var calculateRates = false
     @State private var join = false
     @State private var source: UIImage?
     @State private var zoom: CGFloat = 1
-    @State private var changed = false
     @State private var discard = false
     @State private var exportCheck: TableExportCheck?
     @FocusState private var editing: ExtractedTable.Position?
@@ -110,6 +191,9 @@ struct GridReview: View {
                     }
                 }
             }.id(index)
+            if format == .excel && editing == nil {
+                TableCalculationToggle(enabled: $calculateRates).padding(.horizontal)
+            }
             if items.count > 1 {
                 Toggle("合并相同表头，去掉重复首行", isOn: $join)
                     .font(.footnote).padding(.horizontal)
@@ -165,8 +249,8 @@ struct GridReview: View {
     private func send() {
         let tables = items.map(\.table)
         if join {
-            if let merged = ExtractedTable.joined(tables) { export([merged], format) }
-        } else { export(tables, format) }
+            if let merged = ExtractedTable.joined(tables) { export([merged], format, calculateRates) }
+        } else { export(tables, format, calculateRates) }
     }
 
     private func reviewCell(_ row: Int, _ col: Int) -> some View {

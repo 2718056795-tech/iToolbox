@@ -5,32 +5,41 @@ import SwiftUI
 import UniformTypeIdentifiers
 import VisionKit
 
-/// A Quick Look window, camera or system picker can cover the entire
-/// composer without ending its session. Do not invalidate its file URLs
-/// merely because SwiftUI temporarily stopped displaying the editor.
-private final class DocumentJobs {
-    var locations = [URL]()
-    func dispose(after work: Task<Void, Never>? = nil) {
-        let paths = locations
-        locations.removeAll()
-        guard !paths.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            await work?.value
-            for path in paths { DocumentDisk.clean(path) }
-        }
+/// A preview, a retry and the input list can have different lifetimes.
+/// Only the last owner of a successful job removes its private directory.
+@MainActor final class DocumentJob {
+    nonisolated let folder: URL
+    private var adopted = false
+    init(_ folder: URL) { self.folder = folder }
+    func adopt() { adopted = true }
+
+    nonisolated func contains(_ file: URL) -> Bool {
+        file.pathComponents.starts(with: folder.pathComponents)
     }
-    deinit { dispose() }
+    deinit {
+        guard adopted else { return }
+        let path = folder
+        Task.detached(priority: .utility) { DocumentDisk.clean(path) }
+    }
+}
+
+enum DocumentJobScope {
+    // Products created by async engines keep their job even when presented
+    // independently of session.preview (for example a table export).
+    @TaskLocal static var current: DocumentJob?
 }
 
 @MainActor @Observable final class DocumentSession {
-    var files: [URL] = []
+    var files: [URL] = [] {
+        didSet { inputJobs.removeAll { !files.contains(where: $0.contains) } }
+    }
     var preview: DocumentProduct?
     var failure: String?
     var progress = Progress(totalUnitCount: 1)
     var work: Task<Void, Never>?
     var saving = false
     var busy: Bool { work != nil || saving }
-    private let jobs = DocumentJobs()
+    private var inputJobs = [DocumentJob]()
     private var unsavedCaptures = Set<URL>()
     private(set) var previewCaptures = Set<URL>()
     var pendingCaptures: Set<URL> { unsavedCaptures.intersection(files) }
@@ -44,14 +53,18 @@ private final class DocumentJobs {
 
     func publish(_ files: [URL], captures: Set<URL>, name: String?, operation: String,
                  start: Int = 1, repository: Repository = .shared) async throws -> DocumentRecord {
+        let held = inputJobs + (preview?.jobs ?? [])
+        defer { withExtendedLifetime(held) {} }
+        let saved = preview?.files == files ? previewCaptures.intersection(captures) : []
         let record = try await repository.publish(files, name: name, operation: operation, start: start)
-        unsavedCaptures.subtract(captures)
+        unsavedCaptures.subtract(saved)
         return record
     }
 
-    // Page and table review replace a workflow draft with final files.
+    // Page selection replaces a workflow draft with final files.
     func finishReview(_ product: DocumentProduct) {
         var result = product
+        result.retainInputs(from: inputJobs + (preview?.jobs ?? []))
         if preview?.missed == true { result.earlierMiss = true }
         preview = result
     }
@@ -68,17 +81,25 @@ private final class DocumentJobs {
         guard !busy else { return }
         progress = Progress(totalUnitCount: 1)
         failure = nil
+        let held = inputJobs + (preview?.jobs ?? [])
         work = Task {
-            defer { work = nil }
+            defer {
+                withExtendedLifetime(held) {}
+                work = nil
+            }
             var pending: URL?
             do {
                 try PDFProcessor.check(progress)
                 let folder = try DocumentDisk.job()
                 pending = folder
-                let value = try await operation(folder, progress)
+                let job = DocumentJob(folder)
+                let value = try await DocumentJobScope.$current.withValue(job) {
+                    try await operation(folder, progress)
+                }
                 try PDFProcessor.check(progress)
-                jobs.locations.append(folder)
+                job.adopt()
                 commit(value)
+                if files.contains(where: job.contains) { inputJobs.append(job) }
             } catch {
                 // Earlier jobs can contain the inputs of a retry or an open
                 // review. Remove only this attempt, after its writers stopped.
@@ -102,6 +123,7 @@ private final class DocumentJobs {
                  onCancel: @escaping @MainActor () -> Void = {}) {
         // Bind the camera inputs to this preview, not to the list at save time.
         let captures = pendingCaptures
+        let dependencies = inputJobs + (preview?.jobs ?? [])
         start { folder, progress -> Result<DocumentProduct, Recipe.Interruption> in
             do {
                 return .success(try await operation(folder, progress))
@@ -112,10 +134,13 @@ private final class DocumentJobs {
             }
         } commit: { result in
             switch result {
-            case .failure(let failure): interrupted(failure)
-            case .success(let output):
+            case .failure(var failure):
+                failure.retainInputs(from: dependencies)
+                interrupted(failure)
+            case .success(var output):
+                output.retainInputs(from: dependencies)
                 self.preview = output
-                self.previewCaptures = captures
+                self.previewCaptures = captures.intersection(output.representedSources)
                 ready(output)
             }
         } onCancel: { onCancel() }
@@ -187,7 +212,10 @@ private final class DocumentJobs {
     }
     func finish() {
         cancel()
-        jobs.dispose(after: work)
+        preview = nil
+        files = []
+        previewCaptures.removeAll()
+        unsavedCaptures.removeAll()
     }
     func loadPhotos(_ items: [PhotosPickerItem]) {
         addInputs { folder, progress in
@@ -231,7 +259,6 @@ struct Composer: View {
     @State var custom = "1500"
     @State var showOutput = false
     @State var review = false
-    @State private var pendingTableOutput: DocumentProduct?
     @State private var failedStep: Recipe.Interruption?
     @State private var retry: (Recipe.Interruption, DocumentStep)?
     @Environment(DocumentLibrary.self) var library
@@ -394,7 +421,7 @@ struct Composer: View {
                         failedStep = nil
                     }
                 }
-                .sheet(isPresented: $review, onDismiss: presentTableOutput) {
+                .sheet(isPresented: $review) {
                     NavigationStack {
                         if let product = session.preview {
                             if let book = product.book {
@@ -405,25 +432,20 @@ struct Composer: View {
                                     let steps = launch.recipe?.steps.map(\.tool) ?? []
                                     session.start { folder, p in
                                         try await Self.extract(pages, folder, p, from: book, inputs: inputs,
-                                                               captures: captures, steps: steps)
+                                                               captures: captures, steps: steps,
+                                                               sources: product.pageSources)
                                     } commit: { result in
                                         session.extracted(result.0, captures: result.1)
                                         showOutput = true
                                     }
                                 }
                             } else if !product.tables.isEmpty, let draft = Binding($session.preview) {
-                                let busy = session.work != nil || pendingTableOutput != nil
-                                GridReview(items: draft.tables, export: exportTables)
-                                    .disabled(busy)
-                                    // Use the grid's explicit Cancel action so a swipe cannot discard corrections.
-                                    .interactiveDismissDisabled(true)
-                                    .safeAreaInset(edge: .bottom) {
-                                        if session.work != nil { bottom }
-                                    }
-                                    .problem($session.failure)
+                                WorkflowTableReview(session: session, tables: draft.tables, name: defaultName,
+                                                    operation: launch.recipe == nil ? tool.rawValue : "workflow",
+                                                    onPublished: onPublished)
                             }
                         }
-                    }
+                    }.interactiveDismissDisabled(session.busy || session.preview?.tables.isEmpty == false)
                 }
                 .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
@@ -536,42 +558,32 @@ struct Composer: View {
         }
     }
     nonisolated static func extract(_ pages: [PDFLeaf], _ folder: URL, _ progress: Progress,
-                                    from book: PDFBook, inputs: [URL], captures: Set<URL>, steps: [DocumentTool])
+                                    from book: PDFBook, inputs: [URL], captures: Set<URL>, steps: [DocumentTool],
+                                    sources: PageSources? = nil)
         async throws -> (DocumentProduct, Set<URL>) {
         let output = try PDFProcessor.export(pages, as: .combined, to: folder, progress: progress)
-        let product = DocumentProduct(files: output)
-        guard !captures.isEmpty, pages.count < book.pages.count else { return (product, captures) }
-        // A workflow can compose scans and then export just a selection.
-        // Only match by position if each intermediate step preserves page order.
-        let ordered: Set<DocumentTool> = [.compose, .filter, .ink, .compress, .watermark, .redact,
+        var product = DocumentProduct(files: output)
+        if let sources, let file = output.first {
+            product.pageSources.pages[file] = pages.map { sources.page($0.file, $0.index) }
+            return (product, captures.intersection(product.representedSources))
+        }
+        // Callers without a workflow map can only infer positions when all
+        // intermediate steps preserve order and every source page is known.
+        let ordered: Set<DocumentTool> = [.compose, .filter, .compress, .watermark, .redact,
                                           .crop, .searchable, .runningTitle, .uniformPaper, .monochrome, .pages]
-        guard steps.allSatisfy(ordered.contains),
+        guard !captures.isEmpty, steps.allSatisfy(ordered.contains),
               let sources = try? ImageFileSource.documentPages(inputs, limit: PDFBook.limit),
               sources.count == book.pages.count else { return (product, []) }
         let selected = Set(pages.map(\.id))
         let saved = book.pages.indices.filter { selected.contains(book.pages[$0].id) }.map { sources[$0].file }
         return (product, captures.intersection(saved))
     }
-    private func exportTables(_ tables: [ExtractedTable], _ format: TableOutput) {
-        guard review, pendingTableOutput == nil else { return }
-        session.start { folder, _ in
-            try await Self.workbook(tables, format, folder)
-        } commit: { output in
-            pendingTableOutput = output
-            review = false
-        }
-    }
-    private func presentTableOutput() {
-        // Keep the draft bound to the grid until the sheet has finished dismissing.
-        guard let output = pendingTableOutput else { return }
-        pendingTableOutput = nil
-        session.finishReview(output)
-        showOutput = true
-    }
-    nonisolated static func workbook(_ tables: [ExtractedTable], _ format: TableOutput, _ folder: URL) async throws
+    nonisolated static func workbook(_ tables: [ExtractedTable], _ format: TableOutput, _ folder: URL,
+                                     calculateRatesAndExponents: Bool = false) async throws
         -> DocumentProduct
     {
-        DocumentProduct(files: try await TableReader().export(tables, as: format, into: folder))
+        DocumentProduct(files: try await TableReader().export(tables, as: format, into: folder,
+                                                               calculateRatesAndExponents: calculateRatesAndExponents))
     }
     private func resumeWorkflow() {
         guard let retry else { return }
@@ -608,6 +620,11 @@ struct Composer: View {
             named.append(contentsOf: results)
         }
         guard named.count == output.files.count else { throw DocumentIssue.write }
+        let sources = output.pageSources
+        output.pageSources = PageSources()
+        for (previous, file) in zip(output.files, named) {
+            output.pageSources.pages[file] = sources.pages[previous]
+        }
         output.files = named
         return output
     }

@@ -105,6 +105,15 @@ struct Recipe: Identifiable, Codable {
         let earlierMiss: Bool
         let reason: String
         var archiveTree: ArchiveEngine.Tree? = nil
+        var pageSources: PageSources?
+        var jobs = [DocumentJob]()
+
+        mutating func retainInputs(from candidates: [DocumentJob]) {
+            for job in candidates where inputs.contains(where: job.contains) && !jobs.contains(where: { $0 === job }) {
+                jobs.append(job)
+            }
+        }
+
         var step: DocumentStep { recipe.steps[index] }
         var errorDescription: String? {
             tr("第 \(index + 1) 步「\(step.tool.name)」未完成。", "Step \(index + 1) failed (\(step.tool.name)).")
@@ -116,7 +125,8 @@ struct Recipe: Identifiable, Codable {
             var updated = recipe
             updated.steps[index] = replacement
             return try await updated.run(inputs, folder: folder, progress: progress, from: index,
-                                         missed: earlierMiss, archiveTree: archiveTree)
+                                         missed: earlierMiss, archiveTree: archiveTree,
+                                         sources: pageSources, inputJobs: jobs)
         }
     }
 
@@ -125,11 +135,15 @@ struct Recipe: Identifiable, Codable {
     }
 
     private func run(_ input: [URL], folder: URL, progress: Progress, from start: Int, missed: Bool,
-                     archiveTree: ArchiveEngine.Tree? = nil) async throws -> DocumentProduct {
+                     archiveTree: ArchiveEngine.Tree? = nil, sources: PageSources? = nil,
+                     inputJobs: [DocumentJob] = []) async throws -> DocumentProduct {
         if let failure { throw DocumentIssue(failure, "Invalid workflow") }
         guard !input.isEmpty, steps.indices.contains(start) else { throw DocumentIssue.invalid }
         try PDFProcessor.check(progress)
-        var result = DocumentProduct(files: input, earlierMiss: missed)
+        var result = DocumentProduct(files: input, earlierMiss: missed,
+                                     pageSources: sources ?? PageSources(originals: input))
+        result.retainInputs(from: inputJobs)
+        var stages = [URL]()
         var tree = archiveTree
         progress.totalUnitCount = Int64(steps.count)
         progress.completedUnitCount = Int64(start)
@@ -166,19 +180,35 @@ struct Recipe: Identifiable, Codable {
                     let files = try ArchiveEngine.pack(previous.files, into: out, progress: child, tree: previousTree)
                     result = DocumentProduct(files: files)
                 } else {
-                    result = try await configured.run(previous.files, in: out, progress: child)
+                    result = try await configured.run(previous.files, in: out, progress: child,
+                                                      sources: previous.pageSources)
                 }
                 if previous.missed { result.earlierMiss = true }
                 for file in result.files { try DocumentDisk.verify(file) }
                 try PDFProcessor.check(progress)
+                result.retainInputs(from: inputJobs)
+                // Only retire stages made by this invocation, and only after
+                // the next step has verified its files. A retry's inputs can
+                // belong to an independently held checkpoint in this folder.
+                stages.append(stage)
+                let paths = result.referencedFiles
+                stages.removeAll { candidate in
+                    let directory = candidate.pathComponents
+                    guard !paths.contains(where: { $0.pathComponents.starts(with: directory) }) else { return false }
+                    DocumentDisk.clean(candidate)
+                    return true
+                }
                 if child.completedUnitCount < child.totalUnitCount {
                     child.completedUnitCount = child.totalUnitCount
                 }
             } catch {
                 DocumentDisk.clean(stage)
                 if error is CancellationError || progress.isCancelled || Task.isCancelled { throw CancellationError() }
-                throw Interruption(recipe: self, index: i, inputs: previous.files, earlierMiss: previous.missed,
-                                   reason: error.localizedDescription, archiveTree: previousTree)
+                var failure = Interruption(recipe: self, index: i, inputs: previous.files, earlierMiss: previous.missed,
+                                           reason: error.localizedDescription, archiveTree: previousTree,
+                                           pageSources: previous.pageSources)
+                failure.retainInputs(from: previous.jobs)
+                throw failure
             }
         }
         try PDFProcessor.check(progress)

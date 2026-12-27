@@ -51,6 +51,11 @@ enum PhotoEngine {
         return UIImage(cgImage: output)
     }
     static func filtered(_ files: [URL], step: DocumentStep, folder: URL, progress: Progress) throws -> [URL] {
+        try filteredPages(files, step: step, folder: folder, progress: progress).files
+    }
+
+    static func filteredPages(_ files: [URL], step: DocumentStep, folder: URL, progress: Progress,
+                              sources: PageSources = .init()) throws -> DocumentProduct {
         let pages = try ImageFileSource.documentPages(files, limit: PDFBook.limit)
         progress.totalUnitCount = Int64(pages.count)
         var outputs = [URL]()
@@ -71,8 +76,14 @@ enum PhotoEngine {
             }
         }
         try PDFProcessor.check(progress)
+        var product = DocumentProduct(files: outputs)
+        if step.tool != .ink {
+            for (page, file) in zip(pages, outputs) {
+                product.pageSources.pages[file] = [sources.page(page.file, 0)]
+            }
+        }
         complete = true
-        return outputs
+        return product
     }
 
     // Render privately, then move without replacing any existing destination.

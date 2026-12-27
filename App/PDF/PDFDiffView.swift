@@ -30,7 +30,7 @@ struct PDFDiffView: View {
             } footer: {
                 Text("只比较本机提取的文字。扫描件请先转成可搜索 PDF。")
             }
-            if let report {
+            if let report, job.first != nil, job.second != nil {
                 Section {
                     HStack(spacing: 8) {
                         stat("新增", report.addedCount, .green)
@@ -59,6 +59,7 @@ struct PDFDiffView: View {
                 }
                 Section {
                     Button("复制差异报告") {
+                        guard job.first != nil, job.second != nil else { return }
                         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: report.markdown]],
                             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                     }

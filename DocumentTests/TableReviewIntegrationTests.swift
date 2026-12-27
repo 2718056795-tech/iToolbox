@@ -76,6 +76,67 @@ final class TableReviewIntegrationTests: XCTestCase {
         XCTAssertFalse(text.contains("-17.25"))
     }
 
+    @MainActor
+    func testExportPreviewCanReturnToTheSameCorrectionAndSaveAnotherFormat() async throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        let repository = Repository(root: root.appending(path: "Library"))
+        let session = DocumentSession()
+        defer { session.finish() }
+        session.addCaptures { folder, _ in
+            let file = folder.appending(path: "Table.png")
+            let image = Imaging.canvas(CGSize(width: 320, height: 200)) { _ in
+                ("Item     Amount\nA        -1.25" as NSString).draw(at: CGPoint(x: 20, y: 30),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 24), .foregroundColor: UIColor.black])
+            }
+            try XCTUnwrap(image.pngData()).write(to: file)
+            return [file]
+        }
+        await session.work?.value
+        let source = try XCTUnwrap(session.files.first)
+        let original = try Data(contentsOf: source)
+        session.preview = DocumentProduct(files: [], earlierMiss: true,
+            tables: [ReviewTable(table: ordinary, input: .image(source))])
+        let position = ExtractedTable.Position(row: 1, column: 1)
+        session.preview?.tables[0].table.correct(position, to: "-17.25")
+        let table = try XCTUnwrap(session.preview?.tables.first?.table)
+        var csv: DocumentProduct?
+        session.tablePreview([table], as: .csv) { csv = $0 }
+        await session.work?.value
+        let exported = try XCTUnwrap(csv)
+        let file = try XCTUnwrap(exported.files.first)
+        XCTAssertTrue(exported.earlierMiss)
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("-17.25"))
+        XCTAssertEqual(session.preview?.tables.first?.table.rows[1][1], "-17.25")
+        XCTAssertEqual(session.pendingCaptures, [source])
+        XCTAssertEqual(session.preview?.files, [])
+        do {
+            _ = try await session.publish(exported.files, captures: [], name: "/", operation: "workflow",
+                                          repository: repository)
+            XCTFail("Invalid name was saved")
+        } catch { XCTAssertTrue(error is DocumentIssue) }
+        session.preview?.tables[0].table.correct(position, to: "-28.75")
+        var excel: DocumentProduct?
+        let revised = try XCTUnwrap(session.preview?.tables.first?.table)
+        session.tablePreview([revised], as: .excel) { excel = $0 }
+        await session.work?.value
+        let workbook = try XCTUnwrap(excel)
+        let record = try await session.publish(workbook.files, captures: [], name: "Corrected",
+                                               operation: "workflow", repository: repository)
+        let records = try await repository.records()
+        XCTAssertEqual(records.map(\.id), [record.id])
+        let saved = try XCTUnwrap(record.files.first)
+        XCTAssertEqual(saved.lastPathComponent, "Corrected.xlsx")
+        let xml = try OfficeText.archiveMember(Data(contentsOf: saved), name: "xl/worksheets/sheet1.xml")
+        let sheet = String(decoding: xml, as: UTF8.self)
+        XCTAssertTrue(sheet.contains("-28.75"))
+        XCTAssertFalse(sheet.contains("-17.25"))
+        XCTAssertEqual(session.preview?.tables.first?.table.rows[1][1], "-28.75")
+        XCTAssertEqual(session.pendingCaptures, [source])
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        withExtendedLifetime((exported, workbook)) {}
+    }
+
     func testTIFFCountsEveryPageAndPreviewUsesItsOwnRaster() async throws {
         let root = try DocumentDisk.job()
         defer { DocumentDisk.clean(root) }

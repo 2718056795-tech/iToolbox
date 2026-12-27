@@ -61,7 +61,7 @@ jobs:
       - name: Install offline readers for synthetic documents
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-noto-cjk fonts-liberation tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc fonts-noto-cjk fonts-liberation tesseract-ocr tesseract-ocr-eng
           python3 -m venv "$RUNNER_TEMP/checks"
           "$RUNNER_TEMP/checks/bin/pip" install python-docx==1.2.0 Pillow==11.3.0 PyMuPDF==1.26.5 numpy==2.2.6 openpyxl==3.1.5
           echo "$RUNNER_TEMP/checks/bin" >> "$GITHUB_PATH"
@@ -72,7 +72,7 @@ jobs:
           bash scripts/check-word.sh
       - name: Read back numeric cells, merged ranges and formula-safe CSV
         if: always()
-        run: bash scripts/check-workbook.sh
+        run: CHECK_WORKBOOK_CALC=1 bash scripts/check-workbook.sh
       - name: Print simulator DOCX before and after editing
         if: always()
         run: python3 scripts/check-rendered-word.py dist/screens/proof dist/printed

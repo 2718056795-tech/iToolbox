@@ -47,7 +47,7 @@ struct PDFPrivacyView: View {
                      ? "仅移除无外观的链接和空白处的墨迹、文本框表单。批注可能挡住内容时会停止。导出后请逐页核对副本。"
                      : "本机检查文档与页面属性、批注、链接、表单和附件结构。请另行核对正文和图片。只导出副本。")
             }
-            if let report {
+            if let report, original != nil {
                 Section {
                     HStack {
                         Text("风险等级")
@@ -97,12 +97,12 @@ struct PDFPrivacyView: View {
                     .accessibilityIdentifier("pdf-privacy-export")
                 }
             }
-            if let summary {
+            if let summary, original != nil {
                 Section("清除结果") {
                     if let cleaned {
-                        Button("预览已清理的副本") { preview = cleaned.url }
+                        Button("预览已清理的副本") { if original != nil { preview = cleaned.url } }
                             .accessibilityIdentifier("pdf-privacy-preview")
-                        Button("分享已清理的副本") { job.share = cleaned }
+                        Button("分享已清理的副本") { if original != nil { job.share = cleaned } }
                     }
                     ForEach(summary.after.findings.filter(\.exposed)) { finding in
                         Text(finding.title + " · " + finding.detail)

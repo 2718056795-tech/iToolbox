@@ -407,7 +407,9 @@ actor Repository {
         if DocumentDisk.fm.fileExists(atPath: root.path) {
             try DocumentDisk.fm.removeItem(at: root)
         }
-        if root == DocumentDisk.root { DocumentDisk.clean(DocumentDisk.scratch) }
+        // The shared scratch directory also contains live scans and exports
+        // in other windows. Jobs clean their own files, and the next launch
+        // discards any directories abandoned by a terminated process.
     }
 }
 

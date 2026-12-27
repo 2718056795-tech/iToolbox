@@ -311,7 +311,8 @@ struct ResultPreview: View {
                 }
                 .accessibilityIdentifier("archive-export-folder")
                 .sheet(isPresented: $exportingTree) {
-                    LocalExportPicker(url: folder) { completed in
+                    LocalExportPicker(url: folder) { [jobs = product.jobs] completed in
+                        defer { withExtendedLifetime(jobs) {} }
                         if completed { treeSaved = true }
                         exportingTree = false
                     }
@@ -324,8 +325,11 @@ struct ResultPreview: View {
                         guard !saving, !original else { return }
                         let snapshot = name
                         saving = true
-                        Task { @MainActor in
-                            defer { saving = false }
+                        Task { @MainActor [jobs = product.jobs] in
+                            defer {
+                                withExtendedLifetime(jobs) {}
+                                saving = false
+                            }
                             do {
                                 let base = try DocumentOutputName.base(snapshot, files: files, start: sequenceStart)
                                 published = try await commit(base)

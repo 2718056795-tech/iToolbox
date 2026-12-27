@@ -101,6 +101,30 @@ final class TableExtractorTests: XCTestCase {
         retained.name = "iToolbox-Table-ReviewRetained"
         retained.lifetime = .keepAlways
         add(retained)
+
+        // Opening the export is not a save. The native Back action must
+        // reveal exactly the same edit and format, with discard protection.
+        let preview = app.navigationBars["预览"].firstMatch
+        let saveButton = controls["save"].firstMatch
+        tap(controls["table-confirm-export"].firstMatch)
+        if alert.buttons["按当前内容导出"].firstMatch.waitForExistence(timeout: 3) {
+            alert.buttons["按当前内容导出"].firstMatch.tap()
+        }
+        XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 8) && saveButton.isHittable)
+        XCTAssertFalse(controls["table-review-done"].firstMatch.exists)
+        let exportPreview = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        exportPreview.name = "iToolbox-Table-WorkflowCSV"
+        exportPreview.lifetime = .keepAlways
+        add(exportPreview)
+        // The CSV preview has one toolbar button before it has been saved.
+        let back = preview.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable)
+        back.tap()
+        waitUntilGone(preview)
+        XCTAssertTrue(field.waitForExistence(timeout: 8) && field.isHittable)
+        XCTAssertEqual(field.value as? String, edited)
+        XCTAssertTrue(tabs ? csv.isSelected : menuSelection.exists)
         confirmDiscardOffered()
         discard.tap()
         waitUntilGone(discard)
@@ -111,7 +135,7 @@ final class TableExtractorTests: XCTestCase {
     }
 
     @MainActor
-    private func checkExport(_ name: String, largeText: Bool = false) {
+    private func openStandaloneTable(largeText: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-table-fixture"]
@@ -130,16 +154,109 @@ final class TableExtractorTests: XCTestCase {
             "identifier == 'table-size' OR identifier == 'import-error'")).firstMatch
         XCTAssertTrue(outcome.waitForExistence(timeout: 150))
         XCTAssertEqual(outcome.identifier, "table-size", outcome.label)
-        // Scroll along the margin so the nested table doesn't consume the gesture.
-        func reveal(_ item: XCUIElement) {
-            XCTAssertTrue(item.waitForExistence(timeout: 10))
-            for _ in 0..<6 where !item.isHittable {
-                let down = item.frame.midY < app.frame.midY
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: down ? 0.3 : 0.7))
-                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: down ? 0.7 : 0.3))
-                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        return app
+    }
+
+    // Scroll along the margin so the nested table doesn't consume the gesture.
+    @MainActor
+    private func revealTableItem(_ item: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !item.isHittable {
+            let down = item.frame.midY < app.frame.midY
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: down ? 0.3 : 0.7))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: down ? 0.7 : 0.3))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(item.isEnabled && item.isHittable)
+    }
+
+    @MainActor
+    func testStandaloneTableBackProtectsEditsUntilSaveOrExplicitDiscard() {
+        let app = openStandaloneTable()
+        let controls = app.descendants(matching: .any)
+        let bar = app.navigationBars["提取表格"].firstMatch
+        let back = bar.buttons["table-back"].firstMatch
+        let cell = controls["table-cell-1-0"].firstMatch
+        let saved = controls["table-saved"].firstMatch
+        let alert = app.alerts.firstMatch
+        func gone(_ element: XCUIElement) {
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)],
+                 timeout: 8)
+        }
+        func edit(_ addition: String) -> String {
+            revealTableItem(cell, in: app)
+            let before = cell.value as? String
+            cell.tap()
+            let field = alert.textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            XCTAssertEqual(field.value as? String, before)
+            if !addition.isEmpty {
+                field.tap()
+                field.typeText(addition)
             }
-            XCTAssertTrue(item.isEnabled && item.isHittable)
+            let submitted = field.value as? String ?? ""
+            if !addition.isEmpty { XCTAssertTrue(submitted.contains(addition)) }
+            alert.buttons["确定"].firstMatch.tap()
+            gone(field)
+            XCTAssertEqual(cell.value as? String, submitted)
+            return submitted
+        }
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(cell.waitForExistence(timeout: 10))
+        guard let original = cell.value as? String, original.lowercased() == "coffee" else {
+            return XCTFail("未找到样例表格的 Coffee 单元格")
+        }
+        XCTAssertFalse(back.exists)
+        XCTAssertEqual(edit(""), original)
+        XCTAssertEqual(cell.value as? String, original)
+        XCTAssertFalse(back.exists)
+        let edited = edit("99")
+        XCTAssertTrue(back.waitForExistence(timeout: 8) && back.isHittable)
+        // Exercise edge navigation and the full-width back gesture on iOS 26.
+        for x in [CGFloat(0.005), 0.18] {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.2))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.2))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            XCTAssertTrue(back.exists && back.isHittable)
+            XCTAssertEqual(cell.value as? String, edited)
+        }
+        back.tap()
+        let discard = alert.buttons["放弃修改"].firstMatch
+        let keep = alert.buttons["继续核对"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 8) && discard.isHittable)
+        XCTAssertTrue(keep.waitForExistence(timeout: 5) && keep.isHittable)
+        keep.tap()
+        gone(discard)
+        XCTAssertEqual(cell.value as? String, edited)
+        XCTAssertTrue(back.isHittable)
+        let save = controls["table-save"].firstMatch
+        revealTableItem(save, in: app)
+        save.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 20))
+        XCTAssertTrue(saved.label.contains("Excel") && saved.label.contains("本地副本"))
+        gone(back)
+        XCTAssertTrue(bar.exists)
+        revealTableItem(cell, in: app)
+        XCTAssertEqual(cell.value as? String, edited)
+        let changed = edit("77")
+        XCTAssertTrue(back.waitForExistence(timeout: 8) && back.isHittable)
+        XCTAssertNotEqual(changed, edited)
+        XCTAssertTrue((cell.value as? String ?? "").contains("77"))
+        XCTAssertFalse(saved.exists)
+        back.tap()
+        XCTAssertTrue(discard.waitForExistence(timeout: 8) && discard.isHittable)
+        discard.tap()
+        gone(discard)
+        gone(bar)
+        XCTAssertTrue(app.navigationBars["文件"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func checkExport(_ name: String, largeText: Bool = false) {
+        let app = openStandaloneTable(largeText: largeText)
+        let controls = app.descendants(matching: .any)
+        func reveal(_ item: XCUIElement) {
+            revealTableItem(item, in: app)
         }
         let cell = controls[largeText ? "table-cell-0-0" : "table-cell-1-0"].firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 10))
@@ -198,6 +315,12 @@ final class TableExtractorTests: XCTestCase {
         field.tap()
         field.typeText("99")
         let confirm = sheet ? app.navigationBars.buttons["确定"].firstMatch : alert.buttons["确定"].firstMatch
+        if largeText {
+            let bar = app.navigationBars["第 1 行 · 第 1 列"].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            bar.swipeDown()
+            XCTAssertTrue(editor.exists && confirm.isHittable)
+        }
         confirm.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: field)],
              timeout: 8)

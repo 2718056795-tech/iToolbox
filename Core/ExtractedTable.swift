@@ -1,5 +1,38 @@
 import Foundation
 
+/// Exact decimal syntax shared by OCR repair, CSV and XLSX. A comma on its
+/// own can be a decimal separator or part of an identifier (e.g. "1,024").
+/// Only accept thousands groups when there is also an explicit decimal point.
+struct TableNumber {
+    // 15 digits, up to 4 grouping commas, a point and a 3-byte minus.
+    static let byteLimit = 23
+    let canonical: String
+    let places: Int
+
+    init?(_ text: String) {
+        guard text.utf8.count <= Self.byteLimit, let first = text.first else { return nil }
+        let negative = "-−－﹣".contains(first)
+        let body = text.dropFirst(negative ? 1 : 0)
+        let parts = body.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        let groups = parts[0].split(separator: ",", omittingEmptySubsequences: false)
+        func digits(_ part: Substring) -> Bool {
+            !part.isEmpty && part.utf8.allSatisfy { (48...57).contains($0) }
+        }
+        guard groups.allSatisfy(digits), parts.count == 1 || digits(parts[1]) else { return nil }
+        if groups.count > 1 {
+            guard parts.count == 2, groups[0].count <= 3,
+                  groups.dropFirst().allSatisfy({ $0.count == 3 }) else { return nil }
+        }
+        let whole = groups.joined()
+        places = parts.count == 2 ? parts[1].count : 0
+        // Retain leading zeros and values that Excel would round as text.
+        guard whole.count == 1 || whole.first != "0", whole.count + places <= 15 else { return nil }
+        let fraction = places > 0 ? "." + parts[1] : ""
+        canonical = (negative ? "-" : "") + whole + fraction
+    }
+}
+
 /// One rectangular worksheet. The page and table indices are one-based,
 /// relative to the selection. CSV cannot represent cell spans.
 struct ExtractedTable: Sendable {
@@ -14,6 +47,7 @@ struct ExtractedTable: Sendable {
         let bounds: CGRect
         let text: String
         var confidence: Float? = nil
+        var original: String? = nil
     }
 
     struct Position: Sendable, Hashable {
@@ -146,7 +180,7 @@ struct ExtractedTable: Sendable {
         flagged.formUnion(conflicts)
         var table = Self(page: page, number: number, estimated: false, rows: rows, merged: merged,
                          flagged: flagged, readings: readings, conflictingMerges: conflicts)
-        table.checkDetachedSigns()
+        table.checkAmounts()
         return table
     }
 
@@ -156,23 +190,25 @@ struct ExtractedTable: Sendable {
         let pieces = input.filter { !$0.text.isEmpty && !$0.bounds.isEmpty && !$0.bounds.isInfinite }
             .sorted { $0.bounds.midY > $1.bounds.midY }
         var lines: [[Fragment]] = []
+        var baseline: Fragment?
         for piece in pieces {
-            let box = piece.bounds
-            if let previous = lines.last?.first?.bounds,
-               abs(previous.midY - box.midY) < min(previous.height, box.height) * 0.6 {
+            if let previous = baseline, sameLine(previous, piece) {
                 lines[lines.count - 1].append(piece)
+                if sign(previous.text) { baseline = piece }
             } else {
                 lines.append([piece])
+                baseline = piece
             }
         }
         guard lines.count <= 500 else { return nil }
         lines = lines.map { $0.sorted { $0.bounds.minX < $1.bounds.minX } }
+        reconcileAmounts(&lines)
         guard let anchors = lines.max(by: { $0.count < $1.count }), anchors.count <= 64 else { return nil }
         var flagged = Set<Position>()
+        var readings = [Position: [String]]()
         if anchors.count < 2 {
             // Short receipts are often read as one line per item, price at right.
             var pairs = 0
-            var readings = [Position: [String]]()
             let rows = lines.enumerated().map { row, line -> [String] in
                 let text = line[0].text
                 let label = Position(row: row, column: 0), price = Position(row: row, column: 1)
@@ -186,8 +222,10 @@ struct ExtractedTable: Sendable {
                 if flagged.contains(label) { flagged.insert(price) }
                 return [pair.name, pair.amount]
             }
-            return pairs >= 2 ? Self(page: page, number: 1, estimated: true, rows: rows,
-                                     flagged: flagged, readings: readings) : nil
+            guard pairs >= 2 else { return nil }
+            var table = Self(page: page, number: 1, estimated: true, rows: rows, flagged: flagged, readings: readings)
+            table.checkAmounts()
+            return table
         }
         let rows = lines.enumerated().map { row, line -> [String] in
             var values = Array(repeating: "", count: anchors.count)
@@ -200,29 +238,125 @@ struct ExtractedTable: Sendable {
                 }
                 let column = (next...last).min { distance($0) < distance($1) } ?? next
                 values[column] = fragment.text
-                if needsCheck(fragment.confidence) { flagged.insert(Position(row: row, column: column)) }
+                let position = Position(row: row, column: column)
+                if needsCheck(fragment.confidence) || fragment.original != nil { flagged.insert(position) }
+                if let original = fragment.original { readings[position] = [original] }
                 next = column + 1
             }
             return values
         }
-        var table = Self(page: page, number: 1, estimated: true, rows: rows, flagged: flagged)
-        table.checkDetachedSigns()
+        var table = Self(page: page, number: 1, estimated: true, rows: rows, flagged: flagged, readings: readings)
+        table.checkAmounts()
         return table
     }
 
-    /// A dash in an adjacent cell can mean either a missing quantity or a
-    /// negative price. Keep the column boundaries and require a review.
-    private mutating func checkDetachedSigns() {
+    private static let signs = "-−－﹣–—+＋"
+    private static func sign(_ text: String) -> Bool {
+        text.utf8.count <= 3 && text.count == 1 && signs.contains(text)
+    }
+
+    private static func trailingSign(_ text: String) -> Bool {
+        guard let last = text.last else { return false }
+        if signs.contains(last) { return true }
+        guard "¥￥$€".contains(last), let prior = text.dropLast().last(where: { !$0.isWhitespace }) else { return false }
+        return signs.contains(prior)
+    }
+
+    /// A short minus has very little height of its own. Use the enclosing
+    /// text band for that mark, without widening the tolerance between rows.
+    private static func sameLine(_ a: Fragment, _ b: Fragment) -> Bool {
+        let delta = abs(a.bounds.midY - b.bounds.midY)
+        if delta < min(a.bounds.height, b.bounds.height) * 0.6 { return true }
+        if sign(a.text) { return delta + a.bounds.height / 2 <= b.bounds.height / 2 }
+        if sign(b.text) { return delta + b.bounds.height / 2 <= a.bounds.height / 2 }
+        return false
+    }
+
+    private static func splitSeparator(_ left: String, _ right: String) -> Bool {
+        guard let end = left.last, let start = right.first else { return false }
+        return (".,".contains(end) && start.isNumber && left.dropLast().last?.isNumber == true)
+            || (end.isNumber && ".,".contains(start) && right.dropFirst().first?.isNumber == true)
+    }
+
+    private static func close(_ left: Fragment, _ right: Fragment) -> Bool {
+        let gap = right.bounds.minX - left.bounds.maxX
+        return gap >= -0.1 * right.bounds.height && gap <= 0.3 * right.bounds.height && sameLine(left, right)
+    }
+
+    /// A split amount must not define a new column for the whole page.
+    /// Require an independent layout, a tight gap and an explicit sign or
+    /// separator. Two complete numbers may be quantity and unit price.
+    private static func reconcileAmounts(_ lines: inout [[Fragment]]) {
+        guard let width = lines.map(\.count).max(), (3...64).contains(width) else { return }
+        let references = lines.filter { $0.count == width - 1 }
+        guard !references.isEmpty else { return }
+        let widest = lines.indices.filter { lines[$0].count == width }
+        var repairs = [(row: Int, index: Int, amount: Fragment)]()
+        for r in widest {
+            let line = lines[r]
+            let candidates = line.indices.dropFirst().filter { i in
+                let left = line[i - 1], right = line[i]
+                guard close(left, right),
+                      left.text.utf8.count + right.text.utf8.count <= TableNumber.byteLimit else { return false }
+                return sign(left.text) || splitSeparator(left.text, right.text)
+                    || (TableNumber(left.text) != nil && TableNumber(right.text) != nil)
+            }
+            guard candidates.count == 1, let i = candidates.first else { return }
+            let left = line[i - 1], right = line[i]
+            let box = left.bounds.union(right.bounds)
+            let aligned = references.contains { reference in
+                reference.indices.allSatisfy { c in
+                    let a = reference[c].bounds
+                    let b = c == i - 1 ? box : line[c < i ? c : c + 1].bounds
+                    return min(a.maxX, b.maxX) - max(a.minX, b.minX) >= min(a.width, b.width) / 2
+                }
+            }
+            guard aligned else { return }
+            let source = left.text + " " + right.text
+            if sign(left.text) {
+                // Two overlapping text bands can both contain a tiny minus.
+                for other in [r - 1, r + 1] where lines.indices.contains(other) {
+                    if lines[other].contains(where: { close(left, $0) && TableNumber($0.text) != nil }) { return }
+                }
+            } else if !splitSeparator(left.text, right.text) {
+                if widest.count == 1 { lines[r][i].original = source }
+                return
+            }
+            guard let amount = TableNumber(left.text + right.text) else { return }
+            let score = [left.confidence, right.confidence].compactMap { $0 }.min()
+            let joined = Fragment(bounds: box, text: amount.canonical, confidence: score, original: source)
+            repairs.append((r, i, joined))
+        }
+        // Any intact row of this width (including a quantity or sign column)
+        // vetoes the layout change. Do not partially shift the other rows.
+        for repair in repairs {
+            lines[repair.row][repair.index - 1] = repair.amount
+            lines[repair.row].remove(at: repair.index)
+        }
+    }
+
+    /// In a structured grid a dash can denote a missing quantity. Keep
+    /// the original cells editable and show the combined reading for review.
+    private mutating func checkAmounts() {
         for (i, row) in rows.enumerated() {
-            for j in row.indices.dropFirst() {
-                let prior = row[j - 1]
-                guard let sign = prior.last, "-−－﹣–—+＋".contains(sign),
-                      prior.count == 1 || prior.dropLast().last?.isWhitespace == true,
-                      let start = row[j].first, start.isNumber || "¥￥$€".contains(start) else { continue }
-                let amount = Position(row: i, column: j)
-                flagged.insert(Position(row: i, column: j - 1))
-                flagged.insert(amount)
-                readings[amount, default: []].append(prior + " " + row[j])
+            var previous: Int?
+            for j in row.indices where !row[j].isEmpty {
+                let value = row[j], position = Position(row: i, column: j)
+                if let k = previous, let start = value.first,
+                   (Self.trailingSign(row[k]) && (start.isNumber || "¥￥$€".contains(start)))
+                    || Self.splitSeparator(row[k], value) {
+                    let source = row[k] + " " + value
+                    flagged.insert(Position(row: i, column: k))
+                    flagged.insert(position)
+                    if readings[position]?.contains(source) != true { readings[position, default: []].append(source) }
+                }
+                if (previous == nil && Self.sign(value) && row.dropFirst(j + 1).allSatisfy(\.isEmpty))
+                    || (value.contains(",") && value.allSatisfy({ "0123456789.,-−－﹣".contains($0) })
+                        && TableNumber(value) == nil) {
+                    flagged.insert(position)
+                    if readings[position] == nil { readings[position] = [value] }
+                }
+                previous = j
             }
         }
     }
@@ -241,8 +375,15 @@ struct ExtractedTable: Sendable {
         let suffix = words[start...].joined(separator: " ")
         let pattern = #"^(?:[¥￥$€] ?[-+−－＋]?|[-+−－＋] ?[¥￥$€]?)? ?(?:[0-9]{1,3}(?: [0-9]{3})+(?:[.,][0-9]+)?|[0-9]+(?:[.,][0-9]+)*)$"#
         let name = String(text[..<words[start].startIndex]).trimmingCharacters(in: .whitespaces)
-        guard let tail = name.last, !"-−－—–﹣+".contains(tail),
-              suffix.range(of: pattern, options: .regularExpression) != nil else {
+        if trailingSign(name) { return (text, "", true) }
+        // Vision can also put the two pieces in one observation. Only
+        // close a gap at an explicit separator, never between plain digits.
+        if !name.isEmpty, words.count - start == 2,
+           splitSeparator(String(words[start]), String(last)),
+           let number = TableNumber(String(words[start]) + last) {
+            return (name, number.canonical, true)
+        }
+        guard !name.isEmpty, suffix.range(of: pattern, options: .regularExpression) != nil else {
             // Do not promote the last token of an ambiguous line to a price.
             guard start < words.count - 1 || last.first?.isNumber == true else { return nil }
             return (text, "", true)
@@ -256,6 +397,7 @@ struct ExtractedTable: Sendable {
     /// Always quote cells. Protect spreadsheet readers against formulas,
     /// including leading controls, without changing signed decimal amounts.
     private static func csvField(_ value: String) -> String {
+        if let number = TableNumber(value) { return "\"\(number.canonical)\"" }
         let clean = value.replacingOccurrences(of: "\0", with: "")
         let check = clean.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
         let risky = check.first.map { "=+-@＝＋－＠".contains($0) } ?? false

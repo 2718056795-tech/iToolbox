@@ -38,8 +38,9 @@ enum DocumentMarkdown {
         guard url.isFileURL else { throw Failure("无法读取本地文件。") }
         var fresh = url
         fresh.removeAllCachedResourceValues()
-        guard let info = try? fresh.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              info.isRegularFile == true, let size = info.fileSize else { throw Failure("无法读取本地文件。") }
+        guard let info = try? fresh.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize
+        else { throw Failure("无法读取本地文件。") }
         guard size <= megabytes * 1024 * 1024 else {
             throw Failure("此类文件最多支持 \(megabytes) MB，请先拆分文件。")
         }

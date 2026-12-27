@@ -16,7 +16,8 @@ enum ExcelWorkbook {
 
     /// Only publish a complete workbook. Each sheet is written before rendering
     /// the next one, so a multi-page PDF never needs a whole second copy in RAM.
-    static func write(_ tables: [ExtractedTable], into directory: URL) throws -> URL {
+    static func write(_ tables: [ExtractedTable], into directory: URL,
+                      calculateRatesAndExponents: Bool = false) throws -> URL {
         try Task.checkCancellation()
         guard let first = tables.first else { throw Failure("没有可以导出的表格。") }
         guard tables.count <= 4090 else { throw tooLarge }
@@ -34,7 +35,7 @@ enum ExcelWorkbook {
             try zip.add("_rels/.rels", """
             <Relationships xmlns="\(relations)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="xl/workbook.xml"/></Relationships>
             """)
-            try zip.add("xl/styles.xml", styles)
+            try zip.add("xl/styles.xml", calculateRatesAndExponents ? extendedStyles : styles)
             var types = """
             <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
             <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -58,7 +59,7 @@ enum ExcelWorkbook {
                 book += "<sheet name=\"\(title)\" sheetId=\"\(index)\" r:id=\"rId\(index)\"/>"
                 links += "<Relationship Id=\"rId\(index)\" Type=\"\(office)/worksheet\" Target=\"\(path)\"/>"
                 types += "<Override PartName=\"/xl/\(path)\" ContentType=\"\(content).worksheet+xml\"/>"
-                try zip.add("xl/" + path, try worksheet(table))
+                try zip.add("xl/" + path, try worksheet(table, calculateRatesAndExponents: calculateRatesAndExponents))
             }
             try zip.add("xl/workbook.xml", book + "</sheets></workbook>")
             try zip.add("xl/_rels/workbook.xml.rels", links + "</Relationships>")
@@ -75,26 +76,57 @@ enum ExcelWorkbook {
     }
 
     /// Preserve the original decimal precision when the workbook is opened.
-    private static let styles: String = {
+    private static let styles = numberStyles(extended: false)
+    private static let extendedStyles = numberStyles(extended: true)
+    private static func numberStyles(extended: Bool) -> String {
         var formats = ""
         var cells = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
-        for places in 1...14 {
-            let format = "0." + String(repeating: "0", count: places)
-            formats += "<numFmt numFmtId=\"\(163 + places)\" formatCode=\"\(format)\"/>"
-            cells += "<xf numFmtId=\"\(163 + places)\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
+        // Style 0 is General. Each family has 15 possible decimal precisions.
+        let count = extended ? 45 : 15
+        for index in 1..<count {
+            let places = index % 15
+            let suffix = index < 15 ? "" : index < 30 ? "%" : "E+00"
+            let fraction = places == 0 ? "" : "." + String(repeating: "0", count: places)
+            let format = "0" + fraction + suffix
+            formats += "<numFmt numFmtId=\"\(163 + index)\" formatCode=\"\(format)\"/>"
+            cells += "<xf numFmtId=\"\(163 + index)\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
         }
         return """
         <styleSheet xmlns="\(spreadsheet)">
-        <numFmts count="14">\(formats)</numFmts>
+        <numFmts count="\(count - 1)">\(formats)</numFmts>
         <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
         <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
         <borders count="1"><border/></borders>
         <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-        <cellXfs count="15">\(cells)</cellXfs>
+        <cellXfs count="\(count)">\(cells)</cellXfs>
         <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
         </styleSheet>
         """
-    }()
+    }
+
+    /// Optional numeric cells. Leave the original text intact on ambiguous
+    /// input. Write decimal strings directly instead of rounding via Double.
+    private static func rateOrExponent(_ text: String) -> (style: Int, value: String)? {
+        guard text.utf8.count <= 32, !text.contains(",") else { return nil }
+        if text.last == "%" || text.last == "％" {
+            guard let number = TableNumber(String(text.dropLast())) else { return nil }
+            return (15 + number.places, number.canonical + "E-2")
+        }
+        let parts = text.split(omittingEmptySubsequences: false) { $0 == "E" || $0 == "e" }
+        guard parts.count == 2, let mantissa = TableNumber(String(parts[0])),
+              let first = parts[1].first else { return nil }
+        let digits = mantissa.canonical.drop(while: { $0 == "-" })
+        let minus = "-−－﹣".contains(first)
+        let explicitSign = minus || first == "+"
+        let power = parts[1].dropFirst(explicitSign ? 1 : 0)
+        // Require normalized scientific notation. A code such as 1E12 or
+        // 03E-8 must not turn into a quantity. Exclude Excel under/overflow.
+        guard digits.first != "0", digits.count == 1 || digits.dropFirst().first == ".",
+              explicitSign || mantissa.places > 0,
+              (1...3).contains(power.utf8.count), power.utf8.allSatisfy({ (48...57).contains($0) }),
+              let exponent = Int(power), exponent <= 307 else { return nil }
+        return (30 + mantissa.places, mantissa.canonical + (minus ? "E-" : "E+") + String(exponent))
+    }
 
     private static func column(_ index: Int) -> String {
         var n = index + 1
@@ -107,7 +139,7 @@ enum ExcelWorkbook {
         return result
     }
 
-    private static func worksheet(_ table: ExtractedTable) throws -> String {
+    private static func worksheet(_ table: ExtractedTable, calculateRatesAndExponents: Bool) throws -> String {
         guard table.conflictingMerges.isEmpty else {
             throw Failure("\(table.title) 的合并范围冲突，请先核对原图并取消冲突的合并。")
         }
@@ -127,8 +159,11 @@ enum ExcelWorkbook {
                 }
                 let length = value.unicodeScalars.prefix(40).reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
                 widths[c] = max(widths[c], min(42, length + 2))
-                if let places = numberStyle(value) {
-                    data += "<c r=\"\(ref)\" s=\"\(places)\" t=\"n\"><v>\(value)</v></c>"
+                if let number = TableNumber(value) {
+                    data += "<c r=\"\(ref)\" s=\"\(number.places)\" t=\"n\"><v>\(number.canonical)</v></c>"
+                } else if calculateRatesAndExponents, let number = rateOrExponent(value) {
+                    widths[c] = max(widths[c], 4 + number.value.utf8.count)
+                    data += "<c r=\"\(ref)\" s=\"\(number.style)\" t=\"n\"><v>\(number.value)</v></c>"
                 } else {
                     data += "<c r=\"\(ref)\" t=\"inlineStr\"><is><t xml:space=\"preserve\">\(escaped(value))</t></is></c>"
                 }
@@ -162,19 +197,6 @@ enum ExcelWorkbook {
         <dimension ref="A1:\(columns[width-1])\(table.rows.count)"/>
         <cols>\(cols)</cols><sheetData>\(data)</sheetData>\(merges)</worksheet>
         """
-    }
-
-    /// Excel rounds numbers beyond 15 digits. Keep identifiers, leading zeros,
-    /// dates, phone prefixes and unusual notation as text rather than guessing.
-    private static func numberStyle(_ value: String) -> Int? {
-        guard value.utf8.count <= 17 else { return nil }
-        let bytes = value.utf8.dropFirst(value.utf8.first == 45 ? 1 : 0)
-        let parts = bytes.split(separator: 46, omittingEmptySubsequences: false)
-        guard let whole = parts.first, parts.count <= 2,
-              whole.count == 1 || whole.first != 48,
-              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { (48...57).contains($0) } }) else { return nil }
-        let places = parts.count == 2 ? parts[1].count : 0
-        return whole.count + places <= 15 ? places : nil
     }
 
     private static func escaped(_ input: String) -> String {

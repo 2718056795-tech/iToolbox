@@ -145,11 +145,47 @@ protocol ProcessingNode {
 }
 extension DocumentStep: ProcessingNode {
     func run(_ files: [URL], in folder: URL, progress: Progress) async throws -> DocumentProduct {
+        try await run(files, in: folder, progress: progress, sources: PageSources(originals: files))
+    }
+
+    func run(_ files: [URL], in folder: URL, progress: Progress, sources: PageSources) async throws -> DocumentProduct {
+        var output = try await execute(files, in: folder, progress: progress, sources: sources)
+        guard !sources.pages.isEmpty else { return output }
+        // Only visual outputs can stand in for scanned originals. Steps that
+        // change the sheet layout record their placements while rendering.
+        switch tool {
+        case .pages, .store, .rename:
+            output.pageSources = sources
+        case .compress, .searchable, .crop, .watermark, .sign, .redact, .long, .word:
+            guard files.count == output.files.count, tool != .word || wordMode == .layout else { break }
+            for (input, file) in zip(files, output.files) {
+                output.pageSources.pages[file] = tool == .long ? [sources.all(in: [input])] : sources.pages[input]
+            }
+        case .merge, .split, .png, .jpg:
+            let pages = files.flatMap { sources.pages[$0] ?? [] }
+            if tool == .merge, output.files.count == 1 {
+                output.pageSources.pages[output.files[0]] = pages
+            } else if output.files.count == pages.count {
+                for (file, page) in zip(output.files, pages) { output.pageSources.pages[file] = [page] }
+            }
+        case .cards, .zip:
+            let originals = sources.all(in: files)
+            for file in output.files { output.pageSources.pages[file] = [originals] }
+        case .compose, .filter, .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven:
+            break
+        case .ink, .barcodes, .extractText, .ocr, .table, .unzip:
+            break
+        }
+        return output
+    }
+
+    private func execute(_ files: [URL], in folder: URL, progress: Progress,
+                         sources: PageSources) async throws -> DocumentProduct {
         try PDFProcessor.check(progress)
         guard !files.isEmpty else { throw DocumentIssue.invalid }
         switch tool {
         case .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven:
-            return try PrintLayoutEngine.run(files, step: self, in: folder, progress: progress)
+            return try PrintLayoutEngine.run(files, step: self, in: folder, progress: progress, pageSources: sources)
         case .barcodes:
             return try BarcodeReader.run(files, in: folder, progress: progress)
         case .compress:
@@ -161,8 +197,7 @@ extension DocumentStep: ProcessingNode {
         case .cards:
             return DocumentProduct(files: try PhotoEngine.cards(files, step: self, folder: folder, progress: progress))
         case .filter, .ink:
-            return DocumentProduct(
-                files: try PhotoEngine.filtered(files, step: self, folder: folder, progress: progress))
+            return try PhotoEngine.filteredPages(files, step: self, folder: folder, progress: progress, sources: sources)
         case .table:
             let review = try await TableReader().batch(files, progress: progress)
             return DocumentProduct(files: [], tables: review)
@@ -206,12 +241,13 @@ extension DocumentStep: ProcessingNode {
             let stage = style != .original || correctPerspective
                 ? try DocumentDisk.directory(folder.appending(path: UUID().uuidString)) : nil
             defer { if let stage { DocumentDisk.clean(stage) } }
-            let inputs = try stage.map {
-                try PhotoEngine.filtered(files, step: self, folder: $0, progress: progress)
-            } ?? files
+            let filtered = try stage.map {
+                try PhotoEngine.filteredPages(files, step: self, folder: $0, progress: progress, sources: sources)
+            }
             progress.completedUnitCount = 0
             return try Imaging.compose(
-                inputs, paper: paper, horizontal: horizontal, target: target, folder: folder, progress: progress)
+                filtered?.files ?? files, paper: paper, horizontal: horizontal, target: target,
+                folder: folder, progress: progress, sources: filtered?.pageSources ?? sources)
         case .ocr:
             var body = [String]()
             let pages = try ImageFileSource.documentPages(files, limit: PDFBook.limit)

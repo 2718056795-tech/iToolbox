@@ -64,13 +64,18 @@ final class PDFToolFile: Identifiable, Sendable {
 
 @MainActor
 final class PDFToolSession: ObservableObject {
-    enum Slot { case first, second }
+    enum Slot: Hashable { case first, second }
     private struct Request {
         let id: UUID
         let slot: Slot
     }
-    @Published var first: PDFToolFile?
-    @Published var second: PDFToolFile?
+    @Published private var files: [Slot: PDFToolFile] = [:]
+    @Published private(set) var replacementIssues: [Slot: String] = [:]
+    // Only the picker row can display a retained file. Previews, reports and
+    // exports must not treat a failed replacement as a successful selection.
+    var first: PDFToolFile? { replacementIssues[.first] == nil ? files[.first] : nil }
+    var second: PDFToolFile? { replacementIssues[.second] == nil ? files[.second] : nil }
+    fileprivate func displayedFile(_ slot: Slot) -> PDFToolFile? { files[slot] }
     @Published var share: PDFToolFile?
     @Published var issue: String?
     @Published var route: ImportRoute?
@@ -80,7 +85,22 @@ final class PDFToolSession: ObservableObject {
     private var cancelWork: (() -> Void)?
 
     init(input: PDFToolFile? = nil) {
-        first = input
+        files[.first] = input
+    }
+
+    func keepPrevious(_ slot: Slot) {
+        guard !busy, route == nil, replacementIssues[slot] != nil else { return }
+        if pending?.slot == slot { pending = nil }
+        replacementIssues[slot] = nil
+    }
+
+    private func reject(_ slot: Slot, reason: String) {
+        if files[slot] == nil {
+            issue = reason
+        } else {
+            replacementIssues[slot] = reason
+            share = nil
+        }
     }
 
     func pick(_ target: Slot = .first, via route: ImportRoute = .files) {
@@ -97,7 +117,11 @@ final class PDFToolSession: ObservableObject {
         return DocumentImport(
             route: Binding(get: { self.route?.id == request?.id ? self.route : nil },
                            set: { self.route = $0 }), format: .pdf, multiple: false,
-            issue: Binding(get: { self.issue }, set: { self.issue = $0 }),
+            issue: Binding(get: { self.issue }, set: { reason in
+                guard let request, request.id == self.pending?.id, let reason else { return }
+                self.pending = nil
+                self.reject(request.slot, reason: reason)
+            }),
             receive: { self.receive($0, for: request, onLoad: onLoad) })
     }
 
@@ -111,23 +135,38 @@ final class PDFToolSession: ObservableObject {
         guard !busy, request?.id == pending?.id else { return }
         pending = nil
         guard items.count == 1, let item = items.first else {
-            issue = tr("请选择一份 PDF。", "Choose one PDF.")
+            let reason = tr("请选择一份 PDF。", "Choose one PDF.")
+            if let request { reject(request.slot, reason: reason) }
+            else { issue = reason }
             return
         }
         guard let request else { return }
-        run({ try await PDFToolFile.load(item) }) { [weak self] file in
+        start({ try await PDFToolFile.load(item) }, replacing: request.slot) { [weak self] file in
             guard let self else { return }
-            if request.slot == .first { self.first = file } else { self.second = file }
+            self.files[request.slot] = file
+            self.replacementIssues[request.slot] = nil
             onLoad()
         }
     }
 
     func run<T>(_ action: @escaping () async throws -> T, completion: @escaping (T) -> Void) {
+        guard replacementIssues.isEmpty, route == nil else { return }
+        start(action, completion: completion)
+    }
+
+    private func start<T>(_ action: @escaping () async throws -> T, replacing slot: Slot? = nil,
+                          completion: @escaping (T) -> Void) {
         guard !busy else { return }
         let token = UUID()
         active = token
         busy = true
         issue = nil
+        // Once a file has actually been chosen, even stopping the copy must
+        // not silently restore the previous input. Cancelling Files never gets here.
+        if let slot, files[slot] != nil {
+            replacementIssues[slot] = tr("新 PDF 未载入。", "The new PDF was not loaded.")
+            share = nil
+        }
         let work = Task.detached(priority: .userInitiated) { try await action() }
         cancelWork = { work.cancel() }
         Task { [weak self] in
@@ -138,7 +177,14 @@ final class PDFToolSession: ObservableObject {
             switch result {
             case .success(let value): completion(value)
             case .failure(let error):
-                if !(error is CancellationError) { self.issue = error.localizedDescription }
+                guard !(error is CancellationError) else { return }
+                if let slot {
+                    let reason = (error as? LocalizedError)?.errorDescription
+                        ?? tr("无法读取 PDF，请检查文件是否完整且可访问。", "Check that the PDF is complete and accessible.")
+                    self.reject(slot, reason: reason)
+                } else {
+                    self.issue = error.localizedDescription
+                }
             }
         }
     }
@@ -188,26 +234,48 @@ struct PDFToolInput: View {
     let identifier: String
 
     var body: some View {
-        let file = slot == .first ? job.first : job.second
+        let file = job.displayedFile(slot)
+        let problem = job.busy ? nil : job.replacementIssues[slot]
         VStack(alignment: .leading, spacing: 0) {
+            if let problem {
+                Label(tr("\(title) 未更换，已保留上次的文件。", "\(title) was not replaced. The previous file is retained."),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(identifier + "-retained")
+                Text(verbatim: problem).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button { job.pick(slot) } label: {
                 HStack {
                     Text(title)
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(file?.name ?? tr("选择 PDF", "Choose PDF"))
-                            .lineLimit(1).truncationMode(.middle)
-                        if let file {
-                            Text(tr("\(file.pages) 页", file.pages == 1 ? "1 page" : "\(file.pages) pages"))
-                                .font(.caption)
-                        }
+                    if problem != nil {
+                        Text(tr("重新选择 PDF", "Choose PDF again"))
+                    } else if let file {
+                        details(file)
+                    } else {
+                        Text(tr("选择 PDF", "Choose PDF")).foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier(identifier)
+            if problem != nil, let file {
+                Button { job.keepPrevious(slot) } label: {
+                    HStack {
+                        Text(tr("继续使用上次的文件", "Use previous file"))
+                        Spacer()
+                        details(file)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(title + " · " + tr("继续使用上次的文件", "Use previous file"))
+                .accessibilityValue(file.name)
+                .accessibilityIdentifier(identifier + "-keep")
+            }
             Button { job.pick(slot, via: .folder) } label: {
                 Label(tr("按文件夹筛选", "Filter by Folder"), systemImage: "line.3.horizontal.decrease.circle")
                     .font(.subheadline).frame(minHeight: 44)
@@ -216,5 +284,14 @@ struct PDFToolInput: View {
             .accessibilityIdentifier(identifier + "-folder")
         }
         .buttonStyle(.borderless)
+    }
+
+    private func details(_ file: PDFToolFile) -> some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text(verbatim: file.name).lineLimit(1).truncationMode(.middle)
+            Text(tr("\(file.pages) 页", file.pages == 1 ? "1 page" : "\(file.pages) pages"))
+                .font(.caption)
+        }
+        .foregroundStyle(.secondary)
     }
 }

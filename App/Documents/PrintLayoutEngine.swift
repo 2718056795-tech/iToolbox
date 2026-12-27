@@ -2,7 +2,8 @@ import PDFKit
 import UIKit
 
 enum PrintLayoutEngine {
-    static func run(_ files: [URL], step: DocumentStep, in folder: URL, progress: Progress) throws -> DocumentProduct {
+    static func run(_ files: [URL], step: DocumentStep, in folder: URL, progress: Progress,
+                    pageSources: PageSources = .init()) throws -> DocumentProduct {
         try PDFProcessor.check(progress)
         guard !files.isEmpty, folder.isFileURL else { throw DocumentIssue.invalid }
         let operation: PrintLayout.Operation
@@ -58,6 +59,13 @@ enum PrintLayoutEngine {
                         try renderer.verify(output.sheets, at: url, against: proof)
                         imagePages += proof.imagePages
                         product.files.append(url)
+                        if pageSources.pages[file] != nil {
+                            product.pageSources.pages[url] = output.sheets.map { sheet in
+                                sheet.placements.reduce(into: Set<URL>()) { originals, placement in
+                                    originals.formUnion(pageSources.page(file, placement.index))
+                                }
+                            }
+                        }
                     }
                 }
             } catch is CancellationError {
