@@ -1,6 +1,7 @@
 import PDFKit
 import QuickLook
 import SwiftUI
+import UIKit
 
 struct ResultPDFView: View {
     let url: URL
@@ -35,9 +36,25 @@ struct ResultPDFView: View {
             view.document = pdf
             view.autoScales = true
             view.backgroundColor = .secondarySystemBackground
+            Self.keepSiblingControlsTappable(view)
             return view
         }
-        func updateUIView(_ view: PDFView, context: Context) {}
+        func updateUIView(_ view: PDFView, context: Context) {
+            if view.document !== pdf { view.document = pdf }
+            Self.keepSiblingControlsTappable(view)
+            // PDFKit installs its scroll and zoom recognizers after the
+            // document is attached. Those recognizers otherwise cancel the
+            // touch that should switch the compare control above the preview.
+            DispatchQueue.main.async { Self.keepSiblingControlsTappable(view) }
+        }
+
+        private static func keepSiblingControlsTappable(_ view: UIView) {
+            for gesture in view.gestureRecognizers ?? [] {
+                gesture.cancelsTouchesInView = false
+                gesture.delaysTouchesEnded = false
+            }
+            for child in view.subviews { keepSiblingControlsTappable(child) }
+        }
     }
 }
 struct Thumbnail: View {

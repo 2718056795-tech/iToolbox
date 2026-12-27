@@ -16,8 +16,10 @@ struct WordComparison: View {
             GlassTabs(tr("核对文件", "Compare files"), selection: $original, options: [false, true],
                       title: { $0 ? tr("原 PDF", "Original PDF") : tr("Word 结果", "Word result") },
                       identifier: { $0 ? "word-source" : "word-result" })
+                .zIndex(1)
             if original {
                 ResultPDFView(url: source).accessibilityIdentifier("word-original-preview")
+                    .clipped()
             } else if mixed {
                 WordFilePreview(url: output, mixed: true).id(output)
                     .accessibilityIdentifier("word-file-preview")

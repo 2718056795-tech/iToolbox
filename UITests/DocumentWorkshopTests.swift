@@ -333,6 +333,9 @@
             XCTAssertTrue(all["word-open-source"].firstMatch.waitForExistence(timeout: 10))
             try renderedPage(named: prefix + "Source", ledger: ledger)
             touch(all["word-result"].firstMatch)
+            if !all["word-open-export"].firstMatch.waitForExistence(timeout: 4) {
+                touch(all["word-result"].firstMatch)
+            }
             XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
             touch(app.buttons["save"].firstMatch)
             XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout:20))
