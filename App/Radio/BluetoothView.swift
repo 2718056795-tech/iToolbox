@@ -70,6 +70,18 @@ struct BluetoothView: View {
         }
         .toolboxList()
         .navigationTitle("蓝牙扫描")
+        .toolbar {
+            if !scanner.devices.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { scanner.clear() } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .accessibilityLabel("清除本次扫描")
+                    .accessibilityIdentifier("bluetooth-trash")
+                }
+            }
+        }
         .onAppear { refreshAuthorization() }
         .onChange(of: phase) { _, value in
             if value == .background { scanner.stop() }

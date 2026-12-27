@@ -1,8 +1,8 @@
-# iToolbox 第 54 版验收交接
+# iToolbox 第 55 版验收交接
 
 当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
 
-1. [0.3.34 (54) 功能与复核清单](Docs/Build54.md)对应图文 Word、入口图标、分段控件和工具内返回。首批 30 项看[验收用例](Docs/WorkshopCases.md)，优先项与边界看[矩阵](Docs/DocumentMatrix.md)。
+1. [0.3.34 (54) 功能与复核清单](Docs/Build54.md)对应图文 Word、入口图标、分段控件和工具内返回。第 55 版把同一套返回和垃圾桶补到其余工具页。首批 30 项看[验收用例](Docs/WorkshopCases.md)，优先项与边界看[矩阵](Docs/DocumentMatrix.md)。
 2. [上一轮 0.3.32 (52)](Docs/Build52.md) 已构建，版本、两种 IPA 的检查结果只适用于该提交。不要把 Downloads、旧 release 或上一轮测试的结果当作当前版本。
 3. 验收时按提交 SHA 对齐测试、截图和双 IPA。在现有 PR 分支手动运行 dev 构建仅生成测试附件。签名真机、LiveContainer、物理相机与打印须单独记录。
 

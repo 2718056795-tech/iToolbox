@@ -63,6 +63,10 @@ struct LinkDownloadView: View {
         .navigationTitle("链接下载")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
+        .loadedWorkspace(active: !session.items.isEmpty, trashTitle: "清除下载结果",
+                         trashIdentifier: "link-trash",
+                         back: { request(.clear) },
+                         trash: { request(.clear) })
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()

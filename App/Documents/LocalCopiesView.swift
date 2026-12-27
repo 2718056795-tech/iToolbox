@@ -48,13 +48,32 @@ struct LocalCopiesView: View {
         }
         .navigationTitle(comparing ? tr("重复文件", "Duplicate Files") : tr("本地副本", "Local Copies"))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(comparing)
+        .lockNavigationPop(comparing)
         .toolbar {
+            if comparing {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { comparing = false } label: {
+                        Image(systemName: "chevron.backward").font(.body.weight(.semibold))
+                    }
+                    .accessibilityLabel(tr("返回本地副本", "Back to Local Copies"))
+                    .accessibilityIdentifier("workspace-back")
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if comparing {
                     Button(tr("完成", "Done")) { comparing = false }
                 } else {
                     Button(tr("导入", "Import"), systemImage: "plus") { library.selection = DocumentLaunch(tool: .store) }
                         .accessibilityIdentifier("library-import")
+                    if !library.files.isEmpty {
+                        Button(role: .destructive) { library.removal = .all } label: {
+                            Image(systemName: "trash")
+                        }
+                        .tint(.red)
+                        .accessibilityLabel(tr("清除本地副本和签名", "Clear Copies and Signatures"))
+                        .accessibilityIdentifier("library-trash")
+                    }
                     options
                 }
             }
@@ -188,11 +207,11 @@ struct LocalCopiesView: View {
                 Section {
                     ForEach([DocumentTool.rename, .zip, .unzip]) { tool in
                         Button { library.selection = DocumentLaunch(tool: tool) } label: {
-                            Label(tool.name, systemImage: tool.symbol)
+                            Label(tool.name, systemImage: tool.symbol).foregroundStyle(.teal)
                         }.accessibilityIdentifier("document-" + tool.rawValue)
                     }
                     Button { comparing = true } label: {
-                        Label(tr("查找重复文件", "Find Duplicates"), systemImage: "doc.on.doc")
+                        Label(tr("查找重复文件", "Find Duplicates"), systemImage: "doc.on.doc").foregroundStyle(.teal)
                     }.accessibilityIdentifier("library-duplicates")
                 }
             }

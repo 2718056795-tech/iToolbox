@@ -57,6 +57,15 @@ private final class DriveModel: ObservableObject {
         sending.removeAll { $0.id == file.id }
     }
 
+    func clearSession() {
+        guard !importing else { return }
+        if server != nil { stop() }
+        sending = []
+        received = []
+        message = nil
+        importIssue = nil
+    }
+
     func start() {
         guard server == nil, !importing else { return }
         let key = UUID()
@@ -246,6 +255,10 @@ struct DriveView: View {
         }
         .toolboxList()
         .navigationTitle("无线 U 盘")
+        .loadedWorkspace(active: drive.server != nil || !drive.sending.isEmpty || !drive.received.isEmpty,
+                         trashTitle: "清除本次传输", trashIdentifier: "drive-trash",
+                         back: { drive.clearSession() },
+                         trash: { drive.clearSession() })
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             FileImportSample.preparePasteIfRequested()

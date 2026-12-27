@@ -40,6 +40,10 @@ struct LoadedWorkspaceChrome: ViewModifier {
 }
 
 extension View {
+    func lockNavigationPop(_ locked: Bool) -> some View {
+        background(NavigationPopLock(locked: locked))
+    }
+
     func loadedWorkspace(active: Bool, backTitle: String = "返回选择文件",
                          trashTitle: String, trashIdentifier: String,
                          backIdentifier: String = "workspace-back",

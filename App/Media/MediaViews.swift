@@ -56,7 +56,7 @@ struct MediaConversionView: View {
             NavigationLink {
                 job.destination
             } label: {
-                Label(job.rawValue, systemImage: job.icon)
+                Label(job.rawValue, systemImage: job.icon).foregroundStyle(.purple)
             }
             .accessibilityIdentifier("media-" + job.rawValue)
         }

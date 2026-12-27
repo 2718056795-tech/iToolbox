@@ -272,6 +272,7 @@ struct Composer: View {
     @State var step: DocumentStep
     @State private var scanPDF = true
     @State private var confirmDiscard = false
+    @State private var discardCloses = true
     @State private var route: ImportRoute?
     @State var scanning = false
     @State private var didStart = false
@@ -317,7 +318,22 @@ struct Composer: View {
     private func close() {
         guard !session.busy else { return }
         if session.pendingCaptures.isEmpty { dismiss() }
-        else { confirmDiscard = true }
+        else {
+            discardCloses = true
+            confirmDiscard = true
+        }
+    }
+
+    private func returnToSelection() {
+        guard !session.busy else { return }
+        if session.pendingCaptures.isEmpty {
+            session.files = []
+            session.preview = nil
+            session.failure = nil
+        } else {
+            discardCloses = false
+            confirmDiscard = true
+        }
     }
 
     private var discardMessage: String {
@@ -389,7 +405,27 @@ struct Composer: View {
                 .navigationTitle(launch.scan ? "扫描文稿" : (launch.recipe?.name ?? tool.name)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(tr("关闭", "Close")) { close() }.disabled(session.busy)
+                        if session.files.isEmpty {
+                            Button(tr("关闭", "Close")) { close() }.disabled(session.busy)
+                        } else {
+                            Button { returnToSelection() } label: {
+                                Image(systemName: "chevron.backward").font(.body.weight(.semibold))
+                            }
+                            .disabled(session.busy)
+                            .accessibilityLabel("返回选择文件")
+                            .accessibilityIdentifier("workspace-back")
+                        }
+                    }
+                    if !session.files.isEmpty {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(role: .destructive) { returnToSelection() } label: {
+                                Image(systemName: "trash")
+                            }
+                            .tint(.red)
+                            .disabled(session.busy)
+                            .accessibilityLabel("清除已选文件")
+                            .accessibilityIdentifier("composer-trash")
+                        }
                     }
                 }
                 .safeAreaInset(edge: .bottom) { bottom }
@@ -472,7 +508,14 @@ struct Composer: View {
         .interactiveDismissDisabled(session.busy || !session.pendingCaptures.isEmpty)
         .confirmationDialog(tr("放弃未保存的扫描页？", "Discard unsaved scans?"),
                             isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button(tr("放弃并关闭", "Discard and close"), role: .destructive) { dismiss() }
+            Button(discardCloses ? tr("放弃并关闭", "Discard and close") : "放弃并返回选择", role: .destructive) {
+                if discardCloses { dismiss() }
+                else {
+                    session.files = []
+                    session.preview = nil
+                    session.failure = nil
+                }
+            }
             Button(tr("返回", "Go back"), role: .cancel) {}
         } message: {
             Text(discardMessage)
