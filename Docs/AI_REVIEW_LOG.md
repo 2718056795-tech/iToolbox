@@ -27,6 +27,7 @@
 | 9 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [734716215f14de2d2ee367d3daef02155172c570](https://github.com/2718056795-tech/iToolbox/commit/734716215f14de2d2ee367d3daef02155172c570) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 合并被小数点拆开的金额，并补上防盗水印 |
 | 10 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf](https://github.com/2718056795-tech/iToolbox/commit/1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 水印画进 PDF 上下文，笔记输入等到全文 |
 | 10 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1b25d6431efa15177084083b976e854588a9fb9c](https://github.com/2718056795-tech/iToolbox/commit/1b25d6431efa15177084083b976e854588a9fb9c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 10 轮记录与提交索引 |
+| 11 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [06afd7418d79f72e060c294429263cd67178921b](https://github.com/2718056795-tech/iToolbox/commit/06afd7418d79f72e060c294429263cd67178921b) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 单页页脚边距与 PDF 专业页码 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -507,7 +508,7 @@ Linux `swift test` 507 项通过。`bash scripts/check-word.sh` 通过。本机�
 
 PDF 工具新增「PDF 专业页码」。格式有 `1 / N`、`第 1 页 / 共 N 页`、`第 1 页`、`Page 1 of N`。位置有顶部和底部的左、中、右。可跳过封面、改起始页码、字号和浅灰或深灰。预览随选项更新。绘制前把 PDF 上下文设为当前上下文。导出的是副本，原文件不改。搜索可找到「页码」「编号」「page number」。`DOCX` 仍只进入 PDF 转 Word。
 
-实测：Linux `swift test` 510 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。页码墨迹、跳过封面和 DocumentTests 要等本提交的 macOS CI。私有样本只核对了 PDF 头、页标记和图像标记，没有写入原文。新增测试只用合成文字。
+实测：Linux `swift test` 510 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。页码墨迹、跳过封面和 DocumentTests 要等 `06afd74` 的 macOS CI。私有样本只核对了 PDF 头、页标记和图像标记，没有写入原文。新增测试只用合成文字。
 
 ## 10. 下一轮优先级
 
