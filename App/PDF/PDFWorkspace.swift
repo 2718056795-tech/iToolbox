@@ -170,6 +170,10 @@ struct PDFWorkspace: View {
                     actionLabel("PDF 专业页码", symbol: "number", detail: "格式与位置")
                 }.accessibilityIdentifier("pdf-number")
                 rule
+                NavigationLink { PDFStampView() } label: {
+                    actionLabel("PDF 矢量印章", symbol: "seal", detail: "状态章与签章")
+                }.accessibilityIdentifier("pdf-stamp")
+                rule
                 NavigationLink { TableExtractorView() } label: {
                     actionLabel("提取表格", symbol: "tablecells", detail: "Excel、CSV、Word")
                 }.accessibilityIdentifier("pdf-table-source")

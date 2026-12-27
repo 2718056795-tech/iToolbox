@@ -117,8 +117,9 @@ struct PDFPageNumberView: View {
                 Button(busy ? tr("正在写入…", "Writing…") : tr("导出带页码的 PDF", "Export numbered PDF")) {
                     export()
                 }
+                .toolboxProminent()
                 .disabled(source == nil || busy)
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityIdentifier("pdf-number-export")
             }
             if let issue {

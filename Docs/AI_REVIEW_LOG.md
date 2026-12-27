@@ -28,6 +28,7 @@
 | 10 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf](https://github.com/2718056795-tech/iToolbox/commit/1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 水印画进 PDF 上下文，笔记输入等到全文 |
 | 10 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1b25d6431efa15177084083b976e854588a9fb9c](https://github.com/2718056795-tech/iToolbox/commit/1b25d6431efa15177084083b976e854588a9fb9c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 10 轮记录与提交索引 |
 | 11 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [06afd7418d79f72e060c294429263cd67178921b](https://github.com/2718056795-tech/iToolbox/commit/06afd7418d79f72e060c294429263cd67178921b) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 单页页脚边距与 PDF 专业页码 |
+| 11 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d8266caf46a06d8004954e258fda5eba24838579](https://github.com/2718056795-tech/iToolbox/commit/d8266caf46a06d8004954e258fda5eba24838579) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 写入第 11 轮记录与提交索引 |
 
 ## 1. 上一版 Grok 改动审计
 
@@ -509,6 +510,23 @@ Linux `swift test` 507 项通过。`bash scripts/check-word.sh` 通过。本机�
 PDF 工具新增「PDF 专业页码」。格式有 `1 / N`、`第 1 页 / 共 N 页`、`第 1 页`、`Page 1 of N`。位置有顶部和底部的左、中、右。可跳过封面、改起始页码、字号和浅灰或深灰。预览随选项更新。绘制前把 PDF 上下文设为当前上下文。导出的是副本，原文件不改。搜索可找到「页码」「编号」「page number」。`DOCX` 仍只进入 PDF 转 Word。
 
 实测：Linux `swift test` 510 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。页码墨迹、跳过封面和 DocumentTests 要等 `06afd74` 的 macOS CI。私有样本只核对了 PDF 头、页标记和图像标记，没有写入原文。新增测试只用合成文字。
+
+## 20. Round 11 的 macOS CI
+
+`d8266ca` 上已结束的检查：
+
+- `iToolbox dev / test-build`（run 52030999188）成功。核心测试、两种 IPA、verify-ipa 和 loopback 通过。PR 不发布安装包，`publish` 跳过。
+- `iToolbox document tests / documents`（run 52030999230）成功。日志里 `testPageNumbersKeepTextSkipCoverAndDrawInk` 通过，用时 0.031 秒。DocumentTests 39 项，0 失败。WorkshopUI 随后完成并上传了产物。
+- `iToolbox dev UI`（run 52030999180）的 `navigation`、`documents`、`media` 被取消。注解写明 hosted runner 多次尝试后仍未分配，不是断言失败。
+- 写这段记录时，`layout` 和 `imports` 仍在运行，没有结论。
+
+## 21. Round 12 记录
+
+PDF 工具新增「PDF 矢量印章」。预设有「已审核」「机密」「原件一致」「仅限复印」「作废」「草稿」，也可输入自定义文案。可附加日期、选择印泥红、商务蓝或炭黑，位置有右上、右下、居中、左上、左下，角度为 -15°、0°、+15°，范围是全部页、仅首页或仅末页。预览随选项更新。几何在 `Core/PDFStamp.swift`。绘制前把 PDF 上下文设为当前上下文。导出的是副本，原文件不改。搜索可找到「印章」「盖章」「签章」「stamp」。`DOCX` 仍只进入 PDF 转 Word。
+
+差异对比、隐私体检和专业页码的主按钮改用已有的实心操作样式。按钮文案和 accessibilityIdentifier 没有改。涂黑脱敏和防盗水印仍走原来的工坊页。
+
+实测：Linux `swift test` 512 项通过。`bash scripts/check-word.sh` 通过。本机没有 iOS 模拟器。印章墨迹和仅首页模式要等本提交的 macOS CI。新增测试只用合成文字。
 
 ## 10. 下一轮优先级
 

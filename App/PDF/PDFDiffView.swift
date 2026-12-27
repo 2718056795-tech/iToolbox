@@ -28,8 +28,9 @@ struct PDFDiffView: View {
                 Toggle("忽略多余空白", isOn: $ignoreWhitespace)
                     .frame(minHeight: 44)
                 Button(busy ? "正在对比…" : "开始对比") { compare() }
+                    .toolboxProminent()
                     .disabled(before == nil || after == nil || busy)
-                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-diff-run")
             } footer: {
                 Text("只比较本机提取的文字。扫描件没有文字层时，这一页会显示为空白。")

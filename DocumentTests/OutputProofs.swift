@@ -390,6 +390,83 @@
             return count
         }
 
+        func testStampKeepsTextAndMarksOnlyChosenPages() throws {
+            let input = root.appending(path: "stamp-source.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                for marker in ["FIRSTMARK", "SECONDMARK"] {
+                    ctx.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 36, y: 48), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.black
+                    ])
+                }
+            }
+            let before = try Data(contentsOf: input)
+            var red = PDFStamp.Options()
+            red.text = "已审核"
+            red.ink = .red
+            red.corner = .bottomRight
+            red.scope = .all
+            red.angle = -15
+            let redOut = root.appending(path: "stamp-red.pdf")
+            try PDFStampFile.stamp(input, options: red, to: redOut)
+            let redDoc = try XCTUnwrap(PDFDocument(url: redOut))
+            XCTAssertEqual(redDoc.pageCount, 2)
+            XCTAssertTrue((redDoc.page(at: 0)?.string ?? "").contains("FIRSTMARK"))
+            XCTAssertTrue((redDoc.page(at: 1)?.string ?? "").contains("SECONDMARK"))
+            XCTAssertTrue((redDoc.page(at: 0)?.string ?? "").contains("已审核"))
+            let redPage = try XCTUnwrap(redDoc.page(at: 0))
+            let redInk = stampPixels(redPage.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox), red: true)
+            let sourcePage = try XCTUnwrap(PDFDocument(url: input)?.page(at: 0))
+            let plain = stampPixels(sourcePage.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox), red: true)
+            XCTAssertGreaterThan(redInk, plain, "红色印章应留下可见墨迹")
+
+            var blue = PDFStamp.Options()
+            blue.text = "机密"
+            blue.ink = .blue
+            blue.corner = .topRight
+            blue.scope = .first
+            let blueOut = root.appending(path: "stamp-blue.pdf")
+            try PDFStampFile.stamp(input, options: blue, to: blueOut)
+            let blueDoc = try XCTUnwrap(PDFDocument(url: blueOut))
+            XCTAssertEqual(blueDoc.pageCount, 2)
+            XCTAssertTrue((blueDoc.page(at: 0)?.string ?? "").contains("机密"))
+            XCTAssertFalse((blueDoc.page(at: 1)?.string ?? "").contains("机密"))
+            let firstBlue = stampPixels(
+                try XCTUnwrap(blueDoc.page(at: 0)).thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox),
+                red: false)
+            let secondBlue = stampPixels(
+                try XCTUnwrap(blueDoc.page(at: 1)).thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox),
+                red: false)
+            let sourceBlue = stampPixels(
+                try XCTUnwrap(PDFDocument(url: input)?.page(at: 1)).thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox),
+                red: false)
+            XCTAssertGreaterThan(firstBlue, 20, "蓝色印章应在首页留下可见墨迹")
+            XCTAssertLessThanOrEqual(secondBlue, sourceBlue + 8, "仅首页模式不应在次页留下印章墨迹")
+            XCTAssertGreaterThan(firstBlue, secondBlue + 20)
+            XCTAssertEqual(before, try Data(contentsOf: input))
+        }
+
+        private func stampPixels(_ image: UIImage, red: Bool) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            let width = cg.width, height = cg.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                let r = Int(pixels[index]), g = Int(pixels[index + 1]), b = Int(pixels[index + 2])
+                if red {
+                    if r > 120, r > g + 24, r > b + 24 { count += 1 }
+                } else if b > 110, b > r + 20, b > g + 12 {
+                    count += 1
+                }
+            }
+            return count
+        }
+
         func testWordGraphicsAndEditableCells() async throws {
             let input = root.appending(path: "graphics.pdf")
             let logo = Imaging.canvas(CGSize(width: 120, height: 60)) { c in

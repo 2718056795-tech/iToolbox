@@ -26,6 +26,7 @@
 | 10 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf](https://github.com/2718056795-tech/iToolbox/commit/1fa57f2b41d0fa304a0b57a9762ee2065e1eb2bf) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 水印绘制上下文与笔记整句输入 |
 | 10 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [1b25d6431efa15177084083b976e854588a9fb9c](https://github.com/2718056795-tech/iToolbox/commit/1b25d6431efa15177084083b976e854588a9fb9c) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 10 轮审核记录与历史链接索引 |
 | 11 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [06afd7418d79f72e060c294429263cd67178921b](https://github.com/2718056795-tech/iToolbox/commit/06afd7418d79f72e060c294429263cd67178921b) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 单页页脚边距与 PDF 专业页码 |
+| 11 记录 | 0.3.31 (51) | `cursor/v51-layout-import-audit-4a78` | [d8266caf46a06d8004954e258fda5eba24838579](https://github.com/2718056795-tech/iToolbox/commit/d8266caf46a06d8004954e258fda5eba24838579) | [#1](https://github.com/2718056795-tech/iToolbox/pull/1) | 第 11 轮审核记录与历史链接索引 |
 
 进入 `dev` 且打包成功后，免登录直链是：
 
@@ -114,20 +115,26 @@
 - PDF 工具新增「PDF 专业页码」。可跳过封面，导出副本，原文件不改。
 - 搜索「页码」「编号」「page number」进入 PDF 工具。`DOCX` 仍只进入 PDF 转 Word。
 
+## Round 12 已改
+
+- PDF 工具新增「PDF 矢量印章」。可选用预设或自定义文案，并设置日期、颜色、位置、角度和页范围。
+- 差异对比、隐私体检和专业页码的主按钮改用实心操作样式。按钮文案和标识不变。
+- 搜索「印章」「盖章」「签章」「stamp」进入 PDF 工具。`DOCX` 仍只进入 PDF 转 Word。
+
 ## 本轮实测
 
 环境：Linux，Swift 6.0.3。GitHub macOS CI 要等本提交。
 
-- `swift test`：**510 项通过，0 失败**。
+- `swift test`：**512 项通过，0 失败**。
 - `bash scripts/check-word.sh`：**tables / editable / layout / mixed 通过**；mixed 检查加粗、斜体、白字、蓝字、0.28 pt 线宽、透明 PNG 和独立页脚。`SKIP PDF rendering (soffice not found)`。
-- 未跑：本机 iOS 模拟器、`scripts/test-workshop.sh`、第 51 版 IPA、`dev-latest` 发布。页码界面和 `testPageNumbersKeepTextSkipCoverAndDrawInk` 要等 macOS CI。
-- GitHub `1b25d64`：`iToolbox dev`、document tests（38 项）、UI 的 navigation、documents、imports、media 全部成功。`layout` 因 runner 排队超时取消，不是断言失败。
+- 未跑：本机 iOS 模拟器、`scripts/test-workshop.sh`、第 51 版 IPA、`dev-latest` 发布。印章墨迹和 `testStampKeepsTextAndMarksOnlyChosenPages` 要等 macOS CI。
+- GitHub `d8266ca`：`iToolbox dev` 和 document tests 成功。页码用例 `testPageNumbersKeepTextSkipCoverAndDrawInk` 通过。UI 的 navigation、documents、media 因 runner 未分配而取消，不是断言失败。写记录时 layout 和 imports 仍在运行。
 
 Linux 上 `ImportItemTests` 只跑了不含 `UniformTypeIdentifiers` 的 15 项。Inbox 用例要在 macOS 再跑。
 
 ## 待 macOS CI / 真机
 
-1. 等 Round 11 提交的 macOS CI。`1b25d64` 的 layout 任务因 runner 排队超时取消，需要再跑一次。
+1. 等 Round 12 提交的 macOS CI。`d8266ca` 的 UI navigation、documents、media 因 runner 未分配而取消，需要再跑。layout 和 imports 在写记录时仍未结束。
 2. `bash scripts/test-workshop.sh`，再用 `python3 scripts/verify-workshop-output.py dist/screens/proof` 复读 `mixed.docx`。
 3. 构建两种 IPA，用 `scripts/verify-ipa.py` 核对 `0.3.31 (51)`。
 4. 模拟器跑文件导入、PDF 更多菜单、搜索和图文混排。

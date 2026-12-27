@@ -30,8 +30,9 @@ struct PDFPrivacyView: View {
                 Toggle("同时移除批注、链接和表单", isOn: $removeAnnotations)
                     .frame(minHeight: 44)
                 Button(busy ? "正在处理…" : "开始体检") { inspect() }
+                    .toolboxProminent()
                     .disabled(source == nil || busy)
-                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-privacy-run")
             } footer: {
                 Text("只在本机读取元数据、批注、链接和表单。导出的是副本，原文件不变。")
