@@ -45,20 +45,23 @@ final class WordVisibleRecoveryTests: XCTestCase {
     }
 
     private func pdf(_ body: String) -> Data {
-        let stream = "<< /Length \(body.utf8.count) >>\nstream\n\(body)\nendstream"
+        func object(_ content: String) -> String {
+            "<< /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
+        }
+        let cmap = """
+        /CIDInit /ProcSet findresource begin 12 dict begin begincmap
+        /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+        /CMapName /Test def /CMapType 2 def
+        1 begincodespacerange <00> <FF> endcodespacerange
+        endcmap CMapName currentdict /CMap defineresource pop end end
+        """
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 180] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
-            stream("""
-            /CIDInit /ProcSet findresource begin 12 dict begin begincmap
-            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
-            /CMapName /Test def /CMapType 2 def
-            1 begincodespacerange <00> <FF> endcodespacerange
-            endcmap CMapName currentdict /CMap defineresource pop end end
-            """),
-            stream
+            object(body),
+            object(cmap)
         ]
         var data = "%PDF-1.4\n"
         var xref = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"

@@ -563,6 +563,8 @@ Linux `swift test` 691 项通过。`bash scripts/check-word.sh` 通过，PDF 渲
 
 `4a9c408` 的文档测试没有编过。`WordVisibleRecoveryTests` 的合成 PDF 数组少了一个逗号。已补上。
 
+`e8d3dfd` 仍未编过。测试里的内容流变量名叫 `stream`，后面又把它当成函数调用。已改成单独的构造函数。
+
 ## 10. 下一轮优先级
 
 1. P0：macOS 跑通 workshop 与导入 UI 测试，并用脱敏合成 PDF 验证原图提取和单页打印。
