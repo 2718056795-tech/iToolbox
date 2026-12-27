@@ -1,4 +1,4 @@
-"""Audit one serial import test run. Use its import-log/navigation.log or gh run view --log.
+"""Audit one serial import test run. Use its imports-log/navigation.log or gh run view --log.
 
 Additional check for first-try delivery of synthetic documents. This never
 retries Files or uses a document path. The XCTest itself checks body content.
@@ -14,6 +14,8 @@ import sys
 def check(log, version):
     if re.search(r"^imports\t", log, re.M):
         log = "\n".join(line for line in log.splitlines() if line.startswith("imports\t"))
+    if version == "53":
+        return current(log)
     # The tool exports only time-of-day plus a fixed vocabulary. A test can
     # cross midnight, and each serial log covers less than a full day.
     events = [(datetime.strptime(t, "%H:%M:%S.%f").time(), event)
@@ -59,9 +61,53 @@ def check(log, version):
     return all_ok
 
 
+def current(log):
+    """Pair confirmation counters with the same test's final assertion.
+
+    Only test names and numeric counters enter the report. Both cancellation
+    tests cancel before making their first actual selection. Directory grants
+    and paste use other controls and have no tap counter.
+    """
+    direct = ("PDFThroughFiles", "PDFThroughFilesAfterCancellingOpen", "PDFThroughHostedFiles",
+              "NotesFromTextThroughFiles", "NotesFromTextThroughFilesAfterCancellingOpen",
+              "NotesFromTextThroughHostedDirectButton", "NotesFromWordThroughFiles",
+              "NotesFromPDFThroughFiles", "WirelessDriveThroughFiles",
+              "TransparentPNGThroughFilesProducesPDF", "ZemaxThroughFiles", "CodeVThroughHostedFiles")
+    others = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
+              "WirelessDrivePasteWithoutSystemPicker")
+    first = retried = other = 0
+    for name in direct + others:
+        test = re.escape(f"Test Case '-[NavigationTests.FileImportTests test{name}]'")
+        blocks = re.findall(test + r" started\.(.*?)" + test + r" (passed|failed|skipped) \(", log, re.S)
+        if len(blocks) != 1 or len(re.findall(test + r" started\.", log)) != 1:
+            print(name, "CHECK missing or repeated test")
+            continue
+        body, status = blocks[0]
+        if status != "passed":
+            print(name, "CHECK", status)
+            continue
+        if name in others:
+            print(name, "PASS")
+            other += 1
+            continue
+        counters = re.findall(r"Synthetic Files result: selections=(\d+) extraConfirmations=(\d+)", body)
+        if len(counters) != 1 or counters[0][0] == "0":
+            print(name, "CHECK invalid or missing result")
+            continue
+        selected, extra = counters[0]
+        if selected == "1" and extra == "0":
+            first += 1
+            print(name, "FIRST")
+        else:
+            retried += 1
+            print(name, "RETRY selections", selected, "extra confirmations", extra)
+    print(f"Direct first selection {first}/{len(direct)}, recovered {retried}, folder or paste {other}/{len(others)}")
+    return first == len(direct) and other == len(others)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("version", choices=["45", "46", "47"])
+    parser.add_argument("version", choices=["45", "46", "47", "53"])
     args = parser.parse_args()
     sys.exit(0 if check(args.log.read_text(errors="replace"), args.version) else 1)

@@ -81,6 +81,13 @@ jobs:
         # Includes cold boot, the Files picker and both document workspaces.
         timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || 50 }}
         run: ./scripts/navigation.sh "${{ matrix.suite }}"
+      - name: Inspect first selection and recovery separately
+        if: ${{ !cancelled() && matrix.suite == 'imports' }}
+        run: |
+          status=0
+          python3 scripts/check-note-handoff.py dist/navigation.log 53 > "$RUNNER_TEMP/selection.txt" || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/selection.txt"
+          exit "$status"
       - name: Export simulator screenshots
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |

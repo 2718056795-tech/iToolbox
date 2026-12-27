@@ -120,7 +120,7 @@ struct DocumentRecord: Codable, Identifiable {
 
 actor Repository {
     static let shared = Repository()
-    private let root: URL
+    let root: URL
     private let removeFile: @Sendable (URL) throws -> Void
 
     init(root: URL = DocumentDisk.root,
@@ -183,12 +183,20 @@ actor Repository {
     }
 
     func publish(_ urls: [URL], name: String?, operation: String, start: Int = 1) throws -> DocumentRecord {
-        guard (1...999_999).contains(start) else { throw DocumentIssue.invalid }
-        guard !urls.isEmpty else { throw DocumentIssue.invalid }
-        _ = try DocumentDisk.directory(root)
         let tmp = try DocumentDisk.job()
         defer { DocumentDisk.clean(tmp) }
-        var record = DocumentRecord(operation: operation, names: [], root: root)
+        let record = try prepareBatch(urls, in: tmp, name: name, operation: operation, start: start)
+        try DocumentDisk.fm.moveItem(at: tmp, to: record.folder)
+        return record
+    }
+
+    // Inbox deliveries use the same validation and manifest, but stage the
+    // directory inside their receipt so the final move also records delivery.
+    func prepareBatch(_ urls: [URL], in tmp: URL, name: String?, operation: String,
+                      start: Int = 1, id: UUID = UUID()) throws -> DocumentRecord {
+        guard (1...999_999).contains(start), !urls.isEmpty else { throw DocumentIssue.invalid }
+        _ = try DocumentDisk.directory(root)
+        var record = DocumentRecord(id: id, operation: operation, names: [], root: root)
         for (i, url) in urls.enumerated() {
             try Task.checkCancellation()
             let base = name.map { $0 + (urls.count > 1 ? String(format: "-%03d", i + start) : "") } ?? url.stem
@@ -201,7 +209,6 @@ actor Repository {
         }
         try write(record, in: tmp)
         try Task.checkCancellation()
-        try DocumentDisk.fm.moveItem(at: tmp, to: record.folder)
         return record
     }
 

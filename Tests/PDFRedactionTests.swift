@@ -3,6 +3,16 @@ import XCTest
 @testable import ToolboxCore
 
 final class PDFRedactionTests: XCTestCase {
+    func testRetainedPageMustPassAnIndependentKeywordRead() {
+        let check = PDFRedaction.KeywordCheck(["Confidential", "账户 123.45"])
+        XCTAssertFalse(check.permits("header\nCONFI\u{200B}DEN TIAL", allowEmpty: false))
+        XCTAssertFalse(check.permits("其他 账户１２３.４５", allowEmpty: true))
+        XCTAssertFalse(check.permits("  \n\u{200B} ", allowEmpty: false))
+        XCTAssertTrue(check.permits("", allowEmpty: true))
+        XCTAssertTrue(check.permits("账户 12345", allowEmpty: false))
+        XCTAssertTrue(PDFRedaction.KeywordCheck([]).permits("", allowEmpty: false))
+    }
+
     func testPhrasesRejectEntireRequestOnOverflow() throws {
         let keys = (1...20).map { String(format: "KEY-%02d", $0) }.joined(separator: "\n")
         let phrases = try PDFRedaction.phrases(in: "  KEY-01 \n\n" + keys)

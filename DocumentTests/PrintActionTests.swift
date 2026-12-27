@@ -113,11 +113,51 @@ final class PrintActionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: printOnly), try Data(contentsOf: item.url))
     }
 
+    func testUnrestrictedPrintingRequiresBothGrants() throws {
+        for permissions: CGPDFAccessPermissions in [[], .allowsContentCopying, .allowsHighQualityPrinting] {
+            XCTAssertThrowsError(try PrintActionItem.checkPrintPermissions(permissions)) {
+                XCTAssertEqual($0 as? PrintActionFailure, .restricted)
+            }
+        }
+        XCTAssertThrowsError(try PrintActionItem.checkPrintPermissions(.allowsLowQualityPrinting)) {
+            XCTAssertEqual($0 as? PrintActionFailure, .limitedQuality)
+        }
+        try PrintActionItem.checkPrintPermissions([.allowsLowQualityPrinting, .allowsHighQualityPrinting])
+    }
+
+    @MainActor
     func testLowResolutionOnlyCannotBeHandedToAnUnrestrictedPrinter() async throws {
         let folder = try DocumentDisk.job()
         defer { DocumentDisk.clean(folder) }
-        let source = try protectedPDF(in: folder, permissions: .allowsLowQualityPrinting)
+        // The Quartz write/read round trip reported high-quality access in CI.
+        // Use an independent, fixed single-rectangle PDF with known permissions.
+        // PyMuPDF 1.26.6, AES-128, owner password, empty user password,
+        // permissions=PDF_PERM_PRINT only (R4, P=-3900). Cross-checked with pypdf.
+        let bytes = try XCTUnwrap(Data(base64Encoded: """
+            JVBERi0xLjcKJcK1wrYKCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5k
+            b2JqCgoyIDAgb2JqCjw8L1R5cGUvUGFnZXMvQ291bnQgMS9LaWRzWzQgMCBSXT4+CmVuZG9iagoK
+            MyAwIG9iago8PD4+CmVuZG9iagoKNCAwIG9iago8PC9UeXBlL1BhZ2UvTWVkaWFCb3hbMCAwIDMw
+            MCA0MDBdL1JvdGF0ZSAwL1Jlc291cmNlcyAzIDAgUi9QYXJlbnQgMiAwIFIvQ29udGVudHNbNSAw
+            IFJdPj4KZW5kb2JqCgo1IDAgb2JqCjw8L0xlbmd0aCA2ND4+CnN0cmVhbQp74Abkx81MREsETqES
+            BsX6F6vPMvujhojzCsT/A/H7s2gB5DHSRODTFJkIvVRDIxcDE665DzJ6yBNzgfu6VHCoCmVuZHN0
+            cmVhbQplbmRvYmoKCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAxNiAwMDAw
+            MCBuIAowMDAwMDAwMDYyIDAwMDAwIG4gCjAwMDAwMDAxMTQgMDAwMDAgbiAKMDAwMDAwMDEzNSAw
+            MDAwMCBuIAowMDAwMDAwMjQyIDAwMDAwIG4gCgp0cmFpbGVyCjw8L1NpemUgNi9Sb290IDEgMCBS
+            L0lEWzwyRUMyODBDMzhBNTFDMjkwQzJCMjI5NkU3QTc0MDhDMz48NDM0MTg4RDUxMjc5RTkzREZB
+            M0QxQTk0MjNFOTRCREU+XS9FbmNyeXB0PDwvRmlsdGVyL1N0YW5kYXJkL1IgNC9WIDQvTGVuZ3Ro
+            IDEyOC9QIC0zOTAwL0VuY3J5cHRNZXRhZGF0YSB0cnVlL1N0bUYvU3RkQ0YvU3RyRi9TdGRDRi9D
+            Rjw8L1N0ZENGPDwvQXV0aEV2ZW50L0RvY09wZW4vQ0ZNL0FFU1YyL0xlbmd0aCAxNj4+Pj4vTzww
+            Rjk4REZCNTJFMTk0Nzg2M0M3MkEwMjM1M0I5RkM4ODdEMjE4OUJBRkYyQkFEQzc3NDA2QTY2RTU2
+            MkUwMjdFPi9VPEU4NzFDQURGOEQ3NEE2Rjk5Q0EzOUVGOTA0MTY2RkREMjhCRjRFNUU0RTc1OEE0
+            MTY0MDA0RTU2RkZGQTAxMDg+Pj4+PgpzdGFydHhyZWYKMzU1CiUlRU9GCg==
+            """, options: .ignoreUnknownCharacters))
+        let source = folder.appending(path: "low-print.pdf")
+        try bytes.write(to: source)
         let raw = try XCTUnwrap(CGPDFDocument(source as CFURL))
+        XCTAssertTrue(raw.isEncrypted)
+        XCTAssertTrue(raw.isUnlocked)
+        XCTAssertEqual(raw.numberOfPages, 1)
+        XCTAssertTrue(raw.accessPermissions.contains(.allowsLowQualityPrinting))
         XCTAssertFalse(raw.accessPermissions.contains(.allowsHighQualityPrinting))
         do {
             _ = try await PrintActionItem.prepare(source)
@@ -125,6 +165,19 @@ final class PrintActionTests: XCTestCase {
         } catch let failure as PrintActionFailure {
             XCTAssertTrue(failure == .limitedQuality || failure == .restricted)
         }
+
+        let preview = PrintPreviewRecorder()
+        defer { preview.completion?(nil) }
+        let session = PrintActionSession(presenter: preview)
+        let anchor = UIView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        defer { withExtendedLifetime(anchor) {} }
+        session.anchor = anchor
+        session.start(source)
+        await session.preparation?.value
+        XCTAssertTrue(session.failure == .limitedQuality || session.failure == .restricted)
+        XCTAssertTrue(preview.urls.isEmpty)
+        XCTAssertFalse(session.busy)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
 
     @MainActor

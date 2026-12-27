@@ -337,7 +337,8 @@ struct Composer: View {
                                 let busy = session.work != nil || pendingTableOutput != nil
                                 GridReview(items: draft.tables, export: exportTables)
                                     .disabled(busy)
-                                    .interactiveDismissDisabled(busy)
+                                    // Use the grid's explicit Cancel action so a swipe cannot discard corrections.
+                                    .interactiveDismissDisabled(true)
                                     .safeAreaInset(edge: .bottom) {
                                         if session.work != nil { bottom }
                                     }
@@ -356,6 +357,9 @@ struct Composer: View {
                 && PermissionPurpose.has("NSCameraUsageDescription") { scanning = true }
             if !launch.files.isEmpty { session.load(launch.files) }
             #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-itb-table-review-fixture"), tool == .table {
+                    session.addInputs { folder, _ in [try TableSample.make(in: folder)] }
+                }
                 if ProcessInfo.processInfo.arguments.contains("-itb-document-fixture"), tool == .compose {
                     session.addInputs { folder, _ in
                         try (1...2).map { n in
@@ -402,7 +406,7 @@ struct Composer: View {
             Section(tr("页面", "Page")) {
                 Picker(tr("尺寸", "Size"), selection: $step.paper) {
                     ForEach(Paper.allCases, id: \.self) { Text($0.label).tag($0) }
-                }.accessibilityIdentifier("compose-paper")
+                }.accessibilityValue(step.paper.label).accessibilityIdentifier("compose-paper")
                 if step.paper != .fit { Toggle(tr("横向", "Landscape"), isOn: $step.horizontal) }
             }
         }

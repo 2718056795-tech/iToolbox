@@ -18,6 +18,48 @@ final class TableExtractorTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkflowReviewRetainsCorrectionsUntilExplicitDiscard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-table-review-fixture"]
+        app.launch()
+        let controls = app.descendants(matching: .any)
+        func tap(_ control: XCUIElement) {
+            for _ in 0..<4 {
+                if control.waitForExistence(timeout: 2) && control.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(control.isHittable)
+            control.tap()
+        }
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        files.tap()
+        tap(controls["tool-工作流"].firstMatch)
+        tap(app.buttons["运行表格核对与导出"].firstMatch)
+        tap(controls["process"].firstMatch)
+        let field = app.textFields["table-review-0-1-0"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 150))
+        field.tap()
+        field.typeText("99")
+        let bar = app.navigationBars["核对表格"].firstMatch
+        let cancel = controls["table-review-cancel"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.swipeDown()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        let keep = app.buttons["继续核对"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 5))
+        keep.tap()
+        XCTAssertTrue((field.value as? String ?? "").contains("99"))
+        cancel.tap()
+        let discard = app.buttons["放弃修改"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.tap()
+        XCTAssertTrue(controls["process"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     private func checkExport(_ name: String) {
         continueAfterFailure = false
         let app = XCUIApplication()

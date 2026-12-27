@@ -90,17 +90,16 @@ final class FilteredImportTests: XCTestCase {
         }
         XCTAssertFalse(row("ITBPickerPages.pdf", in: app).exists)
         XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
-        XCTAssertTrue(image.isEnabled && image.isHittable, "无法选择 \(name)")
+        revealDocumentItem(image, in: app)
+        XCTAssertTrue(image.isEnabled, "无法选择 \(name)")
         image.tap()
         let confirm = app.buttons["导入已选的 1 项"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10) && confirm.isEnabled)
         capture("ImagesToPDF-Selected")
         confirm.tap()
         generateCopy(in: app)
-        var file = waitForRow("图片合集.pdf", in: app, timeout: 8)
-        if !file.exists { app.swipeUp() }
-        file = waitForRow("图片合集.pdf", in: app, timeout: 20)
-        XCTAssertTrue(file.exists, "没有生成图片合集.pdf")
+        let quick = mediaPreview("图片合集.pdf", in: app)
+        revealDocumentItem(quick, in: app, timeout: 25)
         XCTAssertTrue(row("已生成 1 个文件", in: app).exists)
         XCTAssertFalse(app.descendants(matching: .any)["images-save"].firstMatch.exists)
         capture("ImagesToPDF")
@@ -109,34 +108,37 @@ final class FilteredImportTests: XCTestCase {
         // The source row must keep the Files name and the parent must offer
         // the published file when the editor closes.
         let arrange = app.buttons["media-arrange"].firstMatch
-        for _ in 0..<3 where !arrange.isHittable { app.swipeDown() }
-        XCTAssertTrue(arrange.isHittable)
+        revealDocumentItem(arrange, in: app, towardTop: true)
         arrange.tap()
-        XCTAssertTrue(waitForRow(name, in: app, timeout: 15).exists)
         let process = app.buttons["process"].firstMatch
-        XCTAssertTrue(process.waitForExistence(timeout: 10))
+        XCTAssertTrue(process.waitForExistence(timeout: 15))
+        revealDocumentItem(app.staticTexts[name].firstMatch, in: app)
         process.tap()
         let output = app.textFields["outputName"].firstMatch
         XCTAssertTrue(output.waitForExistence(timeout: 20))
         guard let base = output.value as? String, !base.isEmpty else { return XCTFail("预览未提供默认 PDF 文件名") }
+        let publishedName = base.lowercased().hasSuffix(".pdf") ? base : base + ".pdf"
+        XCTAssertNotEqual(publishedName, "图片合集.pdf")
         let save = app.buttons["save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         save.tap()
         XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout: 20))
         app.buttons["done"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["多图转 PDF"].firstMatch.waitForExistence(timeout: 10))
         let stored = app.descendants(matching: .any)["media-pdf-stored"].firstMatch
-        if !stored.waitForExistence(timeout: 5) || !stored.isHittable { app.swipeUp() }
-        XCTAssertTrue(stored.waitForExistence(timeout: 10))
-        XCTAssertTrue(waitForRow(base + ".pdf", in: app, timeout: 10).exists)
-        XCTAssertFalse(row("图片合集.pdf", in: app).exists)
-        XCTAssertTrue(app.buttons["media-share"].firstMatch.exists)
+        revealDocumentItem(stored, in: app)
+        revealDocumentItem(mediaPreview(publishedName, in: app), in: app)
+        XCTAssertFalse(quick.exists)
+        let share = app.buttons["media-share"].firstMatch
+        revealDocumentItem(share, in: app, towardTop: true)
+        XCTAssertTrue(share.isEnabled)
     }
 
     @MainActor
     func testConvertPDFToImagesFromFileTabAndSaveBoth() {
         let app = openFolder(in: "PDF 转图片")
         let pdf = waitForRow("ITBPickerPages.pdf", in: app, timeout: 12)
-        XCTAssertTrue(pdf.exists)
+        revealDocumentItem(pdf, in: app)
         XCTAssertFalse(row("ITBPickerWrong.png", in: app).exists)
         XCTAssertFalse(row("ITBPickerWord.docx", in: app).exists)
         pdf.tap()
@@ -146,84 +148,78 @@ final class FilteredImportTests: XCTestCase {
         confirm.tap()
         generateCopy(in: app)
         let save = app.descendants(matching: .any)["images-save"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 25))
-        if !save.isHittable { app.swipeUp() }
-        XCTAssertTrue(save.isHittable)
+        revealDocumentItem(save, in: app, timeout: 25)
         save.tap()
         XCTAssertTrue(waitForRow("已保存 2 张图片到相册", in: app, timeout: 35).exists)
-        if !row("第002页.png", in: app).exists { app.swipeUp() }
-        XCTAssertTrue(waitForRow("第001页.png", in: app, timeout: 8).exists)
-        XCTAssertTrue(row("第002页.png", in: app).exists)
         XCTAssertFalse(save.exists)
+        let png = ["第001页.png", "第002页.png"]
+        for filename in png { revealDocumentItem(mediaPreview(filename, in: app), in: app) }
         capture("PDFToImages")
 
-        let share = app.buttons["保存或分享全部"].firstMatch
-        XCTAssertTrue(share.waitForExistence(timeout: 5))
-        let longImage = app.segmentedControls["media-pdf-format"].buttons["长图"].firstMatch
-        for _ in 0..<3 where !longImage.isHittable { app.swipeDown() }
-        XCTAssertTrue(longImage.waitForExistence(timeout: 10) && longImage.isHittable)
-        longImage.tap()
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: longImage)
-        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: share)
-        wait(for: [selected, cleared], timeout: 18)
-        XCTAssertFalse(row("第001页.png", in: app).exists)
-        XCTAssertFalse(row("第002页.png", in: app).exists)
-        XCTAssertTrue(app.buttons["media-generate"].firstMatch.isEnabled)
+        let share = app.buttons["media-share"].firstMatch
+        func changeFormat(to title: String, removing names: [String]) {
+            revealDocumentItem(share, in: app, towardTop: true)
+            XCTAssertTrue(share.isEnabled)
+            let segment = app.segmentedControls["media-pdf-format"].buttons[title].firstMatch
+            revealDocumentItem(segment, in: app, towardTop: true)
+            segment.tap()
+            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: segment)
+            wait(for: [selected], timeout: 12)
+            // Scroll back to the end of the Form before checking absence.
+            // The old rows may have disappeared just by scrolling to the picker.
+            let generate = app.buttons["media-generate"].firstMatch
+            revealDocumentItem(generate, in: app)
+            app.swipeUp()
+            XCTAssertTrue(generate.isHittable && generate.isEnabled)
+            XCTAssertFalse(share.exists)
+            for name in names { XCTAssertFalse(mediaPreview(name, in: app).exists, name) }
+        }
         // All three formats consume the same original selection, in place.
         // No second file picker or additional process button is permitted.
+        changeFormat(to: "长图", removing: png)
         generateCopy(in: app)
-        XCTAssertTrue(share.waitForExistence(timeout: 25))
-        if !row("长图.png", in: app).exists { app.swipeUp() }
-        XCTAssertTrue(waitForRow("长图.png", in: app, timeout: 10).exists)
+        revealDocumentItem(mediaPreview("长图.png", in: app), in: app, timeout: 25)
         XCTAssertFalse(app.buttons["document-files"].firstMatch.exists)
         let store = app.buttons["pdf-images-store"].firstMatch
-        if !store.isHittable { app.swipeUp() }
-        XCTAssertTrue(store.waitForExistence(timeout: 10) && store.isHittable)
+        let stored = app.descendants(matching: .any)["pdf-images-stored"].firstMatch
+        revealDocumentItem(store, in: app, towardTop: true)
         store.tap()
-        XCTAssertTrue(waitForRow("已存入本地副本", in: app, timeout: 15).exists)
+        XCTAssertTrue(stored.waitForExistence(timeout: 15))
         capture("LongImage")
-        let jpg = app.segmentedControls["media-pdf-format"].buttons["JPG"].firstMatch
-        for _ in 0..<3 where !jpg.isHittable { app.swipeDown() }
-        XCTAssertTrue(jpg.waitForExistence(timeout: 10) && jpg.isHittable)
-        jpg.tap()
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: share)
-        wait(for: [gone], timeout: 12)
+        changeFormat(to: "JPG", removing: ["长图.png"])
+        XCTAssertFalse(stored.exists)
         generateCopy(in: app)
-        XCTAssertTrue(share.waitForExistence(timeout: 25))
-        if !row("第002页.jpg", in: app).exists { app.swipeUp() }
-        XCTAssertTrue(waitForRow("第002页.jpg", in: app, timeout: 10).exists)
-        XCTAssertTrue(row("第001页.jpg", in: app).exists)
-        XCTAssertFalse(row("长图.png", in: app).exists)
+        let jpg = ["第001页.jpg", "第002页.jpg"]
+        for filename in jpg { revealDocumentItem(mediaPreview(filename, in: app), in: app, timeout: 25) }
+        XCTAssertFalse(mediaPreview("长图.png", in: app).exists)
         XCTAssertFalse(app.buttons["document-files"].firstMatch.exists)
         capture("JPEG")
         let prefix = app.textFields["pdf-images-name"].firstMatch
-        if !prefix.isHittable { app.swipeDown() }
-        XCTAssertTrue(prefix.waitForExistence(timeout: 10))
+        revealDocumentItem(prefix, in: app, towardTop: true)
         prefix.tap()
         prefix.typeText("5301\n")
-        if !store.isHittable { app.swipeUp() }
-        XCTAssertTrue(store.waitForExistence(timeout: 10) && store.isHittable)
+        XCTAssertEqual(prefix.value as? String, "5301")
+        revealDocumentItem(store, in: app)
         store.tap()
-        XCTAssertTrue(waitForRow("已存入本地副本", in: app, timeout: 15).exists)
-        if !row("5301-002.jpg", in: app).exists { app.swipeUp() }
+        XCTAssertTrue(stored.waitForExistence(timeout: 15))
         for filename in ["5301-001.jpg", "5301-002.jpg"] {
-            let preview = app.buttons.matching(identifier: "media-preview")
-                .matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
-            XCTAssertTrue(preview.waitForExistence(timeout: 8), filename)
+            revealDocumentItem(mediaPreview(filename, in: app), in: app)
         }
-        XCTAssertFalse(row("第001页.jpg", in: app).exists)
-        XCTAssertTrue(share.exists)
+        for filename in jpg { XCTAssertFalse(mediaPreview(filename, in: app).exists, filename) }
+        revealDocumentItem(share, in: app, towardTop: true)
+        XCTAssertTrue(share.isEnabled)
     }
 
     @MainActor
     private func generateCopy(in app: XCUIApplication) {
         let button = app.descendants(matching: .any)["media-generate"].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 20))
+        revealDocumentItem(button, in: app, timeout: 20)
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: button)
         wait(for: [enabled], timeout: 18)
-        if !button.isHittable { app.swipeUp() }
-        XCTAssertTrue(button.isHittable)
         button.tap()
+        // While generating, this row is replaced by progress and Cancel.
+        // Wait for it to return before looking for offscreen output rows.
+        XCTAssertTrue(button.waitForExistence(timeout: 25))
     }
 
     @MainActor

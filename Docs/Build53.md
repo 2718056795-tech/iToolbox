@@ -14,6 +14,14 @@
 
 ## 按昨天的交接表复核
 
+第 53 版中间提交 b5ab2c2 的[模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/runs/52058057421)发现三组问题。以之后同一提交的完整回归结果为准。
+
+- 图文 Word。合成表格曾回退整页图片，独立阅读器也发现标志没有分离。新增换行字形索引检查、实际分格位置和修改后旧值消失的检查，保留原有金额和图片断言。
+- 条码。空结果时要检查可用的另一版系统识别请求。验收静态二维码、Code 128、含空页的多页 PDF、复制及导出，不能把导入成功当作识别成功。
+- 打印。用独立生成的仅允许低清打印的 PDF 检查拒绝路径，普通与高清权限均须具备。不能在没有预览服务的模拟器上声称打印机实际出纸。
+
+独立版 IPA 同时检查主程序内的快捷指令动作目录和三个标识。导入首选、重试及系统取消分别记录，排队中断的任务不能计为通过。
+
 |项目|通过条件|证据位置|
 |---|---|---|
 |Word 图片、字号、金额和页脚|直接打开实际导出的 DOCX。原 PDF 和结果可切换，文字和图形不重叠。改金额并重新打印，核对新金额、旧字残影、页数与图块。含不可见文字、批注、裁切、覆盖的合成 PDF 分开验证|WordVisibilityTests、WordAdjacentArtworkTests、OutputProofs、DocumentWorkshopTests 和独立读回|
@@ -37,10 +45,17 @@
 
 ### 原有工具增强
 
+- 涂黑脱敏逐页重建可见区域，无标记的页面也不带入原 PDF 的图片资源。关键词模式会重建未标记页的搜索层，可能出现识字误差，原有矢量不会保留。用第二页裁切框外有合成扫描文字的样本，独立读取器取消裁切，检查原件可以读到该扫描文字，导出副本正文及每张内嵌图均不再包含它。
+
+- 从文件或相册导入斜拍的单张纸，在扫描增强或图片转 PDF 中启用「自动校正纸张边缘」，也可保存到工作流。相机和旧工作流默认保留原选择。用模拟器检查红蓝边线的倾斜量、中央文字、方向和四周背景。见 DocumentCornersTests、DocumentPerspectiveTests 与 corrected_document。文稿相机仍需真机。
 - 多图转 PDF 先生成快速副本，再进入排版页重排、选纸张、改目标和文件名。保存后退出编辑器，检查上一页分享的文件名、页序和实际内容。另测取消、重名、空文件和保存时切换格式。PDF 转图片按页面预览，可单张或整批分享。见 MediaHandoffTests、DocumentWorkshopTests、FilteredImportTests。
-- 表格校正保留已识别内容，重复空框不再覆盖已有金额。检测合并范围冲突后停止写出。CSV 逐表命名，失败时清理本次副本，不能覆盖原文件。见 ExtractedTableTests、ExcelWorkbookTests、TableCSVTests。
+- 表格校正保留已有金额。检查分开的负号、分组空格和歧义读数。表头跨度不同禁止拼接。合并范围冲突须先对照原图解除。整批导出会汇总其他表格的待核对项。CSV 逐表命名，失败时清理本次副本。见 TableReviewTests、TableReviewIntegrationTests、ExtractedTableTests、ExcelWorkbookTests、TableCSVTests 和 TableExtractorTests。
+- 文件导入保留临时文件句柄，含宿主的 Inbox 别名。先检查资源预算，超出时提示分批。检查同名替换、回调后立即删除、多种剪贴板表示及粘贴到无线 U 盘。见 DocumentIntakeRegressionTests、DriveImportTests 和 IncomingFileTests。
+- 独立分享按批次隔离无效文件。已接收但清理中断的批次在重启时只继续清理。失败项可以重试或确认放弃。旧版中断且没有接收凭据的记录无法安全识别。见 InboxTests，App Group 授权与系统入口待签名真机。
 - 单份副本删除时若中断，下次打开会检查实际文件，恢复或完成删除。工作流配置文件异常或已被其他窗口修改时暂停保存，保留磁盘版本和当前草稿。见 LibraryRemovalTests、WorkflowStoreTests。
 - 页码预览使用真实页面。排版检查每页数字顺序、金额所属分格及缩略图采样结果。无法按格读取时回退整页金额核对。多行条码转义后仍可按一条一行解析。见 PageNumberBoundsTests、PrintLayoutReadbackTests、PrintLayoutTests、BarcodeReportTests。
+- 多页 TIFF 按文件与原页序展开。快速生成、调整纸张、工作流与本机识字分别检查。独立读回两份 PDF 的红蓝标记、页数和 OCR 内容。快捷指令最多 10 页。动画与多页文档分开处理。见 DisguisedImageTests 和 tiff_pages_and_ocr。
+- 关键词脱敏会对导出副本每页执行文字层与图像识字复核，包含仅页眉可搜索的页面。第二页残留关键词时阻止后续工作流，清理当批输出。可见文字识别仍有漏检风险，必须逐页检查。隐私体检补查页面与文档扩展元数据及附件结构，提供不带字段原值的报告。见 RedactionTests、PDFPrivacyAuditTests、PrintActionTests。
 - 批量重命名可选择起始号。自定义前缀仅用于副本。解压 ZIP 后选择按目录导出或逐个保存。测试重复路径、符号链接、加密、损坏、取消和空间不足。
 - 本地副本的最近打开可以清除，搜索记录默认关闭。全文按需读取，不另建正文索引。仅查已有本地副本，不扫描系统文件夹。PDF 搜索依赖已有可复制文字，跳过风险页。表格或 OCR 的内容需要保存后再查。
 - 工作流失败时保留本次会话已生成的中间结果，从失败步骤调整重试。取消时不发布半批结果。旧工作流仍可读取，重试不改写保存的模板。退出本次处理后需要重跑。
@@ -51,7 +66,7 @@
 
 1. Linux 或 macOS 运行 `swift test`、`bash scripts/check-word.sh`。执行 `python3 scripts/document-matrix.py` 后，检查矩阵与仓库完全一致。
 2. macOS 使用仓库的 XcodeGen、iPhone 15 Pro Max 模拟器，运行 `bash scripts/test-workshop.sh`。从 `dist/screens` 查看页面和合成文件。再按 `.github/workflows/documents.yml` 安装独立读取工具，用 `python3 scripts/verify-workshop-output.py dist/screens/proof` 复读。不得把真实私人材料用作 CI 输入。
-3. 核对同一 SHA 的导航、布局、文档、导入、媒体五组界面测试，区分成功、失败、跳过和仅重试后成功。另看首次打开标记。排队超时或模拟器崩溃须重新核实。
+3. 核对同一 SHA 的导航、布局、文档、导入、媒体五组界面测试，区分成功、失败、跳过和仅重试后成功。导入组自动运行 check-note-handoff.py 版本 53，分别统计 12 项文件直选与 3 项文件夹或粘贴。重选、重复确认、缺失或跳过均不能算首次通过。排队超时或模拟器崩溃须重新核实。
 4. PR 构建验证兼容和独立目标。手动在同一测试分支运行已有 dev 构建才有可下载测试附件。下载后再次执行 `python3 scripts/verify-ipa.py 文件.ipa compatible` 或 `standalone`，对比同一次打包的哈希。不同任务重编可能产生不同哈希。
 5. 真机验收单独记录 iOS 版本、签名、宿主和设备。特别复测 iOS 27、LiveContainer、相机、Apple Pencil 或手写、iCloud 及第三方文件提供者、系统分享接收、快捷指令、物理打印比例、断网首启、VoiceOver 和存储压力。模拟器成功不能替代这些项目。
 

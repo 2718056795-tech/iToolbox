@@ -502,6 +502,16 @@
                 logo.draw(in: CGRect(x: 80, y: 160, width: 400, height: 200))
             }
             let original = try Data(contentsOf: input)
+            keep(original, "graphics.pdf")
+            let fixture = try XCTUnwrap(PDFDocument(data: original))
+            let firstPage = try XCTUnwrap(fixture.page(at: 0))
+            XCTAssertTrue(try PDFTextVisibility.useNativeText(firstPage))
+            let content = try XCTUnwrap(PDFWordLines.read(firstPage, points: paper.size))
+            // Diagnostic geometry belongs only to this synthetic fixture.
+            // Keep the actual Word export below as the acceptance criterion.
+            let boxes = (0..<firstPage.numberOfCharacters).map { NSStringFromCGRect(firstPage.characterBounds(at: $0)) }
+            let lines = content.map { "\($0.text) \(NSStringFromCGRect($0.rect)) \($0.fontSize)" }
+            keep(Data((boxes + lines).joined(separator: "\n").utf8), "graphics-geometry.txt")
             let export = try await run(.init(tool: .word, wordMode: .mixed), [input])
             let file = try XCTUnwrap(export.files.first)
             try keep(file, "mixed.docx")

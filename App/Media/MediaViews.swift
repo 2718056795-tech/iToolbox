@@ -99,7 +99,7 @@ enum MediaJob: String {
         case .cutout: return "在本机识别全部主体，保留原构图。可批量选择，动图只取静态画面。"
         case .jpg: return "支持 HEIC 等图片。导出首帧为 JPG，透明区域填白。长边最多 6144 像素。"
         case .png: return "支持 HEIC 等图片。导出首帧为 PNG，保留透明区域。长边最多 6144 像素。"
-        case .toPDF: return "按选择顺序生成 PDF，每张图片一页。"
+        case .toPDF: return "按选择顺序生成 PDF。多页 TIFF 会按原页序展开。"
         case .fromPDF: return "可选择多份 PDF。按页导出 PNG、JPG 或将每份 PDF 拼为长图。"
         case .rename: return "按选择顺序编号，保留原格式与文件元数据。"
         case .liveMovie: return "提取实况照片配对的视频，可能保留位置等元数据。若原件在 iCloud，请联网。"
@@ -651,7 +651,7 @@ struct MediaWorkbench: View {
         editing = false
         let files = session.inputs
         let format = pageImage
-        let progress = mode == .fromPDF ? Progress(totalUnitCount: 1) : nil
+        let progress = mode == .fromPDF || mode == .toPDF ? Progress(totalUnitCount: 1) : nil
         let budget = bytes
         let name = safeName
         let job = mode

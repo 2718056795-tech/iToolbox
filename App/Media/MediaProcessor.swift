@@ -48,8 +48,8 @@ enum MediaProcessor {
             try data.write(to: url, options: .atomic)
             return [url]
         case .toPDF:
-            let url = folder.appendingPathComponent("图片合集.pdf")
-            try createPDF(inputs, at: url)
+            let url = try DocumentDisk.available(folder, "图片合集", "pdf")
+            try createPDF(inputs, at: url, progress: progress ?? Progress(totalUnitCount: 1))
             return [url]
         case .fromPDF:
             return try PDFImageExport.run(inputs.map(\.url), format: pdfFormat, in: folder,
@@ -95,8 +95,11 @@ enum MediaProcessor {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: edge
         ]
-        guard let source = ImageFileSource.open(url),
-              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        guard let source = ImageFileSource.open(url) else { throw MediaFailure("图片损坏，或系统无法解码此格式。") }
+        if ImageFileSource.isTIFF(source), CGImageSourceGetCount(source) > 1 {
+            throw MediaFailure("请选择单页图片。多页 TIFF 可通过「多图转 PDF」保留全部页面。")
+        }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             throw MediaFailure("图片损坏，或系统无法解码此格式。")
         }
         return UIImage(cgImage: cg)
@@ -148,22 +151,29 @@ enum MediaProcessor {
         throw MediaFailure("已尝试降低画质和尺寸，仍无法满足上限。请增大目标大小。")
     }
 
-    private static func createPDF(_ inputs: [MediaFile], at url: URL) throws {
+    private static func createPDF(_ inputs: [MediaFile], at url: URL, progress: Progress) throws {
+        try PDFProcessor.check(progress)
+        let pages = try ImageFileSource.documentPages(inputs.map(\.url), limit: PDFBook.limit)
+        progress.totalUnitCount = Int64(pages.count)
+        progress.completedUnitCount = 0
+        var verified = false
+        defer { if !verified { DocumentDisk.clean(url) } }
         let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
         let renderer = UIGraphicsPDFRenderer(bounds: bounds)
         var failure: Error?
         try renderer.writePDF(to: url) { context in
-            for file in inputs {
+            for page in pages {
                 do {
-                    try Task.checkCancellation()
+                    try PDFProcessor.check(progress)
                     try autoreleasepool {
-                        let image = try decode(file.url, edge: 3072)
+                        let image = try Imaging.decode(page, edge: 3072)
                         let size = image.size
                         let scale = min(bounds.width / size.width, bounds.height / size.height)
                         let width = size.width * scale, height = size.height * scale
                         context.beginPage()
                         image.draw(in: CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
                                               width: width, height: height))
+                        progress.completedUnitCount += 1
                     }
                 } catch {
                     failure = error
@@ -172,5 +182,8 @@ enum MediaProcessor {
             }
         }
         if let failure { throw failure }
+        try PDFProcessor.check(progress)
+        try DocumentDisk.verify(url, pages: pages.count)
+        verified = true
     }
 }

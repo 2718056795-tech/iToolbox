@@ -28,6 +28,10 @@ extension TableReader {
     /// Both table editors run all exports on the same serial worker as recognition.
     func export(_ tables: [ExtractedTable], as format: TableOutput, into directory: URL) throws -> [URL] {
         try Task.checkCancellation()
+        if let invalid = tables.first(where: { !$0.conflictingMerges.isEmpty }) {
+            throw DocumentIssue("\(invalid.title) 的合并范围冲突，请先核对并取消冲突的合并。",
+                                "\(invalid.reviewTitle) has conflicting spans. Review and unmerge them first.")
+        }
         switch format {
         case .excel: return [try ExcelWorkbook.write(tables, into: directory)]
         case .csv: return try write(tables, into: directory)
@@ -49,6 +53,7 @@ private final class TableSession: ObservableObject {
 
     @Published var tables: [ExtractedTable] = []
     @Published var selection = 0
+    @Published private(set) var omissions = [String]()
     @Published var issue: String?
     @Published var exportIssue: String?
     @Published var status = ""
@@ -63,6 +68,7 @@ private final class TableSession: ObservableObject {
         selection = 0
         tables = []
         sources = []
+        omissions = []
         originals = nil
         issue = nil
         exportIssue = nil
@@ -130,33 +136,36 @@ private final class TableSession: ObservableObject {
         var found: [ExtractedTable] = []
         for (index, source) in sources.enumerated() {
             status = "正在识别第 \(index + 1) / \(sources.count) 页"
+            let page = renumber ? index + 1 : source.number
             do {
                 try Task.checkCancellation()
-                var result = try await reader.read(source)
+                let result = try await reader.recognize(source, page: page)
                 try Task.checkCancellation()
-                if renumber { for i in result.indices { result[i].page = index + 1 } }
-                references += Array(repeating: source, count: result.count)
-                if result.isEmpty { skipped.append(String(renumber ? index + 1 : source.number)) }
-                found.append(contentsOf: result)
+                references += Array(repeating: source, count: result.tables.count)
+                skipped += result.warnings
+                if result.tables.isEmpty && result.omissions.isEmpty {
+                    skipped.append(tr("第 \(page) 页未识别出表格", "No table detected on page \(page)"))
+                }
+                found += result.tables
             } catch {
                 if Task.isCancelled {
-                    if !found.isEmpty { issue = "已停止识别，保留已完成的 \(found.count) 张表格。" }
+                    skipped.append(tr("已停止，尚有 \(sources.count - index) 页未处理。",
+                                      "Stopped with \(sources.count - index) unprocessed pages."))
                     break
                 }
                 if sources.count == 1 { throw error }
-                skipped.append(String(renumber ? index + 1 : source.number))
+                skipped.append(tr("第 \(page) 页", "Page \(page)") + " · " + error.localizedDescription)
             }
         }
         guard !found.isEmpty else {
             try Task.checkCancellation()
-            throw MediaFailure("未识别出表格。请裁去多余背景，选择文字清晰、列对齐的票据、截图或 PDF。")
+            throw MediaFailure(skipped.joined(separator: "\n") + "\n" +
+                tr("请分别裁出表格后重试，确保文字清晰、列对齐。", "Crop each table and retry with clear, aligned columns."))
         }
         self.sources = references
         tables = found
         selection = 0
-        if !skipped.isEmpty && !Task.isCancelled {
-            issue = "第 \(skipped.joined(separator: "、")) 页未能提取表格。"
-        }
+        omissions = skipped
     }
 
     func share(_ format: TableOutput, all: Bool, join: Bool = false, save: Bool = false) {
@@ -164,7 +173,8 @@ private final class TableSession: ObservableObject {
         let items: [ExtractedTable]
         if all && join {
             guard let combined = ExtractedTable.joined(tables) else {
-                exportIssue = "合并需要列数和首行一致，且总行数不超过 500。"
+                exportIssue = tr("请核对列数、首行文字及合并范围。总行数不能超过 500。",
+                                 "Check column counts, first-row text and spans. Limit 500 rows.")
                 return
             }
             items = [combined]
@@ -194,6 +204,7 @@ struct TableExtractorView: View {
     @State private var photos = false
     @State private var clear = false
     @State private var join = false
+    @State private var exportCheck: TableExportCheck?
     @State private var showOriginal = false
     @State private var image: UIImage?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -260,6 +271,9 @@ struct TableExtractorView: View {
             }.ignoresSafeArea()
         }
         .sheet(item: $session.export) { export in MediaShare(files: export.files) }
+        .tableExportAlert($exportCheck, selection: $session.selection) { item in
+            session.share(output, all: item.only == nil, join: join, save: item.save)
+        }
         .onAppear {
             guard !started else { return }
             started = true
@@ -297,7 +311,8 @@ struct TableExtractorView: View {
                 Divider()
                 ImportAlternatives(format: format, route: $route, receive: receive)
             }
-            Text(format == .images ? "可按顺序选择最多 30 张图片。动图只取首帧。请尽量裁去多余背景，保持文字水平。" :
+            Text(format == .images ? tr("按顺序最多 30 页，多页 TIFF 逐页计数。请选择静态图片，裁去多余背景并保持文字水平。",
+                                         "Up to 30 pages in order, including each TIFF page. Choose still images and crop excess background.") :
                  "一次最多 \(TableReader.limit) 页。较长的文档可以在「PDF 工具」中选页后提取。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -311,25 +326,36 @@ struct TableExtractorView: View {
     private var results: some View {
         let table = session.tables[session.selection]
         return Panel {
+            if !session.omissions.isEmpty {
+                DisclosureGroup {
+                    ForEach(session.omissions.indices, id: \.self) { index in
+                        Text(verbatim: session.omissions[index]).font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } label: {
+                    Label(tr("有 \(session.omissions.count) 项未提取，查看原因",
+                             "\(session.omissions.count) omissions. Show details"), systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                }
+            }
             if session.tables.count > 1 {
                 Picker("共 \(session.tables.count) 张表", selection: $session.selection) {
                     ForEach(session.tables.indices, id: \.self) { index in
-                        Text(session.tables[index].title).tag(index)
+                        Text(session.tables[index].reviewTitle).tag(index)
                     }
                 }
                 .pickerStyle(.menu)
                 .frame(minHeight: 44)
-            } else if !pages.isEmpty || format == .pdf {
-                Text(table.title).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            } else if !pages.isEmpty || format == .pdf || !session.omissions.isEmpty {
+                Text(table.reviewTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             Label("\(table.rows.count) 行 × \(table.width) 列", systemImage: "tablecells")
                 .font(.headline).monospacedDigit().accessibilityIdentifier("table-size")
             let explanation = table.estimated ? "已按文字位置推测行列，请核对数字和空格。" : "合并单元格的内容放在左上角。"
             Text(explanation + (typeSize.isAccessibilitySize ? "点按一项即可修改。" : "横滑查看更多列，点单元格修改。"))
                 .font(.subheadline).foregroundStyle(.secondary)
-            if !table.flagged.isEmpty {
-                Label("请核对带标记的低置信度单元格", systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
+            TableReviewNotice(table: table) {
+                session.tables[session.selection].unmergeConflicts()
             }
             DisclosureGroup("原图对照", isExpanded: $showOriginal) {
                 Group {
@@ -347,7 +373,7 @@ struct TableExtractorView: View {
                 catch { if !Task.isCancelled { showOriginal = false; session.issue = error.localizedDescription } }
             }
             TableGrid(table: table) { row, column, text in
-                session.tables[session.selection].rows[row][column] = text
+                session.tables[session.selection].correct(.init(row: row, column: column), to: text)
             }
             .id(session.selection)
             if session.tables.count > 1 {
@@ -357,10 +383,19 @@ struct TableExtractorView: View {
                 }
             }
             Button {
-                session.share(output, all: true, join: join, save: true)
+                requestExport(all: true, save: true)
             } label: {
                 Label(session.tables.count == 1 ? "保存到本地副本" : "全部保存到本地副本", systemImage: "folder.badge.plus")
             }.frame(minHeight: 44)
+        }
+    }
+
+    private func requestExport(all: Bool, save: Bool = false) {
+        if let check = TableExportCheck(session.tables, only: all ? nil : session.selection,
+                                        save: save, omissions: session.omissions) {
+            exportCheck = check
+        } else {
+            session.share(output, all: all, join: join, save: save)
         }
     }
 
@@ -398,7 +433,7 @@ struct TableExtractorView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             ResponsiveRow {
-                Button { session.share(output, all: false) } label: {
+                Button { requestExport(all: false) } label: {
                     Label(session.tables.count > 1 ? "导出当前表" : "导出 \(output.rawValue)",
                           systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity, minHeight: 24)
@@ -406,7 +441,7 @@ struct TableExtractorView: View {
                 .tableAction().accessibilityIdentifier("table-export")
                 if session.tables.count > 1 {
                     Button(join ? "合并导出" : output.allTitle) {
-                        session.share(output, all: true, join: join)
+                        requestExport(all: true)
                     }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("table-export-all")

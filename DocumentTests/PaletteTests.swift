@@ -29,11 +29,11 @@ final class PaletteTests: XCTestCase {
         for appearance in [UIUserInterfaceStyle.light, .dark] {
             for level in [UIUserInterfaceLevel.base, .elevated] {
                 for contrast in [UIAccessibilityContrast.normal, .high] {
-                    let traits = UITraitCollection(traitsFrom: [
-                        UITraitCollection(userInterfaceStyle: appearance),
-                        UITraitCollection(userInterfaceLevel: level),
-                        UITraitCollection(accessibilityContrast: contrast)
-                    ])
+                    let traits = UITraitCollection { traits in
+                        traits.userInterfaceStyle = appearance
+                        traits.userInterfaceLevel = level
+                        traits.accessibilityContrast = contrast
+                    }
                     func check(_ role: String, _ foreground: UIColor, _ background: UIColor, _ minimum: Double) {
                         let bg = RGB(background, traits)
                         XCTAssertEqual(bg.a, 1)

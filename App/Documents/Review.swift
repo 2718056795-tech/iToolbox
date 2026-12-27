@@ -55,20 +55,29 @@ struct PageSorter: View {
 struct GridReview: View {
     @Binding var items: [ReviewTable]
     var export: ([ExtractedTable], TableOutput) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var index = 0
     @State private var format: TableOutput = .excel
     @State private var join = false
     @State private var source: UIImage?
     @State private var zoom: CGFloat = 1
+    @State private var changed = false
+    @State private var discard = false
+    @State private var exportCheck: TableExportCheck?
+    @FocusState private var editing: ExtractedTable.Position?
+
     var body: some View {
         VStack {
             HStack {
                 Picker(tr("表", "Table"), selection: $index) {
-                    ForEach(items.indices, id: \.self) { i in Text("\(i+1) / \(items.count)").tag(i) }
+                    ForEach(items.indices, id: \.self) { i in
+                        Text(items[i].table.reviewTitle).tag(i)
+                    }
                 }
+                .pickerStyle(.menu)
                 GlassTabs("输出格式", selection: $format, options: TableOutput.allCases, title: { $0.shortTitle })
             }.padding(.horizontal)
-            if let source {
+            if let source, editing == nil {
                 GeometryReader { geo in
                     ScrollView([.horizontal, .vertical]) {
                         Image(uiImage: source).resizable().scaledToFit()
@@ -82,12 +91,9 @@ struct GridReview: View {
                     : tr("点按单元格校正，双击原图放大", "Edit cells. Double-tap the source to zoom.")
             )
             .foregroundStyle(.secondary).font(.footnote)
-            if !items[index].table.flagged.isEmpty {
-                Label(
-                    tr("识别把握较低，请核对标记的单元格", "Review marked cells with low OCR confidence."),
-                    systemImage: "exclamationmark.triangle"
-                )
-                .font(.footnote).foregroundStyle(.primary)
+            TableReviewNotice(table: items[index].table) {
+                items[index].table.unmergeConflicts()
+                changed = true
             }
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(spacing: 0) {
@@ -105,28 +111,43 @@ struct GridReview: View {
                 Toggle("合并相同表头，去掉重复首行", isOn: $join)
                     .font(.footnote).padding(.horizontal)
                 if join && ExtractedTable.joined(items.map(\.table)) == nil {
-                    Text("需列数、首行一致且合并后不超过 500 行。").font(.caption)
+                    Text(tr("列数、首行文字及合并范围须一致，总计不超过 500 行。",
+                            "Match columns, header text and spans. Limit 500 rows.")).font(.caption)
                 }
             }
             Button(tr("确认导出", "Confirm export")) {
-                if join {
-                    if let merged = ExtractedTable.joined(items.map(\.table)) { export([merged], format) }
-                } else {
-                    export(items.map(\.table), format)
-                }
-            }.prominent().disabled(join && ExtractedTable.joined(items.map(\.table)) == nil)
+                editing = nil
+                if let check = TableExportCheck(items.map(\.table)) { exportCheck = check }
+                else { send() }
+            }.prominent()
+            .disabled(join && !items.contains(where: { !$0.table.conflictingMerges.isEmpty }) &&
+                      ExtractedTable.joined(items.map(\.table)) == nil)
+            .accessibilityIdentifier("table-confirm-export")
         }.navigationTitle(tr("核对表格", "Review tables")).padding(.bottom)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tr("取消", "Cancel")) {
+                        editing = nil
+                        if changed { discard = true } else { dismiss() }
+                    }.accessibilityIdentifier("table-review-cancel")
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button(tr("收起", "Done")) { editing = nil }
+                }
+            }
+            .confirmationDialog(tr("放弃未导出的表格修改？", "Discard unexported table edits?"),
+                                isPresented: $discard, titleVisibility: .visible) {
+                Button(tr("放弃修改", "Discard edits"), role: .destructive) { dismiss() }
+                Button(tr("继续核对", "Keep reviewing"), role: .cancel) {}
+            }
+            .tableExportAlert($exportCheck, selection: $index) { _ in send() }
             .task(id: index) {
                 let item = items[index]
+                editing = nil
                 source = nil
-                let input: TableReader.Source
-                if item.source.isPhoto {
-                    input = .image(item.source)
-                } else {
-                    let leaf = PDFLeaf(file: item.source, name: item.source.lastPathComponent, index: item.index)
-                    input = .page(leaf, number: item.index + 1)
-                }
-                let image = try? await TableReader().preview(input)
+                let image = try? await TableReader().preview(item.input)
                 if !Task.isCancelled {
                     source = image.map { UIImage(cgImage: $0) }
                     zoom = 1
@@ -134,16 +155,33 @@ struct GridReview: View {
             }
     }
 
+    private func send() {
+        let tables = items.map(\.table)
+        if join {
+            if let merged = ExtractedTable.joined(tables) { export([merged], format) }
+        } else { export(tables, format) }
+    }
+
     private func reviewCell(_ row: Int, _ col: Int) -> some View {
-        let flagged = items[index].table.flagged.contains(.init(row: row, column: col))
+        let sheet = index
+        let position = ExtractedTable.Position(row: row, column: col)
+        let flagged = items[sheet].table.flagged.contains(position)
         let label = "\(row + 1), \(col + 1)" + (flagged ? tr("，请核对", ", check reading") : "")
         return HStack(spacing: 4) {
             if flagged {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     .accessibilityHidden(true)
             }
-            TextField("", text: $items[index].table.rows[row][col])
+            TextField("", text: Binding(
+                get: { items[sheet].table.rows[row][col] },
+                set: { text in
+                    guard text != items[sheet].table.rows[row][col] else { return }
+                    changed = true
+                    items[sheet].table.correct(position, to: text)
+                }))
+                .focused($editing, equals: position)
                 .autocorrectionDisabled().accessibilityLabel(label)
+                .accessibilityIdentifier("table-review-\(sheet)-\(row)-\(col)")
         }
         .frame(width: 126, height: 44).padding(.horizontal, 6)
         .background(flagged ? Color.orange.opacity(0.06) : .clear)
@@ -293,6 +331,13 @@ struct ExtraOptions: View {
         if tool == .compose || tool == .filter {
             Picker(tr("滤镜", "Filter"), selection: $step.style) {
                 ForEach(ScanStyle.allCases, id: \.self) { style in Text(style.label).tag(style) }
+            }
+            Toggle(tr("自动校正纸张边缘", "Correct document perspective"), isOn: $step.correctPerspective)
+                .accessibilityIdentifier("scan-correct")
+            if step.correctPerspective {
+                Text(tr("适用于单张纸的照片。相机扫描件通常已校正，保存前请核对四角。",
+                        "For photos of one sheet. Camera scans are usually already corrected. Check the corners before saving."))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         if tool == .word {

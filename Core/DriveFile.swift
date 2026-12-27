@@ -7,6 +7,19 @@ final class DriveFile: Identifiable {
     let size: Int
     var name: String { url.lastPathComponent }
 
+    /// A paste provider may supply just a stem or no name at all. Only use
+    /// the selected representation's suffix, never the provider's tmp path.
+    /// Direct file selections always keep their literal name.
+    static func pastedName(_ suggested: String?, preferredExtension: String?) throws -> String {
+        let name = suggested ?? ImportFormat.drive.label
+        guard DriveRequest.validName(name) else { throw DriveFileError.unsupported }
+        guard (name as NSString).pathExtension.isEmpty,
+              let ext = preferredExtension, !ext.isEmpty else { return name }
+        let complete = name + "." + ext
+        guard DriveRequest.validName(complete) else { throw DriveFileError.unsupported }
+        return complete
+    }
+
     /// ImportItem owns the picker's access grant and coordinates the read.
     /// Move the private copy on the same volume. Do not reopen the original.
     static func selected(_ item: ImportItem) async throws -> DriveFile {

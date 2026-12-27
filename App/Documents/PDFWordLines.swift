@@ -27,6 +27,10 @@ enum PDFWordLines {
         var style = Style()
         var effective = NSRange(location: 0, length: 0)
         var offset = 0
+        var glyphOffset = 0
+        let compact = WordGlyphBox.skipsLineBreaks(text, rotated: layout.rotation % 180 != 0) {
+            page.characterBounds(at: $0)
+        }
         var repeated = 0
         var stacked = 0
 
@@ -48,7 +52,10 @@ enum PDFWordLines {
         for character in text {
             try Task.checkCancellation()
             let length = character.utf16.count
-            defer { offset += length }
+            defer {
+                offset += length
+                if !compact || !character.isNewline { glyphOffset += length }
+            }
             if character.isWhitespace {
                 stacked = 0
                 if character.isNewline || character == "\t" || spaces.count >= 2 {
@@ -74,7 +81,7 @@ enum PDFWordLines {
                 }
             }
             let fontSize = style.size ?? 12
-            let measured = layout.bounds(page, range: offset..<(offset + length))
+            let measured = layout.bounds(page, range: glyphOffset..<(glyphOffset + length))
             // Never "repair" an off-crop character by appending it to the
             // visible word. A cropped PDF can still contain the complete run.
             if measured == nil && layout.cropped { return nil }

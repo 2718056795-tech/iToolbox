@@ -1,8 +1,8 @@
 import PDFKit
 
 enum RedactionOutput {
-    /// Stream only marked pages. The PDF context receives a single opaque,
-    /// already-masked bitmap per page and never sees the original objects.
+    /// Unmarked pages can reference shared resources or contain images
+    /// outside their CropBox. Never transfer a PDF object to the new file.
     static func flatten(_ source: PDFDocument, plan: RedactionPlan, marks: [[CGRect]],
                         to url: URL, progress: Progress) throws {
         var media = CGRect(origin: .zero, size: plan.layouts[0].points)
@@ -11,10 +11,9 @@ enum RedactionOutput {
         for index in marks.indices {
             try PDFProcessor.check(progress)
             defer { progress.completedUnitCount += 1 }
-            guard !marks[index].isEmpty else { continue }
             try autoreleasepool {
                 let layout = plan.layouts[index]
-                guard let ref = source.page(at: index)?.pageRef, let original = PDFRaster.png.render(ref),
+                guard let page = source.page(at: index), let ref = page.pageRef, let original = PDFRaster.png.render(ref),
                       let bitmap = buffer(layout) else { throw DocumentIssue.invalid }
                 bitmap.draw(original, in: layout.pixels)
                 guard let data = bitmap.data else { throw DocumentIssue.write }
@@ -34,11 +33,48 @@ enum RedactionOutput {
                 }
                 guard let image = bitmap.makeImage() else { throw DocumentIssue.write }
                 var box = CGRect(origin: .zero, size: layout.points)
+                var lines = [PDFPageText.Line]()
+                if marks[index].isEmpty, page.numberOfCharacters > 0 {
+                    if plan.hits.isEmpty, let words = try plainLines(page, layout: layout) {
+                        lines = words
+                    } else {
+                        // In keyword mode, rebuild search text strictly from
+                        // visible pixels. Never reuse hidden or off-page text.
+                        lines = try PDFPageText.recognize(image)
+                        try PDFProcessor.check(progress)
+                        let keywords = PDFRedaction.KeywordCheck(plan.hits.map(\.phrase))
+                        guard keywords.permits(lines.map(\.text).joined(), allowEmpty: false) else {
+                            throw DocumentIssue("第 \(index + 1) 页未通过可见文字复核，已停止导出。",
+                                                "Visible text verification failed on page \(index + 1). Export stopped.")
+                        }
+                    }
+                }
                 pdf.beginPage(mediaBox: &box)
                 pdf.draw(image, in: box)
+                if !lines.isEmpty {
+                    PDFSearch.drawLayer(lines, in: pdf, crop: box, raster: box, degrees: 0, progress: progress)
+                }
                 pdf.endPage()
             }
         }
+    }
+
+    /// A manual box applies to one page. Retain exact words on other
+    /// plain pages only when all lines are inside the visible paper.
+    private static func plainLines(_ page: PDFPage, layout: PDFRedaction.Layout) throws -> [PDFPageText.Line]? {
+        guard try PDFTextVisibility.mayIndex(page), layout.rotation == 0,
+              let selection = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) else { return nil }
+        var result = [PDFPageText.Line]()
+        for line in selection.selectionsByLine() {
+            try Task.checkCancellation()
+            guard let text = line.string, !text.isEmpty else { continue }
+            let bounds = line.bounds(for: page)
+            guard layout.crop.contains(bounds), let box = layout.displayBox(bounds) else { return nil }
+            let normalized = CGRect(x: box.minX / layout.points.width, y: 1 - box.maxY / layout.points.height,
+                                    width: box.width / layout.points.width, height: box.height / layout.points.height)
+            result.append(.init(text: text, bounds: normalized))
+        }
+        return result.isEmpty ? nil : result
     }
 
     private static func buffer(_ layout: PDFRedaction.Layout) -> CGContext? {
@@ -53,6 +89,7 @@ enum RedactionOutput {
         try DocumentDisk.verify(url, pages: source.pageCount)
         guard let output = PDFDocument(url: url), !output.isLocked, output.pageCount == source.pageCount,
               output.pageCount == marks.count else { throw DocumentIssue.write }
+        let keywords = PDFRedaction.KeywordCheck(plan.hits.map(\.phrase))
         for hit in plan.hits {
             try PDFProcessor.check(progress)
             guard output.findString(hit.phrase, fromSelection: nil, withOptions: [.caseInsensitive]) == nil else {
@@ -73,33 +110,33 @@ enum RedactionOutput {
                       let original = PDFRaster.png.render(ref), let before = buffer(layout), let after = buffer(layout)
                 else { throw DocumentIssue.write }
                 before.draw(original, in: layout.pixels)
-                if marks[index].isEmpty {
-                    guard let rendered = PDFRaster.png.render(written) else { throw DocumentIssue.write }
-                    after.draw(rendered, in: layout.pixels)
-                } else {
-                    // Map the flattened image back onto its exact pixel grid.
-                    // A second crop/centering pass could shift fractional pages.
-                    guard actual.rotation == 0, page.numberOfCharacters == 0 else { throw DocumentIssue.write }
-                    after.setFillColor(gray: 1, alpha: 1)
-                    after.fill(layout.pixels)
-                    after.scaleBy(x: layout.pixels.width / actual.points.width,
-                                  y: layout.pixels.height / actual.points.height)
-                    after.translateBy(x: -actual.crop.minX, y: -actual.crop.minY)
-                    after.interpolationQuality = .none
-                    after.drawPDFPage(written)
-                }
-                // A raster has no searchable layer even if the source text
-                // layer was displaced. Independently read the saved pixels.
-                if !plan.hits.isEmpty && !marks[index].isEmpty {
+                // A second crop/centering pass could shift fractional pages.
+                guard actual.rotation == 0, marks[index].isEmpty || page.numberOfCharacters == 0,
+                      written.getBoxRect(.cropBox) == written.getBoxRect(.mediaBox) else { throw DocumentIssue.write }
+                after.setFillColor(gray: 1, alpha: 1)
+                after.fill(layout.pixels)
+                after.scaleBy(x: layout.pixels.width / actual.points.width,
+                              y: layout.pixels.height / actual.points.height)
+                after.translateBy(x: -actual.crop.minX, y: -actual.crop.minY)
+                after.interpolationQuality = .none
+                after.drawPDFPage(written)
+                // Even an untouched page with a selectable running header
+                // can have the same term inside a scanned invoice. Check
+                // every saved page, before sharing or passing to another step.
+                if keywords.needed {
                     try PDFProcessor.check(progress)
+                    if !keywords.permits(page.string ?? "", allowEmpty: !marks[index].isEmpty) {
+                        throw DocumentIssue("第 \(index + 1) 页的文字层未通过核对，已停止导出。",
+                                            "Text layer verification failed on page \(index + 1). Export stopped.")
+                    }
                     guard let image = after.makeImage() else { throw DocumentIssue.write }
                     let lines = try PDFPageText.recognize(image)
-                    func normalized(_ value: String) -> String {
-                        value.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
-                            .filter { !$0.isWhitespace }
+                    try PDFProcessor.check(progress)
+                    if marks[index].isEmpty && lines.isEmpty {
+                        throw DocumentIssue("第 \(index + 1) 页未能识别可见文字。无法复核，请检查后改用手动框选。",
+                                            "No visible text could be verified on page \(index + 1). Inspect and redact manually.")
                     }
-                    let visible = normalized(lines.map(\.text).joined())
-                    if plan.hits.contains(where: { visible.contains(normalized($0.phrase)) }) {
+                    if !keywords.permits(lines.map(\.text).joined(), allowEmpty: !marks[index].isEmpty) {
                         throw DocumentIssue("第 \(index + 1) 页图像中仍识别到关键词，已停止导出。",
                                             "A redaction term remains visible on page \(index + 1). Export stopped.")
                     }

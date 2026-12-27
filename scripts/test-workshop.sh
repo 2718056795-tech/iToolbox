@@ -29,6 +29,7 @@ xcodebuild "${args[@]}" test-without-building \
   -only-testing:WorkshopUI/AdaptiveLayoutTests/testDarkModePagesAtStandardTextSize \
   -only-testing:WorkshopUI/AdaptiveLayoutTests/testDarkPDFShareButton \
   -only-testing:WorkshopUI/TableExtractorTests/testReadTableEditAndShareWord \
+  -only-testing:WorkshopUI/TableExtractorTests/testWorkflowReviewRetainsCorrectionsUntilExplicitDiscard \
   -only-testing:WorkshopUI/DocumentWorkshopTests \
   -only-testing:WorkshopUI/FilteredImportTests/testHostedFolderFilterOpensListAndReusesOnlyFolderRequests \
   -only-testing:WorkshopUI/FilteredImportTests/testConvertPDFToImagesFromFileTabAndSaveBoth \

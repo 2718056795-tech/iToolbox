@@ -25,6 +25,11 @@ def verify_mixed(folder, name, value):
         text = "".join(first.get_text().split())
         for word in ("REPORT", "A001", value):
             assert text.count(word) == 1, (name, word, text)
+        other = {"17.25": "91.64", "91.64": "17.25"}[value]
+        printed = ["".join(p.get_text().split()) for p in pdf]
+        assert sum(p.count(value) for p in printed) == 1 and all(other not in p for p in printed), name
+        cell = fitz.Rect(295, 183, 466, 225)
+        assert "".join(first.get_text(clip=cell).split()) == value, "Amount moved out of its cell"
         for page, x, y in [(first, 80, 40), (second, 300, 250)]:
             red, green, blue = rgb(page)[2*y, 2*x]
             assert red > 200 and green < 60 and blue < 60, "Logo missing"
@@ -78,6 +83,8 @@ def main():
         run.text = "91.64"
         revised = profile / "revised.docx"
         doc.save(revised)
+        assert [c.text for t in Document(revised).tables for row in t.rows for c in row.cells] == [
+            "Item", "Total", "A001", "91.64"]
         files = [proof / (n + ".docx") for n in ("mixed", "crop-image", "logo-curves-no-text")]
         assert all(p.is_file() for p in files)
         subprocess.run(["soffice", "-env:UserInstallation=" + (profile / "lo").as_uri(),

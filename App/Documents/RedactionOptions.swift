@@ -45,8 +45,8 @@ struct RedactionOptions: View {
         } header: {
             Text(tr("涂黑脱敏", "Redaction"))
         } footer: {
-            Text(tr("只匹配文字层，图片内的文字可能遗漏。涂黑页会变成图片。分享前请逐页核对遮盖和保留内容。",
-                    "Search only checks the text layer. Text in images may be missed. Marked pages become images. Review every page before sharing."))
+            Text(tr("仅导出各页可见区域。涂黑页变为图片。关键词按文字层定位，其他页用识字重建搜索文字。识字可能出错，请逐页核对后再分享。",
+                    "Only visible page areas are exported. Marked pages become images. Keyword mode uses the text layer and rebuilds search text on other pages with OCR. Review every page before sharing."))
         }
         .onChange(of: files) { fileIndex = 0 }
     }

@@ -108,6 +108,9 @@ enum ExcelWorkbook {
     }
 
     private static func worksheet(_ table: ExtractedTable) throws -> String {
+        guard table.conflictingMerges.isEmpty else {
+            throw Failure("\(table.title) 的合并范围冲突，请先核对原图并取消冲突的合并。")
+        }
         let width = table.width
         guard (1...64).contains(width), (1...500).contains(table.rows.count),
               table.rows.allSatisfy({ $0.count == width }) else { throw tooLarge }

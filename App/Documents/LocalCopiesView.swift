@@ -21,6 +21,11 @@ struct LocalCopiesView: View {
     @State private var grid = false
     @State private var clearRecent = false
     @State private var loaded = false
+    #if STANDALONE
+    @State private var inboxProblems = [InboxProblem]()
+    @State private var discarding: InboxProblem?
+    @State private var receiving = false
+    #endif
 
     init(startingAt destination: LibraryDestination = .all) {
         _filter = State(initialValue: destination == .favorites ? .favorites : destination == .recent ? .recent : .all)
@@ -78,9 +83,10 @@ struct LocalCopiesView: View {
         .task(id: phase) {
             guard phase == .active else { return }
             #if STANDALONE
-            do { try await Repository.shared.receive() } catch { library.error = error.localizedDescription }
-            #endif
+            await checkInbox()
+            #else
             await library.reload()
+            #endif
             loaded = true
         }
         .onChange(of: library.tags) {
@@ -89,6 +95,65 @@ struct LocalCopiesView: View {
             }
         }
     }
+
+    #if STANDALONE
+    @MainActor private func checkInbox(discarding batch: InboxProblem? = nil) async {
+        receiving = true
+        defer { receiving = false }
+        do {
+            let issues = try await Repository.shared.receive(discarding: batch)
+            guard !Task.isCancelled else { return }
+            if let batch {
+                inboxProblems.removeAll { $0.id == batch.id }
+                inboxProblems.append(contentsOf: issues)
+            } else {
+                inboxProblems = issues
+            }
+        } catch is CancellationError { return }
+        catch { library.error = error.localizedDescription }
+        await library.reload()
+    }
+
+    @ViewBuilder private var inbox: some View {
+        if !inboxProblems.isEmpty {
+            Section {
+                ForEach(inboxProblems) { batch in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(batch.title, systemImage: "exclamationmark.triangle").font(.headline)
+                        if let detail = batch.detail { Text(verbatim: detail).font(.caption) }
+                        Text(batch.message).font(.footnote).foregroundStyle(.secondary)
+                        if batch.canDiscard {
+                            Button(tr("删除这批待接收副本", "Delete Pending Batch"), role: .destructive) {
+                                discarding = batch
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                Button(tr("重试接收", "Retry Receiving"), systemImage: "arrow.clockwise") {
+                    Task { await checkInbox() }
+                }
+            } header: {
+                Text(tr("分享收件箱", "Shared Inbox"))
+            }
+            .disabled(receiving)
+            .confirmationDialog(
+                discarding?.title ?? "", isPresented: Binding(
+                    get: { discarding != nil }, set: { if !$0 { discarding = nil } }
+                ), titleVisibility: .visible, presenting: discarding
+            ) { batch in
+                Button(tr("删除这批待接收副本", "Delete Pending Batch"), role: .destructive) {
+                    Task { await checkInbox(discarding: batch) }
+                }
+                Button(tr("取消", "Cancel"), role: .cancel) {}
+            } message: { batch in
+                Text((batch.detail ?? "") + "\n" + tr(
+                    "本批中的所有待接收副本都会永久删除，包括可读的文件。不会删除原件、其他批次或已入库的文件。",
+                    "Permanently delete all pending copies in this batch, including readable files. Originals, other batches and saved files are unaffected."))
+            }
+        }
+    }
+    #endif
 
     private var options: some View {
         Menu {
@@ -109,6 +174,9 @@ struct LocalCopiesView: View {
         let files = LibraryFile.filtered(library.files, by: filter, tag: tag)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return List {
+            #if STANDALONE
+            inbox
+            #endif
             filters
             if term.isEmpty && !searching && filter == .all && tag == nil {
                 Section {

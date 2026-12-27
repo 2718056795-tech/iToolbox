@@ -247,28 +247,12 @@ enum PageEngine {
         let marks = try plan.validatedMarks(step)
         let folder = url.deletingLastPathComponent()
         let flat = folder.appending(path: UUID().uuidString + ".pdf")
-        let assembled = folder.appending(path: UUID().uuidString + ".pdf")
-        defer {
-            DocumentDisk.clean(flat)
-            DocumentDisk.clean(assembled)
-        }
+        defer { DocumentDisk.clean(flat) }
         progress.totalUnitCount = Int64(marks.count * 2)
         progress.completedUnitCount = 0
         try RedactionOutput.flatten(doc, plan: plan, marks: marks, to: flat, progress: progress)
-        var candidate = flat
-        if marks.contains(where: { $0.isEmpty }) {
-            // Preserve the original text and vectors of untouched pages.
-            guard let output = PDFDocument(url: flat) else { throw DocumentIssue.write }
-            for index in marks.indices where marks[index].isEmpty {
-                try PDFProcessor.check(progress)
-                guard let page = doc.page(at: index)?.copy() as? PDFPage else { throw DocumentIssue.invalid }
-                output.insert(page, at: index)
-            }
-            guard output.write(to: assembled) else { throw DocumentIssue.write }
-            candidate = assembled
-        }
-        try RedactionOutput.verify(candidate, source: doc, plan: plan, marks: marks, progress: progress)
+        try RedactionOutput.verify(flat, source: doc, plan: plan, marks: marks, progress: progress)
         try PDFProcessor.check(progress)
-        try FileManager.default.moveItem(at: candidate, to: url)
+        try FileManager.default.moveItem(at: flat, to: url)
     }
 }

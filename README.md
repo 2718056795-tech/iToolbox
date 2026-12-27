@@ -4,6 +4,8 @@
 
 **多图交付**　在「文件 → PDF 工具 → 多图转 PDF」选图，再点「调整顺序、纸张与大小」。预览时可以改名，点「保存副本」后分享。返回上一级也可分享同一份文件。「PDF 转图片」支持预览每张图、单独分享或按同一前缀保存整批。
 
+**扫描和表格**　针对斜拍的单张纸，可以开启「自动校正纸张边缘」。多页 TIFF 按原页序处理。提取表格时可以查看其他候选金额，先解除冲突合并，再导出可编辑的表格。
+
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
 [下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)

@@ -36,12 +36,19 @@ struct DocumentProduct {
 
 enum Imaging {
     static func decode(_ url: URL, edge: Int) throws -> UIImage {
+        guard let source = ImageFileSource.open(url) else { throw DocumentIssue.invalid }
+        return try thumbnail(source, index: 0, edge: edge)
+    }
+    static func decode(_ page: ImageFileSource.Page, edge: Int) throws -> UIImage {
+        try thumbnail(page.open(), index: page.index, edge: edge)
+    }
+    private static func thumbnail(_ source: CGImageSource, index: Int, edge: Int) throws -> UIImage {
         let opts: [CFString: Any] = [
+            kCGImageSourceShouldCache: false,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: edge,
         ]
-        guard let src = ImageFileSource.open(url),
-            let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, index, opts as CFDictionary)
         else { throw DocumentIssue.invalid }
         return UIImage(cgImage: cg)
     }
@@ -58,17 +65,22 @@ enum Imaging {
         }
     }
     static func render(
-        _ files: [URL], paper: Paper, horizontal: Bool, edge: Int, quality: CGFloat,
+        _ pages: [ImageFileSource.Page], paper: Paper, horizontal: Bool, edge: Int, quality: CGFloat,
         to url: URL, progress: Progress
     ) throws {
+        guard (1...PDFBook.limit).contains(pages.count), !DocumentDisk.fm.fileExists(atPath: url.path) else {
+            throw DocumentIssue.write
+        }
+        var verified = false
+        defer { if !verified { DocumentDisk.clean(url) } }
         var box = CGRect(x: 0, y: 0, width: 595, height: 842)
         guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else { throw DocumentIssue.write }
         do {
             defer { pdf.closePDF() }
-            for file in files {
+            for input in pages {
                 try autoreleasepool {
                     try PDFProcessor.check(progress)
-                    let image = try decode(file, edge: edge)
+                    let image = try decode(input, edge: edge)
                     let size = paper.size(image.size, landscape: horizontal)
                     var page = CGRect(origin: .zero, size: size)
                     pdf.beginPage(mediaBox: &page)
@@ -90,25 +102,32 @@ enum Imaging {
                 }
             }
         }
-        try DocumentDisk.verify(url, pages: files.count)
+        try PDFProcessor.check(progress)
+        try DocumentDisk.verify(url, pages: pages.count)
+        verified = true
     }
 
     static func compose(
         _ files: [URL], paper: Paper, horizontal: Bool, target: Int,
         folder: URL, progress: Progress
     ) throws -> DocumentProduct {
-        guard !files.isEmpty, files.count <= 500 else { throw DocumentIssue.invalid }
+        guard !files.isEmpty, files.count <= PDFBook.limit else { throw DocumentIssue.invalid }
+        let pages = try ImageFileSource.documentPages(files, limit: PDFBook.limit)
         let options: [(Int, CGFloat)] = [
             (3200, 0.94), (2600, 0.83), (2200, 0.72), (1800, 0.63), (1450, 0.55), (1200, 0.48), (960, 0.42),
         ]
-        progress.totalUnitCount = Int64(files.count * (target == 0 ? 1 : options.count))
+        progress.totalUnitCount = Int64(pages.count * (target == 0 ? 1 : options.count))
         var original: URL?
         var best = folder
         var bytes = Int.max
+        var candidates = [URL]()
+        var completed = false
+        defer { if !completed { candidates.forEach(DocumentDisk.clean) } }
         for (index, pair) in options.enumerated() {
-            let url = folder.appending(path: "Image-\(index).pdf")
+            let url = try DocumentDisk.available(folder, "Image-\(index)", "pdf")
             try render(
-                files, paper: paper, horizontal: horizontal, edge: pair.0, quality: pair.1, to: url, progress: progress)
+                pages, paper: paper, horizontal: horizontal, edge: pair.0, quality: pair.1, to: url, progress: progress)
+            candidates.append(url)
             if original == nil { original = url }
             let n = try url.bytes()
             if n < bytes {
@@ -121,8 +140,10 @@ enum Imaging {
             if target == 0 || bytes <= target { break }
         }
         guard let original else { throw DocumentIssue.invalid }
+        let before = try original.bytes()
+        try PDFProcessor.check(progress)
         progress.completedUnitCount = progress.totalUnitCount
-        return DocumentProduct(
-            files: [best], baseline: original, before: try original.bytes(), after: bytes, target: target)
+        completed = true
+        return DocumentProduct(files: [best], baseline: original, before: before, after: bytes, target: target)
     }
 }

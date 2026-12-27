@@ -70,6 +70,9 @@ jobs:
           command -v soffice
           swiftc --version
           bash scripts/check-word.sh
+      - name: Read back numeric cells, merged ranges and formula-safe CSV
+        if: always()
+        run: bash scripts/check-workbook.sh
       - name: Print simulator DOCX before and after editing
         if: always()
         run: python3 scripts/check-rendered-word.py dist/screens/proof dist/printed

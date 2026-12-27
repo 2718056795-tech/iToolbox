@@ -1,5 +1,6 @@
 """Check the packaged app rather than just the build products."""
 import hashlib
+import json
 from pathlib import Path
 import plistlib
 import re
@@ -73,8 +74,21 @@ with zipfile.ZipFile(archive) as package:
                 "NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription"]:
         assert app.get(key, "").strip(), f"Missing permission description: {key}"
     executable = verify_binary(package, root, app)
-    for intent in (b"MergePDFsIntent", b"ImagesToPDFIntent", b"ExtractPDFTextIntent"):
-        assert (intent in executable) == standalone, f"Wrong Shortcuts configuration for {variant}: {intent}"
+    intents = ("MergePDFsIntent", "ImagesToPDFIntent", "ExtractPDFTextIntent")
+    for intent in intents:
+        assert (intent.encode() in executable) == standalone, f"Wrong Shortcuts configuration for {variant}: {intent}"
+    # An executable can link the intent types even when the Xcode metadata
+    # extraction step was skipped. Check the app's own Shortcuts catalog.
+    catalog = root + "Metadata.appintents/extract.actionsdata"
+    assert not standalone or catalog in files, "Missing Shortcuts action metadata"
+    if catalog in files:
+        metadata = json.loads(package.read(catalog))
+        actions = metadata.get("actions", [])
+        assert isinstance(actions, (dict, list)), "Invalid Shortcuts catalog"
+        identifiers = {a.get("identifier") for a in actions if isinstance(a, dict)} if isinstance(actions, list) else set(actions)
+        for intent in intents:
+            assert (intent in identifiers) == standalone, f"Unexpected Shortcuts catalog for {variant}: {intent}"
+        print("Shortcuts actions verified", len(identifiers))
     for symbol in [b"WhisperEngine", b"ggml-small-q5_1.bin", b"WhisperAssets"]:
         assert symbol in executable, f"Missing local speech support: {symbol}"
     for marker in (b"/media/fixture.png", b"example.invalid/gallery", b"ITB_PICKER", b"ITBWORDPROOF",

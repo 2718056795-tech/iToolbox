@@ -9,6 +9,61 @@ enum BarcodeReader {
             "Process up to 200 pages, 2048 codes or 4 MB of payloads per batch.")
     }
 
+    private static func requests() -> [VNDetectBarcodesRequest] {
+        let standard = VNDetectBarcodesRequest()
+        var requests = [standard]
+        if standard.revision != VNDetectBarcodesRequestRevision1,
+           VNDetectBarcodesRequest.supportedRevisions.contains(VNDetectBarcodesRequestRevision1) {
+            let compatible = VNDetectBarcodesRequest()
+            compatible.revision = VNDetectBarcodesRequestRevision1
+            requests.append(compatible)
+        }
+        #if targetEnvironment(simulator)
+        // Virtualized simulators can only compile the detector for CPU. Start
+        // with revision 1 before attempting to load the newer detection model.
+        requests.reverse()
+        for request in requests { request.usesCPUOnly = true }
+        #endif
+        return requests
+    }
+
+    private static func detect(_ image: CGImage, progress: Progress) throws
+        -> (codes: [BarcodeReport.Code], unreadable: Int) {
+        var failure: Error?
+        var unreadable: Int?
+        for request in requests() {
+            try PDFProcessor.check(progress)
+            do {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try PDFProcessor.check(progress)
+                failure = error
+                continue
+            }
+            try PDFProcessor.check(progress)
+            // Vision uses a lower-left origin. Use one complete result per
+            // page, preserving physically distinct labels with equal payloads.
+            let found = (request.results ?? []).sorted { a, b in
+                if a.boundingBox.maxY == b.boundingBox.maxY {
+                    return a.boundingBox.minX < b.boundingBox.minX
+                }
+                return a.boundingBox.maxY > b.boundingBox.maxY
+            }
+            let codes = found.compactMap { item in
+                BarcodeReport.Code(format: name(item.symbology), text: item.payloadStringValue,
+                                   data: item.payloadData)
+            }
+            if !codes.isEmpty { return (codes, found.count - codes.count) }
+            // A failed model load can also return an empty result. Retry
+            // unreadable observations, retaining a genuine blank page as 0.
+            unreadable = max(unreadable ?? 0, found.count)
+        }
+        if let unreadable { return ([], unreadable) }
+        throw failure ?? DocumentIssue.invalid
+    }
+
     static func run(_ files: [URL], in folder: URL, progress: Progress) throws -> DocumentProduct {
         try PDFProcessor.check(progress)
         guard !files.isEmpty else { throw DocumentIssue.invalid }
@@ -16,6 +71,7 @@ enum BarcodeReader {
         // Only hold one image and one PDF at a time. Count pages first so progress
         // cannot appear complete while another multipage file is still being decoded.
         var total = 0
+        var lengths = [Int]()
         for file in files {
             try PDFProcessor.check(progress)
             let pages: Int
@@ -23,18 +79,20 @@ enum BarcodeReader {
                 pages = try PDFProcessor.openForCopying(file).pageCount
             } else {
                 guard file.isPhoto else { throw DocumentIssue.invalid }
-                pages = 1
+                pages = try ImageFileSource.documentPages([file], limit: BarcodeReport.maxSheets).count
             }
             guard pages <= BarcodeReport.maxSheets - total else { throw limit }
             total += pages
+            lengths.append(pages)
         }
         progress.totalUnitCount = Int64(total + 1)
         progress.completedUnitCount = 0
         var report = BarcodeReport()
-        for file in files {
+        for (file, pageCount) in zip(files, lengths) {
             try PDFProcessor.check(progress)
             let document = file.isPDF ? try PDFProcessor.openForCopying(file) : nil
-            for index in 0..<(document?.pageCount ?? 1) {
+            if let document, document.pageCount != pageCount { throw DocumentIssue.invalid }
+            for index in 0..<pageCount {
                 try PDFProcessor.check(progress)
                 try autoreleasepool {
                     let image: CGImage
@@ -46,28 +104,16 @@ enum BarcodeReader {
                         else { throw PDFProcessor.Failure.render(index + 1) }
                         image = page
                     } else {
-                        guard let photo = try Imaging.decode(file, edge: 3200).cgImage else {
+                        let input = ImageFileSource.Page(file: file, index: index, count: pageCount)
+                        guard let photo = try Imaging.decode(input, edge: 3200).cgImage else {
                             throw DocumentIssue.invalid
                         }
                         image = photo
                     }
-                    let request = VNDetectBarcodesRequest()
-                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-                    try PDFProcessor.check(progress)
-                    // Vision uses a normalized lower-left origin. Keep repeats on the same sheet.
-                    let found = (request.results ?? []).sorted { a, b in
-                        if a.boundingBox.maxY == b.boundingBox.maxY {
-                            return a.boundingBox.minX < b.boundingBox.minX
-                        }
-                        return a.boundingBox.maxY > b.boundingBox.maxY
-                    }
-                    let codes = found.compactMap { item in
-                        BarcodeReport.Code(format: name(item.symbology), text: item.payloadStringValue,
-                                           data: item.payloadData)
-                    }
+                    let result = try detect(image, progress: progress)
                     do {
-                        try report.append(source: file.lastPathComponent, page: file.isPDF ? index + 1 : nil,
-                                          codes: codes, unreadable: found.count - codes.count)
+                        try report.append(source: file.lastPathComponent, page: file.isPDF || pageCount > 1 ? index + 1 : nil,
+                                          codes: result.codes, unreadable: result.unreadable)
                     } catch { throw limit }
                 }
                 progress.completedUnitCount += 1

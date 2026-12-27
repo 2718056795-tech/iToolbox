@@ -27,6 +27,34 @@ enum PDFRedaction {
         return result
     }
 
+    /// Independent post-export scan. PDF and Vision may split one identifier
+    /// across runs or recognize full-width digits. Preserve punctuation: 1.23
+    /// and 123 are different terms. A blank check on a retained page cannot
+    /// establish that the page is clear.
+    struct KeywordCheck {
+        private let terms: [String]
+
+        init(_ phrases: [String]) {
+            terms = phrases.map(Self.normalized)
+        }
+
+        var needed: Bool { !terms.isEmpty }
+
+        func permits(_ text: String, allowEmpty: Bool) -> Bool {
+            guard needed else { return true }
+            let visible = Self.normalized(text)
+            if visible.isEmpty && !allowEmpty { return false }
+            return terms.allSatisfy { !$0.isEmpty && !visible.contains($0) }
+        }
+
+        private static func normalized(_ text: String) -> String {
+            let folded = text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+            return String(folded.unicodeScalars.filter {
+                !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+            })
+        }
+    }
+
     /// Use exactly the visible crop, clockwise rotation, uniform scale and
     /// centering used by PDFRaster, including the final rounding to pixels.
     struct Layout {

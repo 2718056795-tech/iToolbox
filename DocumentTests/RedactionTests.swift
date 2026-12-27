@@ -71,6 +71,89 @@ final class RedactionTests: XCTestCase {
         add(attachment)
     }
 
+    func testKeywordWorkflowChecksScanEvenWithNativeHeaderOnUnmarkedPage() async throws {
+        let directory = try folder()
+        let size = CGSize(width: 600, height: 780)
+        let label = "CONFIDENTIAL"
+        let style: [NSAttributedString.Key: Any] = [
+            .font: UIFont.boldSystemFont(ofSize: 42), .foregroundColor: UIColor.black
+        ]
+        func mixed(_ secondLabel: String, file: String) throws -> URL {
+            let scan = Imaging.canvas(CGSize(width: 600, height: 540)) { _ in
+                (secondLabel as NSString).draw(at: CGPoint(x: 72, y: 170), withAttributes: style)
+            }
+            let url = directory.appending(path: file)
+            try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).writePDF(to: url) { context in
+                context.beginPage()
+                (label as NSString).draw(at: CGPoint(x: 72, y: 130), withAttributes: style)
+                context.beginPage()
+                ("HEADER" as NSString).draw(at: CGPoint(x: 72, y: 44), withAttributes: style)
+                scan.draw(at: CGPoint(x: 0, y: 175))
+            }
+            return url
+        }
+        let input = try mixed(label, file: "blocked.pdf")
+        let data = try Data(contentsOf: input)
+        let doc = try XCTUnwrap(PDFDocument(data: data))
+        let plan = try RedactionPlan(doc, text: label, progress: progress)
+        XCTAssertTrue(plan.unsearchable.isEmpty)
+        XCTAssertEqual(plan.hits.first?.count, 1)
+        XCTAssertTrue(plan.marks[1].isEmpty)
+        let step = DocumentStep(tool: .redact, text: label)
+        let workflow = Recipe(name: "Scan check", steps: [step, .init(tool: .extractText)])
+        let outputs = try folder()
+        do {
+            _ = try await workflow.run([input], folder: outputs, progress: progress)
+            XCTFail("A keyword inside a retained page image escaped verification")
+        } catch let interruption as Recipe.Interruption {
+            XCTAssertEqual(interruption.index, 0)
+            XCTAssertTrue(interruption.reason.contains("2"))
+            XCTAssertFalse(interruption.reason.contains(label))
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: outputs.path).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: input), data)
+
+        // A different scan on the unmarked page remains legible and keeps its
+        // existing text. Verification must not reject every mixed document.
+        let good = try mixed("APPROVED", file: "allowed.pdf")
+        let result = try await step.run([good], in: outputs, progress: progress)
+        let published = try XCTUnwrap(PDFDocument(url: XCTUnwrap(result.files.first)))
+        XCTAssertEqual(published.pageCount, 2)
+        XCTAssertTrue(published.page(at: 1)?.string?.contains("HEADER") == true)
+        XCTAssertTrue(published.findString(label, withOptions: []).isEmpty)
+        let partial = try folder()
+        do {
+            _ = try await step.run([good, input], in: partial, progress: progress)
+            XCTFail("Incomplete batch published")
+        } catch is DocumentIssue {}
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: partial.path).isEmpty)
+
+        // Only the header is visible on page two. A plain copied page would
+        // bring the original scan back when a reader removes its CropBox.
+        let page = try XCTUnwrap(doc.page(at: 1))
+        let visible = CGRect(x: 0, y: 600, width: 600, height: 180)
+        page.setBounds(visible, for: .cropBox)
+        let cropped = directory.appending(path: "cropped.pdf")
+        XCTAssertTrue(doc.write(to: cropped))
+        let source = try XCTUnwrap(PDFDocument(url: cropped)?.page(at: 1))
+        XCTAssertEqual(source.bounds(for: .cropBox), visible)
+        XCTAssertEqual(source.bounds(for: .mediaBox).height, 780)
+        let clean = try await step.run([cropped], in: folder(), progress: progress)
+        let export = try XCTUnwrap(clean.files.first)
+        let copy = try XCTUnwrap(PDFDocument(url: export))
+        let second = try XCTUnwrap(copy.page(at: 1))
+        XCTAssertEqual(second.bounds(for: .mediaBox).size, visible.size)
+        XCTAssertEqual(second.bounds(for: .cropBox), second.bounds(for: .mediaBox))
+        XCTAssertTrue(second.string?.uppercased().contains("HEADER") == true)
+        XCTAssertTrue(copy.findString(label, withOptions: [.caseInsensitive]).isEmpty)
+        for (name, path) in [("mask-input", cropped), ("mask-cropped", export)] {
+            let file = XCTAttachment(data: try Data(contentsOf: path), uniformTypeIdentifier: "com.adobe.pdf")
+            file.name = "proof--\(name).pdf--"
+            file.lifetime = .keepAlways
+            add(file)
+        }
+    }
+
     private func darkness(_ image: CGImage, center: CGPoint, radius: CGFloat) throws -> Double {
         // The fixture is 600 × 800 points rendered at 3 pixels per point.
         let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)

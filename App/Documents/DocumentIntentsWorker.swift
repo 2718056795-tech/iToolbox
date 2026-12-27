@@ -54,6 +54,10 @@ actor DocumentIntentWorker {
         } catch let issue as DocumentIssue {
             try Task.checkCancellation()
             throw issue
+        } catch is ImportFailure where operation == .images {
+            try Task.checkCancellation()
+            throw DocumentIssue("请选择可读取的静态图片或多页 TIFF，展开后合计不超过 10 页。",
+                                "Select readable stills or multipage TIFFs with up to 10 pages total.")
         } catch let problem as PDFProcessor.Failure {
             try Task.checkCancellation()
             switch problem {
@@ -115,19 +119,11 @@ actor DocumentIntentWorker {
     }
 
     private func compose(_ urls: [URL], in folder: URL) throws -> IntentFile {
-        for url in urls {
-            try Task.checkCancellation()
-            // ImageIO can also open PDFs, animations and multi-page TIFFs.
-            // Never silently take the first frame of one of those files.
-            guard let source = ImageFileSource.open(url),
-                  CGImageSourceGetCount(source) == 1 else {
-                throw DocumentIssue("请选择可读取的单张静态图片。", "Choose readable, single-frame still images.")
-            }
-        }
+        let pages = try ImageFileSource.documentPages(urls, limit: 10)
         let output = folder.appending(path: "Images.pdf")
-        try Imaging.render(urls, paper: .a4, horizontal: false, edge: 2048, quality: 0.9,
-                           to: output, progress: Progress(totalUnitCount: Int64(urls.count)))
-        return try pdfResult(output, pages: urls.count, name: tr("图片.pdf", "Images.pdf"))
+        try Imaging.render(pages, paper: .a4, horizontal: false, edge: 2048, quality: 0.9,
+                           to: output, progress: Progress(totalUnitCount: Int64(pages.count)))
+        return try pdfResult(output, pages: pages.count, name: tr("图片.pdf", "Images.pdf"))
     }
 
     private func pdfResult(_ url: URL, pages: Int, name: String) throws -> IntentFile {

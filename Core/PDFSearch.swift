@@ -170,6 +170,29 @@ enum PDFSearch {
         context.saveGState()
         context.drawPDFPage(ref)
         context.restoreGState()
+        drawLayer(lines, in: context, crop: crop, raster: raster, degrees: degrees, progress: progress)
+        context.endPDFPage()
+        context.closePDF()
+        try PDFProcessor.check(progress)
+        guard let document = PDFDocument(url: file), let page = document.page(at: 0) else {
+            throw Failure.textLayer(position)
+        }
+        for box in [PDFDisplayBox.cropBox, .bleedBox, .trimBox, .artBox] {
+            page.setBounds(source.bounds(for: box), for: box)
+        }
+        for annotation in source.annotations {
+            guard let copy = annotation.copy() as? PDFAnnotation else { throw Failure.write }
+            page.addAnnotation(copy)
+        }
+        return document
+    }
+
+    /// Add only recognized words, never the source PDF's objects. The caller
+    /// owns the PDF page, so this also works on an already-opaque bitmap.
+    static func drawLayer(_ lines: [PDFPageText.Line], in context: CGContext, crop: CGRect,
+                          raster: CGRect, degrees: Int, progress: Progress) {
+        context.saveGState()
+        defer { context.restoreGState() }
         context.clip(to: crop)
         context.translateBy(x: crop.midX, y: crop.midY)
         context.rotate(by: CGFloat(degrees) * .pi / 180)
@@ -199,20 +222,6 @@ enum PDFSearch {
             CGPDFContextEndTag(context)
             context.restoreGState()
         }
-        context.endPDFPage()
-        context.closePDF()
-        try PDFProcessor.check(progress)
-        guard let document = PDFDocument(url: file), let page = document.page(at: 0) else {
-            throw Failure.textLayer(position)
-        }
-        for box in [PDFDisplayBox.cropBox, .bleedBox, .trimBox, .artBox] {
-            page.setBounds(source.bounds(for: box), for: box)
-        }
-        for annotation in source.annotations {
-            guard let copy = annotation.copy() as? PDFAnnotation else { throw Failure.write }
-            page.addAnnotation(copy)
-        }
-        return document
     }
 
     static func verify(_ file: URL, samples: [Probe?], progress: Progress) throws {

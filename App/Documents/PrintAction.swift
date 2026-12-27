@@ -161,9 +161,14 @@ struct PrintActionItem: Sendable {
         guard !pdf.isLocked, pdf.allowsPrinting else { throw PrintActionFailure.restricted }
         guard let raw = pdf.documentRef else { throw PrintActionFailure.invalid }
         guard raw.isUnlocked, raw.allowsPrinting else { throw PrintActionFailure.restricted }
-        // A ready-to-print URL gives the app no control over printer resolution.
-        if raw.isEncrypted && !raw.accessPermissions.contains(.allowsHighQualityPrinting) {
-            throw PrintActionFailure.limitedQuality
+        guard pdf.isEncrypted == raw.isEncrypted else { throw PrintActionFailure.restricted }
+        if raw.isEncrypted {
+            try checkPrintPermissions(raw.accessPermissions)
+            // UIKit reopens the URL without PDFKit's session. Require the same
+            // rights on a fresh open of the exact bytes it will receive.
+            guard let snapshot = CGPDFDocument(url as CFURL), snapshot.isEncrypted,
+                  snapshot.isUnlocked, snapshot.allowsPrinting else { throw PrintActionFailure.restricted }
+            try checkPrintPermissions(snapshot.accessPermissions)
         }
         guard pdf.pageCount > 0, pdf.pageCount == raw.numberOfPages, let catalog = raw.catalog else {
             throw PrintActionFailure.invalid
@@ -182,6 +187,13 @@ struct PrintActionItem: Sendable {
         }
         try Task.checkCancellation()
         return Self(stage: stage, url: url, name: source.lastPathComponent)
+    }
+
+    static func checkPrintPermissions(_ permissions: CGPDFAccessPermissions) throws {
+        // High quality only qualifies an existing grant to print. UIKit cannot
+        // enforce a resolution cap when given a ready-to-print PDF.
+        guard permissions.contains(.allowsLowQualityPrinting) else { throw PrintActionFailure.restricted }
+        guard permissions.contains(.allowsHighQualityPrinting) else { throw PrintActionFailure.limitedQuality }
     }
 
     private static func has(_ dictionary: CGPDFDictionaryRef, _ key: String) -> Bool {

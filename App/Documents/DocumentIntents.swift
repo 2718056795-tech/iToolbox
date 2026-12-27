@@ -45,7 +45,7 @@ struct ExtractPDFTextIntent: AppIntent {
 struct ImagesToPDFIntent: AppIntent {
     static let title: LocalizedStringResource = "图片转 PDF · Images to PDF"
     static let description: IntentDescription? = IntentDescription(
-        "按顺序将 1–10 张静态图片转为 A4 PDF，共不超过 32 MiB。Convert 1–10 still images in order to an A4 PDF. Up to 32 MiB total.",
+        "将静态图片或多页 TIFF 按顺序转为 A4 PDF，合计最多 10 页、32 MiB。Convert stills or multipage TIFFs in order to an A4 PDF. Up to 10 pages and 32 MiB total.",
         categoryName: "PDF", searchKeywords: ["照片", "photos"], resultValueName: "图片 PDF · Image PDF")
     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
@@ -71,8 +71,8 @@ struct DocumentIntentsHelp: View {
                          "Merge PDFs in input order. Choose 2–10 files, up to 100 pages total."), systemImage: "doc.on.doc")
                 Label(tr("提取 PDF 文字，单个文件最多 10 页，返回 UTF-8 文本。扫描页使用本机识别，请核对结果。",
                          "Extract PDF Text from one file of up to 10 pages. Check OCR on scans. Returns UTF-8 text."), systemImage: "text.viewfinder")
-                Label(tr("图片转 PDF，每张静态图片占一页 A4，最多 10 张。",
-                         "Images to PDF takes up to 10 still images, one per A4 page."), systemImage: "photo.stack")
+                Label(tr("图片转 PDF，静态图片或多页 TIFF 按顺序排成 A4，合计最多 10 页。",
+                         "Images to PDF accepts stills and multipage TIFFs, up to 10 A4 pages."), systemImage: "photo.stack")
                 Text(tr("运行前请解锁并下载原件。输入合计及返回文件各限 32 MiB，文本输出限 2 MiB。仅在本机处理，不自动保存。大文件或超时请改用应用内工具。",
                         "Unlock and download originals first. The input batch and output are each limited to 32 MiB, or 2 MiB for text output. Files are processed locally without autosaving. Use the app for large jobs or timeouts."))
                 #else

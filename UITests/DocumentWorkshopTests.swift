@@ -1,6 +1,33 @@
 #if targetEnvironment(simulator)
     import XCTest
 
+    extension XCTestCase {
+        /// Form and List may omit distant rows entirely. Use their frame when
+        /// available, otherwise search in the expected direction, then reverse.
+        @MainActor func revealDocumentItem(_ item: XCUIElement, in app: XCUIApplication,
+                                           towardTop: Bool = false, timeout: TimeInterval = 12,
+                                           file: StaticString = #filePath, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(timeout)
+            if item.waitForExistence(timeout: 2), item.isHittable { return }
+            for attempt in 0..<8 {
+                let frame = item.exists ? item.frame : .zero
+                let searchTop = frame.isEmpty ? (attempt < 3 ? towardTop : !towardTop) : frame.midY < app.frame.midY
+                if searchTop { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+                if item.waitForExistence(timeout: 0.5), item.isHittable { return }
+                if Date() >= deadline { break }
+            }
+            let visible = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND isHittable == true"), object: item)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: max(1, deadline.timeIntervalSinceNow)),
+                           .completed, "无法显示 \(item)", file: file, line: line)
+        }
+
+        @MainActor func mediaPreview(_ filename: String, in app: XCUIApplication) -> XCUIElement {
+            app.buttons.matching(identifier: "media-preview")
+                .matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
+        }
+    }
+
     final class DocumentWorkshopTests: XCTestCase {
         @MainActor func testReorderPreviewSaveAndWorkflow() {
             continueAfterFailure = false
@@ -13,14 +40,21 @@
                 shot.lifetime = .keepAlways
                 add(shot)
             }
-            func tap(_ id: String) {
+            func tap(_ id: String, towardTop: Bool = false) {
                 let control = app.descendants(matching: .any)[id].firstMatch
-                for _ in 0..<3 {
-                    if control.waitForExistence(timeout: 2) && control.isHittable { break }
-                    app.swipeUp()
-                }
-                XCTAssertTrue(control.waitForExistence(timeout: 10), id)
+                revealDocumentItem(control, in: app, towardTop: towardTop)
+                XCTAssertTrue(control.isEnabled, id)
                 control.tap()
+            }
+            func choose(_ id: String, _ option: String, towardTop: Bool = false) {
+                tap(id, towardTop: towardTop)
+                // A popover row can inherit the picker's identifier. Its own
+                // option label alone is not evidence that the picker changed.
+                let selected = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "identifier == %@ AND (value == %@ OR (label != %@ AND label CONTAINS %@))",
+                    id, option, option, option)).firstMatch
+                let item = menuItem(in: app, identifier: option, label: option)
+                chooseMenuAction(in: app, item: item, label: option, acknowledgement: selected)
             }
             XCTAssertTrue(app.tabBars.buttons["文件"].firstMatch.waitForExistence(timeout: 20))
             app.tabBars.buttons["文件"].firstMatch.tap()
@@ -46,31 +80,36 @@
             capture("PDF")
             tap("pdf-toPDF")
             tap("media-arrange")
-            tap("up")
             let first = app.staticTexts["Page 1.png"].firstMatch
             let second = app.staticTexts["Page 2.png"].firstMatch
-            let swapped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                first.exists && second.exists && second.frame.midY < first.frame.midY
-            }, object: app)
-            wait(for: [swapped], timeout: 8)
-            // Exercise the actual menu choices instead of accepting the two defaults.
-            tap("compose-paper")
-            let letter = app.buttons["Letter"].firstMatch
-            XCTAssertTrue(letter.waitForExistence(timeout: 8))
-            letter.tap()
-            tap("target")
-            let limit = app.buttons["2 MB"].firstMatch
-            XCTAssertTrue(limit.waitForExistence(timeout: 8))
-            limit.tap()
+            func expectOrder(_ upper: XCUIElement, _ lower: XCUIElement) {
+                let ordered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    upper.exists && lower.exists && !upper.frame.isEmpty && !lower.frame.isEmpty
+                        && upper.frame.midY < lower.frame.midY
+                }, object: app)
+                wait(for: [ordered], timeout: 8)
+            }
+            let move = app.buttons["up"].firstMatch
+            revealDocumentItem(move, in: app)
+            expectOrder(first, second)
+            move.tap()
+            expectOrder(second, first)
+            choose("compose-paper", "Letter", towardTop: true)
+            choose("target", "2 MB")
             capture("Order")
             tap("process")
             XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 20))
             let size = app.staticTexts["result-size"].firstMatch
             XCTAssertTrue(size.waitForExistence(timeout: 10))
+            XCTAssertTrue(size.label.contains(where: \.isNumber))
             XCTAssertFalse(size.label.contains("−0%"))
             let target = app.staticTexts["result-target"].firstMatch
             XCTAssertTrue(target.waitForExistence(timeout: 10))
-            XCTAssertTrue(target.label.filter(\.isNumber).hasPrefix("2000000"))
+            // The two counts are separate fields, each potentially grouped by locale.
+            let counts = target.label.components(separatedBy: "·").map { $0.filter(\.isNumber) }
+            XCTAssertEqual(counts.first, "2000000")
+            guard counts.count == 2, let actual = Int(counts[1]) else { return XCTFail(target.label) }
+            XCTAssertTrue((1...2_000_000).contains(actual), target.label)
             capture("Preview")
             let name = app.textFields["outputName"].firstMatch
             XCTAssertTrue(name.waitForExistence(timeout: 8))
@@ -84,15 +123,17 @@
             capture("Saved")
             tap("done")
             XCTAssertTrue(app.navigationBars["多图转 PDF"].waitForExistence(timeout: 8))
-            let published = app.buttons.matching(identifier: "media-preview")
-                .matching(NSPredicate(format: "label CONTAINS %@", "5320.pdf")).firstMatch
-            if !published.waitForExistence(timeout: 4) || !published.isHittable { app.swipeUp() }
-            XCTAssertTrue(published.waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["media-share"].firstMatch.isEnabled)
+            revealDocumentItem(elements["media-pdf-stored"].firstMatch, in: app)
+            revealDocumentItem(mediaPreview("5320.pdf", in: app), in: app)
+            let share = app.buttons["media-share"].firstMatch
+            revealDocumentItem(share, in: app, towardTop: true)
+            XCTAssertTrue(share.isEnabled)
             XCTAssertFalse(app.buttons["media-pdf-store"].firstMatch.exists)
             capture("SavedBatch")
-            app.navigationBars["多图转 PDF"].buttons.element(boundBy: 0).tap()
-            app.navigationBars["PDF 工具"].buttons.firstMatch.tap()
+            app.navigationBars["多图转 PDF"].buttons.firstMatch.tap()
+            let pdfTools = app.navigationBars["PDF 工具"].firstMatch
+            XCTAssertTrue(pdfTools.waitForExistence(timeout: 10))
+            pdfTools.buttons.firstMatch.tap()
             tap("tool-工作流")
             XCTAssertTrue(app.navigationBars["工作流"].waitForExistence(timeout: 10))
             capture("Flows")
@@ -187,6 +228,9 @@
             pick("ITBPickerLabel.png", in: app)
             tap(all["process"].firstMatch, in: app)
             XCTAssertTrue(app.staticTexts["ITB-QR-00042"].firstMatch.waitForExistence(timeout: 25))
+            tap(app.buttons["复制"].firstMatch, in: app)
+            XCTAssertTrue(app.buttons["已复制"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["ITB-QR-00042"].firstMatch.exists)
             snapshot("Codes")
             tap(all["save"].firstMatch, in: app)
             XCTAssertTrue(all["share"].firstMatch.waitForExistence(timeout: 12))
@@ -234,21 +278,23 @@
             tap(all["done"].firstMatch, in: app)
             tap(app.navigationBars["PDF 工具"].buttons.firstMatch, in: app)
             tap(all["tool-本地副本"].firstMatch, in: app)
-            let match = all["library-open-多页合一.pdf"].firstMatch
-            XCTAssertTrue(match.waitForExistence(timeout: 20))
+            let match = app.buttons["library-open-多页合一.pdf"].firstMatch
+            revealDocumentItem(match, in: app, timeout: 20)
             snapshot("Library")
             let search = app.searchFields.firstMatch
-            if !search.isHittable { app.swipeDown() }
-            tap(search, in: app)
-            search.typeText("ITBPDFSECOND")
-            let snippet = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ITBPDFSECOND"))
-            let matchText = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ITBPDFSECOND"))
+            revealDocumentItem(search, in: app, towardTop: true)
+            search.tap()
+            let query = "ITBPDFSECOND"
+            search.typeText(query)
+            // SwiftUI may merge the excerpt into the open button's label.
+            let snippet = match.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", query)).firstMatch
             let found = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                snippet.firstMatch.exists || matchText.firstMatch.exists
-            }, object: app)
+                match.exists && (match.label.contains(query) || snippet.exists)
+            }, object: match)
             wait(for: [found], timeout: 18)
+            revealDocumentItem(match, in: app)
             snapshot("LibrarySearch")
-            tap(match, in: app)
+            match.tap()
             XCTAssertTrue(app.navigationBars["多页合一.pdf"].firstMatch.waitForExistence(timeout: 12))
             XCTAssertTrue(all["document-print-preview"].firstMatch.waitForExistence(timeout: 15))
             XCTAssertTrue(all["share"].firstMatch.exists)

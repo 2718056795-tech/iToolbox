@@ -71,6 +71,42 @@ def text(arr):
 
 
 @check
+def corrected_document():
+    def bands(arr):
+        h, w = arr.shape[:2]
+        red = (arr[:, :, 0] > 185) & (arr[:, :, 2] < 95)
+        blue = (arr[:, :, 2] > 185) & (arr[:, :, 0] < 95)
+        centers = []
+        for mask in (red, blue):
+            left = np.where(mask[:, int(w*.25):int(w*.33)])[0]
+            right = np.where(mask[:, int(w*.67):int(w*.75)])[0]
+            assert min(left.size, right.size) > 200, "Missing coloured paper marker"
+            centers.append((left.mean()/h, right.mean()/h))
+        return centers
+
+    original = image("perspective-source.png")
+    assert min(b-a for a, b in bands(original)) > .014, "Input lacks a measurable tilt"
+    with pdf("perspective.pdf", 1) as doc:
+        for arr in (image("perspective-output.png"), raster(doc)):
+            h, w = arr.shape[:2]
+            upper, lower = bands(arr)
+            assert max(upper) < 0.27 < 0.71 < min(lower), (upper, lower)
+            assert max(abs(b-a) for a, b in [upper, lower]) < 0.012, "Bands still tilted"
+            edge = int(min(h, w)*0.035)
+            assert arr[edge:-edge, edge:edge*2].mean() > 225, "Untrimmed outer background"
+            assert "SCAN" in text(arr[int(h*.3):int(h*.7)]), "Missing or inverted original text"
+
+
+@check
+def tiff_pages_and_ocr():
+    for name in ("tiff-quick.pdf", "tiff-arranged.pdf"):
+        with pdf(name, 2) as doc:
+            assert [label(raster(doc, i)) for i in (0, 1)] == ["A", "B"], name
+    letters = re.sub("[^A-Z]", "", (root/"tiff-ocr.txt").read_text(encoding="utf-8").upper())
+    assert letters == "ALPHABRAVO", "Missing, unexpected or reordered TIFF text"
+
+
+@check
 def page_order_and_conversions():
     ordered = pdf("ordered.pdf", 2)
     assert [label(raster(ordered, i)) for i in range(2)] == ["B", "A"]
@@ -228,6 +264,32 @@ def saved_photos():
     values = [text(image(f.name)) for f in files]
     for term in ("ITBPDFFIRST", "ITBPDFSECOND"):
         assert sum(term in value for value in values) == 1, values
+
+
+@check
+def mask_outside_crop():
+    with pdf("mask-input.pdf", 2) as original, pdf("mask-cropped.pdf", 2) as output:
+        source, saved = original[1], output[1]
+        assert source.mediabox.height == 780 and source.rect.height == 180
+        assert "CONFIDENTIAL" not in text(raster(original, 1, 2))
+        source.set_cropbox(source.mediabox)
+        assert "CONFIDENTIAL" in text(raster(original, 1, 2)), "fixture has no hidden scan"
+        assert saved.mediabox.height == saved.rect.height == 180
+        saved.set_cropbox(saved.mediabox)
+        assert "HEADER" in saved.get_text().upper()
+        assert "HEADER" in text(raster(output, 1, 2))
+        # Uncrop, read page text and inspect even unreferenced image objects.
+        # Merely shrinking the MediaBox would still leave a recoverable image.
+        for page in output:
+            assert "CONFIDENTIAL" not in page.get_text().upper()
+            assert "CONFIDENTIAL" not in text(raster(output, page.number, 2))
+        images = []
+        for xref in range(1, output.xref_length()):
+            if output.xref_get_key(xref, "Subtype")[1] == "/Image":
+                pixmap = fitz.Pixmap(output, xref)
+                images.append((pixmap.width, pixmap.height))
+                assert "CONFIDENTIAL" not in text(np.asarray(Image.open(BytesIO(pixmap.tobytes("png"))).convert("RGB")))
+        assert sorted(images) == [(1800, 540), (1800, 2340)], images
 
 
 @check
@@ -511,7 +573,7 @@ def word_table():
 
 failed = []
 for case in cases:
-    if case.__name__ == "mask_rotations" and "--before-redaction" in sys.argv:
+    if case.__name__ in {"mask_rotations", "mask_outside_crop"} and "--before-redaction" in sys.argv:
         continue
     if case.__name__ == "word_table" and ("--before-table-word" in sys.argv or "--before-word" in sys.argv):
         continue

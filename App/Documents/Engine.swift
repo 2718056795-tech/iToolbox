@@ -79,6 +79,7 @@ struct DocumentStep: Codable, Identifiable {
     var page = 1
     var ink: Data?
     var style: ScanStyle = .original
+    var correctPerspective = false
     var range = ""
     var wordMode: WordMode?
     var layout = PrintLayoutSettings()
@@ -88,7 +89,7 @@ struct DocumentStep: Codable, Identifiable {
          mark: Mark = Mark(), margin: Double = 0.05, crop: DocumentCrop? = nil, redactManual: Bool = false,
          redactX: Double = 0.12, redactY: Double = 0.18, redactW: Double = 0.42, redactH: Double = 0.06,
          page: Int = 1, ink: Data? = nil, style: ScanStyle = .original, range: String = "", wordMode: WordMode? = nil,
-         layout: PrintLayoutSettings = .init(), sequenceStart: Int = 1) {
+         layout: PrintLayoutSettings = .init(), sequenceStart: Int = 1, correctPerspective: Bool = false) {
         self.tool = tool
         self.paper = paper
         self.horizontal = horizontal
@@ -105,6 +106,7 @@ struct DocumentStep: Codable, Identifiable {
         self.page = page
         self.ink = ink
         self.style = style
+        self.correctPerspective = correctPerspective
         self.range = range
         self.wordMode = wordMode
         self.layout = layout
@@ -130,6 +132,7 @@ struct DocumentStep: Codable, Identifiable {
         page = try box.decodeIfPresent(Int.self, forKey: .page) ?? 1
         ink = try box.decodeIfPresent(Data.self, forKey: .ink)
         style = try box.decodeIfPresent(ScanStyle.self, forKey: .style) ?? .original
+        correctPerspective = try box.decodeIfPresent(Bool.self, forKey: .correctPerspective) ?? false
         range = try box.decodeIfPresent(String.self, forKey: .range) ?? ""
         wordMode = try box.decodeIfPresent(WordMode.self, forKey: .wordMode)
         layout = try box.decodeIfPresent(PrintLayoutSettings.self, forKey: .layout) ?? .init()
@@ -154,7 +157,7 @@ extension DocumentStep: ProcessingNode {
             product.baseline = files.count == 1 ? files[0] : nil
             return product
         case .cards:
-            return DocumentProduct(files: try PhotoEngine.cards(files, step: self, folder: folder))
+            return DocumentProduct(files: try PhotoEngine.cards(files, step: self, folder: folder, progress: progress))
         case .filter, .ink:
             return DocumentProduct(
                 files: try PhotoEngine.filtered(files, step: self, folder: folder, progress: progress))
@@ -170,10 +173,14 @@ extension DocumentStep: ProcessingNode {
             return DocumentProduct(files: try PDFImageExport.run(files, format: tool, in: folder, progress: progress))
         case .crop, .watermark, .sign, .redact:
             var results = [URL]()
+            var completed = false
+            defer { if !completed { results.forEach(DocumentDisk.clean) } }
             for (i, file) in files.enumerated() {
+                try PDFProcessor.check(progress)
                 _ = try PDFProcessor.inspect(file, name: file.lastPathComponent)
                 guard let doc = PDFDocument(url: file) else { throw DocumentIssue.invalid }
-                let target = folder.appending(path: "Output-\(i+1).pdf")
+                let target = try DocumentDisk.available(folder, "Output-\(i+1)", "pdf")
+                results.append(target)
                 progress.totalUnitCount = Int64(doc.pageCount)
                 progress.completedUnitCount = 0
                 if tool == .redact {
@@ -181,8 +188,9 @@ extension DocumentStep: ProcessingNode {
                 } else {
                     try PageEngine.modify(doc, step: self, to: target, progress: progress)
                 }
-                results.append(target)
             }
+            try PDFProcessor.check(progress)
+            completed = true
             return DocumentProduct(files: results)
         case .unzip:
             return try ArchiveEngine.unpack(files, into: folder, progress: progress)
@@ -193,16 +201,20 @@ extension DocumentStep: ProcessingNode {
             for file in files { try DocumentDisk.verify(file) }
             return DocumentProduct(files: files)
         case .compose:
-            let inputs =
-                style == .original
-                ? files : try PhotoEngine.filtered(files, step: self, folder: folder, progress: progress)
+            let stage = style != .original || correctPerspective
+                ? try DocumentDisk.directory(folder.appending(path: UUID().uuidString)) : nil
+            defer { if let stage { DocumentDisk.clean(stage) } }
+            let inputs = try stage.map {
+                try PhotoEngine.filtered(files, step: self, folder: $0, progress: progress)
+            } ?? files
             progress.completedUnitCount = 0
             return try Imaging.compose(
                 inputs, paper: paper, horizontal: horizontal, target: target, folder: folder, progress: progress)
         case .ocr:
             var body = [String]()
-            progress.totalUnitCount = Int64(files.count)
-            for file in files {
+            let pages = try ImageFileSource.documentPages(files, limit: PDFBook.limit)
+            progress.totalUnitCount = Int64(pages.count)
+            for file in pages {
                 try PDFProcessor.check(progress)
                 let lines = try autoreleasepool { () throws -> [String] in
                     guard let image = try Imaging.decode(file, edge: 3000).cgImage else { throw DocumentIssue.invalid }
@@ -212,9 +224,13 @@ extension DocumentStep: ProcessingNode {
                 body.append(lines.joined(separator: "\n"))
                 progress.completedUnitCount += 1
             }
-            let url = folder.appending(path: "OCR.txt")
-            try body.joined(separator: "\n\n").write(to: url, atomically: true, encoding: .utf8)
-            return DocumentProduct(files: [url])
+            let outputs = try PhotoEngine.stagedOutputs(in: folder, progress: progress) { stage in
+                let url = stage.appending(path: "OCR.txt")
+                try body.joined(separator: "\n\n").write(to: url, atomically: true, encoding: .utf8)
+                try DocumentDisk.verify(url)
+                return [url]
+            }
+            return DocumentProduct(files: outputs)
         default:
             var output = [URL]()
             var leaves = [PDFLeaf]()

@@ -20,11 +20,7 @@ final class DriveImportTests: XCTestCase {
         let picked = try files.map { name -> ImportItem in
             let url = root.appendingPathComponent(name)
             try data.write(to: url)
-            #if canImport(UniformTypeIdentifiers)
             let item = ImportItem.document(url, format: .drive)
-            #else
-            let item = try XCTUnwrap(ImportItem.capturedDriveCopy(url, access: FileAccess(url: url)))
-            #endif
             try FileManager.default.removeItem(at: url)
             try Data([0]).write(to: url)
             return item
@@ -54,6 +50,32 @@ final class DriveImportTests: XCTestCase {
         XCTAssertEqual(result.failures.count, 2)
         XCTAssertTrue(result.issue?.contains("已移除.pdf") == true)
         XCTAssertTrue(result.issue?.contains("太大.mov") == true)
+    }
+
+    func testTypedPastesKeepNamesAndNeverUseTheProviderTemporaryExtension() throws {
+        XCTAssertEqual(try DriveFile.pastedName(nil, preferredExtension: "pdf"), "可共享文件.pdf")
+        XCTAssertEqual(try DriveFile.pastedName("扫描", preferredExtension: "pdf"), "扫描.pdf")
+        XCTAssertEqual(try DriveFile.pastedName("扫描.PDF", preferredExtension: "pdf"), "扫描.PDF")
+        XCTAssertEqual(try DriveFile.pastedName("README", preferredExtension: nil), "README")
+        XCTAssertEqual(try DriveFile.pastedName("记录.tmp", preferredExtension: nil), "记录.tmp")
+        XCTAssertThrowsError(try DriveFile.pastedName("../name", preferredExtension: "txt"))
+        XCTAssertThrowsError(try DriveFile.pastedName("name", preferredExtension: "/bad"))
+        XCTAssertThrowsError(try DriveFile.pastedName(String(repeating: "a", count: 219), preferredExtension: "txt"))
+    }
+
+    func testTwoSelectionsWithSameDriveNameKeepIndependentBytes() async throws {
+        let source = try directory().appendingPathComponent("same.bin")
+        try Data([1]).write(to: source)
+        let first = ImportItem.document(source, format: .drive)
+        try FileManager.default.removeItem(at: source)
+        try Data([2]).write(to: source)
+        let second = ImportItem.document(source, format: .drive)
+        try FileManager.default.removeItem(at: source)
+        let batch = await DriveImportBatch.prepare([first, second], existing: []) { _, _ in }
+        XCTAssertNil(batch.issue)
+        XCTAssertEqual(batch.files.map(\.name), ["same.bin", "same.bin"])
+        XCTAssertEqual(Set(batch.files.map(\.url)).count, 2)
+        XCTAssertEqual(try batch.files.map { try Data(contentsOf: $0.url) }, [Data([1]), Data([2])])
     }
 
     func testRemainingCapacityIsRespectedAndDuplicateNamesStayDistinct() async throws {

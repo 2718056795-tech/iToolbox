@@ -51,23 +51,61 @@ enum PhotoEngine {
         return UIImage(cgImage: output)
     }
     static func filtered(_ files: [URL], step: DocumentStep, folder: URL, progress: Progress) throws -> [URL] {
-        progress.totalUnitCount = Int64(files.count)
-        return try files.enumerated().map { i, file in
+        let pages = try ImageFileSource.documentPages(files, limit: PDFBook.limit)
+        progress.totalUnitCount = Int64(pages.count)
+        var outputs = [URL]()
+        var complete = false
+        defer { if !complete { outputs.forEach(DocumentDisk.clean) } }
+        for (i, file) in pages.enumerated() {
             try autoreleasepool {
                 try PDFProcessor.check(progress)
-                let image = try process(Imaging.decode(file, edge: 2800), style: step.style, ink: step.tool == .ink)
-                let url = folder.appending(path: "Scan-\(i+1).png")
+                let decoded = try Imaging.decode(file, edge: 2800)
+                let original = step.correctPerspective && step.tool != .ink
+                    ? try PerspectiveCorrection.correct(decoded, number: i + 1) : decoded
+                let image = try process(original, style: step.style, ink: step.tool == .ink)
+                let url = try DocumentDisk.available(folder, "Scan-\(i+1)", "png")
                 guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: url) else { throw DocumentIssue.write }
+                outputs.append(url)
+                try DocumentDisk.verify(url)
                 progress.completedUnitCount += 1
-                return url
             }
         }
+        try PDFProcessor.check(progress)
+        complete = true
+        return outputs
     }
-    static func cards(_ files: [URL], step: DocumentStep, folder: URL) throws -> [URL] {
-        guard files.count == 2 else {
+
+    // Render privately, then move without replacing any existing destination.
+    // Only a successful move gives this attempt ownership for rollback.
+    static func stagedOutputs(in folder: URL, progress: Progress, write: (URL) throws -> [URL]) throws -> [URL] {
+        try PDFProcessor.check(progress)
+        let stage = try DocumentDisk.directory(folder.appending(path: UUID().uuidString))
+        defer { DocumentDisk.clean(stage) }
+        let files = try write(stage)
+        var outputs = [URL]()
+        do {
+            for file in files {
+                try PDFProcessor.check(progress)
+                guard file.deletingLastPathComponent().path == stage.path else { throw DocumentIssue.invalid }
+                let url = try DocumentDisk.available(folder, file.stem, file.pathExtension)
+                try DocumentDisk.fm.moveItem(at: file, to: url)
+                outputs.append(url)
+            }
+            try PDFProcessor.check(progress)
+            return outputs
+        } catch {
+            outputs.forEach(DocumentDisk.clean)
+            throw error
+        }
+    }
+
+    static func cards(_ files: [URL], step: DocumentStep, folder: URL,
+                      progress: Progress = Progress(totalUnitCount: 1)) throws -> [URL] {
+        let pages = try ImageFileSource.documentPages(files, limit: 2)
+        guard pages.count == 2 else {
             throw DocumentIssue("请分别选择正面和背面两张已裁边的照片。", "Choose exactly two cropped photos, front then back.")
         }
-        let images = try files.map { try Imaging.decode($0, edge: 1600) }
+        let images = try pages.map { try Imaging.decode($0, edge: 1600) }
         let paper = CGSize(width: 595.28, height: 841.89)
         let factor = 72 / 25.4 * step.mark.scale
         let size = CGSize(width: 85.60 * factor, height: 53.98 * factor)
@@ -87,17 +125,22 @@ enum PhotoEngine {
                 step.mark.draw(step.text, in: rect, context: c)
             }
         }
-        let pdf = folder.appending(path: "A4.pdf")
-        let png = folder.appending(path: "A4.png")
-        try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: paper)).writePDF(to: pdf) { ctx in
-            ctx.beginPage()
-            paint(ctx.cgContext)
+        return try stagedOutputs(in: folder, progress: progress) { stage in
+            let pdf = stage.appending(path: "A4.pdf")
+            let png = stage.appending(path: "A4.png")
+            try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: paper)).writePDF(to: pdf) { ctx in
+                ctx.beginPage()
+                paint(ctx.cgContext)
+            }
+            try DocumentDisk.verify(pdf, pages: 1)
+            try PDFProcessor.check(progress)
+            let image = Imaging.canvas(CGSize(width: 1786, height: 2526)) { c in
+                c.scaleBy(x: 3, y: 3)
+                paint(c)
+            }
+            guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: png) else { throw DocumentIssue.write }
+            try DocumentDisk.verify(png)
+            return [pdf, png]
         }
-        let image = Imaging.canvas(CGSize(width: 1786, height: 2526)) { c in
-            c.scaleBy(x: 3, y: 3)
-            paint(c)
-        }
-        guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: png) else { throw DocumentIssue.write }
-        return [pdf, png]
     }
 }
