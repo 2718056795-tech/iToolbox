@@ -509,8 +509,11 @@
             let content = try XCTUnwrap(PDFWordLines.read(firstPage, points: paper.size))
             // Diagnostic geometry belongs only to this synthetic fixture.
             // Keep the actual Word export below as the acceptance criterion.
-            let boxes = (0..<firstPage.numberOfCharacters).map { NSStringFromCGRect(firstPage.characterBounds(at: $0)) }
-            let lines = content.map { "\($0.text) \(NSStringFromCGRect($0.rect)) \($0.fontSize)" }
+            func describe(_ rect: CGRect) -> String {
+                "{\(rect.origin.x), \(rect.origin.y), \(rect.size.width), \(rect.size.height)}"
+            }
+            let boxes = (0..<firstPage.numberOfCharacters).map { describe(firstPage.characterBounds(at: $0)) }
+            let lines = content.map { "\($0.text) \(describe($0.rect)) \($0.fontSize)" }
             keep(Data((boxes + lines).joined(separator: "\n").utf8), "graphics-geometry.txt")
             let export = try await run(.init(tool: .word, wordMode: .mixed), [input])
             let file = try XCTUnwrap(export.files.first)
