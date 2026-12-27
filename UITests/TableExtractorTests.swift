@@ -55,9 +55,16 @@ final class TableExtractorTests: XCTestCase {
         let menuSelection = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH '输出格式' AND (value == 'CSV' OR label CONTAINS 'CSV')")).firstMatch
         if tabs {
+            XCTAssertTrue(csv.waitForExistence(timeout: 5) && csv.isHittable)
             csv.tap()
-            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: csv)
-            wait(for: [selected], timeout: 8)
+            let chosen = NSPredicate(format: "isSelected == true")
+            // The review sheet can still be settling when the format control appears.
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: csv)],
+                              timeout: 4) != .completed {
+                XCTAssertTrue(csv.isHittable)
+                csv.tap()
+            }
+            wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: csv)], timeout: 8)
         } else {
             let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '输出格式' OR label == 'XLSX'")).firstMatch
             XCTAssertTrue(menu.waitForExistence(timeout: 5))

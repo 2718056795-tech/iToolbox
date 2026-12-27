@@ -24,8 +24,11 @@ final class NotesTests: XCTestCase {
         XCTAssertTrue(documents.isHittable && subtitles.isHittable)
         XCTAssertTrue(documents.isSelected)
         let center = CGVector(dx: 0.5, dy: 0.5)
+        // The system segmented control commits the new choice when the drag
+        // ends on the destination segment. A short lift can leave 文档 selected.
         documents.coordinate(withNormalizedOffset: center).press(
-            forDuration: 0.1, thenDragTo: subtitles.coordinate(withNormalizedOffset: center))
+            forDuration: 0.2, thenDragTo: subtitles.coordinate(withNormalizedOffset: center),
+            withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(app.buttons["选择字幕"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(subtitles.isSelected)
         XCTAssertFalse(documents.isSelected)
