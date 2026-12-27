@@ -12,7 +12,10 @@ struct WordQualityReport: Equatable, Sendable {
     var overflowWarnings: [String] = []
 
     mutating func add(_ page: WordPage) throws {
-        let layout = try WordLayout(page)
+        add(page, layout: try WordLayout(page))
+    }
+
+    mutating func add(_ page: WordPage, layout: WordLayout) {
         pages += 1
         nativeImages += page.graphics.count
         vectorShapes += page.shapes.count
@@ -21,7 +24,11 @@ struct WordQualityReport: Equatable, Sendable {
         var tableCount = 0
         while index < layout.rows.count {
             let row = layout.rows[index]
-            if row.cells.count == 1 {
+            if let pair = layout.stackedValue(at: index) {
+                tableCount += 1
+                paragraphs += 3
+                index = pair.end
+            } else if row.cells.count == 1 {
                 if row.cells[0].runs.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
                     paragraphs += 1
                 }

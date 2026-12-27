@@ -72,6 +72,12 @@ final class NotesSession: ObservableObject {
     @Published var title = ""
     @Published var message: String?
     @Published var importIssue: String?
+    // DocumentImport clears the route before delivery, including when it
+    // hands off to the folder browser. Keep the request valid until consumed.
+    @Published var picking: ImportRoute? {
+        didSet { if let picking { importID = picking.id } }
+    }
+    private(set) var importID = UUID()
     @Published var share: NoteExport?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
@@ -80,8 +86,25 @@ final class NotesSession: ObservableObject {
     private var task: Task<Void, Never>?
     var busy: Bool { !status.isEmpty }
 
+    func invalidateImport() {
+        importID = UUID()
+        picking = nil
+    }
+
+    func acceptsImport(_ id: UUID) -> Bool {
+        id == importID && !busy && title.isEmpty && draft.isEmpty && unfinished == nil
+    }
+
+    func startTextNote() {
+        guard !busy else { return }
+        invalidateImport()
+        importIssue = nil
+        title = "文字笔记"
+    }
+
     func clear() {
         guard !busy else { return }
+        invalidateImport()
         voiceSource = nil
         unfinished = nil
         title = ""
@@ -105,6 +128,7 @@ final class NotesSession: ObservableObject {
 
     func run(_ label: String, action: @escaping @MainActor (Progress) async throws -> Void) {
         guard !busy else { return }
+        invalidateImport()
         let tracker = Progress(totalUnitCount: -1)
         status = label
         progress = tracker
@@ -121,7 +145,8 @@ final class NotesSession: ObservableObject {
         }
     }
 
-    func importFile(_ item: ImportItem, reference: URL?, locale: Locale) {
+    func importFile(_ item: ImportItem, request: UUID, reference: URL?, locale: Locale) {
+        guard acceptsImport(request) else { return }
         run("正在处理文件…") { [self] tracker in
             do {
                 let folder = try MediaFolder()
@@ -299,6 +324,8 @@ final class NotesSession: ObservableObject {
     }
 
     func cancel() {
+        // A full-screen picker can also hide the workspace. Its host owns
+        // pending requests until a new source is chosen or it is dismantled.
         guard let task, !isCancelling else { return }
         isCancelling = true
         task.cancel()

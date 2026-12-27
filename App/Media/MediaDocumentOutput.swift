@@ -71,7 +71,10 @@ struct MediaDocumentOutput: View {
             }
             .accessibilityIdentifier("media-share")
             if batch.stored {
-                Label(tr("已存入本地副本", "Saved in Local Copies"), systemImage: "checkmark")
+                let receipt = tr("已存入本地副本", "Saved in Local Copies")
+                Label(receipt, systemImage: "checkmark")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(receipt)
                     .accessibilityIdentifier(images ? "pdf-images-stored" : "media-pdf-stored")
             } else {
                 Button {
@@ -136,8 +139,11 @@ struct MediaDocumentOutput: View {
 
     @ViewBuilder private var photos: some View {
         if photosSaved {
-            MediaSuccessLabel(tr("已保存 \(batch.files.count) 张图片到相册",
-                                 batch.files.count == 1 ? "1 image saved to Photos" : "\(batch.files.count) images saved to Photos"))
+            let receipt = tr("已保存 \(batch.files.count) 张图片到相册",
+                             batch.files.count == 1 ? "1 image saved to Photos" : "\(batch.files.count) images saved to Photos")
+            MediaSuccessLabel(receipt)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(receipt)
                 .accessibilityIdentifier("images-saved")
         } else if access != .available {
             PhotoAccessHelp(access: access)

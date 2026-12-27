@@ -1,6 +1,7 @@
 import CoreImage
 import PDFKit
 import UIKit
+import Vision
 import XCTest
 
 @testable import iToolbox
@@ -24,6 +25,53 @@ final class BarcodeReaderTests: XCTestCase {
         }
     }
 
+    func testFailedVisionUsesRealQRAndCode128PixelsInReadingOrder() throws {
+        let qr = try mark("QR-local-917", qr: true)
+        let line = try mark("BOX-001234567890", qr: false)
+        let size = CGSize(width: max(qr.size.width, line.size.width), height: qr.size.height + line.size.height * 2)
+        let sheet = Imaging.canvas(size) { context in
+            context.interpolationQuality = .none
+            qr.draw(at: .zero)
+            line.draw(at: CGPoint(x: 0, y: qr.size.height))
+            line.draw(at: CGPoint(x: 0, y: qr.size.height + line.size.height))
+        }
+        let result = try BarcodeReader.detect(XCTUnwrap(sheet.cgImage), progress: Progress(totalUnitCount: 1)) { _, _ in
+            throw DocumentIssue.invalid
+        }
+        XCTAssertTrue(result.requestFailed)
+        XCTAssertTrue(result.usedFallback)
+        XCTAssertEqual(result.codes.map(\.format), ["QR", "Code 128", "Code 128"])
+        XCTAssertEqual(result.codes.map(\.payload), ["QR-local-917", "BOX-001234567890", "BOX-001234567890"])
+        XCTAssertEqual(result.unreadable, 0)
+    }
+
+    func testEmptyVisionRetriesPixelsAndDistinguishesFailedRequestsFromBlank() throws {
+        let progress = Progress(totalUnitCount: 1)
+        let qr = try XCTUnwrap(mark("QR-EMPTY-012", qr: true, border: 80).cgImage)
+        let recovered = try BarcodeReader.detect(qr, progress: progress) { _, _ in [] }
+        XCTAssertTrue(recovered.usedFallback)
+        XCTAssertFalse(recovered.requestFailed)
+        XCTAssertEqual(recovered.codes.map(\.payload), ["QR-EMPTY-012"])
+
+        let blank = try XCTUnwrap(Imaging.canvas(CGSize(width: 320, height: 240)) { _ in }.cgImage)
+        let empty = try BarcodeReader.detect(blank, progress: progress) { _, _ in [] }
+        XCTAssertTrue(empty.codes.isEmpty)
+        XCTAssertFalse(empty.requestFailed)
+        XCTAssertEqual(empty.unreadable, 0)
+        var calls = 0
+        let failed = try BarcodeReader.detect(blank, progress: progress) { _, _ in
+            calls += 1
+            if calls == 1 { throw DocumentIssue.invalid }
+            return []
+        }
+        XCTAssertTrue(failed.codes.isEmpty)
+        XCTAssertTrue(failed.requestFailed)
+        XCTAssertFalse(failed.usedFallback)
+        XCTAssertThrowsError(try BarcodeReader.detect(qr, progress: progress) { _, _ in
+            throw CancellationError()
+        }) { XCTAssertTrue($0 is CancellationError) }
+    }
+
     func testPickerSizedQRAndCode128ReadFromPNGFiles() throws {
         // Match the picker fixture's quiet zone. Supply just pixels to the
         // reader and require the actual payload, format and sheet order.
@@ -37,6 +85,45 @@ final class BarcodeReaderTests: XCTestCase {
         XCTAssertEqual(report.sheets.map { $0.codes.map(\.payload) }, [["ITB-QR-00042"], ["BOX-30751"]])
         XCTAssertEqual(report.sheets.map { $0.codes.map(\.format) }, [["QR"], ["Code 128"]])
         XCTAssertEqual(report.sheets.map(\.unreadable), [0, 0])
+    }
+
+    func testRepeatedCode128ScanlinesStayDistinctAcrossPhysicalLabels() throws {
+        let label = try mark("BOX-30751", qr: false)
+        let size = label.size
+        let sheet = Imaging.canvas(CGSize(width: size.width, height: 2 * size.height)) { context in
+            context.interpolationQuality = .none
+            label.draw(at: .zero)
+            label.draw(at: CGPoint(x: 0, y: size.height))
+        }
+        let code = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "BOX-30751", data: nil))
+        func scans(_ count: Int, top: CGFloat) -> [BarcodeReport.Reading] {
+            (0..<count).map { i in
+                let y = top + 96 + (CGFloat(i) + 0.5) * (size.height - 192) / CGFloat(count)
+                let bounds = CGRect(x: 96, y: y, width: size.width - 192, height: 1)
+                return BarcodeReport.Reading(code: code, bounds: bounds)
+            }
+        }
+        // Reproduce both CI multiplicities even when the current Vision
+        // revision emits just one full-height box or falls back to pixels.
+        let first = scans(15, top: 0)
+        let both = first + scans(5, top: size.height)
+        let progress = Progress(totalUnitCount: 1)
+        XCTAssertEqual(try BarcodeReader.physicalCodes(first, in: XCTUnwrap(label.cgImage), progress: progress), [code])
+        let raster = try XCTUnwrap(sheet.cgImage)
+        XCTAssertEqual(try BarcodeReader.physicalCodes(both, in: raster, progress: progress), [code, code])
+        progress.cancel()
+        XCTAssertThrowsError(try BarcodeReader.physicalCodes(both, in: raster, progress: progress)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+
+        let file = root.appending(path: "two-labels.png")
+        try XCTUnwrap(sheet.pngData()).write(to: file)
+        let result = try BarcodeReader.run([file], in: root, progress: Progress(totalUnitCount: 1))
+        let report = try XCTUnwrap(result.barcodes)
+        XCTAssertEqual(report.sheets.map(\.codes), [[code, code]])
+        XCTAssertEqual(report.sheets.map(\.unreadable), [0])
+        let saved = try String(contentsOf: XCTUnwrap(result.files.first), encoding: .utf8)
+        XCTAssertEqual(saved.components(separatedBy: "\n").filter { $0 == code.payload }.count, 2)
     }
 
     func testQRAndLinearBarcodeInImageAndMultipagePDF() async throws {

@@ -2,6 +2,93 @@ import XCTest
 @testable import ToolboxCore
 
 final class BarcodeReportTests: XCTestCase {
+    private typealias Reading = BarcodeReport.Reading
+
+    // Independently specified Code 128 B "A", including checksum and quiet zones.
+    private var stripe: [UInt8] {
+        var row = [UInt8](repeating: 255, count: 30)
+        for (i, n) in "2112141113231311232331112".compactMap(\.wholeNumberValue).enumerated() {
+            row += repeatElement(i.isMultiple(of: 2) ? 0 : 255, count: 3 * n)
+        }
+        return row + [UInt8](repeating: 255, count: 30)
+    }
+
+    func testRepeatedScanlinesKeepSeparatePhysicalLabelsAndReadingOrder() throws {
+        let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
+        let qr = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: "A", data: nil))
+        let row = stripe, white = [UInt8](repeating: 255, count: row.count)
+        // Two labels side by side, then a third just one white row below.
+        let rows = Array(repeating: row + row, count: 30) + [white + white]
+            + Array(repeating: row + white, count: 30)
+        let pixels = Array(rows.joined())
+        func scans(_ x: Int, _ y: Int, _ count: Int) -> [Reading] {
+            (0..<count).map { i in
+                Reading(code: a, bounds: CGRect(x: x + 30, y: y + i * 2, width: row.count - 60, height: 1))
+            }
+        }
+        let marker = Reading(code: qr, bounds: CGRect(x: 10, y: 20, width: 10, height: 10))
+        let readings = scans(0, 0, 15) + scans(row.count, 0, 5) + [marker] + scans(0, 31, 15)
+        var passes = 0
+        let codes = try BarcodeReport.physicalCodes(readings, width: row.count * 2, height: rows.count,
+                                                    pixels: { passes += 1; return pixels }, check: {})
+        XCTAssertEqual(passes, 1)
+        XCTAssertEqual(codes, [a, a, qr, a])
+        let unknown = Array(repeating: Reading(code: a, bounds: .zero), count: 15)
+        XCTAssertEqual(try BarcodeReport.physicalCodes(unknown, width: row.count * 2, height: rows.count,
+                                                       pixels: { pixels }, check: {}), [a, a, a])
+    }
+
+    func testOverlappingVisionHitsWithDifferentExtentsWithoutPixelConfirmation() throws {
+        let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
+        let bounds = [CGRect(x: 5, y: 10, width: 70, height: 20),
+                      CGRect(x: 7, y: 11, width: 65, height: 2),
+                      CGRect(x: 7, y: 44, width: 65, height: 2)]
+        let readings = bounds.map { Reading(code: a, bounds: $0) }
+        XCTAssertEqual(try BarcodeReport.physicalCodes(readings, width: 100, height: 60,
+                                                       pixels: { Array(repeating: 255, count: 6000) }, check: {}), [a, a])
+    }
+
+    func testVerticalScanlinesAndUnverifiedSecondLocation() throws {
+        let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
+        let row = stripe
+        let pixels = row.flatMap { [UInt8](repeating: $0, count: 30) + [UInt8](repeating: 255, count: 40) }
+        let readings = [1, 8, 15, 22, 26, 55].map { x in
+            Reading(code: a, bounds: CGRect(x: x, y: 30, width: 1, height: row.count - 60))
+        }
+        // Only the first location is confirmed by the independent decoder.
+        // A Vision hit at a different location cannot silently disappear.
+        XCTAssertEqual(try BarcodeReport.physicalCodes(readings, width: 70, height: row.count,
+                                                       pixels: { pixels }, check: {}), [a, a])
+        let light = pixels.map { $0 == 0 ? UInt8(155) : UInt8(235) }
+        XCTAssertEqual(try BarcodeReport.physicalCodes(readings, width: 70, height: row.count,
+                                                       pixels: { light }, check: {}), [a, a])
+    }
+
+    func testLocationChecksAreBoundedAndCancellableBeforeDeduplication() throws {
+        let a = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: "A", data: nil))
+        let first = Reading(code: a, bounds: CGRect(x: 10, y: 10, width: 80, height: 30))
+        let second = Reading(code: a, bounds: first.bounds.offsetBy(dx: 2, dy: 1))
+        let third = Reading(code: a, bounds: first.bounds.offsetBy(dx: 0, dy: 32))
+        let blank = [UInt8](repeating: 255, count: 100 * 100)
+        XCTAssertEqual(try BarcodeReport.physicalCodes([first, second, third], width: 100, height: 100,
+                                                       pixels: { blank }, check: {}), [a, a])
+        var checks = 0
+        XCTAssertThrowsError(try BarcodeReport.physicalCodes([first, second], width: 100, height: 100,
+                                                             pixels: { blank }, check: {
+            checks += 1
+            if checks == 5 { throw CancellationError() }
+        })) { XCTAssertTrue($0 is CancellationError) }
+        let large = try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: String(repeating: "1",
+                                                   count: BarcodeReport.maxBytes / 2 + 1), data: nil))
+        for batch in [Array(repeating: first, count: BarcodeReport.maxCodes + 1),
+                      Array(repeating: Reading(code: large, bounds: first.bounds), count: 2)] {
+            XCTAssertThrowsError(try BarcodeReport.physicalCodes(batch, width: 100, height: 100,
+                                                                 pixels: { XCTFail(); return blank }, check: {})) {
+                XCTAssertTrue($0 is BarcodeReport.Limit)
+            }
+        }
+    }
+
     func testOrderEmptySheetsAndRepeatedValuesSurviveUTF8RoundTrip() throws {
         let qr = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: "中文\n00017.25", data: nil))
         let line = try XCTUnwrap(BarcodeReport.Code(format: "EAN-8", text: "01234565", data: nil))

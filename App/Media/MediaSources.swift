@@ -45,7 +45,7 @@ enum MediaSources {
                 let stem = (try? DocumentDisk.safe(proposed.stem)) ?? "Image \(paths.count + 1)"
                 let ext = proposed.pathExtension.lowercased() == copy.url.pathExtension.lowercased()
                     ? proposed.pathExtension : copy.url.pathExtension
-                let target = try DocumentDisk.available(folder, stem, ext, excluding: reserved)
+                let target = try DocumentDisk.available(folder, stem, ext, excluding: reserved, generated: true)
                 try FileManager.default.moveItem(at: copy.url, to: target)
                 reserved.insert(target.lastPathComponent.lowercased())
                 paths.append(target)

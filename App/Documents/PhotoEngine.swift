@@ -77,7 +77,8 @@ enum PhotoEngine {
 
     // Render privately, then move without replacing any existing destination.
     // Only a successful move gives this attempt ownership for rollback.
-    static func stagedOutputs(in folder: URL, progress: Progress, write: (URL) throws -> [URL]) throws -> [URL] {
+    static func stagedOutputs(in folder: URL, progress: Progress, excluding names: Set<String> = [],
+                              write: (URL) throws -> [URL]) throws -> [URL] {
         try PDFProcessor.check(progress)
         let stage = try DocumentDisk.directory(folder.appending(path: UUID().uuidString))
         defer { DocumentDisk.clean(stage) }
@@ -87,7 +88,7 @@ enum PhotoEngine {
             for file in files {
                 try PDFProcessor.check(progress)
                 guard file.deletingLastPathComponent().path == stage.path else { throw DocumentIssue.invalid }
-                let url = try DocumentDisk.available(folder, file.stem, file.pathExtension)
+                let url = try DocumentDisk.available(folder, file.stem, file.pathExtension, excluding: names, generated: true)
                 try DocumentDisk.fm.moveItem(at: file, to: url)
                 outputs.append(url)
             }

@@ -6,6 +6,25 @@ import XCTest
 @testable import iToolbox
 
 final class MediaHandoffTests: XCTestCase {
+    func testNameChecksCountTheActualExtensionAndSequenceNumber() throws {
+        let word = URL(fileURLWithPath: "/input.docx")
+        let zip = URL(fileURLWithPath: "/output.zip")
+        let base = String(repeating: "表", count: 70)
+        XCTAssertEqual(try DocumentOutputName.base(base, files: [word, zip], start: 999), base)
+        XCTAssertThrowsError(try DocumentOutputName.base(base, files: [zip, word], start: 999))
+        XCTAssertThrowsError(try DocumentOutputName.base(base + "abcde.docx", files: [word]))
+        XCTAssertThrowsError(try DocumentOutputName.base("file", files: [word], start: Int.max))
+    }
+
+    func testTwoLongImageNamesCanBeArrangedWithoutReplacingEitherFile() async throws {
+        let stem = String(repeating: "表", count: 71) + "ab"
+        let first = try image(in: directory(), name: stem + ".PNG", landscape: true)
+        let last = try image(in: directory(), name: stem + ".PNG", landscape: false)
+        let items = ImportItem.documents([first, last], format: .images)
+        let files = try await MediaSources.documents(items, in: directory(), forArrangement: true)
+        XCTAssertEqual(files.map(\.lastPathComponent), [stem + ".PNG", String(repeating: "表", count: 70) + " (2).PNG"])
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, try [first, last].map { try Data(contentsOf: $0) })
+    }
     private func directory() throws -> URL {
         let folder = try DocumentDisk.job()
         addTeardownBlock { DocumentDisk.clean(folder) }

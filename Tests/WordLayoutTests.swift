@@ -138,6 +138,27 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path), [])
     }
 
+    func testStackedLabelNeedsTwoAlignedCaptionsAndAnIndependentNumericValue() throws {
+        func layout(_ label: String, x: CGFloat = 395, y: CGFloat = 107) throws -> WordLayout {
+            let page = WordPage(points: portrait, lines: [
+                line("金额", 30, 100), line("010.80", x, y), line(label, 30, 114)
+            ], graphics: [])
+            return try WordLayout(page)
+        }
+        for y: CGFloat in [105, 107, 109] {
+            let page = try layout("Amount", y: y)
+            let pair = try XCTUnwrap(page.stackedValue(at: 0), "Offset \(y)")
+            XCTAssertEqual(pair.end, page.rows.count)
+            XCTAssertEqual(pair.amount.runs[0].text, "010.80")
+            XCTAssertEqual(pair.upper.runs[0].text, "金额")
+            XCTAssertEqual(pair.lower.runs[0].text, "Amount")
+        }
+        for page in [try layout("合计"), try layout("123"), try layout("Amount", x: 36),
+                     try layout("Amount", y: 120)] {
+            XCTAssertNil(page.stackedValue(at: 0))
+        }
+    }
+
     func testBilingualLabelsKeepReadableSizeAmountsAndFooter() throws {
         let url = try destination()
         func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
@@ -152,8 +173,17 @@ final class WordLayoutTests: XCTestCase {
             fragment("(17.25)", x: 500, y: 160, width: 50, height: 12, size: 10),
             fragment("請求書", x: 40, y: 760, width: 48, height: 12, size: 10)
         ], graphics: [])
-        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let report = try WordDocument.write(to: url, cumulative: WordQualityReport()) { try $0.append(mixed: page) }
         let doc = try xml(Data(contentsOf: url))
+        XCTAssertEqual(report.tables, doc.components(separatedBy: "<w:tbl>").count - 1)
+        XCTAssertEqual(report.tables, 1)
+        XCTAssertEqual(report.editableParagraphs, 5)
+        let second = try destination()
+        let combined = try WordDocument.write(to: second, cumulative: report) { try $0.append(mixed: page) }
+        XCTAssertEqual(combined.pages, 2)
+        XCTAssertEqual(combined.tables, 2)
+        XCTAssertEqual(combined.editableParagraphs, 10)
+        XCTAssertEqual(try xml(Data(contentsOf: second)), doc)
         XCTAssertTrue(doc.contains("金额"))
         XCTAssertTrue(doc.contains("Amount"))
         XCTAssertTrue(doc.contains("1,250.00"))
@@ -166,7 +196,12 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertEqual(doc.components(separatedBy: "Amount").count - 1, 1)
         // 8 pt labels must not collapse to half size (8 half-points).
         XCTAssertFalse(doc.contains(#"<w:sz w:val="8"/>"#))
-        XCTAssertTrue(doc.contains(#"<w:sz w:val="16"/>"#) || doc.contains(#"<w:sz w:val="12"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:vMerge w:val="restart"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:vMerge w:val="continue"/>"#))
+        XCTAssertTrue(doc.contains(#"<w:vAlign w:val="center"/>"#))
+        XCTAssertEqual(doc.components(separatedBy: #"<w:sz w:val="16"/>"#).count, 3)
+        XCTAssertFalse(doc.contains(#"<w:sz w:val="12"/>"#))
+        XCTAssertFalse(doc.contains(#"<w:sz w:val="15"/>"#))
         XCTAssertTrue(doc.contains(#"<w:jc w:val="right"/>"#))
         var rest = doc[...]
         for token in ["金额", "1,250.00", "Amount", "00125", "(17.25)"] {

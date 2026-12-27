@@ -45,7 +45,7 @@ proof.mkdir()
 required = {"iToolbox-Dark-" + name for name in ("Files", "Tools", "PDFTools", "Share")}
 required.update("iToolbox-Workshop-" + name for name in (
     "Home", "PDF", "Order", "Preview", "Saved", "SavedBatch", "Flows", "WordOptions",
-    "Word", "WordSource", "Codes", "Difference", "Layout", "Sheet", "Library", "LibrarySearch", "Reopened"))
+    "Word", "WordBeforeSaving", "WordSource", "Codes", "Difference", "Layout", "Sheet", "Library", "LibrarySearch", "Reopened"))
 for test in json.loads((root/"manifest.json").read_text()):
     for item in test["attachments"]:
         if item["exportedFileName"].lower().endswith((".png", ".jpeg", ".jpg")):

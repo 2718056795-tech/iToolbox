@@ -122,6 +122,23 @@ final class WordSectionTests: XCTestCase {
         XCTAssertEqual(widths, [edges[3]] + (3..<7).map { edges[$0 + 1] - edges[$0] })
     }
 
+    func testShortLabelAfterLogoPreservesItsHorizontalOffset() throws {
+        let url = destination()
+        let page = WordPage(points: CGSize(width: 595, height: 842), lines: [
+            line("OFFSET", 140, 48, 78), line("CENTERED", 258, 140, 79),
+            line("RIGHTSIDE", 365, 240, 84)
+        ], graphics: [])
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let paragraphs = try xml(Data(contentsOf: url)).components(separatedBy: "<w:p>")
+        for (name, indent) in [("OFFSET", 2800), ("RIGHTSIDE", 7300)] {
+            let p = try XCTUnwrap(paragraphs.first { $0.contains(name) })
+            XCTAssertTrue(p.contains("<w:ind w:left=\"\(indent)\"/>"))
+            XCTAssertTrue(p.contains(#"<w:jc w:val="left"/>"#))
+        }
+        let centered = try XCTUnwrap(paragraphs.first { $0.contains("CENTERED") })
+        XCTAssertTrue(centered.contains(#"<w:jc w:val="center"/>"#))
+    }
+
     func testOnlyAdjacentHeadingSpansTableAndWideCenteredTitleStaysCentered() throws {
         let url = destination()
         try WordDocument.write(to: url) { writer in

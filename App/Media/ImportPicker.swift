@@ -43,17 +43,35 @@ enum ImportTrace {
     }
 }
 
-private enum PickerChoice {
+fileprivate enum PickerChoice {
     case cancelled, files([ImportItem]), folder(FilteredFolder), invalid(String)
 }
 
 /// This host stays in the tool's view tree. In particular, the picker's weak
 /// delegate must still exist if UIKit dismisses Files before returning URLs.
-private struct ImportPicker: UIViewControllerRepresentable {
+struct ImportPicker: UIViewControllerRepresentable {
     let route: ImportRoute?
     let format: ImportFormat
     let multiple: Bool
-    let finish: (PickerChoice) -> Void
+    private let finish: (PickerChoice) -> Void
+
+    fileprivate init(route current: Binding<ImportRoute?>, format: ImportFormat, multiple: Bool,
+                     finish: @escaping (PickerChoice) -> Void) {
+        let request = current.wrappedValue
+        route = request
+        self.format = format
+        self.multiple = multiple
+        self.finish = { choice in
+            // SwiftUI may not yet have updated Host, or a folder transition
+            // may have deferred this completion past a second request.
+            guard let request, current.wrappedValue?.id == request.id else {
+                ImportTrace.mark("stale-delivery")
+                return
+            }
+            current.wrappedValue = nil
+            finish(choice)
+        }
+    }
 
     func makeUIViewController(context: Context) -> Host { Host() }
 
@@ -91,7 +109,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
         private var configuration: ImportPicker?
         private var callback: RequestDelegate?
         private var active: UIDocumentPickerViewController?
-        private var handingOffFolder = false
+        private var handingOffFolder: UUID?
         private var transfer = PickerTransfer()
         private var presentAttempts = 0
 
@@ -111,7 +129,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
             // Files can be displayed out of process with a nil presentingViewController
             // and no local window. Never expire the delegate based on either.
             // A new user tap can replace a request whose service exited silently.
-            guard configuration?.route?.id != request.route?.id, !handingOffFolder else { return }
+            guard let id = request.route?.id, configuration?.route?.id != id, handingOffFolder != id else { return }
             if active != nil { invalidate() }
             configuration = request
             presentAttempts = 0
@@ -132,7 +150,7 @@ private struct ImportPicker: UIViewControllerRepresentable {
         }
 
         private func presentIfReady() {
-            guard let configuration, active == nil, let route = configuration.route else { return }
+            guard handingOffFolder == nil, let configuration, active == nil, let route = configuration.route else { return }
             guard var presenter = viewIfLoaded?.window?.rootViewController else {
                 retryPresent()
                 return
@@ -230,16 +248,19 @@ private struct ImportPicker: UIViewControllerRepresentable {
         }
 
         private func finish(_ choice: PickerChoice) {
-            guard let completion = configuration?.finish else { return }
+            guard let configuration, let id = configuration.route?.id else { return }
+            let completion = configuration.finish
             let picker = active
             invalidate()
             // Files go straight to the session. Only another modal (the
             // filtered folder list) needs to wait for the transition to end.
             if case .folder = choice, let picker {
-                handingOffFolder = true
+                handingOffFolder = id
                 let show = { [weak self] in
-                    self?.handingOffFolder = false
+                    self?.handingOffFolder = nil
                     completion(choice)
+                    // A replacement may already have reached the host during dismissal.
+                    self?.presentIfReady()
                 }
                 if picker.isBeingDismissed, let transition = picker.transitionCoordinator,
                    transition.animate(alongsideTransition: nil, completion: { _ in show() }) {
@@ -266,7 +287,12 @@ struct DocumentImport: ViewModifier {
     let multiple: Bool
     @Binding var issue: String?
     let receive: ([ImportItem]) -> Void
-    @State private var listing: FilteredFolder?
+    private struct Listing: Identifiable {
+        let folder: FilteredFolder
+        let receive: ([ImportItem]) -> Void
+        var id: UUID { folder.id }
+    }
+    @State private var listing: Listing?
     @State private var pendingModel: ImportItem?
     @State private var currentFolder: FilteredFolder?
 
@@ -276,38 +302,39 @@ struct DocumentImport: ViewModifier {
         route?.isFolder == true && format.reusesFolder && currentFolder != nil
     }
 
+    var picker: ImportPicker {
+        ImportPicker(route: reuseFolder ? .constant(nil) : $route, format: format, multiple: multiple) { choice in
+            switch choice {
+            case .folder(let folder):
+                if format.reusesFolder { currentFolder = folder }
+                listing = Listing(folder: folder, receive: receive)
+            case .files(let files):
+                ImportTrace.mark("receive")
+                receive(files)
+            case .invalid(let reason): issue = reason
+            case .cancelled: break
+            }
+        }
+    }
+
     func body(content: Content) -> some View {
         content
-            .background {
-                ImportPicker(route: reuseFolder ? nil : route, format: format, multiple: multiple) { choice in
-                    route = nil
-                    switch choice {
-                    case .folder(let folder):
-                        if format.reusesFolder { currentFolder = folder }
-                        listing = folder
-                    case .files(let files):
-                        ImportTrace.mark("receive")
-                        receive(files)
-                    case .invalid(let reason): issue = reason
-                    case .cancelled: break
-                    }
-                }
-                .frame(width: 0, height: 0)
-            }
-            .onChange(of: route?.id) {
-                guard reuseFolder, let currentFolder else { return }
+            .background { picker.frame(width: 0, height: 0) }
+            .onChange(of: route?.id) { _, id in
+                guard let id, id == route?.id, reuseFolder, let currentFolder else { return }
                 route = nil
                 issue = nil
-                listing = currentFolder
+                listing = Listing(folder: currentFolder, receive: receive)
             }
             .sheet(item: $listing, onDismiss: {
                 guard let item = pendingModel else { return }
                 pendingModel = nil
                 receive([item])
-            }) { folder in
+            }) { selection in
+                let folder = selection.folder
                 if format.reusesFolder {
                     FolderBrowser(initial: folder, format: format, multiple: multiple,
-                                  changed: { currentFolder = $0 }, receive: receive)
+                                  changed: { currentFolder = $0 }, receive: selection.receive)
                 } else {
                     FilteredFileList(folder: folder, format: format, multiple: multiple) { urls in
                         let items = ImportItem.documents(urls, format: format, in: folder)
@@ -315,7 +342,7 @@ struct DocumentImport: ViewModifier {
                         if format == .whisperModel, items.count == 1 {
                             pendingModel = items[0]
                         } else {
-                            receive(items)
+                            selection.receive(items)
                         }
                     }
                 }
@@ -346,8 +373,7 @@ private struct FolderBrowser: View {
             if issue != nil { ImportNotice(message: $issue).padding(.horizontal, 16) }
         }
         .background {
-            ImportPicker(route: route, format: format, multiple: false) { choice in
-                route = nil
+            ImportPicker(route: $route, format: format, multiple: false) { choice in
                 switch choice {
                 case .cancelled: break
                 case .invalid(let reason): issue = reason

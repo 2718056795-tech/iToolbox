@@ -100,8 +100,13 @@ enum DocumentOutputName {
             name = String(trimmed.dropLast(ext.count + 1))
         }
         let base = try DocumentDisk.safe(name)
-        if files.count > 1 {
-            _ = try DocumentDisk.safe(base + String(format: "-%03d", start + files.count - 1))
+        guard (1...999_999).contains(start) else { throw DocumentIssue.invalid }
+        // Test the final component, including the extension and each actual
+        // ordinal. A mixed-format batch can have its longest extension first.
+        for (offset, file) in files.enumerated() {
+            let suffix = files.count > 1 ? String(format: "-%03d", start + offset) : ""
+            let ext = file.pathExtension
+            _ = try DocumentDisk.safe(base + suffix + (ext.isEmpty ? "" : "." + ext))
         }
         return base
     }
@@ -130,6 +135,12 @@ struct DocumentNameField: View {
                 Text(tr("按顺序编号", "Numbered in order") + " · \(base)-" + String(format: "%03d", sequenceStart) + "…")
                     .font(.caption).lineLimit(2).truncationMode(.middle)
                     .accessibilityIdentifier("output-sequence")
+            } else if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      (try? DocumentOutputName.base(name, files: files, start: sequenceStart)) == nil {
+                Label(tr("请缩短文件名或移除无效字符。", "Shorten the name or remove invalid characters."),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("output-name-error")
             }
         }
     }

@@ -88,6 +88,57 @@ final class PDFToolIntegrityTests: XCTestCase {
     }
 
     @MainActor
+    func testUndoReleasesUnreachablePDFsButNotActiveHandoffs() async throws {
+        let directory = try DocumentDisk.job()
+        defer { DocumentDisk.clean(directory) }
+        let source = try syntheticPDF(in: directory)
+        let original = try Data(contentsOf: source)
+        let session = PDFSession()
+        let manager = FileManager.default
+        func released(_ copy: URL) async throws {
+            for _ in 0..<100 where manager.fileExists(atPath: copy.path) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(manager.fileExists(atPath: copy.deletingLastPathComponent().path))
+        }
+        for index in 0..<24 {
+            session.add([.picked(source, format: .pdf)])
+            try await finish(session)
+            let copy = try XCTUnwrap(session.book.pages.first?.file)
+            XCTAssertNotEqual(copy, source)
+            if index == 0 { session.prepare(.privacy) }
+            session.edit { $0.undo() }
+            XCTAssertTrue(session.book.pages.isEmpty)
+            XCTAssertFalse(session.book.canUndo)
+            if index == 0 {
+                XCTAssertEqual(session.toolLaunch?.input.url, copy)
+                XCTAssertEqual(try Data(contentsOf: copy), original)
+                session.toolLaunch = nil
+            }
+            try await released(copy)
+        }
+        session.add([.picked(source, format: .pdf), .picked(source, format: .pdf)])
+        try await finish(session)
+        let first = try XCTUnwrap(session.book.pages.first?.file)
+        let last = try XCTUnwrap(session.book.pages.last?.file)
+        XCTAssertNotEqual(first, last)
+        session.edit {
+            try $0.select("1-3")
+            $0.remove()
+            $0.selectAll()
+            for _ in 0..<19 { $0.rotate() }
+        }
+        XCTAssertEqual(try Data(contentsOf: first), original)
+        session.edit { $0.rotate() }
+        try await released(first)
+        XCTAssertEqual(try Data(contentsOf: last), original)
+        XCTAssertTrue(session.canInspectOriginal)
+        session.reset()
+        try await released(last)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+    }
+
+    @MainActor
     func testSelectedOccurrencesReachNumberStampAndDiffInWorkspaceOrder() async throws {
         let directory = try DocumentDisk.job()
         defer { DocumentDisk.clean(directory) }

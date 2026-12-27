@@ -77,6 +77,32 @@ final class OfflineDocuments: XCTestCase {
         XCTAssertTrue(tiny.missed)
         XCTAssertEqual(try Data(contentsOf: a), original)
     }
+    func testBatchFailureAndPrecancelledJobLeaveNoFirstFile() async throws {
+        let original = try await run(.compose, [image("scan")]).files[0]
+        let bytes = try Data(contentsOf: original)
+        let damaged = folder.appending(path: "broken.pdf")
+        try Data("invalid".utf8).write(to: damaged)
+        for tool in [DocumentTool.compress, .split] {
+            for cancel in [false, true] {
+                let destination = try stage()
+                let old = destination.appending(path: "Output-1.pdf")
+                try bytes.write(to: old)
+                let progress = Progress(totalUnitCount: 1)
+                if cancel { progress.cancel() }
+                do {
+                    _ = try await DocumentStep(tool: tool, target: bytes.count)
+                        .run([original, damaged], in: destination, progress: progress)
+                    XCTFail("Incomplete batch was accepted")
+                } catch {
+                    XCTAssertEqual(error is CancellationError, cancel)
+                }
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), ["Output-1.pdf"])
+                XCTAssertEqual(try Data(contentsOf: old), bytes)
+                XCTAssertEqual(try Data(contentsOf: original), bytes)
+            }
+        }
+    }
+
     func testPDFConversionsAndVisualMarks() async throws {
         let pdf = try await run(.compose, [image("p1"), image("p2")])
         let original = try Data(contentsOf: pdf.files[0])

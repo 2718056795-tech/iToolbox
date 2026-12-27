@@ -152,6 +152,8 @@ extension DocumentStep: ProcessingNode {
             return try PrintLayoutEngine.run(files, step: self, in: folder, progress: progress)
         case .barcodes:
             return try BarcodeReader.run(files, in: folder, progress: progress)
+        case .compress:
+            return try PageEngine.compress(files, target: target, in: folder, progress: progress)
         case .word:
             var product = try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress)
             product.baseline = files.count == 1 ? files[0] : nil
@@ -234,10 +236,11 @@ extension DocumentStep: ProcessingNode {
         default:
             var output = [URL]()
             var leaves = [PDFLeaf]()
-            var before = 0
-            var after = 0
-            var misses = 0
+            var stages = [URL]()
+            var completed = false
+            defer { if !completed { stages.forEach(DocumentDisk.clean) } }
             for file in files {
+                try PDFProcessor.check(progress)
                 let pages = try PDFProcessor.inspect(file, name: file.lastPathComponent)
                 if tool == .merge {
                     guard pages.count <= PDFBook.limit - leaves.count else { throw PDFProcessor.Failure.limit }
@@ -245,31 +248,21 @@ extension DocumentStep: ProcessingNode {
                     continue
                 }
                 let part = try DocumentDisk.directory(folder.appending(path: UUID().uuidString))
+                stages.append(part)
                 let mode: PDFOutput
                 switch tool {
                 case .split: mode = .split
                 case .extractText: mode = .text
                 case .searchable: mode = .searchable
-                case .compress: mode = .compressed
                 default: throw DocumentIssue.invalid
                 }
-                var results = try PDFProcessor.export(pages, as: mode, to: part, progress: progress)
-                if tool == .compress {
-                    results[0] = try PageEngine.optimize(file, initial: results[0], target: target, progress: progress)
-                    if target > 0, try results[0].bytes() > target { misses += 1 }
-                }
-                output += results
-                before += try file.bytes()
-                for url in results { after += try url.bytes() }
+                output += try PDFProcessor.export(pages, as: mode, to: part, progress: progress)
             }
+            try PDFProcessor.check(progress)
             if tool == .merge {
                 output = try PDFProcessor.export(leaves, as: .combined, to: folder, progress: progress)
             }
-            if tool == .compress {
-                return DocumentProduct(
-                    files: output, baseline: files.count == 1 ? files[0] : nil, before: before, after: after,
-                    target: target, misses: misses)
-            }
+            completed = true
             return DocumentProduct(files: output)
         }
     }

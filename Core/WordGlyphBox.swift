@@ -3,44 +3,72 @@ import Foundation
 /// PDFKit sometimes reports an empty or page-sized box for a visible glyph.
 /// Mixed Word export uses these checks so one bad box does not discard the page.
 enum WordGlyphBox {
-    /// Some PDFKit releases include synthesized line breaks in page.string
-    /// but not in the array addressed by characterBounds(at:). Require both
-    /// an exact tail deficit and real changes of baseline at the compact
-    /// indices. A single bad final digit is not evidence of a global shift.
-    static func skipsLineBreaks(_ text: String, rotated: Bool = false,
-                                bounds: (Int) -> CGRect) -> Bool {
+    enum Indexing { case indexed, compact, ambiguous }
+
+    /// Some PDFKit releases omit synthesized breaks from characterBounds(at:).
+    /// A wrong offset can put a covered digit on top of ink from the next row.
+    /// Never default to indexed offsets when compact evidence is incomplete.
+    static func indexing(_ text: String, rotated: Bool = false,
+                         bounds: (Int) -> CGRect) -> Indexing {
         let count = text.utf16.count
-        guard count > 2, count <= 32_000, text.last?.isWhitespace == false,
-              bounds(count - 1).isEmpty else { return false }
+        guard count <= 32_000 else { return .ambiguous }
         var compact = 0
-        var starts = [Int]()
+        var boundaries = [(prior: Int, start: Int)]()
+        var breaks = 0
+        var afterBreak = false
+        var indexedLast = -1
+        var compactLast = -1
         for character in text {
             if character.isNewline {
-                if compact > 0, starts.last != compact { starts.append(compact) }
+                breaks += character.utf16.count
+                afterBreak = true
             } else {
+                if !character.isWhitespace {
+                    if afterBreak { boundaries.append((compactLast, compact)) }
+                    afterBreak = false
+                    compactLast = compact
+                    indexedLast = compact + breaks
+                }
                 compact += character.utf16.count
             }
         }
-        guard !starts.isEmpty, compact > 0, compact < count,
-              !bounds(compact - 1).isEmpty,
-              (compact..<count).allSatisfy({ bounds($0).isEmpty }) else { return false }
+        // Terminal whitespace never needs a glyph. Probe the last visible
+        // character, including when the page ends with a synthetic CRLF.
+        guard !boundaries.isEmpty else { return .indexed }
+        func valid(_ box: CGRect) -> Bool {
+            !box.isEmpty && !box.isInfinite && box.midX.isFinite && box.midY.isFinite
+        }
+        if valid(bounds(indexedLast)) {
+            // A trailing space can itself have a box at the indexed offset.
+            return indexedLast >= compact ? .indexed : .ambiguous
+        }
+        guard valid(bounds(compactLast)),
+              (compact..<count).allSatisfy({ bounds($0).isEmpty }) else { return .ambiguous }
         func sameLine(_ a: CGRect, _ b: CGRect) -> Bool {
             let delta = rotated ? abs(a.midX - b.midX) : abs(a.midY - b.midY)
             let height = rotated ? max(a.width, b.width) : max(a.height, b.height)
             return delta <= height * 0.6
         }
-        var transitions = 0
-        for (row, start) in starts.enumerated() {
-            let prior = bounds(start - 1), next = bounds(start)
-            guard !prior.isEmpty, !next.isEmpty, !prior.isInfinite, !next.isInfinite else { continue }
-            let end = row + 1 < starts.count ? starts[row + 1] : compact
-            if start + 1 < end {
-                let neighbor = bounds(start + 1)
-                if !neighbor.isEmpty, !sameLine(next, neighbor) { continue }
+        // Every break must be accounted for, including one-character rows.
+        // PDFKit can also separate two distant cells on the same baseline.
+        for (row, boundary) in boundaries.enumerated() {
+            guard boundary.prior >= 0 else { return .ambiguous }
+            let start = boundary.start
+            let prior = bounds(boundary.prior), next = bounds(start)
+            guard valid(prior), valid(next) else { return .ambiguous }
+            if sameLine(prior, next) {
+                let gap = rotated ? abs(next.midY - prior.midY) - (next.height + prior.height) / 2
+                                  : abs(next.midX - prior.midX) - (next.width + prior.width) / 2
+                let height = rotated ? max(prior.width, next.width) : max(prior.height, next.height)
+                guard gap > height else { return .ambiguous }
             }
-            if !sameLine(prior, next) { transitions += 1 }
+            let last = row + 1 < boundaries.count ? boundaries[row + 1].prior : compactLast
+            if start < last {
+                let neighbor = bounds(start + 1)
+                if !neighbor.isEmpty, !sameLine(next, neighbor) { return .ambiguous }
+            }
         }
-        return transitions * 2 > starts.count
+        return .compact
     }
 
     /// A usable box is finite, non-empty, and no larger than a few ems.

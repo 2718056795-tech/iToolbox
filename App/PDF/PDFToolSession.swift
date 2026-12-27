@@ -65,13 +65,17 @@ final class PDFToolFile: Identifiable, Sendable {
 @MainActor
 final class PDFToolSession: ObservableObject {
     enum Slot { case first, second }
+    private struct Request {
+        let id: UUID
+        let slot: Slot
+    }
     @Published var first: PDFToolFile?
     @Published var second: PDFToolFile?
     @Published var share: PDFToolFile?
     @Published var issue: String?
     @Published var route: ImportRoute?
     @Published private(set) var busy = false
-    private var slot = Slot.first
+    private var pending: Request?
     private var active = UUID()
     private var cancelWork: (() -> Void)?
 
@@ -81,23 +85,39 @@ final class PDFToolSession: ObservableObject {
 
     func pick(_ target: Slot = .first, via route: ImportRoute = .files) {
         guard !busy else { return }
-        slot = target
+        pending = Request(id: route.id, slot: target)
         issue = nil
         self.route = route
     }
 
-    // DocumentImport clears its route before returning a file or showing the
-    // folder list. Keep the destination independently through either handoff.
+    func documentImport(onLoad: @escaping () -> Void = {}) -> DocumentImport {
+        // Capture the original destination even if the folder sheet outlives
+        // its picker. Read the route live so late cancellation cannot clear a replacement.
+        let request = pending
+        return DocumentImport(
+            route: Binding(get: { self.route?.id == request?.id ? self.route : nil },
+                           set: { self.route = $0 }), format: .pdf, multiple: false,
+            issue: Binding(get: { self.issue }, set: { self.issue = $0 }),
+            receive: { self.receive($0, for: request, onLoad: onLoad) })
+    }
+
     func receive(_ items: [ImportItem], onLoad: @escaping () -> Void = {}) {
-        guard !busy else { return }
+        receive(items, for: pending, onLoad: onLoad)
+    }
+
+    // DocumentImport clears its route before returning files. The pending
+    // request remains valid through that handoff and is consumed only once.
+    private func receive(_ items: [ImportItem], for request: Request?, onLoad: @escaping () -> Void) {
+        guard !busy, request?.id == pending?.id else { return }
+        pending = nil
         guard items.count == 1, let item = items.first else {
             issue = tr("请选择一份 PDF。", "Choose one PDF.")
             return
         }
-        let target = slot
+        guard let request else { return }
         run({ try await PDFToolFile.load(item) }) { [weak self] file in
             guard let self else { return }
-            if target == .first { self.first = file } else { self.second = file }
+            if request.slot == .first { self.first = file } else { self.second = file }
             onLoad()
         }
     }
@@ -151,10 +171,7 @@ extension View {
                     .padding(.horizontal).background(.regularMaterial, in: Capsule())
                 }
             }
-            .modifier(DocumentImport(
-                route: Binding(get: { job.route }, set: { job.route = $0 }), format: .pdf, multiple: false,
-                issue: Binding(get: { job.issue }, set: { job.issue = $0 }),
-                receive: { job.receive($0, onLoad: onLoad) }))
+            .modifier(job.documentImport(onLoad: onLoad))
             .sheet(item: Binding(get: { job.share }, set: { job.share = $0 })) { file in
                 MediaShare(files: [file.url])
             }

@@ -98,7 +98,7 @@ private struct PrintButtonAnchor: UIViewRepresentable {
 }
 
 enum PrintActionFailure: Error, Equatable {
-    case unavailable, invalid, restricted, limitedQuality, busy, presentation, printer
+    case unavailable, invalid, restricted, limitedQuality, unverified, busy, presentation, printer
     case screenOnly(Int), unsafePage(Int), interactive
 
     var notice: String {
@@ -107,7 +107,7 @@ enum PrintActionFailure: Error, Equatable {
             return message + "\n" + tr(
                 "请先永久移除敏感内容，再逐页核对扁平化副本。不要直接分享原件。",
                 "Permanently remove sensitive content and check each page of a flattened copy. Avoid sharing the original.")
-        case .restricted, .limitedQuality:
+        case .restricted, .limitedQuality, .unverified:
             return message + "\n" + tr("请向文档所有者索取允许打印的副本。", "Ask the owner for a copy with printing permitted.")
         default:
             return message + "\n" + tr("可通过分享将 PDF 导出到「文件」。若未显示分享按钮，请先保存副本。",
@@ -126,6 +126,9 @@ enum PrintActionFailure: Error, Equatable {
         case .limitedQuality:
             return tr("此 PDF 只允许低清打印，系统打印面板无法保证此限制。",
                       "This PDF permits only low-resolution printing. The print panel cannot enforce that limit.")
+        case .unverified:
+            return tr("无法确认此加密 PDF 是否允许高清打印，已阻止打印。",
+                      "Printing was blocked because high-resolution permission could not be verified for this encrypted PDF.")
         case .screenOnly(let page):
             return tr("第 \(page) 页有只在屏幕上显示的批注。打印时批注可能消失，露出被遮挡的文字。已阻止打印。",
                       "Page \(page) has a screen-only annotation. Printing could expose hidden text. Printing was blocked.")
@@ -163,14 +166,15 @@ struct PrintActionItem: Sendable {
         guard raw.isUnlocked, raw.allowsPrinting else { throw PrintActionFailure.restricted }
         guard pdf.isEncrypted == raw.isEncrypted else { throw PrintActionFailure.restricted }
         if raw.isEncrypted {
-            // Quartz can report high-quality printing even when /P bit 12 is
-            // clear. UIKit cannot cap resolution, so the file bits decide.
-            try checkEncryptedPrinting(raw.accessPermissions, file: try Data(contentsOf: url))
+            try checkPrintPermissions(raw.accessPermissions)
+            // A second Quartz open can overreport high-quality access too.
+            // The public /P declaration can veto a handoff, never authorize it.
+            try checkDeclaredPermissions(try PDFPrintPolicy.inspect(url))
             // UIKit reopens the URL without PDFKit's session. Require the same
             // rights on a fresh open of the exact bytes it will receive.
             guard let snapshot = CGPDFDocument(url as CFURL), snapshot.isEncrypted,
                   snapshot.isUnlocked, snapshot.allowsPrinting else { throw PrintActionFailure.restricted }
-            try checkEncryptedPrinting(snapshot.accessPermissions, file: try Data(contentsOf: url))
+            try checkPrintPermissions(snapshot.accessPermissions)
         }
         guard pdf.pageCount > 0, pdf.pageCount == raw.numberOfPages, let catalog = raw.catalog else {
             throw PrintActionFailure.invalid
@@ -198,31 +202,13 @@ struct PrintActionItem: Sendable {
         guard permissions.contains(.allowsHighQualityPrinting) else { throw PrintActionFailure.limitedQuality }
     }
 
-    /// Last `/P` integer in the file. Encrypted permission bits are not encrypted.
-    static func permissionValue(in data: Data) -> Int32? {
-        guard let text = String(data: data, encoding: .isoLatin1),
-              let regex = try? NSRegularExpression(pattern: #"/P\s+(-?\d+)(?!\s+\d+\s+R)"#) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.matches(in: text, range: range).last,
-              let digits = Range(match.range(at: 1), in: text) else { return nil }
-        return Int32(text[digits])
-    }
-
-    static func checkFilePermissions(_ data: Data) throws {
-        guard let value = permissionValue(in: data) else { throw PrintActionFailure.restricted }
-        let bits = UInt32(bitPattern: value)
-        guard bits & (1 << 2) != 0 else { throw PrintActionFailure.restricted }
-        guard bits & (1 << 11) != 0 else { throw PrintActionFailure.limitedQuality }
-    }
-
-    static func checkEncryptedPrinting(_ permissions: CGPDFAccessPermissions, file: Data) throws {
-        // The file's /P bits decide. Quartz has reported high-quality printing
-        // even when bit 12 is clear, and UIKit cannot cap the print resolution.
-        if !permissions.contains(.allowsLowQualityPrinting),
-           permissionValue(in: file).map({ UInt32(bitPattern: $0) & (1 << 2) == 0 }) ?? true {
-            throw PrintActionFailure.restricted
+    static func checkDeclaredPermissions(_ permission: PDFPrintPolicy) throws {
+        switch permission {
+        case .fullQuality: return
+        case .lowQualityOnly: throw PrintActionFailure.limitedQuality
+        case .denied: throw PrintActionFailure.restricted
+        case .unverified: throw PrintActionFailure.unverified
         }
-        try checkFilePermissions(file)
     }
 
     private static func has(_ dictionary: CGPDFDictionaryRef, _ key: String) -> Bool {

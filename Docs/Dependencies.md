@@ -10,6 +10,10 @@
 |[XcodeGen](https://github.com/yonaskolb/XcodeGen/releases/tag/2.49.1)|2.49.1，MIT|仅构建机使用。[安装脚本](../scripts/install-xcodegen.sh)固定下载并核对 SHA-256。Actions checkout 和 upload-artifact 同样不打入应用|
 |Python 与检查器|仅测试机|openpyxl、pypdf、Pillow、ReportLab、Poppler、DejaVu Sans 用于检查和合成样本。应用不携带这些库或字体文件|
 
+## 第 53 版条码
+
+优先使用 Vision。在没有可读结果时，二维码尝试 Core Image，Code 128 通过本项目的 Swift 扫描线实现读取。条空宽度是 ISO/IEC 15417 的编码常数，解码逻辑由本项目实现。备用读取支持 A、B、C 集与切换、校验位和方向识别，遇到不支持的 FNC 控制码会拒绝该候选。没有引入其他解码库、模型或在线服务。
+
 ## 第 45 版转换核对
 
 [23 个候选项目和使用边界](ConversionResearch.md)。WordDocument 复用原 ExcelWorkbook 的 ZIP 写入逻辑，只生成内部固定部件名和本地关系。Swift 读取器回查正文与校验值。Python 的 python-docx、PyMuPDF、Pillow、NumPy、openpyxl、Tesseract 和桌面 LibreOffice 仅在测试机用于检查文件，不作为 iOS 产品组件分发。测试环境工具的许可证不涵盖将它们嵌入应用。

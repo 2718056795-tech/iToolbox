@@ -13,9 +13,10 @@ struct PDFExport: Identifiable {
 
 // All document reads and writes run off the main actor. Only page references cross back.
 private actor DocumentWorker {
-    func load(_ items: [ImportItem], directory: URL, remaining: Int,
-              progress: Progress) async -> (pages: [PDFLeaf], notice: String?) {
+    func load(_ items: [ImportItem], remaining: Int,
+              progress: Progress) async -> (pages: [PDFLeaf], folders: [URL: MediaFolder], notice: String?) {
         var pages: [PDFLeaf] = []
+        var folders = [URL: MediaFolder]()
         var issues = [String]()
         for item in items {
             if Task.isCancelled || progress.isCancelled { break }
@@ -24,10 +25,11 @@ private actor DocumentWorker {
                 let space = remaining - pages.count
                 guard space > 0 else { throw MediaFailure("工作区已达到 \(PDFBook.limit) 页上限。") }
                 ImportTrace.mark("pdf-copy")
-                let copy = try await item.copy(into: directory)
+                // One lease per original. Removing the first document in a
+                // batch must not keep it on disk for the life of the last.
+                let folder = try MediaFolder()
+                let copy = try await item.copy(into: folder.url)
                 ImportTrace.mark("pdf-inspect")
-                var accepted = false
-                defer { if !accepted { try? FileManager.default.removeItem(at: copy.url) } }
                 let incoming = try PDFProcessor.inspect(copy.url, name: copy.name)
                 guard incoming.count <= space else {
                     throw MediaFailure("共 \(incoming.count) 页，当前还可以添加 \(space) 页。")
@@ -35,7 +37,7 @@ private actor DocumentWorker {
                 try Task.checkCancellation()
                 if progress.isCancelled { throw CancellationError() }
                 pages.append(contentsOf: incoming)
-                accepted = true
+                folders[copy.url] = folder
             } catch {
                 if Task.isCancelled || progress.isCancelled { break }
                 ImportTrace.mark("pdf-error")
@@ -44,12 +46,12 @@ private actor DocumentWorker {
         }
         if Task.isCancelled || progress.isCancelled {
             ImportTrace.mark("pdf-cancel")
-            return (pages, pages.isEmpty ? nil : "已停止导入，保留已验证的 \(pages.count) 页。")
+            return (pages, folders, pages.isEmpty ? nil : "已停止导入，保留已验证的 \(pages.count) 页。")
         }
-        guard !issues.isEmpty else { return (pages, nil) }
+        guard !issues.isEmpty else { return (pages, folders, nil) }
         let result = pages.isEmpty ? "" : "已导入 \(pages.count) 页，跳过 \(issues.count) 份文件。\n"
         let extra = issues.count > 2 ? "\n另有 \(issues.count - 2) 份未导入。" : ""
-        return (pages, result + issues.prefix(2).joined(separator: "\n") + extra)
+        return (pages, folders, result + issues.prefix(2).joined(separator: "\n") + extra)
     }
 
     func write(_ pages: [PDFLeaf], mode: PDFOutput, directory: URL, progress: Progress) throws -> [MediaFile] {
@@ -61,7 +63,7 @@ private actor DocumentWorker {
 
 @MainActor
 final class PDFSession: ObservableObject {
-    @Published var book = PDFBook()
+    @Published private(set) var book = PDFBook()
     @Published var failure: String?
     @Published var importIssue: String?
     @Published var output: PDFExport?
@@ -75,7 +77,8 @@ final class PDFSession: ObservableObject {
         var pages = [UUID]()
     }
 
-    // Keep the original occurrences even after edits, for undo and provenance checks.
+    // Preserve occurrence identities as long as the workspace or undo can
+    // reach them. Presented tools hold their own leases on the same folders.
     private var sources = [URL: Source]()
     private var task: Task<Void, Never>?
     private let worker = DocumentWorker()
@@ -101,18 +104,21 @@ final class PDFSession: ObservableObject {
         }
         importIssue = nil
         run("正在读取 PDF…", importing: true) { [self] in
-            let folder = try MediaFolder()
             let tracker = Progress(totalUnitCount: Int64(items.count))
             if items.count > 1 { progress = tracker }
-            let result = await worker.load(items, directory: folder.url,
-                                           remaining: PDFBook.limit - book.pages.count, progress: tracker)
+            let result = await worker.load(items, remaining: PDFBook.limit - book.pages.count, progress: tracker)
             importIssue = result.notice
             guard !result.pages.isEmpty else { return }
-            try book.append(result.pages)
-            ImportTrace.mark("pdf-ready")
+            var incoming = [URL: Source]()
             for page in result.pages {
-                sources[page.file, default: Source(folder: folder)].pages.append(page.id)
+                guard let folder = result.folders[page.file] else { throw DocumentIssue.invalid }
+                incoming[page.file, default: Source(folder: folder)].pages.append(page.id)
             }
+            let previous = book.retentionGeneration
+            try book.append(result.pages)
+            sources.merge(incoming) { _, added in added }
+            reclaimSources(after: previous)
+            ImportTrace.mark("pdf-ready")
         }
     }
 
@@ -197,8 +203,18 @@ final class PDFSession: ObservableObject {
 
     func edit(_ change: (inout PDFBook) throws -> Void) {
         guard !busy else { return }
+        let previous = book.retentionGeneration
+        defer { reclaimSources(after: previous) }
         do { try change(&book) }
         catch { failure = error.localizedDescription }
+    }
+
+    private func reclaimSources(after previous: UInt64) {
+        guard book.retentionGeneration != previous, !sources.isEmpty else { return }
+        let retained = book.retainedFiles
+        // Releasing a folder removes only our staged copy, never a provider
+        // URL. Any active document action still owns that same folder.
+        sources = sources.filter { retained.contains($0.key) }
     }
 
     private func run(_ title: String, importing: Bool = false, action: @escaping @MainActor () async throws -> Void) {

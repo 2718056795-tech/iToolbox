@@ -1,4 +1,5 @@
 #if targetEnvironment(simulator)
+    import Vision
     import XCTest
 
     extension XCTestCase {
@@ -22,13 +23,107 @@
                            .completed, "无法显示 \(item)", file: file, line: line)
         }
 
+        enum MediaReceipt: String {
+            case pdf = "media-pdf-stored"
+            case images = "pdf-images-stored"
+            case photos = "images-saved"
+        }
+
+        @MainActor func assertPublishedPreview(in app: XCUIApplication,
+                                              file: StaticString = #filePath, line: UInt = #line) {
+            let share = app.buttons["share"].firstMatch
+            XCTAssertTrue(share.waitForExistence(timeout: 20), file: file, line: line)
+            XCTAssertTrue(app.navigationBars["已保存"].firstMatch.waitForExistence(timeout: 8), file: file, line: line)
+            XCTAssertTrue(share.isEnabled && share.isHittable, file: file, line: line)
+        }
+
+        @MainActor func assertSavedMedia(_ names: [String], receipt: MediaReceipt, in app: XCUIApplication,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+            guard let first = names.first else { return XCTFail("没有预期的输出", file: file, line: line) }
+            let preview = mediaPreview(first, in: app)
+            let markers = app.descendants(matching: .any).matching(identifier: receipt.rawValue)
+            let caption = receipt == .photos ? "已保存 \(names.count) 张图片到相册" : "已存入本地副本"
+            let saveID: String
+            switch receipt {
+            case .pdf:
+                // After dismissing the editor, the Form may not have loaded the output yet.
+                revealDocumentItem(preview, in: app, file: file, line: line)
+                saveID = "media-pdf-store"
+            case .images: saveID = "pdf-images-store"
+            case .photos: saveID = "images-save"
+            }
+            // For an in-place save the draft previews can already have the final names.
+            guard markers.firstMatch.waitForExistence(timeout: receipt == .photos ? 35 : 15) else {
+                return XCTFail("未出现保存回执 \(receipt.rawValue)", file: file, line: line)
+            }
+            if receipt != .pdf {
+                revealDocumentItem(preview, in: app, file: file, line: line)
+            }
+            let share = app.buttons["media-share"].firstMatch
+            revealDocumentItem(share, in: app, towardTop: true, file: file, line: line)
+            XCTAssertTrue(share.isEnabled, file: file, line: line)
+            XCTAssertFalse(app.descendants(matching: .any)[saveID].firstMatch.exists, file: file, line: line)
+
+            // A Label may expose the icon and text separately. Only trust the
+            // receipt in this output section, never the first matching text in the app.
+            let screen = app.frame
+            let shareY = share.frame.midY
+            let lower = receipt == .photos ? app.navigationBars.firstMatch.frame.maxY : shareY
+            let upper = receipt == .photos ? shareY : preview.frame.midY
+            func inRow(_ frame: CGRect) -> Bool {
+                !frame.isEmpty && screen.contains(frame) && lower < frame.midY && frame.midY < upper
+            }
+            let visible = markers.allElementsBoundByIndex.filter { inRow($0.frame) }
+            let labeled = visible.contains { $0.label == caption }
+            if !labeled {
+                let icons = visible.filter { $0.elementType == .image }.map { $0.frame.midY }
+                let texts = app.staticTexts.matching(NSPredicate(format: "label == %@", caption))
+                let sameRow = texts.allElementsBoundByIndex.contains { text in
+                    let frame = text.frame
+                    return inRow(frame) && icons.contains { frame.minY <= $0 && $0 <= frame.maxY }
+                }
+                XCTAssertTrue(sameRow, "当前输出行缺少回执「\(caption)」", file: file, line: line)
+            }
+
+            for name in names {
+                let output = mediaPreview(name, in: app)
+                revealDocumentItem(output, in: app, file: file, line: line)
+                XCTAssertTrue(output.isEnabled, name, file: file, line: line)
+                if names.count > 1 {
+                    let single = app.buttons.matching(identifier: "media-share-file")
+                        .matching(NSPredicate(format: "label == %@", "分享 " + name)).firstMatch
+                    revealDocumentItem(single, in: app, file: file, line: line)
+                    XCTAssertTrue(single.isEnabled, name, file: file, line: line)
+                }
+            }
+            XCTAssertEqual(app.buttons.matching(identifier: "media-preview").count, names.count, file: file, line: line)
+        }
+
         @MainActor func mediaPreview(_ filename: String, in app: XCUIApplication) -> XCUIElement {
             app.buttons.matching(identifier: "media-preview")
-                .matching(NSPredicate(format: "label CONTAINS %@", filename)).firstMatch
+                .matching(mediaFilename(filename)).firstMatch
+        }
+
+        func mediaFilename(_ filename: String) -> NSPredicate {
+            // SwiftUI combines the filename with a second, numeric size label.
+            // A source index, a different prefix or a second extension must fail.
+            let name = NSRegularExpression.escapedPattern(for: filename)
+            return NSPredicate(format: "label MATCHES %@", "(?s)" + name + #"(?:[\s,，、]+\d.*)?"#)
         }
     }
 
     final class DocumentWorkshopTests: XCTestCase {
+        func testMediaFilenameMatchesOnlyTheWholeName() {
+            for (name, other) in [("5320.pdf", "15320.pdf"), ("长图.png", "001-长图.png"),
+                                  ("第001页.jpg", "001-第001页.jpg"), ("5301-002.jpg", "15301-002.jpg")] {
+                let predicate = mediaFilename(name)
+                XCTAssertTrue(predicate.evaluate(with: ["label": name]))
+                XCTAssertTrue(predicate.evaluate(with: ["label": name + ", 47 KB · 46,617 字节"]))
+                XCTAssertFalse(predicate.evaluate(with: ["label": other + ", 47 KB · 46,617 字节"]))
+                XCTAssertFalse(predicate.evaluate(with: ["label": name + ".bak"]))
+            }
+        }
+
         @MainActor func testReorderPreviewSaveAndWorkflow() {
             continueAfterFailure = false
             let app = XCUIApplication()
@@ -46,15 +141,17 @@
                 XCTAssertTrue(control.isEnabled, id)
                 control.tap()
             }
-            func choose(_ id: String, _ option: String, towardTop: Bool = false) {
-                tap(id, towardTop: towardTop)
+            func selection(_ id: String, _ option: String) -> XCUIElement {
                 // A popover row can inherit the picker's identifier. Its own
                 // option label alone is not evidence that the picker changed.
-                let selected = app.descendants(matching: .any).matching(NSPredicate(
+                app.descendants(matching: .any).matching(NSPredicate(
                     format: "identifier == %@ AND (value == %@ OR (label != %@ AND label CONTAINS %@))",
                     id, option, option, option)).firstMatch
+            }
+            func choose(_ id: String, _ option: String, towardTop: Bool = false) {
+                tap(id, towardTop: towardTop)
                 let item = menuItem(in: app, identifier: option, label: option)
-                chooseMenuAction(in: app, item: item, label: option, acknowledgement: selected)
+                chooseMenuAction(in: app, item: item, label: option, acknowledgement: selection(id, option))
             }
             XCTAssertTrue(app.tabBars.buttons["文件"].firstMatch.waitForExistence(timeout: 20))
             app.tabBars.buttons["文件"].firstMatch.tap()
@@ -96,6 +193,9 @@
             expectOrder(second, first)
             choose("compose-paper", "Letter", towardTop: true)
             choose("target", "2 MB")
+            XCTAssertTrue(selection("compose-paper", "Letter").waitForExistence(timeout: 5))
+            revealDocumentItem(move, in: app)
+            expectOrder(second, first)
             capture("Order")
             tap("process")
             XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 20))
@@ -119,17 +219,19 @@
             name.typeText("5320\n")
             XCTAssertEqual(name.value as? String, "5320")
             tap("save")
-            XCTAssertTrue(app.buttons["share"].waitForExistence(timeout: 20))
+            assertPublishedPreview(in: app)
             capture("Saved")
             tap("done")
             XCTAssertTrue(app.navigationBars["多图转 PDF"].waitForExistence(timeout: 8))
-            let stored = elements["media-pdf-stored"].firstMatch
-            XCTAssertTrue(stored.waitForExistence(timeout: 12), "未显示已存入本地副本")
-            revealDocumentItem(mediaPreview("5320.pdf", in: app), in: app)
-            let share = app.buttons["media-share"].firstMatch
-            revealDocumentItem(share, in: app, towardTop: true)
-            XCTAssertTrue(share.isEnabled)
-            XCTAssertFalse(app.buttons["media-pdf-store"].firstMatch.exists)
+            assertSavedMedia(["5320.pdf"], receipt: .pdf, in: app)
+            let output = mediaPreview("5320.pdf", in: app)
+            var details = output.label
+            if !details.contains("·") {
+                let bytes = output.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "·")).firstMatch
+                guard bytes.waitForExistence(timeout: 5) else { return XCTFail("已保存的输出缺少字节数：\(details)") }
+                details = bytes.label
+            }
+            XCTAssertEqual(details.components(separatedBy: "·").last?.filter(\.isNumber), String(actual), details)
             capture("SavedBatch")
             app.navigationBars["多图转 PDF"].buttons.firstMatch.tap()
             let pdfTools = app.navigationBars["PDF 工具"].firstMatch
@@ -140,7 +242,41 @@
             capture("Flows")
         }
 
-        @MainActor func testConvertPickedPDFToWordAndSave() {
+        /// Quick Look can still be displaying its spinner when the share
+        /// button is enabled. Require the synthetic first page on screen.
+        /// The filename, segmented control and navigation bar cannot pass.
+        @MainActor private func renderedPage(named name: String) throws {
+            let deadline = Date().addingTimeInterval(25)
+            repeat {
+                let shot = XCUIScreen.main.screenshot()
+                let visible = try autoreleasepool {
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    request.recognitionLanguages = ["en-US"]
+                    request.usesLanguageCorrection = false
+                    request.regionOfInterest = CGRect(x: 0.015, y: 0.17, width: 0.97, height: 0.66)
+                    let image = try XCTUnwrap(shot.image.cgImage)
+                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                    return (request.results ?? []).contains { line in
+                        line.topCandidates(3).contains { candidate in
+                            let text = candidate.string.uppercased().filter(\.isLetter)
+                            return text.contains("PDFFIRST") || text.contains("PDFIRST")
+                        }
+                    }
+                }
+                if visible {
+                    let attachment = XCTAttachment(screenshot: shot)
+                    attachment.name = "iToolbox-Workshop-" + name
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                    return
+                }
+            } while Date() < deadline
+            snapshot(name + "-NotRendered")
+            XCTFail("预览区没有显示合成文件第一页的正文标记（\(name)）")
+        }
+
+        @MainActor func testConvertPickedPDFToWordAndSave() throws {
             continueAfterFailure = false
             let app = XCUIApplication()
             app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
@@ -171,18 +307,17 @@
             let file = all.matching(NSPredicate(format:"label CONTAINS %@", "ITBPickerPages.docx")).firstMatch
             XCTAssertTrue(file.waitForExistence(timeout:20))
             XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
+            try renderedPage(named: "WordBeforeSaving")
             touch(all["word-source"].firstMatch)
             XCTAssertTrue(all["word-open-source"].firstMatch.waitForExistence(timeout: 10))
-            snapshot("WordSource")
+            try renderedPage(named: "WordSource")
             touch(all["word-result"].firstMatch)
             XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
             touch(app.buttons["save"].firstMatch)
             XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout:20))
             XCTAssertTrue(file.exists)
-            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            shot.name = "iToolbox-Workshop-Word"
-            shot.lifetime = .keepAlways
-            add(shot)
+            XCTAssertTrue(all["word-open-export"].firstMatch.waitForExistence(timeout: 10))
+            try renderedPage(named: "Word")
         }
 
         @MainActor private func snapshot(_ name: String) {
@@ -219,6 +354,46 @@
             tap(all["document-folder"].firstMatch, in: app)
             tap(all.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch, in: app)
             tap(app.buttons["导入已选的 1 项"].firstMatch, in: app)
+        }
+
+        @MainActor func testPDFAppendFromEmptyAndSelectedGrid() {
+            let app = XCUIApplication()
+            openFiles(app)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-PDF 工具"].firstMatch, in: app)
+            let folder = app.buttons["import-folder"].firstMatch
+            let add = app.buttons["pdf-add"].firstMatch
+            let choose = app.buttons["pdf-import"].firstMatch
+            func appendPages() {
+                tap(folder, in: app)
+                let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "ITBPickerPages.pdf"))
+                tap(row.firstMatch, in: app)
+                tap(app.buttons["导入已选的 1 项"].firstMatch, in: app)
+            }
+            XCTAssertTrue(choose.waitForExistence(timeout: 10))
+            XCTAssertFalse(add.exists)
+            appendPages()
+            let first = all["pdf-page-1"].firstMatch
+            tap(first, in: app)
+            XCTAssertFalse(choose.exists)
+            XCTAssertEqual(app.buttons.matching(identifier: "pdf-add").count, 1)
+            XCTAssertEqual(app.buttons.matching(identifier: "import-folder").count, 1)
+            appendPages()
+            XCTAssertTrue(all["pdf-page-4"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertTrue((first.value as? String)?.hasPrefix("已选") == true)
+            XCTAssertTrue((all["pdf-page-4"].firstMatch.value as? String)?.hasPrefix("未选") == true)
+            XCTAssertEqual(app.buttons["pdf-export"].firstMatch.label, "导出所选")
+
+            // Grow the real grid without adding a second import fixture.
+            for _ in 0..<3 {
+                tap(all["pdf-all"].firstMatch, in: app)
+                tap(all["pdf-copy"].firstMatch, in: app)
+            }
+            tap(all["pdf-jump-to-add"].firstMatch, in: app)
+            XCTAssertTrue(add.waitForExistence(timeout: 8) && add.isHittable && folder.isHittable)
+            appendPages()
+            XCTAssertTrue(all["pdf-page-34"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertEqual(app.buttons["pdf-export"].firstMatch.label, "导出所选")
         }
 
         @MainActor func testBarcodeSheetAndCopy() {

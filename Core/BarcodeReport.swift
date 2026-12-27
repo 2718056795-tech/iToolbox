@@ -28,6 +28,8 @@ struct BarcodeReport: Sendable {
         let page: Int?
         let codes: [Code]
         let unreadable: Int
+        let requestFailed: Bool
+        let usedFallback: Bool
 
         var title: String {
             if let page { return "\(source) · \(page)" }
@@ -43,14 +45,16 @@ struct BarcodeReport: Sendable {
     private(set) var count = 0
     private var payloadBytes = 0
 
-    mutating func append(source: String, page: Int?, codes: [Code], unreadable: Int = 0) throws {
+    mutating func append(source: String, page: Int?, codes: [Code], unreadable: Int = 0,
+                         requestFailed: Bool = false, usedFallback: Bool = false) throws {
         guard sheets.count < Self.maxSheets, codes.count <= Self.maxCodes - count else { throw Limit.exceeded }
         var bytes = payloadBytes
         for code in codes {
             guard code.payload.utf8.count <= Self.maxBytes - bytes else { throw Limit.exceeded }
             bytes += code.payload.utf8.count
         }
-        sheets.append(Sheet(source: source, page: page, codes: codes, unreadable: unreadable))
+        sheets.append(Sheet(source: source, page: page, codes: codes, unreadable: unreadable,
+                            requestFailed: requestFailed, usedFallback: usedFallback))
         payloadBytes = bytes
         count += codes.count
     }
@@ -68,13 +72,16 @@ struct BarcodeReport: Sendable {
     }
 
     /// Plain text only. No clickable links, HTML, spreadsheet expressions or network requests.
-    func text(empty: String, unreadable: String) -> String {
+    func text(empty: String, unreadable: String, failed: String = "Scan failed") -> String {
         sheets.enumerated().map { number, sheet in
             let title = sheet.title
             let heading = title.contains(where: \.isNewline)
                 ? Self.field(title) ?? "Base64 " + Data(title.utf8).base64EncodedString() : title
             var rows = ["[\(number + 1)] \(heading)"]
-            if sheet.codes.isEmpty && sheet.unreadable == 0 { rows.append(empty) }
+            if sheet.codes.isEmpty {
+                if sheet.requestFailed { rows.append(failed) }
+                else if sheet.unreadable == 0 { rows.append(empty) }
+            }
             for code in sheet.codes {
                 if code.payload.contains(where: \.isNewline) {
                     if let field = Self.field(code.payload) {
@@ -89,5 +96,140 @@ struct BarcodeReport: Sendable {
             if sheet.unreadable > 0 { rows.append("\(unreadable) × \(sheet.unreadable)") }
             return rows.joined(separator: "\n")
         }.joined(separator: "\n\n") + "\n"
+    }
+}
+
+extension BarcodeReport {
+    /// One detector pass, in reading order. Bounds use top-left image pixels.
+    /// A linear code may produce many thin, non-overlapping scanline boxes.
+    struct Reading {
+        let code: Code
+        let bounds: CGRect
+
+        fileprivate struct Key: Hashable {
+            let format: String
+            let binary: Bool
+            let bytes: Data
+        }
+
+        fileprivate var key: Key {
+            Key(format: code.format, binary: code.binary, bytes: Data(code.payload.utf8))
+        }
+    }
+
+    /// Reconcile only within one page, before appending to the report. Keep
+    /// every distinct location, even when the payload and format are identical.
+    static func physicalCodes(_ readings: [Reading], width: Int, height: Int,
+                              pixels: () throws -> [UInt8], check: () throws -> Void) throws -> [Code] {
+        try check()
+        guard readings.count <= maxCodes else { throw Limit.exceeded }
+        var groups = [Reading.Key: [Int]]()
+        var remaining = maxBytes
+        for (index, reading) in readings.enumerated() {
+            remaining -= reading.code.payload.utf8.count
+            guard remaining >= 0 else { throw Limit.exceeded }
+            groups[reading.key, default: []].append(index)
+        }
+
+        // One independent pixel pass only when Vision repeats a Code 128.
+        // Its checksum-confirmed anchors separate stacked and adjacent labels.
+        var regions = [Data: [CGRect]]()
+        if groups.contains(where: { $0.key.format == "Code 128" && !$0.key.binary && $0.value.count > 1 }) {
+            let gray = try pixels()
+            let anchors = try Code128Reader.scan(gray, width: width, height: height, check: check)
+            for anchor in anchors {
+                try check()
+                if let box = barBounds(anchor, gray, width: width, height: height) {
+                    regions[Data(anchor.bytes), default: []].append(box)
+                }
+            }
+        }
+
+        var keep = Array(repeating: true, count: readings.count)
+        for (key, indices) in groups where indices.count > 1 {
+            let boxes = key.format == "Code 128" && !key.binary ? regions[key.bytes] ?? [] : []
+            // Some Vision revisions supply one identical (even empty) box
+            // for every scan. Use independent physical positions in that case.
+            if !boxes.isEmpty, let first = indices.first,
+               indices.allSatisfy({ readings[$0].bounds == readings[first].bounds }) {
+                for index in indices.dropFirst(boxes.count) { keep[index] = false }
+                continue
+            }
+            var seen = Set<Int>()
+            var distinct = [CGRect]()
+            for index in indices {
+                try check()
+                let box = readings[index].bounds
+                let center = CGPoint(x: box.midX, y: box.midY)
+                if let region = boxes.firstIndex(where: { $0.contains(center) }) {
+                    keep[index] = seen.insert(region).inserted
+                    if keep[index] { distinct.append(box) }
+                } else if !box.isEmpty && box.midX.isFinite && box.midY.isFinite {
+                    // Never merge on payload alone. A partial pixel decode of
+                    // the page must not discard a second label seen by Vision.
+                    let duplicate = distinct.contains { other in
+                        if key.format == "Code 128" {
+                            return BarcodeOverlap.sameMark(other, box)
+                        }
+                        let overlap = other.intersection(box)
+                        return !overlap.isEmpty && overlap.width * overlap.height >=
+                            0.7 * max(other.width * other.height, box.width * box.height)
+                    }
+                    if duplicate { keep[index] = false }
+                    else { distinct.append(box) }
+                }
+            }
+        }
+        try check()
+        return readings.indices.compactMap { keep[$0] ? readings[$0].code : nil }
+    }
+
+    /// Code128Reader supplies the first bar of a verified scan. Follow its
+    /// stripe only while the ink is continuous, stopping at the first gap
+    /// between labels. Both start and reversed stop begin with two modules.
+    private static func barBounds(_ anchor: Code128Reader.Label, _ pixels: [UInt8],
+                                  width: Int, height: Int) -> CGRect? {
+        for vertical in [false, true] {
+            let start = vertical ? anchor.y : anchor.x
+            let row = vertical ? anchor.x : anchor.y
+            let length = vertical ? height : width
+            let rows = vertical ? width : height
+            func sample(_ x: Int, _ y: Int) -> UInt8 {
+                pixels[vertical ? x * width + y : y * width + x]
+            }
+            // Use the same per-line contrast and midpoint as Code128Reader.
+            var low = UInt8.max, high = UInt8.min
+            for x in 0..<length {
+                let value = sample(x, row)
+                low = min(low, value)
+                high = max(high, value)
+            }
+            guard high - low >= 48 else { continue }
+            let threshold = (Int(low) + Int(high)) / 2
+            func dark(_ x: Int, _ y: Int) -> Bool { Int(sample(x, y)) < threshold }
+            var firstEnd = start
+            while firstEnd < length && dark(firstEnd, row) { firstEnd += 1 }
+            let firstWidth = firstEnd - start
+            guard firstWidth >= 2 else { continue }
+            // In-symbol spaces are at most four modules. The quiet zone
+            // is at least ten. Reject unbounded or ambiguous measurements.
+            var end = firstEnd, x = firstEnd, bars = 1
+            while x < length && x - end < firstWidth * 3 {
+                if dark(x, row) {
+                    if end != x { bars += 1 }
+                    end = x + 1
+                }
+                x += 1
+            }
+            guard bars >= 13, x - end >= firstWidth * 3 else { continue }
+            let probe = start + firstWidth / 2
+            var top = row, bottom = row + 1
+            while top > 0 && dark(probe, top - 1) { top -= 1 }
+            while bottom < rows && dark(probe, bottom) { bottom += 1 }
+            guard bottom - top >= 3 else { continue }
+            return vertical ? CGRect(x: top, y: start, width: bottom - top, height: end - start)
+                            : CGRect(x: start, y: top, width: end - start, height: bottom - top)
+        }
+        return nil
     }
 }

@@ -223,6 +223,65 @@ struct WordLayout {
         return !leftAmount && !rightAmount
     }
 
+    /// Two short captions in different scripts often share a single value,
+    /// centered vertically in the adjacent column. Three full-width rows
+    /// leave only half a line of space for each of the first two fonts.
+    struct StackedValue {
+        let upper: Cell
+        let lower: Cell
+        let amount: Cell
+        let end: Int
+        let top: Int
+        let height: Int
+        let split: Int
+    }
+
+    func stackedValue(at start: Int) -> StackedValue? {
+        guard start + 1 < rows.count, rows[start].cells.count <= 2 else { return nil }
+        // A value within baseline tolerance can already be in a caption's row.
+        var end = start + 2
+        let count = rows[start].cells.count + rows[start + 1].cells.count
+        if count == 2 { end += 1 }
+        guard count <= 3, end <= rows.count else { return nil }
+        let cells = rows[start..<end].flatMap(\.cells)
+        guard cells.count == 3, cells.allSatisfy({ $0.runs.count == 1 }) else { return nil }
+        let right = cells.filter { $0.runs[0].looksLikeAmount }
+        guard right.count == 1 else { return nil }
+        let amount = right[0]
+        let labels = cells.filter { !$0.runs[0].looksLikeAmount }
+        let upper = labels[0], lower = labels[1]
+        let a = upper.runs[0], b = lower.runs[0], value = amount.runs[0]
+        let size = max(a.fontSize, b.fontSize)
+        let distance = b.rect.midY - a.rect.midY
+        guard a.text.count <= 28, b.text.count <= 28,
+              abs(a.rect.minX - b.rect.minX) <= size,
+              max(a.rect.maxX, b.rect.maxX) + size < value.rect.minX,
+              distance >= size * 0.85, distance <= size * 1.8,
+              abs((a.rect.midY + b.rect.midY) * 0.5 - value.rect.midY) <= distance * 0.3
+        else { return nil }
+        func cjk(_ text: String) -> Bool {
+            text.unicodeScalars.contains {
+                (0x3040...0x30FF).contains($0.value) || (0x3400...0x9FFF).contains($0.value)
+            }
+        }
+        let latin = cjk(a.text) ? b.text : a.text
+        guard cjk(a.text) != cjk(b.text),
+              latin.unicodeScalars.contains(where: { (65...90).contains($0.value) || (97...122).contains($0.value) })
+        else { return nil }
+        let last = rows[end - 1]
+        // When two runs initially shared a band its midpoint was the
+        // value's, not the upper label's. Reclaim any preceding white space
+        // without crossing either adjacent block or a section boundary.
+        let minimum = start == 0 ? 20 : rows[start - 1].top + rows[start - 1].height
+        let natural = max(40, Int(max(distance + size * 1.15, 2 * size) * scale * 20))
+        let center = Int((a.rect.midY + b.rect.midY) * scale * 10)
+        let top = max(minimum, min(rows[start].top, center - natural / 2))
+        let height = min(natural, last.top + last.height - top)
+        let split = (max(upper.right, lower.right) + amount.left) / 2
+        guard height >= Int(max(2 * size, value.fontSize) * scale * 20), split > 0, split < width else { return nil }
+        return StackedValue(upper: upper, lower: lower, amount: amount, end: end, top: top, height: height, split: split)
+    }
+
     /// Intersect the whitespace between columns across neighbouring rows.
     /// Amounts can have very different left edges but share the same right edge.
     /// A missing value leaves an empty cell instead of shifting later values.

@@ -1,8 +1,10 @@
+import ImageIO
 import PDFKit
 import PencilKit
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct PageSorter: View {
     @State var book: PDFBook
@@ -134,16 +136,18 @@ struct GridReview: View {
                                                         to: nil, from: nil, for: nil)
                         if changed { discard = true } else { dismiss() }
                     }.accessibilityIdentifier("table-review-cancel")
+                        // Popovers may omit cancel-role buttons. Give both
+                        // choices a visible, keyboard-accessible control.
+                        .alert(tr("放弃未导出的表格修改？", "Discard unexported table edits?"),
+                               isPresented: $discard) {
+                            Button(tr("放弃修改", "Discard edits"), role: .destructive) { dismiss() }
+                            Button(tr("继续核对", "Keep reviewing"), role: .cancel) {}
+                        }
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button(tr("收起", "Done")) { editing = nil }
                 }
-            }
-            .confirmationDialog(tr("放弃未导出的表格修改？", "Discard unexported table edits?"),
-                                isPresented: $discard, titleVisibility: .visible) {
-                Button(tr("放弃修改", "Discard edits"), role: .destructive) { dismiss() }
-                Button(tr("继续核对", "Keep reviewing"), role: .cancel) {}
             }
             .tableExportAlert($exportCheck, selection: $index) { _ in send() }
             .task(id: index) {
@@ -203,13 +207,54 @@ struct InkPad: UIViewRepresentable {
     }
     func updateUIView(_ view: PKCanvasView, context: Context) {}
 }
+extension DocumentSession {
+    // Use the same cancellation and commit boundary as processing. While the
+    // reader is active the editor locks every other source of signature ink.
+    func importSignature(_ file: URL, into ink: Binding<Data?>) {
+        guard !busy else { return }
+        // A provider may reclaim its temporary URL immediately after the
+        // picker callback. Retain this selection before the first suspension.
+        let item = ImportItem.document(file, format: .images)
+        ink.wrappedValue = nil
+        start { folder, progress in
+            try await Self.signaturePNG(item, in: folder, progress: progress)
+        } commit: { data in
+            if ink.wrappedValue == nil { ink.wrappedValue = data }
+        }
+    }
+
+    nonisolated private static func signaturePNG(_ item: ImportItem, in folder: URL,
+                                                  progress: Progress) async throws -> Data {
+        try PDFProcessor.check(progress)
+        let file = try await item.copy(into: folder).url
+        defer { DocumentDisk.clean(file) }
+        try PDFProcessor.check(progress)
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let type = CGImageSourceGetType(source), (type as String) == UTType.png.identifier,
+              CGImageSourceGetCount(source) == 1
+        else { throw DocumentIssue("请选择单张 PNG 签名。", "Choose a single-frame PNG signature.") }
+        let image = try Imaging.decode(file, edge: 1300)
+        try PDFProcessor.check(progress)
+        guard let data = image.pngData() else { throw DocumentIssue.write }
+        try PDFProcessor.check(progress)
+        return data
+    }
+}
+
 struct SignOptions: View {
     @Binding var step: DocumentStep
+    @State private var session: DocumentSession
     @State private var pad = PKCanvasView()
     @State private var error: String?
     @State private var keys: [URL] = []
     @State private var picking = false
     private let store = SignatureStore.local
+
+    init(step: Binding<DocumentStep>, session: DocumentSession?) {
+        _step = step
+        _session = State(initialValue: session ?? DocumentSession())
+    }
+
     func refresh() {
         do { keys = try store.list() } catch { self.error = error.localizedDescription }
     }
@@ -218,18 +263,25 @@ struct SignOptions: View {
             InkPad(pad: pad).frame(height: 140).clipShape(.rect(cornerRadius: 8))
             HStack {
                 Button(tr("清空", "Clear")) {
+                    guard !session.busy else { return }
                     pad.drawing = PKDrawing()
                     step.ink = nil
                 }
                 Spacer()
                 Button(tr("采用手写", "Use drawing")) {
+                    guard !session.busy else { return }
                     let rect = pad.drawing.bounds
                     if !rect.isEmpty && !rect.isNull {
                         step.ink = pad.drawing.image(from: rect.insetBy(dx: -4, dy: -4), scale: 3).pngData()
                     }
                 }
                 Spacer()
-                Button(tr("导入 PNG", "Import PNG")) { picking = true }
+                Button(tr("导入 PNG", "Import PNG")) {
+                    guard !session.busy else { return }
+                    // The system picker need not call its completion on cancel.
+                    step.ink = nil
+                    picking = true
+                }
             }.buttonStyle(.borderless)
             if let data = step.ink, let image = UIImage(data: data) {
                 Image(uiImage: image).resizable().scaledToFit().frame(height: 60).background(Color.white)
@@ -242,6 +294,8 @@ struct SignOptions: View {
             }
             ForEach(keys, id: \.self) { url in
                 Button {
+                    guard !session.busy else { return }
+                    step.ink = nil
                     do { step.ink = try store.read(url) }
                     catch { self.error = error.localizedDescription }
                 } label: {
@@ -257,17 +311,13 @@ struct SignOptions: View {
                 }
             }
             Stepper(tr("页码", "Page") + " \(step.page)", value: $step.page, in: 1...500)
-        }.onAppear { refresh() }
+        }.disabled(session.busy)
+            .onAppear { refresh() }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.png]) { result in
-                Task {
-                    do {
-                        let file = try result.get()
-                        step.ink = try await Task.detached {
-                            let scoped = file.startAccessingSecurityScopedResource()
-                            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-                            return try Imaging.decode(file, edge: 1300).pngData()
-                        }.value
-                    } catch { self.error = error.localizedDescription }
+                switch result {
+                case .success(let file): session.importSignature(file, into: $step.ink)
+                case .failure(let failure):
+                    if !(failure is CancellationError) { error = failure.localizedDescription }
                 }
             }.problem($error)
     }
@@ -310,6 +360,7 @@ struct CropControls: View {
 struct ExtraOptions: View {
     @Binding var step: DocumentStep
     var files: [URL] = []
+    var session: DocumentSession? = nil
     var body: some View {
         let tool = step.tool
         if DocumentTool.pageLayoutTools.contains(tool) {
@@ -376,7 +427,7 @@ struct ExtraOptions: View {
                 Text("A4  ·  85.60 × 53.98 mm × \(step.mark.scale.formatted())").font(.footnote)
             }
         }
-        if tool == .sign { SignOptions(step: $step) }
+        if tool == .sign { SignOptions(step: $step, session: session) }
         if tool == .sign || tool == .cards {
             Section(tr("位置与大小", "Placement")) {
                 HStack {

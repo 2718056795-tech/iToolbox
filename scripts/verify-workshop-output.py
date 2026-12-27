@@ -140,6 +140,9 @@ def split_merge_and_marks():
 
 @check
 def selection_rotation_and_unicode():
+    with pdf("compressed-text.pdf", 105) as full:
+        for i, page in enumerate(full, start=1):
+            assert page.get_text().replace("⻚", "页").split() == f"第 {i} 页 / PAGE-{i}".split(), i
     selected = pdf("selected.pdf", 3)
     arranged = pdf("reordered.pdf", 3)
     for doc, expected in ((selected, [1, 52, 105]), (arranged, [105, 1, 52])):
@@ -494,6 +497,31 @@ def word_visibility():
                 assert (gray < 128).sum() > 100, name
             else:
                 assert b"VISIBLE" in flat or media, name
+
+
+@check
+def hidden_amount_symbols():
+    for case, x0, x1 in [("minus", 24, 32), ("first", 32, 45), ("digit", 45, 59),
+                         ("period", 72, 78), ("clip", 72, 78), ("clip-minus", 24, 32), ("form", 24, 32),
+                         ("white-minus", 24, 32), ("white-dot", 72, 78)]:
+        prefix = "paint" if case.startswith("white-") else "symbol"
+        with ZipFile(root/f"{prefix}-{case}.docx") as doc:
+            assert doc.testzip() is None
+            xml = b"".join(doc.read(k) for k in doc.namelist() if k.endswith((".xml", ".rels")))
+            assert b"917.25" not in re.sub(rb"<[^>]+>|\s+", b"", xml), case
+            assert not any(k.lower().endswith(".pdf") for k in doc.namelist())
+            picture, = [k for k in doc.namelist() if k.startswith("word/media/")]
+            with Image.open(BytesIO(doc.read(picture))) as im:
+                assert im.size == (960, 480) and im.convert("RGBA").getchannel("A").getextrema() == (255, 255)
+                gray = np.asarray(im.convert("L"))
+            box = gray[85*3:107*3, (x0+1)*3:(x1-1)*3]
+            assert (box.max() < 15 if case == "digit" else box.min() > 240), case
+            assert (gray[85*3:107*3, 81*3:106*3] < 80).sum() > 50, "Visible suffix lost"
+    with ZipFile(root/"paint-table.docx") as doc:
+        assert doc.testzip() is None
+        words = re.sub(rb"<[^>]+>|\s+", b"", doc.read("word/document.xml"))
+        for token in [b"VISIBLE", b"REPORT", b"17.25"]:
+            assert words.count(token) == 1, "Cell shading or border turned visible text into a picture"
 
 
 @check

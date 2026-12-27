@@ -152,7 +152,7 @@ enum WordDocument {
             guard count == 0 || mixedSection != nil else { throw invalid }
             guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
             let layout = try WordLayout(page)
-            try quality.add(page)
+            quality.add(page, layout: layout)
             if let section = mixedSection {
                 text += spacer(20, section: section)
             }
@@ -226,6 +226,14 @@ enum WordDocument {
             while index < layout.rows.count {
                 try Task.checkCancellation()
                 let row = layout.rows[index]
+                if let pair = layout.stackedValue(at: index) {
+                    if pair.top > cursor { text += spacer(pair.top - cursor) }
+                    try appendStacked(pair, layout: layout)
+                    index = pair.end
+                    cursor = pair.top + pair.height
+                    guard text.utf8.count <= xmlLimit else { throw large }
+                    continue
+                }
                 if row.top > cursor { text += spacer(row.top - cursor) }
                 if row.cells.count == 1 {
                     let cell = row.cells[0]
@@ -325,6 +333,30 @@ enum WordDocument {
             text += "</w:tblGrid>"
         }
 
+        /// A vertically merged value stays editable independently from either
+        /// caption. The two rows take exactly the source block's total height.
+        private mutating func appendStacked(_ pair: WordLayout.StackedValue, layout: WordLayout) throws {
+            let edges = [0, pair.split, layout.width]
+            try startTable(edges: edges, width: layout.width, padding: 0, border: #"w:val="nil""#)
+            for (index, cell) in [pair.upper, pair.lower].enumerated() {
+                let height = (pair.height + index) / 2
+                text += "<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"\(height)\" w:hRule=\"exact\"/></w:trPr>"
+                text += cellStart(edges, columns: 0..<1)
+                try paragraph(cell, height: height, left: 0, right: pair.split, scale: layout.scale)
+                text += "</w:tc>"
+                text += cellStart(edges, columns: 1..<2, vertical: index == 0 ? "restart" : "continue", centered: true)
+                if index == 0 {
+                    let leading = Int((pair.amount.runs[0].fontSize * layout.scale * 24.4).rounded())
+                    try paragraph(pair.amount, height: min(pair.height, max(20, leading)),
+                                  left: pair.split, right: layout.width, scale: layout.scale)
+                } else {
+                    text += spacer(20)
+                }
+                text += "</w:tc></w:tr>"
+            }
+            text += "</w:tbl>"
+        }
+
         private mutating func appendRows(_ layout: WordLayout, range: Range<Int>, edges: [Int], shapes: [WordShape]) throws {
             // Column edges already follow the PDF gaps. Draw a hairline only
             // when a source rule sits on the table, so a statement without a
@@ -380,12 +412,14 @@ enum WordDocument {
             text += "</w:tbl>"
         }
 
-        private func cellStart(_ edges: [Int], columns: Range<Int>, vertical: String? = nil, fill: String? = nil) -> String {
+        private func cellStart(_ edges: [Int], columns: Range<Int>, vertical: String? = nil,
+                               fill: String? = nil, centered: Bool = false) -> String {
             let width = edges[columns.upperBound] - edges[columns.lowerBound]
             let merge = columns.count > 1 ? "<w:gridSpan w:val=\"\(columns.count)\"/>" : ""
             let continuation = vertical.map { "<w:vMerge w:val=\"\($0)\"/>" } ?? ""
             let shade = fill.map { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\($0)\"/>" } ?? ""
-            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)\(continuation)\(shade)</w:tcPr>"
+            let alignment = centered ? #"<w:vAlign w:val="center"/>"# : ""
+            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(merge)\(continuation)\(shade)\(alignment)</w:tcPr>"
         }
 
         /// Shade a cell when a PDF fill covers most of that cell. The fill
@@ -428,7 +462,12 @@ enum WordDocument {
             // A wide centered title can have very little whitespace on either side.
             let title = spanningTitle && abs(cell.left - (right - cell.right)) <= span / 10
             let trailing = !title && (amount || header)
-            let centered = title || (!trailing && cell.left - left > span / 5 && right - cell.right > span / 5)
+            // Large empty margins alone do not imply a centered heading.
+            // A short label just after a logo must keep its source indent.
+            // For ordinary paragraphs limit the resulting shift to 5 pt.
+            let leadingGap = cell.left - left, trailingGap = right - cell.right
+            let balanced = abs(leadingGap - trailingGap) <= min(200, span / 20)
+            let centered = title || (!trailing && balanced && leadingGap > span / 5 && trailingGap > span / 5)
             let indent = trailing ? max(0, right - cell.right) : (centered ? 0 : max(0, cell.left - left))
             let alignment = trailing ? "right" : (centered ? "center" : "left")
             let indentation = centered ? "" : "<w:ind w:\(alignment)=\"\(indent)\"/>"
@@ -581,13 +620,20 @@ enum WordDocument {
     }
 
     static func write(to url: URL, build: (inout Writer) throws -> Void) throws {
+        _ = try write(to: url, cumulative: WordQualityReport(), build: build)
+    }
+
+    /// Return counts only after the actual OOXML has passed readback. A
+    /// batch carries counts across files without laying out each page again.
+    static func write(to url: URL, cumulative: WordQualityReport,
+                      build: (inout Writer) throws -> Void) throws -> WordQualityReport {
         try Task.checkCancellation()
         guard url.isFileURL, !FileManager.default.fileExists(atPath: url.path) else { throw invalid }
         let tmp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try Data().write(to: tmp, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: tmp) }
         let handle = try FileHandle(forWritingTo: tmp)
-        var writer = Writer(archive: OfficeArchive(file: handle))
+        var writer = Writer(archive: OfficeArchive(file: handle), quality: cumulative)
         let expected: Data
         do {
             try build(&writer)
@@ -601,5 +647,6 @@ enum WordDocument {
         let bytes = try Data(contentsOf: tmp, options: .alwaysMapped)
         guard try OfficeText.archiveMember(bytes, name: "word/document.xml") == expected else { throw invalid }
         try FileManager.default.moveItem(at: tmp, to: url)
+        return writer.quality
     }
 }

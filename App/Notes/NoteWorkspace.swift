@@ -29,7 +29,6 @@ struct NoteWorkspace: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .body) private var editorHeight: CGFloat = 300
     @ScaledMetric(relativeTo: .body) private var compactEditorHeight: CGFloat = 108
-    @State private var picking: ImportRoute?
     @State private var photos = false
     @State private var clearing = false
     @State private var undoSummary = false
@@ -128,8 +127,7 @@ struct NoteWorkspace: View {
                 Button("收起") { editing = false }
             }
         }
-        .modifier(DocumentImport(route: $picking, format: format, multiple: false,
-                                 issue: $session.importIssue, receive: receive))
+        .modifier(documentImport)
         .sheet(isPresented: $showResources, onDismiss: { focusWhisper = false }) {
             NoteResourcesView(resources: resources, extract: offlineExtraction, resuming: session.unfinished != nil,
                               focusWhisper: focusWhisper, assets: assets)
@@ -191,14 +189,27 @@ struct NoteWorkspace: View {
         return { session.summarize(offlineOnly: true) }
     }
 
-    private func receive(_ items: [ImportItem]) {
+    private var documentImport: DocumentImport {
+        let request = session.importID
+        let route = session.picking
+        // An older delegate must not clear a replacement picker or report
+        // its error in the editor, even before SwiftUI updates the host.
+        return DocumentImport(route: Binding(get: { route }, set: {
+            if request == session.importID { session.picking = $0 }
+        }), format: format, multiple: false, issue: Binding(get: { session.importIssue }, set: {
+            if session.acceptsImport(request) { session.importIssue = $0 }
+        }), receive: { receive($0, request: request) })
+    }
+
+    private func receive(_ items: [ImportItem], request: UUID) {
+        guard session.acceptsImport(request) else { return }
         guard let file = items.first, items.count == 1 else {
             session.importIssue = items.isEmpty ? "未收到文件，请重新选择。" : "笔记一次只支持一份文件。"
             return
         }
         do {
             let source = mode == .documents ? nil : try originalURL()
-            session.importFile(file, reference: source, locale: locale)
+            session.importFile(file, request: request, reference: source, locale: locale)
         } catch { session.importIssue = error.localizedDescription }
     }
 
@@ -272,12 +283,14 @@ struct NoteWorkspace: View {
     }
 
     private var sourceChoice: some View {
-        GlassTabs("笔记来源", selection: $mode, options: Mode.allCases, title: { $0.rawValue })
-            .onChange(of: mode) { _, _ in
-                editing = false
-                reference = ""
-                session.importIssue = nil
-            }
+        GlassTabs("笔记来源", selection: Binding(get: { mode }, set: { next in
+            guard next != mode else { return }
+            session.invalidateImport()
+            mode = next
+            editing = false
+            reference = ""
+            session.importIssue = nil
+        }), options: Mode.allCases, title: { $0.rawValue })
     }
 
     @ViewBuilder private var inputs: some View {
@@ -289,10 +302,10 @@ struct NoteWorkspace: View {
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                primary("选择文档", "doc") { picking = .files }
+                primary("选择文档", "doc") { session.picking = .files }
                     .accessibilityIdentifier("notes-import")
                 Button {
-                    session.title = "文字笔记"
+                    session.startTextNote()
                     editing = true
                 } label: {
                     Label("输入或粘贴文字", systemImage: "square.and.pencil")
@@ -305,13 +318,16 @@ struct NoteWorkspace: View {
                 Text("导入 SRT 或 WebVTT，生成可编辑的时间轴笔记。原字幕可继续导出为 SRT。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 referenceField
-                primary("选择字幕", "folder") { picking = .files }
+                primary("选择字幕", "folder") { session.picking = .files }
             case .video:
                 Label("音视频转写", systemImage: "waveform").font(.headline)
                 languagePicker
                 referenceField
-                primary("从相册选视频", "photo.on.rectangle") { photos = true }
-                Button { picking = .files } label: {
+                primary("从相册选视频", "photo.on.rectangle") {
+                    session.invalidateImport()
+                    photos = true
+                }
+                Button { session.picking = .files } label: {
                     Label("从文件选音频或视频", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
                 }
                 hint("支持 30 分钟以内的音视频，全程本机处理。可导出字幕、TXT 或 Markdown。")
@@ -340,7 +356,11 @@ struct NoteWorkspace: View {
             }
             if mode != .link {
                 Divider()
-                ImportAlternatives(format: format, route: $picking, receive: receive)
+                ImportAlternatives(format: format, route: $session.picking) { [request = session.importID] items in
+                    guard session.acceptsImport(request) else { return }
+                    session.invalidateImport()
+                    receive(items, request: session.importID)
+                }
             }
         }
         if mode == .subtitles { HardSubtitleView(session: session) }

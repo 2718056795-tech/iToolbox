@@ -37,21 +37,109 @@ final class OpenedImport {
             nanoseconds = modified.tv_nsec
         }
 
-        // Only used for local overflow selections. Never open a link or
-        // request a cloud download while the picker delegate is running.
-        init(at url: URL) throws {
+        fileprivate static func metadata(at url: URL) throws -> stat {
             var info = stat()
             guard url.isFileURL, url.withUnsafeFileSystemRepresentation({ path in
                 guard let path else { return false }
                 return lstat(path, &info) == 0
             }) else { throw ImportFailure.unavailable }
             guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { throw ImportFailure.directory }
-            self.init(info)
+            return info
+        }
+
+        init(at url: URL) throws {
+            self.init(try Self.metadata(at: url))
         }
 
         func check(_ info: stat) throws {
-            guard self == Version(info) else {
-                throw ImportFailure.message("选取后文件已更改，请重新选择。")
+            guard self == Version(info) else { throw Self.changed }
+        }
+
+        fileprivate static var changed: ImportFailure { .message("选取后文件已更改，请重新选择。") }
+    }
+
+    /// Snapshot only file metadata in the picker callback. Opening a
+    /// provider file or asking for URL resource values here can trigger a fetch.
+    enum Selection {
+        case resident(Version)
+        case placeholder
+        case unavailable
+        case invalid
+
+        init(at url: URL) {
+            do {
+                self = Self(metadata: try Version.metadata(at: url))
+            } catch ImportFailure.directory {
+                self = .invalid
+            } catch {
+                self = .unavailable
+            }
+        }
+
+        init(metadata info: stat) {
+            #if canImport(Darwin)
+            // File Provider can report the final size on a dataless inode.
+            // Downloading it may replace that inode or change its timestamps.
+            if info.st_flags & UInt32(SF_DATALESS) != 0 {
+                self = .placeholder
+                return
+            }
+            #endif
+            self = .resident(Version(info))
+        }
+
+        // Run before coordination. Some providers make the URL accessible
+        // only inside the accessor. Don't adopt a new occupant in the meantime.
+        func prepared(at url: URL) throws -> Self {
+            switch self {
+            case .invalid: throw ImportFailure.directory
+            case .unavailable:
+                let current = Selection(at: url)
+                if case .resident = current { throw Version.changed }
+                return current
+            case .placeholder:
+                // A download may already have finished while earlier items
+                // were copied. Pin its version before waiting for the lock.
+                let current = Selection(at: url)
+                if case .unavailable = current { return self }
+                return current
+            case .resident(let version):
+                #if canImport(Darwin)
+                // Older iCloud placeholders can report zero bytes. Only ask
+                // on the worker, and never exempt a downloaded iCloud file.
+                if version.length == 0,
+                   let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+                   values.ubiquitousItemDownloadingStatus == .notDownloaded {
+                    return .placeholder
+                }
+                #endif
+                return self
+            }
+        }
+
+        func open(_ url: URL, coordinated local: URL? = nil, format: ImportFormat,
+                  access: FileAccess) throws -> OpenedImport {
+            let source = local ?? url
+            switch self {
+            case .invalid: throw ImportFailure.directory
+            case .unavailable where local == nil: throw ImportFailure.unavailable
+            case .resident(let expected):
+                // A coordinator may vend a separate snapshot. Only trust it
+                // if it is the original inode or the selected file still matches.
+                if source.path != url.path {
+                    let input = try OpenedImport(source, format: format, suggestedName: url.lastPathComponent,
+                                                 access: access)
+                    if input.version != expected {
+                        guard input.version.length == expected.length else { throw Version.changed }
+                        try expected.check(Version.metadata(at: url))
+                    }
+                    return input
+                }
+                return try OpenedImport(source, format: format, suggestedName: url.lastPathComponent,
+                                        access: access, expected: expected)
+            case .placeholder, .unavailable:
+                return try OpenedImport(source, format: format, suggestedName: url.lastPathComponent,
+                                        access: access)
             }
         }
     }

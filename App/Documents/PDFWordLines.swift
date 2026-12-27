@@ -28,9 +28,10 @@ enum PDFWordLines {
         var effective = NSRange(location: 0, length: 0)
         var offset = 0
         var glyphOffset = 0
-        let compact = WordGlyphBox.skipsLineBreaks(text, rotated: layout.rotation % 180 != 0) {
+        let indexing = WordGlyphBox.indexing(text, rotated: layout.rotation % 180 != 0) {
             page.characterBounds(at: $0)
         }
+        guard indexing != .ambiguous else { return nil }
         var repeated = 0
         var stacked = 0
 
@@ -54,7 +55,7 @@ enum PDFWordLines {
             let length = character.utf16.count
             defer {
                 offset += length
-                if !compact || !character.isNewline { glyphOffset += length }
+                if indexing == .indexed || !character.isNewline { glyphOffset += length }
             }
             if character.isWhitespace {
                 stacked = 0
@@ -97,10 +98,10 @@ enum PDFWordLines {
             } ?? false
             if let measured, WordGlyphBox.usable(measured, fontSize: fontSize), onBaseline, beside {
                 box = measured
-            } else if !previous.isNull {
+            } else if !previous.isNull, spaces.isEmpty, measured == nil || onBaseline {
                 // PDFKit can return an empty box for a trailing digit, or a
-                // box as wide as the rest of the line. Keep the character and
-                // place it after the previous reliable glyph.
+                // box as wide as the rest of the line. Never move a measured
+                // glyph from another baseline or bridge a column separator.
                 box = WordGlyphBox.following(previous, fontSize: fontSize)
             } else {
                 return nil

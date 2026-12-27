@@ -150,6 +150,95 @@ final class WordVisibilityTests: XCTestCase {
         }
     }
 
+    func testOneCoveredSymbolCannotBeBorrowedFromVisibleNeighbors() throws {
+        let amount = "BT /F1 24 Tf 24 56 Td (-917.25) Tj ET"
+        let samples: [(String, String)] = [
+            ("minus", "\(amount) 1 g 24 50 8 30 re f"),
+            ("first", "\(amount) q 13.3 0 0 30 32 50 cm 1 g 0 0 1 1 re f Q"),
+            ("digit", "\(amount) 0 g 45 50 m 59 50 l 59 80 l 45 80 l h f"),
+            ("period", "\(amount) 1 g 72 50 6.7 30 re f"),
+            ("clip", "q 0 0 320 160 re 72 50 6.7 30 re W* n \(amount) Q"),
+            ("clip-minus", "q 0 0 320 160 re 24 50 8 30 re W* n \(amount) Q"),
+            ("form", "\(amount) q 1 0 0 1 24 50 cm /Part Do Q")
+        ]
+        for (name, commands) in samples {
+            let input = try file("occluded-" + name, commands, form: "1 g 0 0 8 30 re f")
+            let source = try XCTUnwrap(PDFDocument(url: input))
+            let page = try XCTUnwrap(source.page(at: 0))
+            XCTAssertFalse(try PDFTextVisibility.mayIndex(page), name)
+            XCTAssertFalse(try PDFTextVisibility.useNativeText(page), name)
+            let xml = try mixed(input, keep: "symbol-" + name)
+            XCTAssertFalse(xml.contains("917.25"), name)
+            XCTAssertTrue(xml.contains("<pic:pic>"), name)
+        }
+        // Drawing a rule or painting a logo elsewhere does not occlude text.
+        let plain = try file("safe", "\(amount) 0 g 8 25 300 1 re f q 25 0 0 25 220 80 cm /Cover Do Q")
+        let doc = try XCTUnwrap(PDFDocument(url: plain))
+        XCTAssertTrue(try PDFTextVisibility.useNativeText(XCTUnwrap(doc.page(at: 0))))
+    }
+
+    func testMixedChecksEachSymbolAcrossFillColorChanges() throws {
+        for (name, amount) in [
+            ("white-minus", "1 g (-) Tj 0 g (917.25) Tj"),
+            ("white-dot", "(-917) Tj 1 1 1 rg [(.)] TJ 0 g (25) Tj"),
+            ("white-cmyk", "0 0 0 0 k (-) Tj 0 g (917.25) Tj"),
+            ("white-space", "/DeviceRGB cs 1 1 1 scn (-) Tj 0 g (917.25) Tj")
+        ] {
+            let source = try file(name, "BT /F1 24 Tf 24 56 Td \(amount) ET")
+            let pdf = try XCTUnwrap(PDFDocument(url: source))
+            let page = try XCTUnwrap(pdf.page(at: 0))
+            XCTAssertTrue(page.string?.contains("-917.25") == true, name)
+            XCTAssertFalse(try PDFTextVisibility.mayIndex(page), name)
+            XCTAssertFalse(try PDFTextVisibility.useNativeText(page), name)
+            let keep = ["white-minus", "white-dot"].contains(name) ? "paint-" + name : nil
+            let xml = try mixed(source, keep: keep)
+            XCTAssertFalse(xml.contains("917"), name)
+            XCTAssertTrue(xml.contains("<pic:pic>"), name)
+        }
+
+        // Earlier artwork is not proof that the white sign is on dark paper.
+        let unrelated = try file("unrelated", "0 g 12 18 280 1 re f BT /F1 24 Tf 24 56 Td 1 g (-) Tj 0 g (917.25) Tj ET")
+        XCTAssertFalse(try mixed(unrelated).contains("917.25"))
+
+        let visible = try file("visible-color", "BT /F1 24 Tf 24 56 Td 0 0 1 rg (-) Tj 0 g (917.25) Tj ET")
+        XCTAssertTrue(try mixed(visible).contains("-917.25"))
+    }
+
+    func testCellShadingAndThinFramesPreserveLaterTextOnly() throws {
+        let band = "q 0 0 1 rg 12 73 292 37 re f 1 g BT /F1 18 Tf 24 84 Td (REPORT) Tj ET Q"
+        let shade = "q 0.9 g 12 22 292 42 re f Q"
+        let contour = "q 0.9 g 12 22 m 304 22 l 304 64 l 12 64 l h f Q"
+        let amount = "BT /F1 18 Tf 24 36 Td [(17.) 0 (25)] TJ ET"
+        let frame = "q 0.5 w 12 22 292 42 re S 12 68 m 304 68 l S Q"
+        let grid = "q 0.3 w 12 22 m 304 22 l 304 64 l 12 64 l h 176 22 m 176 64 l S Q"
+        for (name, commands) in [
+            ("table", "\(band) \(shade) \(amount) \(frame)"),
+            ("grid", "\(band) \(contour) \(amount) \(grid)"),
+            ("frame", "\(amount) \(frame)")
+        ] {
+            let input = try file(name, commands)
+            let pdf = try XCTUnwrap(PDFDocument(url: input))
+            XCTAssertTrue(try PDFTextVisibility.useNativeText(XCTUnwrap(pdf.page(at: 0))), name)
+            let xml = try mixed(input, keep: name == "table" ? "paint-table" : nil)
+            XCTAssertTrue(xml.contains("VISIBLE"), name)
+            XCTAssertTrue(xml.contains("17.25"), name)
+            if name != "frame" { XCTAssertTrue(xml.contains("REPORT"), name) }
+        }
+        // Identical rectangles painted after their text must still be rejected.
+        for (name, commands) in [
+            ("overpaint", "\(amount) \(shade)"),
+            ("late-contour", "\(amount) \(contour)"),
+            ("late-period", "\(shade) \(amount) 0.9 g 44 34 5 8 re f"),
+            ("old-title", "1 g 12 110 292 42 re f \(amount)"),
+            ("crossing", "\(amount) 1 G 5 w 22 37 m 80 37 l S")
+        ] {
+            let input = try file(name, commands)
+            let pdf = try XCTUnwrap(PDFDocument(url: input))
+            XCTAssertFalse(try PDFTextVisibility.useNativeText(XCTUnwrap(pdf.page(at: 0))), name)
+            XCTAssertFalse(try mixed(input).contains("17.25"), name)
+        }
+    }
+
     func testStrokeClipAndSameColorNeverExposeHiddenWords() throws {
         let body = "BT /F1 20 Tf 24 40 Td (SECRET) Tj ET"
         for (key, prefix, command) in [

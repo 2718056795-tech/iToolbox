@@ -83,7 +83,8 @@ enum PDFProcessor {
         }
     }
 
-    static func export(_ pages: [PDFLeaf], as mode: PDFOutput, to folder: URL, progress: Progress) throws -> [URL] {
+    static func export(_ pages: [PDFLeaf], as mode: PDFOutput, to folder: URL, progress: Progress,
+                       compressionTarget: Int = 0) throws -> [URL] {
         guard !pages.isEmpty else { throw Failure.empty }
         guard pages.count <= PDFBook.limit else { throw Failure.limit }
         guard folder.isFileURL else { throw Failure.write }
@@ -99,7 +100,7 @@ enum PDFProcessor {
         }
         do {
             try files.createDirectory(at: staging, withIntermediateDirectories: true)
-            let outputs = try build(pages, mode: mode, in: staging, progress: progress)
+            let outputs = try build(pages, mode: mode, in: staging, progress: progress, compressionTarget: compressionTarget)
             for file in outputs {
                 try check(progress)
                 let target = folder.appendingPathComponent(file.lastPathComponent)
@@ -119,7 +120,8 @@ enum PDFProcessor {
         }
     }
 
-    private static func build(_ pages: [PDFLeaf], mode: PDFOutput, in folder: URL, progress: Progress) throws -> [URL] {
+    private static func build(_ pages: [PDFLeaf], mode: PDFOutput, in folder: URL, progress: Progress,
+                              compressionTarget: Int) throws -> [URL] {
         var sources = [URL: PDFDocument]()
         let combined = PDFDocument()
         var compressionSource: URL?
@@ -235,31 +237,40 @@ enum PDFProcessor {
                 try FileManager.default.copyItem(at: original, to: file)
                 return [file]
             }
-            return [try compress(combined, original: compressionSource, in: folder, progress: progress)]
+            return [try compress(combined, original: compressionSource, in: folder, progress: progress, target: compressionTarget)]
         }
     }
 
-    private static func compress(_ document: PDFDocument, original: URL?, in folder: URL, progress: Progress) throws -> URL {
+    private static func compress(_ document: PDFDocument, original: URL?, in folder: URL, progress: Progress,
+                                 target: Int) throws -> URL {
         func size(_ file: URL) throws -> Int {
             guard let value = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, value > 0 else { throw Failure.write }
             return value
         }
         let regular = folder.appendingPathComponent("整理.pdf")
-        guard try write(document, to: regular, progress: progress) else { throw Failure.write }
-        var best = regular
+        // Retain the input as a candidate only for a whole, unedited file.
+        // PDFKit can write a valid PDF with a partially lost text layer.
+        var best = original
+        func consider(_ url: URL, options: [PDFDocumentWriteOption: Any]? = nil) throws {
+            guard try write(document, to: url, options: options, progress: progress, preserveText: true) else { return }
+            if let current = best, try size(current) <= size(url) { return }
+            best = url
+        }
+        try consider(regular)
         if #available(iOS 16.4, macOS 13.4, *) {
-            let optimized = folder.appendingPathComponent("图像优化.pdf")
-            let options: [PDFDocumentWriteOption: Any] = [
-                .optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true
-            ]
-            if try write(document, to: optimized, options: options, progress: progress),
-               try size(optimized) < size(best) { best = optimized }
+            // Do not downsample embedded images when the lossless rewrite
+            // already fits the caller's limit.
+            if try best.map({ try size($0) > target }) ?? true {
+                try consider(folder.appendingPathComponent("图像优化.pdf"), options: [
+                    .optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true
+                ])
+            }
         }
         try check(progress)
+        guard let best else { throw Failure.write }
         let output = folder.appendingPathComponent("优化.pdf")
-        // Only an unedited whole document can fall back to its source without dropping edits.
-        if let original, try size(original) <= size(best) {
-            try FileManager.default.copyItem(at: original, to: output)
+        if best == original {
+            try FileManager.default.copyItem(at: best, to: output)
         } else {
             try FileManager.default.moveItem(at: best, to: output)
         }
@@ -267,14 +278,24 @@ enum PDFProcessor {
     }
 
     private static func write(_ document: PDFDocument, to file: URL, options: [PDFDocumentWriteOption: Any]? = nil,
-                              progress: Progress) throws -> Bool {
+                              progress: Progress, preserveText: Bool = false) throws -> Bool {
         try check(progress)
         guard document.write(to: file, withOptions: options),
               let result = PDFDocument(url: file), result.pageCount == document.pageCount else { return false }
         for index in 0..<result.pageCount {
             try check(progress)
-            guard let before = document.page(at: index), let after = result.page(at: index),
-                  before.numberOfCharacters == 0 || after.numberOfCharacters > 0 else { return false }
+            let intact = autoreleasepool {
+                guard let before = document.page(at: index), let after = result.page(at: index) else { return false }
+                if preserveText {
+                    // A missing separator could turn two amounts into one.
+                    // Keep word boundaries even if line wrapping changes.
+                    return (before.string ?? "").split(whereSeparator: { $0.isWhitespace })
+                        == (after.string ?? "").split(whereSeparator: { $0.isWhitespace })
+                        && (before.numberOfCharacters == 0 || after.numberOfCharacters > 0)
+                }
+                return before.numberOfCharacters == 0 || after.numberOfCharacters > 0
+            }
+            guard intact else { return false }
         }
         return true
     }

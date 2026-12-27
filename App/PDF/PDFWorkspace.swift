@@ -16,6 +16,8 @@ struct PDFWorkspace: View {
     @State private var preview: PDFLeaf?
     @State private var extractingTable = false
     @State private var dropTarget: UUID?
+    @State private var appendBelowViewport = false
+    @State private var appendStart: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -25,6 +27,12 @@ struct PDFWorkspace: View {
     private var selected: Bool { !book.selected.isEmpty }
     private var pageToPreview: PDFLeaf? { book.selected.count == 1 ? book.selectedPages.first : nil }
     private var inlineNotice: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
+
+    private func receive(_ items: [ImportItem]) {
+        guard !session.busy else { return }
+        appendStart = empty || items.isEmpty ? nil : book.pages.count
+        session.add(items)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -43,8 +51,13 @@ struct PDFWorkspace: View {
                         pageControls
                         pages
                         if book.pages.count < PDFBook.limit {
-                            ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                            ImportAlternatives(format: .pdf, route: $importing, receive: receive)
                                 .padding(.horizontal, 4)
+                                .id("pdf-append-controls")
+                                .onGeometryChange(for: Bool.self) { geometry in
+                                    guard let viewport = geometry.bounds(of: .scrollView) else { return false }
+                                    return viewport.maxY < geometry.size.height - 1
+                                } action: { appendBelowViewport = $0 }
                         }
                     }
                     Label("文件仅在本机处理。导出会创建副本，原文件保持不变。", systemImage: "lock")
@@ -57,9 +70,31 @@ struct PDFWorkspace: View {
                 .disabled(session.busy)
             }
             .onChange(of: empty) { proxy.scrollTo("pdf-workspace-start", anchor: .top) }
+            .onChange(of: session.busy) { _, busy in
+                guard !busy, let index = appendStart else { return }
+                appendStart = nil
+                // Keep selection and undo intact. Show the first appended page
+                // unless an inline warning needs to stay in view.
+                if book.pages.indices.contains(index), !inlineNotice || session.importIssue == nil {
+                    proxy.scrollTo(book.pages[index].id, anchor: .center)
+                }
+            }
             .onChange(of: session.importIssue) {
                 if inlineNotice && session.importIssue != nil {
                     proxy.scrollTo("pdf-workspace-start", anchor: .top)
+                }
+            }
+            .toolbar {
+                if !empty && book.pages.count < PDFBook.limit && appendBelowViewport {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            proxy.scrollTo("pdf-append-controls", anchor: .bottom)
+                        } label: {
+                            Label(tr("前往页尾添加 PDF", "Go to the end to add a PDF"), systemImage: "arrow.down.to.line")
+                        }
+                        .accessibilityIdentifier("pdf-jump-to-add")
+                        .disabled(session.busy)
+                    }
                 }
             }
         }
@@ -84,10 +119,6 @@ struct PDFWorkspace: View {
                     .disabled(!book.canUndo || session.busy)
                     .accessibilityIdentifier("pdf-undo")
                     Menu {
-                        if !empty && book.pages.count < PDFBook.limit {
-                            Button { importing = .files } label: { Label("添加 PDF", systemImage: "doc.badge.plus") }
-                            Button { importing = .folder } label: { Label("按文件夹筛选", systemImage: "folder") }
-                        }
                         Button { session.edit { $0.reverse() } } label: {
                             Label("全部倒序", systemImage: "arrow.up.arrow.down")
                         }.disabled(book.pages.count < 2)
@@ -101,7 +132,7 @@ struct PDFWorkspace: View {
             }
         }
         .modifier(DocumentImport(route: $importing, format: .pdf, multiple: true,
-                                 issue: $session.importIssue, receive: session.add))
+                                 issue: $session.importIssue, receive: receive))
         .confirmationDialog("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset,
                             titleVisibility: .visible) {
             Button("清空工作区", role: .destructive) { session.reset() }
@@ -158,7 +189,7 @@ struct PDFWorkspace: View {
                 .toolboxProminent().buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .accessibilityIdentifier("pdf-import")
-                ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                ImportAlternatives(format: .pdf, route: $importing, receive: receive)
                 Divider()
                 Text("可排序、旋转、删除或提取页面。最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件。")
                     .font(.footnote).foregroundStyle(Color.toolboxDetail)
@@ -263,6 +294,9 @@ struct PDFWorkspace: View {
                     .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 16))
                 }
                 .accessibilityIdentifier("pdf-add")
+                .accessibilityHint(selected
+                    ? tr("追加到末尾，保留当前选页。", "Append at the end and keep the current selection.")
+                    : tr("追加到末尾", "Append at the end"))
             }
         }
     }

@@ -30,8 +30,8 @@ enum WordExport {
         var quality = WordQualityReport()
         for source in inputs {
             try PDFProcessor.check(progress)
-            let url = try DocumentDisk.available(folder, source.stem, "docx")
-            try WordDocument.write(to: url) { writer in
+            let url = try DocumentDisk.available(folder, source.stem, "docx", generated: true)
+            quality = try WordDocument.write(to: url, cumulative: quality) { writer in
                 try PDFProcessor.forEachTextPage(source, progress: progress) { index, page in
                     try autoreleasepool {
                         try PDFProcessor.check(progress)
@@ -47,7 +47,6 @@ enum WordExport {
                             let shapes = lines.isEmpty ? [] : (try? PDFWordVectors.extract(page, points: points)) ?? []
                             let mixed = try PDFWordArtwork.compose(raster, points: points, lines: lines,
                                                                   shapes: shapes)
-                            try quality.add(mixed)
                             if mixed.lines.isEmpty {
                                 imagePages += 1
                             } else {

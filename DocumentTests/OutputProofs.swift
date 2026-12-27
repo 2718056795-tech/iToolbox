@@ -178,6 +178,13 @@
                 }
             }
             let data = try Data(contentsOf: source)
+            // The full file must survive a size target too small to meet with
+            // live text. An output with just one surviving digit is not enough.
+            let compressed = try await run(.init(tool: .compress, target: 1), [source])
+            XCTAssertTrue(compressed.missed)
+            XCTAssertEqual(compressed.misses, 1)
+            XCTAssertLessThanOrEqual(compressed.after, data.count)
+            try keep(XCTUnwrap(compressed.files.first), "compressed-text.pdf")
             let result = try await run(.init(tool: .pages, range: "1,52,105"), [source])
             var book = try XCTUnwrap(result.book)
             XCTAssertEqual(book.selectedPages.map(\.index), [0, 51, 104])
@@ -228,6 +235,19 @@
             try keep(XCTUnwrap(compose.files.first), "compose.pdf")
             let shrink = try await run(.init(tool: .compress, target: 500000), [before])
             try keep(XCTUnwrap(shrink.files.first), "compressed.pdf")
+            let originalBytes = try Data(contentsOf: before)
+            let accepted = try await run(.init(tool: .compress, target: originalBytes.count), [before, before])
+            XCTAssertEqual(accepted.files.count, 2)
+            XCTAssertEqual(Set(accepted.files).count, 2)
+            for copy in accepted.files {
+                XCTAssertNotEqual(copy, before)
+                XCTAssertEqual(try Data(contentsOf: copy), originalBytes)
+            }
+            XCTAssertEqual(accepted.before, accepted.after)
+            XCTAssertEqual(accepted.misses, 0)
+            XCTAssertEqual(try Data(contentsOf: before), originalBytes)
+            let privateFolder = try XCTUnwrap(shrink.files.first).deletingLastPathComponent()
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: privateFolder.path).count, 1)
             for result in [compose, shrink] {
                 XCTAssertGreaterThan(result.before, 500000)
                 XCTAssertEqual(try before.bytes(), result.before)

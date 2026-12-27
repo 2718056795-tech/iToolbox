@@ -122,16 +122,12 @@ final class FilteredImportTests: XCTestCase {
         let save = app.buttons["save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         save.tap()
-        XCTAssertTrue(app.buttons["share"].firstMatch.waitForExistence(timeout: 20))
+        assertPublishedPreview(in: app)
         app.buttons["done"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["多图转 PDF"].firstMatch.waitForExistence(timeout: 10))
-        let stored = app.descendants(matching: .any)["media-pdf-stored"].firstMatch
-        XCTAssertTrue(stored.waitForExistence(timeout: 12), "未显示已存入本地副本")
-        revealDocumentItem(mediaPreview(publishedName, in: app), in: app)
+        assertSavedMedia([publishedName], receipt: .pdf, in: app)
         XCTAssertFalse(quick.exists)
-        let share = app.buttons["media-share"].firstMatch
-        revealDocumentItem(share, in: app, towardTop: true)
-        XCTAssertTrue(share.isEnabled)
+        capture("ImagesToPDF-Saved")
     }
 
     @MainActor
@@ -150,10 +146,8 @@ final class FilteredImportTests: XCTestCase {
         let save = app.descendants(matching: .any)["images-save"].firstMatch
         revealDocumentItem(save, in: app, timeout: 25)
         save.tap()
-        XCTAssertTrue(waitForRow("已保存 2 张图片到相册", in: app, timeout: 35).exists)
-        XCTAssertFalse(save.exists)
         let png = ["第001页.png", "第002页.png"]
-        for filename in png { revealDocumentItem(mediaPreview(filename, in: app), in: app) }
+        assertSavedMedia(png, receipt: .photos, in: app)
         capture("PDFToImages")
 
         let share = app.buttons["media-share"].firstMatch
@@ -172,6 +166,8 @@ final class FilteredImportTests: XCTestCase {
             app.swipeUp()
             XCTAssertTrue(generate.isHittable && generate.isEnabled)
             XCTAssertFalse(share.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["images-saved"].firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["pdf-images-stored"].firstMatch.exists)
             for name in names { XCTAssertFalse(mediaPreview(name, in: app).exists, name) }
         }
         // All three formats consume the same original selection, in place.
@@ -181,13 +177,11 @@ final class FilteredImportTests: XCTestCase {
         revealDocumentItem(mediaPreview("长图.png", in: app), in: app, timeout: 25)
         XCTAssertFalse(app.buttons["document-files"].firstMatch.exists)
         let store = app.buttons["pdf-images-store"].firstMatch
-        let stored = app.descendants(matching: .any)["pdf-images-stored"].firstMatch
         revealDocumentItem(store, in: app, towardTop: true)
         store.tap()
-        XCTAssertTrue(stored.waitForExistence(timeout: 15))
+        assertSavedMedia(["长图.png"], receipt: .images, in: app)
         capture("LongImage")
         changeFormat(to: "JPG", removing: ["长图.png"])
-        XCTAssertFalse(stored.exists)
         generateCopy(in: app)
         let jpg = ["第001页.jpg", "第002页.jpg"]
         for filename in jpg { revealDocumentItem(mediaPreview(filename, in: app), in: app, timeout: 25) }
@@ -201,13 +195,9 @@ final class FilteredImportTests: XCTestCase {
         XCTAssertEqual(prefix.value as? String, "5301")
         revealDocumentItem(store, in: app)
         store.tap()
-        XCTAssertTrue(stored.waitForExistence(timeout: 15))
-        for filename in ["5301-001.jpg", "5301-002.jpg"] {
-            revealDocumentItem(mediaPreview(filename, in: app), in: app)
-        }
+        assertSavedMedia(["5301-001.jpg", "5301-002.jpg"], receipt: .images, in: app)
         for filename in jpg { XCTAssertFalse(mediaPreview(filename, in: app).exists, filename) }
-        revealDocumentItem(share, in: app, towardTop: true)
-        XCTAssertTrue(share.isEnabled)
+        capture("JPEG-Saved")
     }
 
     @MainActor

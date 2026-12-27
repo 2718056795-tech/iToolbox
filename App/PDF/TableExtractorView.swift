@@ -7,6 +7,7 @@ enum TableOutput: String, CaseIterable, Sendable {
     case word = "Word"
 
     var shortTitle: String { self == .excel ? "XLSX" : rawValue }
+    var formatTitle: String { self == .excel ? "Excel (.xlsx)" : rawValue }
     var allTitle: String {
         switch self {
         case .excel: return "全部存入工作簿"
@@ -56,6 +57,7 @@ private final class TableSession: ObservableObject {
     @Published private(set) var omissions = [String]()
     @Published var issue: String?
     @Published var exportIssue: String?
+    @Published private(set) var savedFormat: TableOutput?
     @Published var status = ""
     @Published var export: Export?
     @Published private(set) var isCancelling = false
@@ -71,6 +73,11 @@ private final class TableSession: ObservableObject {
         omissions = []
         originals = nil
         issue = nil
+        clearExportFeedback()
+    }
+
+    func clearExportFeedback() {
+        savedFormat = nil
         exportIssue = nil
     }
 
@@ -113,8 +120,10 @@ private final class TableSession: ObservableObject {
 
     private func run(_ title: String, exporting: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        if !exporting { issue = nil }
-        exportIssue = nil
+        if !exporting {
+            issue = nil
+            clearExportFeedback()
+        }
         status = title
         work = Task {
             defer { status = ""; isCancelling = false; work = nil }
@@ -185,7 +194,7 @@ private final class TableSession: ObservableObject {
             try Task.checkCancellation()
             if save {
                 _ = try await Repository.shared.publish(files, name: nil, operation: DocumentTool.table.rawValue)
-                issue = "已保存到「本地副本」。"
+                savedFormat = format
             } else {
                 export = Export(folder: folder, files: files)
             }
@@ -245,6 +254,9 @@ struct TableExtractorView: View {
         .background(ToolboxBackdrop())
         .navigationTitle("提取表格")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: output) { session.clearExportFeedback() }
+        .onChange(of: join) { session.clearExportFeedback() }
+        .onChange(of: session.selection) { session.clearExportFeedback() }
         .tint(Color.toolboxTint)
         .toolbar {
             if pages.isEmpty && !session.tables.isEmpty {
@@ -280,7 +292,7 @@ struct TableExtractorView: View {
             if !pages.isEmpty { session.start(pages: pages) }
             #if DEBUG && targetEnvironment(simulator)
             if pages.isEmpty && ProcessInfo.processInfo.arguments.contains("-itb-table-fixture") {
-                session.load(.pdf) { [try await TableSample.make(in: $0)] }
+                session.load(.pdf) { [try TableSample.make(in: $0)] }
             }
             #endif
         }
@@ -355,6 +367,7 @@ struct TableExtractorView: View {
             Text(explanation + (typeSize.isAccessibilitySize ? "点按一项即可修改。" : "横滑查看更多列，点单元格修改。"))
                 .font(.subheadline).foregroundStyle(.secondary)
             TableReviewNotice(table: table) {
+                session.clearExportFeedback()
                 session.tables[session.selection].unmergeConflicts()
             }
             DisclosureGroup("原图对照", isExpanded: $showOriginal) {
@@ -373,6 +386,7 @@ struct TableExtractorView: View {
                 catch { if !Task.isCancelled { showOriginal = false; session.issue = error.localizedDescription } }
             }
             TableGrid(table: table) { row, column, text in
+                session.clearExportFeedback()
                 session.tables[session.selection].correct(.init(row: row, column: column), to: text)
             }
             .id(session.selection)
@@ -382,15 +396,24 @@ struct TableExtractorView: View {
                     Text("请核对首行、列数及合并单元格，总行数不能超过 500。").font(.footnote)
                 }
             }
+            if let saved = session.savedFormat {
+                Label(tr("\(saved.rawValue) 已保存到「本地副本」。", "\(saved.rawValue) saved in Local Copies."),
+                      systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.primary, .green)
+                    .accessibilityIdentifier("table-saved")
+            }
             Button {
                 requestExport(all: true, save: true)
             } label: {
                 Label(session.tables.count == 1 ? "保存到本地副本" : "全部保存到本地副本", systemImage: "folder.badge.plus")
             }.frame(minHeight: 44)
+                .accessibilityIdentifier("table-save")
         }
     }
 
     private func requestExport(all: Bool, save: Bool = false) {
+        // Clear even when review or a failed join stops the request before the worker starts.
+        session.clearExportFeedback()
         if let check = TableExportCheck(session.tables, only: all ? nil : session.selection,
                                         save: save, omissions: session.omissions) {
             exportCheck = check
@@ -419,7 +442,8 @@ struct TableExtractorView: View {
         VStack(spacing: 8) {
             ImportNotice(message: $session.exportIssue)
             GlassTabs("导出格式", selection: $output, options: TableOutput.allCases,
-                      title: { $0 == .excel ? "Excel (.xlsx)" : $0.rawValue })
+                      title: { $0.formatTitle })
+                .accessibilityValue(output.formatTitle)
                 .accessibilityIdentifier("table-format")
             // Size the footer for the longest explanation so switching formats
             // doesn't move the segmented control under the user's finger.

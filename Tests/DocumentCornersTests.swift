@@ -29,6 +29,48 @@ final class DocumentCornersTests: XCTestCase {
         XCTAssertNil(DocumentCorners.select([]))
     }
 
+    func testKeystoneUsesMeasuredEdgesInPixelsIncludingLandscape() throws {
+        // Same synthetic photograph as the Vision / Core Image regression.
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x / 1024, y: 1 - y / 1400)
+        }
+        let page = try XCTUnwrap(DocumentCorners(
+            topLeft: point(170, 120), topRight: point(866, 180),
+            bottomRight: point(962, 1260), bottomLeft: point(65, 1186)))
+        let extent = CGRect(x: 43, y: -29, width: 1024, height: 1400)
+        XCTAssertEqual(page.rectifiedSize(in: extent), CGSize(width: 799, height: 1078))
+        func rotate(_ p: CGPoint) -> CGPoint { CGPoint(x: p.y, y: 1 - p.x) }
+        let rotated = try XCTUnwrap(DocumentCorners(
+            topLeft: rotate(page.bottomLeft), topRight: rotate(page.topLeft),
+            bottomRight: rotate(page.topRight), bottomLeft: rotate(page.bottomRight)))
+        XCTAssertEqual(rotated.rectifiedSize(in: CGRect(x: 0, y: 0, width: 1400, height: 1024)),
+                       CGSize(width: 1078, height: 799))
+    }
+
+    func testFrameDoesNotMaskThePageOrResolveAnAmbiguousPair() throws {
+        let frame = try XCTUnwrap(rectangle(0, 0, 1, 1))
+        let nearFrame = try XCTUnwrap(rectangle(0.003, 0.004, 0.994, 0.99))
+        let page = try XCTUnwrap(rectangle(0.08, 0.1, 0.8, 0.77))
+        XCTAssertNil(DocumentCorners.select([frame, nearFrame]))
+        XCTAssertEqual(DocumentCorners.select([frame, page, nearFrame]), page)
+        XCTAssertNil(frame.rectifiedSize(in: CGRect(x: 0, y: 0, width: 1024, height: 1400)))
+        let left = try XCTUnwrap(rectangle(0.03, 0.1, 0.43, 0.8))
+        let right = try XCTUnwrap(rectangle(0.52, 0.1, 0.43, 0.8))
+        XCTAssertNil(DocumentCorners.select([frame, left, right]))
+    }
+
+    func testPixelGridRejectsUnsafeExtentsAndKeepsRealNearEdgeSheets() throws {
+        let page = try XCTUnwrap(rectangle(0.02, 0.015, 0.96, 0.97))
+        XCTAssertEqual(DocumentCorners.select([page]), page)
+        XCTAssertEqual(page.rectifiedSize(in: CGRect(x: 0, y: 0, width: 800, height: 1200)),
+                       CGSize(width: 768, height: 1164))
+        XCTAssertNil(page.rectifiedSize(in: .null))
+        XCTAssertNil(page.rectifiedSize(in: .infinite))
+        XCTAssertNil(page.rectifiedSize(in: CGRect(x: CGFloat.nan, y: 0, width: 800, height: 1200)))
+        XCTAssertNil(page.rectifiedSize(in: CGRect(x: 0, y: 0, width: 32, height: 200)))
+        XCTAssertNil(page.rectifiedSize(in: CGRect(x: 0, y: 0, width: 200, height: 9000)))
+    }
+
     func testRejectsBadDetectionsBeforeAllocatingPixels() {
         XCTAssertNil(rectangle(0, 0, 0.2, 0.4))
         XCTAssertNil(rectangle(0, 0, 2, 1))

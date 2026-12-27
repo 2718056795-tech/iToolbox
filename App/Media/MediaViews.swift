@@ -296,14 +296,30 @@ final class MediaSession: ObservableObject {
         let number: Int
     }
 
+    func importSources(_ job: MediaJob, count: Int,
+                       copy: @escaping (URL, Item?) async throws -> [URL]) {
+        guard !locked else { return }
+        guard count > 0, job.multi || count == 1 else {
+            failure = count == 0 ? "没有收到文件，请重新选择。" : "请一次选择一份文件。"
+            return
+        }
+        perform(importing: true, individually: job == .cutout ? count : nil,
+                clearOnImport: job == .fromPDF || job == .toPDF, validating: job) { folder, item in
+            let paths = try await copy(folder, item)
+            // Individual cutout copies are checked and cleaned in the item loop.
+            guard item != nil || paths.count == count else { throw DocumentIssue.invalid }
+            return paths
+        }
+    }
+
     func perform(importing: Bool, individually count: Int? = nil, background: SubjectBackground? = nil,
                  progress: Progress? = nil, clearOnImport: Bool = false,
+                 validating job: MediaJob? = nil,
                  operation: @escaping (URL, Item?) async throws -> [URL]) {
         guard !locked else { return }
         // Keep the current source and completed outputs until a replacement is ready.
         failure = nil
-        outputIssues = []
-        if importing { importIssues = [] }
+        if !importing { outputIssues = [] }
         status = importing ? "正在导入原件…" : "正在处理…"
         self.progress = progress
         busy = true
@@ -327,24 +343,36 @@ final class MediaSession: ObservableObject {
                         status = "\(action) \(index + 1)/\(count)"
                         do {
                             let paths = try await operation(folder.url, Item(index: index, number: number))
-                            // Cancellation may have arrived while returning to the main actor.
-                            // Keep earlier successes, discard only this item's working copy.
-                            if Task.isCancelled {
-                                for path in paths where path.deletingLastPathComponent().path == folder.url.path {
-                                    try? FileManager.default.removeItem(at: path)
+                            // A partial cutout batch keeps its directory. Remove only
+                            // this item's rejected copy, never an earlier success.
+                            var accepted = false
+                            defer {
+                                if !accepted {
+                                    for path in paths where path.deletingLastPathComponent().path == folder.url.path
+                                        && !files.contains(where: { $0.url == path }) {
+                                        try? FileManager.default.removeItem(at: path)
+                                    }
                                 }
-                                break
                             }
+                            try Task.checkCancellation()
                             guard let url = paths.first, paths.count == 1 else { throw MediaFailure("没有生成图片。") }
+                            if importing { try await MediaInputValidation.check(paths, for: .cutout) }
+                            try Task.checkCancellation()
                             var file = try MediaFile(url)
                             file.selectionNumber = number
                             files.append(file)
+                            accepted = true
+                        } catch is CancellationError where importing {
+                            throw CancellationError()
                         } catch {
                             if Task.isCancelled { break }
                             issues.append("第 \(number) 张 · \(error.localizedDescription)")
                         }
                     }
-                    if importing { importIssues = issues } else { outputIssues = issues }
+                    if importing {
+                        try Task.checkCancellation()
+                        importIssues = issues
+                    } else { outputIssues = issues }
                     let action = importing ? "导入" : "抠图"
                     if files.isEmpty {
                         let reason = Task.isCancelled ? "已停止\(action)。" : "本次\(action)未成功。"
@@ -357,10 +385,21 @@ final class MediaSession: ObservableObject {
                 } else {
                     let paths = try await operation(folder.url, nil)
                     try Task.checkCancellation()
-                    files = try paths.map(MediaFile.init)
+                    if importing {
+                        // Document-only callers can also supply a batch directly.
+                        let mode = job ?? (paths.first?.isPDF == true ? .fromPDF : .toPDF)
+                        try await MediaInputValidation.check(paths, for: mode)
+                    }
+                    files = try paths.map { url in
+                        try Task.checkCancellation()
+                        return try MediaFile(url)
+                    }
                 }
                 guard !files.isEmpty else { throw MediaFailure("没有生成文件。") }
                 if importing {
+                    try Task.checkCancellation()
+                    if count == nil { importIssues = [] }
+                    outputIssues = []
                     inputs = files
                     originals = folder
                     // Keep a previous export on failure or cancellation, never
@@ -376,7 +415,9 @@ final class MediaSession: ObservableObject {
                 if Task.isCancelled || error is CancellationError {
                     failure = importing ? "已取消导入。" : "已取消处理。"
                 } else {
-                    failure = error.localizedDescription
+                    let retained = importing && !inputs.isEmpty
+                        ? tr(" 仍选用之前的文件。", " The previous selection is still in use.") : ""
+                    failure = error.localizedDescription + retained
                 }
             }
         }
@@ -396,9 +437,11 @@ final class MediaSession: ObservableObject {
         throw MediaFailure("媒体保留验证未完成。")
     }
 
-    session.perform(importing: true) { folder, _ in
-        let url = folder.appendingPathComponent("原件测试")
-        try Data([1]).write(to: url)
+    let sample = Imaging.canvas(CGSize(width: 16, height: 16)) { _ in }
+    guard let data = sample.pngData() else { throw DocumentIssue.write }
+    session.importSources(.png, count: 1) { folder, _ in
+        let url = folder.appendingPathComponent("原件测试.png")
+        try data.write(to: url)
         return [url]
     }
     try await waitForSession()
@@ -413,7 +456,7 @@ final class MediaSession: ObservableObject {
     }
 
     session.settingsChanged()
-    session.perform(importing: true) { _, _ in throw MediaFailure("模拟导入失败") }
+    session.importSources(.png, count: 1) { _, _ in throw MediaFailure("模拟导入失败") }
     try await waitForSession()
     session.perform(importing: false) { _, _ in
         try await Task.sleep(for: .seconds(2))
@@ -422,7 +465,7 @@ final class MediaSession: ObservableObject {
     session.cancel()
     try await waitForSession()
     guard session.inputs.first?.url == original, session.results.first?.files.first?.url == result,
-          try Data(contentsOf: original) == Data([1]), try Data(contentsOf: result) == Data([2]) else {
+          try Data(contentsOf: original) == data, try Data(contentsOf: result) == Data([2]) else {
         throw MediaFailure("失败或取消后未保留原件和上一次结果。")
     }
 }
@@ -668,21 +711,15 @@ struct MediaWorkbench: View {
         photos = false
         guard !results.isEmpty else { return }
         let job = mode
-        session.perform(importing: true, individually: job == .cutout ? results.count : nil,
-                        clearOnImport: job == .toPDF) { folder, item in
+        session.importSources(job, count: results.count) { folder, item in
             let selection = item.map { [results[$0.index]] } ?? results
             return try await MediaSources.photos(selection, job: job, in: folder, startingAt: item?.number ?? 0)
         }
     }
 
     private func receive(_ items: [ImportItem]) {
-        guard !items.isEmpty, mode.multi || items.count == 1 else {
-            session.failure = items.isEmpty ? "没有收到文件，请重新选择。" : "请一次选择一份文件。"
-            return
-        }
         let job = mode
-        session.perform(importing: true, individually: job == .cutout ? items.count : nil,
-                        clearOnImport: job == .fromPDF || job == .toPDF) { folder, item in
+        session.importSources(job, count: items.count) { folder, item in
             try await MediaSources.documents(item.map { [items[$0.index]] } ?? items, in: folder,
                                              forArrangement: job == .toPDF)
         }

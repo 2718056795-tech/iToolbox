@@ -106,11 +106,7 @@ struct ImportItem {
         // Even a failed capture is final for a transient URL. Reopening it
         // later could return another selection with exactly the same name.
         if temporary { return .picked(url, format: format, access: grant) }
-        #if canImport(UniformTypeIdentifiers)
-        return coordinated(url, access: grant, format: format)
-        #else
-        return .picked(url, format: format, captureNow: false, access: grant)
-        #endif
+        return inPlace(url, access: grant, format: format)
     }
 
     static func selected(_ url: URL, in folder: FilteredFolder, format: ImportFormat) -> Self {
@@ -125,13 +121,20 @@ struct ImportItem {
         return hasInboxComponent(url)
     }
 
-    #if canImport(UniformTypeIdentifiers)
-    private static func coordinated(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {
-        Self(name: url.lastPathComponent) { directory in
+    static func inPlace(_ url: URL, access: FileAccess, format: ImportFormat) -> Self {
+        let snapshot = OpenedImport.Selection(at: url)
+        return Self(name: url.lastPathComponent) { directory in
             // Retain the granted URL and keep the read coordinated through
             // the last byte. iCloud only needs to fetch the chosen documents.
             defer { withExtendedLifetime(access) {} }
             _ = try format.importName(for: url)
+            let selection = try snapshot.prepared(at: url)
+            func copy(coordinated local: URL? = nil) throws -> Copy {
+                try Task.checkCancellation()
+                let input = try selection.open(url, coordinated: local, format: format, access: access)
+                return (try input.copy(into: directory), input.name)
+            }
+            #if canImport(UniformTypeIdentifiers)
             let coordinator = NSFileCoordinator()
             let cancellation = ReadCancellation(coordinator)
             return try await withTaskCancellationHandler {
@@ -139,26 +142,34 @@ struct ImportItem {
                 var failure: NSError?
                 var result: Result<Copy, Error>?
                 coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) { local in
-                    result = Result {
-                        let input = try OpenedImport(local, format: format, suggestedName: url.lastPathComponent,
-                                                     access: access)
-                        return (try input.copy(into: directory), input.name)
-                    }
+                    result = Result { try copy(coordinated: local) }
                 }
-                try Task.checkCancellation()
-                if failure == nil, let result {
-                    return try result.get()
+                // Never retry a failed version check against the path. Only
+                // fall back when coordination did not invoke the accessor.
+                if let result {
+                    let output = try result.get()
+                    do {
+                        try Task.checkCancellation()
+                        if let failure { throw failure }
+                        return output
+                    } catch {
+                        try? FileManager.default.removeItem(at: output.url)
+                        throw error
+                    }
                 }
                 // Some hosts return a readable scoped URL that the coordinator
                 // cannot lock. Keep the grant and copy the chosen file directly.
-                let input = try OpenedImport(url, format: format, suggestedName: url.lastPathComponent, access: access)
-                return (try input.copy(into: directory), input.name)
+                return try copy()
             } onCancel: {
                 cancellation.cancel()
             }
+            #else
+            return try copy()
+            #endif
         }
     }
 
+    #if canImport(UniformTypeIdentifiers)
     /// A provider can advertise a preview before the document. Prefer the
     /// exact type, then its subtypes (e.g. UTF-8 text for .txt), then aliases
     /// registered for the same suffix. An unrelated preview is not a copy.

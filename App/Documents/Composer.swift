@@ -31,6 +31,28 @@ private final class DocumentJobs {
     var saving = false
     var busy: Bool { work != nil || saving }
     private let jobs = DocumentJobs()
+    private var unsavedCaptures = Set<URL>()
+    private(set) var previewCaptures = Set<URL>()
+    var pendingCaptures: Set<URL> { unsavedCaptures.intersection(files) }
+
+    func addCaptures(_ operation: @escaping @MainActor (URL, Progress) async throws -> [URL]) {
+        start(operation, commit: { urls in
+            self.unsavedCaptures.formUnion(urls)
+            self.files += urls
+        })
+    }
+
+    func publish(_ files: [URL], captures: Set<URL>, name: String?, operation: String,
+                 start: Int = 1, repository: Repository = .shared) async throws -> DocumentRecord {
+        let record = try await repository.publish(files, name: name, operation: operation, start: start)
+        unsavedCaptures.subtract(captures)
+        return record
+    }
+
+    func extracted(_ product: DocumentProduct, captures: Set<URL>) {
+        preview = product
+        previewCaptures.formIntersection(captures)
+    }
 
     /// Only adopt a job after returning to the main actor. Cancelling during
     /// the last write must not append inputs or present an unfinished preview.
@@ -72,6 +94,8 @@ private final class DocumentJobs {
                  ready: @escaping @MainActor (DocumentProduct) -> Void,
                  interrupted: @escaping @MainActor (Recipe.Interruption) -> Void,
                  onCancel: @escaping @MainActor () -> Void = {}) {
+        // Bind the camera inputs to this preview, not to the list at save time.
+        let captures = pendingCaptures
         start { folder, progress -> Result<DocumentProduct, Recipe.Interruption> in
             do {
                 return .success(try await operation(folder, progress))
@@ -85,6 +109,7 @@ private final class DocumentJobs {
             case .failure(let failure): interrupted(failure)
             case .success(let output):
                 self.preview = output
+                self.previewCaptures = captures
                 ready(output)
             }
         } onCancel: { onCancel() }
@@ -124,8 +149,7 @@ private final class DocumentJobs {
                 let copy = try await item.copy(into: folder)
                 var moved = false
                 defer { if !moved { DocumentDisk.clean(copy.url) } }
-                let name = URL(fileURLWithPath: try DocumentDisk.safe(copy.name), isDirectory: false)
-                let dst = try DocumentDisk.available(folder, name.stem, name.pathExtension, excluding: reserved)
+                let dst = try DocumentDisk.importDestination(copy.name, into: folder, excluding: reserved)
                 try FileManager.default.moveItem(at: copy.url, to: dst)
                 moved = true
                 files.append(dst)
@@ -180,6 +204,7 @@ struct Composer: View {
     @State var session = DocumentSession()
     @State var step: DocumentStep
     @State private var scanPDF = true
+    @State private var confirmDiscard = false
     @State private var route: ImportRoute?
     @State var scanning = false
     @State private var didStart = false
@@ -222,6 +247,30 @@ struct Composer: View {
         guard let n = Int(custom), (1...1_000_000).contains(n) else { return -1 }
         return n * 1000
     }
+    private func close() {
+        guard !session.busy else { return }
+        if session.pendingCaptures.isEmpty { dismiss() }
+        else { confirmDiscard = true }
+    }
+
+    private var discardMessage: String {
+        if launch.scan && launch.recipe == nil {
+            return tr("关闭后将丢失未保存的扫描页。可返回选择 PNG 和「原色」，关闭自动校正后导出图片。",
+                      "Unsaved scans will be lost. Go back, choose PNG and Original, and turn off perspective correction to export images.")
+        }
+        return tr("关闭后将丢失未保存的扫描页。可返回处理并保存副本。",
+                  "Unsaved scans will be lost. Go back to process and save a copy.")
+    }
+
+    private func beginScan() {
+        let previous = session.files
+        guard !previous.isEmpty else { scanning = true; return }
+        let inputTool = tool
+        session.start { _, progress in
+            try await Camera.checkCapacity(previous, tool: inputTool, progress: progress)
+        } commit: { _ in scanning = true }
+    }
+
     var body: some View {
         @Bindable var session = session
         NavigationStack {
@@ -237,7 +286,7 @@ struct Composer: View {
                     Section("步骤") { Text(recipe.summary).font(.subheadline) }
                 } else {
                     options
-                    ExtraOptions(step: $step, files: session.files)
+                    ExtraOptions(step: $step, files: session.files, session: session)
                 }
                 if !session.files.isEmpty {
                     Section {
@@ -273,7 +322,7 @@ struct Composer: View {
                 .navigationTitle(launch.scan ? "扫描文稿" : (launch.recipe?.name ?? tool.name)).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(tr("关闭", "Close")) { dismiss() }.disabled(session.busy)
+                        Button(tr("关闭", "Close")) { close() }.disabled(session.busy)
                     }
                 }
                 .safeAreaInset(edge: .bottom) { bottom }
@@ -284,7 +333,11 @@ struct Composer: View {
                         scanning = false
                         switch result {
                         case .success(let scan):
-                            session.addInputs { folder, p in try await Camera.write(scan, folder, p) }
+                            let previous = session.files
+                            let inputTool = tool
+                            session.addCaptures { folder, p in
+                                try await Camera.write(scan, folder, p, previous: previous, tool: inputTool)
+                            }
                         case .failure(let e): if !(e is CancellationError) { session.failure = e.localizedDescription }
                         }
                     }.ignoresSafeArea()
@@ -297,11 +350,12 @@ struct Composer: View {
                 }
                 .navigationDestination(isPresented: $showOutput) {
                     if let preview = session.preview {
+                        let captures = session.previewCaptures
                         ResultPreview(
                             product: preview,
                             commit: { name in
-                                let record = try await Repository.shared.publish(
-                                    preview.files, name: name,
+                                let record = try await session.publish(
+                                    preview.files, captures: captures, name: name,
                                     operation: launch.recipe == nil ? tool.rawValue : "workflow", start: sequenceStart)
                                 await onPublished?(record)
                                 await library.reload()
@@ -309,7 +363,7 @@ struct Composer: View {
                             }, name: defaultName, sequenceStart: sequenceStart, saving: $session.saving
                         )
                         .toolbar {
-                            Button(tr("完成", "Done")) { dismiss() }
+                            Button(tr("完成", "Done")) { close() }
                                 .disabled(session.busy).accessibilityIdentifier("done")
                         }
                     }
@@ -326,10 +380,14 @@ struct Composer: View {
                             if let book = product.book {
                                 PageSorter(book: book) { pages in
                                     review = false
+                                    let inputs = session.files
+                                    let captures = session.previewCaptures
+                                    let steps = launch.recipe?.steps.map(\.tool) ?? []
                                     session.start { folder, p in
-                                        try await Self.extract(pages, folder, p)
-                                    } commit: { output in
-                                        session.preview = output
+                                        try await Self.extract(pages, folder, p, from: book, inputs: inputs,
+                                                               captures: captures, steps: steps)
+                                    } commit: { result in
+                                        session.extracted(result.0, captures: result.1)
                                         showOutput = true
                                     }
                                 }
@@ -349,11 +407,18 @@ struct Composer: View {
                 }
                 .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
-        .interactiveDismissDisabled(session.busy)
+        .interactiveDismissDisabled(session.busy || !session.pendingCaptures.isEmpty)
+        .confirmationDialog(tr("放弃未保存的扫描页？", "Discard unsaved scans?"),
+                            isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button(tr("放弃并关闭", "Discard and close"), role: .destructive) { dismiss() }
+            Button(tr("返回", "Go back"), role: .cancel) {}
+        } message: {
+            Text(discardMessage)
+        }
         .task {
             guard !didStart else { return }
             didStart = true
-            if launch.scan && VNDocumentCameraViewController.isSupported
+            if launch.scan && launch.files.isEmpty && VNDocumentCameraViewController.isSupported
                 && PermissionPurpose.has("NSCameraUsageDescription") { scanning = true }
             if !launch.files.isEmpty { session.load(launch.files) }
             #if DEBUG && targetEnvironment(simulator)
@@ -387,7 +452,7 @@ struct Composer: View {
                 }
                 if VNDocumentCameraViewController.isSupported && PermissionPurpose.has("NSCameraUsageDescription") {
                     Button {
-                        scanning = true
+                        beginScan()
                     } label: {
                         Label(tr("扫描文稿", "Scan documents"), systemImage: "doc.viewfinder")
                     }
@@ -432,6 +497,8 @@ struct Composer: View {
             }
         }
     }
+    private var missingSignature: Bool { tool == .sign && launch.recipe == nil && step.ink == nil }
+
     @ViewBuilder var bottom: some View {
         if session.work != nil {
             HStack {
@@ -444,14 +511,26 @@ struct Composer: View {
                     launch.recipe != nil
                         ? "运行工作流" : (tool == .compose ? tr("生成 PDF", "Create PDF") : tr("处理并预览", "Process and preview"))
                 ).frame(maxWidth: .infinity)
-            }.prominent().padding().disabled(target < 0 || !(1...999_999).contains(sequenceStart))
+            }.prominent().padding().disabled(missingSignature || target < 0 || !(1...999_999).contains(sequenceStart))
                 .accessibilityIdentifier("process")
         }
     }
-    nonisolated static func extract(_ pages: [PDFLeaf], _ folder: URL, _ progress: Progress) async throws
-        -> DocumentProduct
-    {
-        DocumentProduct(files: try PDFProcessor.export(pages, as: .combined, to: folder, progress: progress))
+    nonisolated static func extract(_ pages: [PDFLeaf], _ folder: URL, _ progress: Progress,
+                                    from book: PDFBook, inputs: [URL], captures: Set<URL>, steps: [DocumentTool])
+        async throws -> (DocumentProduct, Set<URL>) {
+        let output = try PDFProcessor.export(pages, as: .combined, to: folder, progress: progress)
+        let product = DocumentProduct(files: output)
+        guard !captures.isEmpty, pages.count < book.pages.count else { return (product, captures) }
+        // A workflow can compose scans and then export just a selection.
+        // Only match by position if each intermediate step preserves page order.
+        let ordered: Set<DocumentTool> = [.compose, .filter, .ink, .compress, .watermark, .redact,
+                                          .crop, .searchable, .runningTitle, .uniformPaper, .monochrome, .pages]
+        guard steps.allSatisfy(ordered.contains),
+              let sources = try? ImageFileSource.documentPages(inputs, limit: PDFBook.limit),
+              sources.count == book.pages.count else { return (product, []) }
+        let selected = Set(pages.map(\.id))
+        let saved = book.pages.indices.filter { selected.contains(book.pages[$0].id) }.map { sources[$0].file }
+        return (product, captures.intersection(saved))
     }
     private func exportTables(_ tables: [ExtractedTable], _ format: TableOutput) {
         guard review, pendingTableOutput == nil else { return }
@@ -480,6 +559,7 @@ struct Composer: View {
         run(retry: retry)
     }
     private func run(retry: (Recipe.Interruption, DocumentStep)? = nil) {
+        guard !session.busy, !missingSignature else { return }
         var action = step
         if launch.scan { action.tool = scanPDF ? .compose : .filter }
         action.target = target
@@ -528,20 +608,72 @@ struct Camera: UIViewControllerRepresentable {
             _ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan
         ) { done(.success(scan)) }
     }
-    nonisolated static func write(_ scan: VNDocumentCameraScan, _ folder: URL, _ progress: Progress) async throws
-        -> [URL]
-    {
-        progress.totalUnitCount = Int64(scan.pageCount)
-        return try (0..<scan.pageCount).map { i in
-            try autoreleasepool {
-                try PDFProcessor.check(progress)
-                let file = folder.appending(path: "Scan \(i+1).jpg")
-                guard let data = scan.imageOfPage(at: i).jpegData(compressionQuality: 0.95) else {
-                    throw DocumentIssue.write
+    nonisolated static func checkCapacity(_ previous: [URL], tool: DocumentTool, progress: Progress) async throws {
+        try CameraPages.validate(count: 1, previous: previous, tool: tool, progress: progress)
+    }
+
+    nonisolated static func write(_ scan: VNDocumentCameraScan, _ folder: URL, _ progress: Progress,
+                                  previous: [URL], tool: DocumentTool) async throws -> [URL] {
+        try CameraPages.write(count: scan.pageCount, in: folder, previous: previous, tool: tool, progress: progress) {
+            scan.imageOfPage(at: $0)
+        }
+    }
+}
+
+/// Keep VisionKit in charge of capture. Read, verify and release a single
+/// page at a time. A failed final page must not publish the first ones.
+enum CameraPages {
+    // Check before presenting VisionKit and again with its actual page count.
+    // File-only tools can include arbitrary documents and do not expand them.
+    static func validate(count: Int, previous: [URL], tool: DocumentTool, progress: Progress) throws {
+        try PDFProcessor.check(progress)
+        guard count > 0 else { throw DocumentIssue.invalid }
+        let limit: Int
+        switch tool {
+        case .cards: limit = 2
+        case .table: limit = TableReader.limit
+        case .barcodes: limit = BarcodeReport.maxSheets
+        default: limit = PDFBook.limit
+        }
+        let overflow = DocumentIssue("加入本次扫描后将超过 \(limit) 页上限，请减少输入或分批扫描。",
+                                     "Adding this scan exceeds the \(limit)-page limit. Remove inputs or scan in batches.")
+        guard count <= limit, previous.count <= limit - count else { throw overflow }
+        if tool.importFormat == .localFiles { return }
+        var remaining = limit - count
+        for file in previous {
+            try PDFProcessor.check(progress)
+            let pages = try autoreleasepool { () throws -> Int in
+                if file.isPDF && tool.importFormat == .tableSources {
+                    return try PDFProcessor.openForCopying(file).pageCount
                 }
-                try data.write(to: file, options: .completeFileProtection)
-                progress.completedUnitCount += 1
-                return file
+                return try ImageFileSource.documentPages([file], limit: limit).count
+            }
+            guard pages <= remaining else { throw overflow }
+            remaining -= pages
+        }
+        try PDFProcessor.check(progress)
+    }
+
+    static func write(count: Int, in folder: URL, previous: [URL], tool: DocumentTool = .filter, progress: Progress,
+                      image: (Int) throws -> UIImage) throws -> [URL] {
+        try validate(count: count, previous: previous, tool: tool, progress: progress)
+        let reserved = Set(previous.map { $0.lastPathComponent.lowercased() })
+        progress.totalUnitCount = Int64(count)
+        return try PhotoEngine.stagedOutputs(in: folder, progress: progress, excluding: reserved) { stage in
+            try (0..<count).map { i in
+                try autoreleasepool {
+                    try PDFProcessor.check(progress)
+                    let file = stage.appending(path: "Scan \(i+1).jpg")
+                    guard let data = try image(i).jpegData(compressionQuality: 0.95) else {
+                        throw DocumentIssue.write
+                    }
+                    try PDFProcessor.check(progress)
+                    try data.write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+                    guard try file.bytes() == data.count else { throw DocumentIssue.write }
+                    try DocumentDisk.verify(file)
+                    progress.completedUnitCount += 1
+                    return file
+                }
             }
         }
     }
