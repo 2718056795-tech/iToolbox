@@ -90,7 +90,7 @@ jobs:
         run: |
           status=0
           python3 -B scripts/test_check_note_handoff.py
-          python3 scripts/check-note-handoff.py dist/navigation.log 58 > "$RUNNER_TEMP/selection.txt" || status=$?
+          python3 scripts/check-note-handoff.py dist/navigation.log 59 > "$RUNNER_TEMP/selection.txt" || status=$?
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/selection.txt"
           exit "$status"
       - name: Export simulator screenshots

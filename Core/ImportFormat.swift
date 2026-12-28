@@ -99,6 +99,10 @@ enum ImportFormat: Sendable, Equatable {
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty else { return false }
         if !extensions.isEmpty { return extensions.contains(ext) }
+        // These standard photo and PDF suffixes do not need a registry
+        // round trip for every row. The decoder still checks the actual data.
+        if self == .tableSources && ext == "pdf" { return true }
+        if (self == .tableSources || self == .images) && ["png", "jpg", "jpeg"].contains(ext) { return true }
         #if canImport(UniformTypeIdentifiers)
         guard let type = UTType(filenameExtension: ext) else { return false }
         return contentTypes.contains { type.conforms(to: $0) }

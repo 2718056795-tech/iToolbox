@@ -43,7 +43,8 @@ required.update("iToolbox-Table-" + name for name in ("ReviewFocused", "ReviewEd
 required.update("iToolbox-Workshop-" + name for name in (
     "Home", "PDF", "Order", "Preview", "Saved", "SavedBatch", "Flows", "WordOptions",
     "Word", "WordBeforeSaving", "WordSource", "Codes", "Difference", "Layout", "OriginalPrint",
-    "Ledger", "LedgerBeforeSaving", "LedgerSource", "LedgerOptions",
+    "Ledger", "LedgerBeforeSaving", "LedgerSource", "LedgerOptions", "CodesListed", "CodesSelected",
+    "FolderDelayed", "FolderRetryListed", "FolderRetrySelected", "FolderRetryDecoded",
     "Sheet", "Library", "LibrarySearch", "Reopened"))
 for test in json.loads((root/"manifest.json").read_text()):
     for item in test["attachments"]:

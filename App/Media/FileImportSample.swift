@@ -4,6 +4,26 @@ import CoreImage
 import UIKit
 import UniformTypeIdentifiers
 
+/// Simulate one non-interruptible provider call. The flag is protected
+/// because the original read and its retry execute on different threads.
+private final class FolderReadDelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first = true
+    private let retry = DispatchSemaphore(value: 0)
+
+    func untilRetry() {
+        let shouldWait = lock.withLock {
+            defer { first = false }
+            return first
+        }
+        if shouldWait {
+            _ = retry.wait(timeout: .now() + 35)
+        } else {
+            retry.signal()
+        }
+    }
+}
+
 /// Only seed Documents. The picker and filtered list tests each choose their
 /// own files and go through the app's regular import path.
 @MainActor
@@ -16,6 +36,20 @@ enum FileImportSample {
         UIPasteboard.general.setItems([[UTType.pdf.identifier: data]], options: [
             .localOnly: true, .expirationDate: Date().addingTimeInterval(90)
         ])
+    }
+
+    /// Reproduce a provider whose initial read outlives the retry. The
+    /// directory, filter, selection, decoder and output stay on their real paths.
+    static func delayedListing(folder: FilteredFolder, format: ImportFormat) -> FolderListing? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard Bundle.main.bundleIdentifier?.hasSuffix(".picker") == true,
+              arguments.contains("-itb-delayed-folder-fixture"), arguments.contains("-itb-codes-fixture"),
+              folder.url.lastPathComponent == "Codes" else { return nil }
+        let delay = FolderReadDelay()
+        return FolderListing { cancelled in
+            delay.untilRetry()
+            return try folder.files(matching: format, isCancelled: cancelled)
+        }
     }
 
     static func directoryIfRequested() -> URL? {

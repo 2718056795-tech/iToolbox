@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 struct FilteredFileList: View {
     let folder: FilteredFolder
     let format: ImportFormat
@@ -13,9 +14,7 @@ struct FilteredFileList: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var files: [URL]?
-    @State private var failed = false
-    @State private var attempt = 0
+    @StateObject private var listingState: FolderListing
     @State private var query = ""
     @State private var descending = false
     @State private var selection = [FilteredFolder.Choice]()
@@ -23,23 +22,60 @@ struct FilteredFileList: View {
     @ScaledMetric(relativeTo: .footnote) private var badgeSize: CGFloat = 26
     private var limit: Int { format == .drive ? DriveRequest.countLimit : 500 }
 
+    init(folder: FilteredFolder, format: ImportFormat, multiple: Bool,
+         changeFolder: (() -> Void)? = nil, onSelection: @escaping ([ImportItem]) -> Void) {
+        self.folder = folder
+        self.format = format
+        self.multiple = multiple
+        self.changeFolder = changeFolder
+        self.onSelection = onSelection
+        // The read belongs to the presented sheet, not a transient view task
+        // that can be cancelled during the navigation transition.
+        _listingState = StateObject(wrappedValue: Self.makeListing(folder: folder, format: format))
+    }
+
+    private static func makeListing(folder: FilteredFolder, format: ImportFormat) -> FolderListing {
+        #if DEBUG && targetEnvironment(simulator)
+        if let test = FileImportSample.delayedListing(folder: folder, format: format) { return test }
+        #endif
+        return FolderListing(folder: folder, format: format)
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 ToolboxBackdrop()
-                if failed {
-                    unavailable(error: true)
-                } else if let files {
+                switch listingState.state {
+                case .loading:
+                    ProgressView(tr("正在读取文件夹…", "Reading folder…"))
+                        .accessibilityIdentifier("import-folder-loading")
+                case .delayed:
+                    VStack(spacing: 12) {
+                        ProgressView(tr("文件夹响应较慢…", "This folder is taking longer to open…"))
+                        Button(tr("重新读取", "Read again")) { listingState.retry() }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("import-retry-folder")
+                    }
+                case .timedOut:
+                    unavailable(title: tr("读取文件夹超时", "Folder timed out"),
+                                message: tr("请重试或检查云盘连接。也可以把文件拷贝到「我的 iPhone」后再试。",
+                                            "Try again, check the provider, or copy the files to On My iPhone."))
+                case .failed:
+                    unavailable(title: tr("无法读取文件夹", "Unable to read folder"),
+                                message: tr("请确认选中的是文件夹，并检查访问权限和云盘连接。",
+                                            "Make sure you selected a folder. Check permissions and the provider connection."))
+                case .ready(let files):
                     if files.isEmpty {
-                        unavailable(error: false)
+                        unavailable(title: tr("没有符合格式的文件", "No matching files"),
+                                    message: tr("只显示当前目录中符合「\(format.label)」要求的文件，不包含子文件夹。",
+                                                "Only matching files in this folder are shown. Subfolders are excluded."),
+                                    icon: "folder")
                     } else {
                         listing(files)
                             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                                         prompt: "搜索文件名")
                             .toolboxBottomBar(visible: multiple) { actions }
                     }
-                } else {
-                    ProgressView("正在读取文件夹…")
                 }
             }
             .disabled(action != nil)
@@ -49,6 +85,7 @@ struct FilteredFileList: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") {
                         action = nil
+                        listingState.cancel()
                         dismiss()
                     }
                 }
@@ -59,7 +96,7 @@ struct FilteredFileList: View {
                             .accessibilityIdentifier("import-change-folder")
                     }
                 }
-                if let files, !files.isEmpty {
+                if case .ready(let files) = listingState.state, !files.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Picker("按名称排序", selection: $descending) {
@@ -73,7 +110,17 @@ struct FilteredFileList: View {
                 }
             }
         }
-        .task(id: attempt) { await load() }
+        #if DEBUG && targetEnvironment(simulator)
+        .onReceive(listingState.$state) { state in
+            switch state {
+            case .loading: ImportTrace.mark("folder-reading")
+            case .delayed: ImportTrace.mark("folder-delayed")
+            case .timedOut: ImportTrace.mark("folder-timeout")
+            case .failed: ImportTrace.mark("folder-failed")
+            case .ready(let files): ImportTrace.mark(files.isEmpty ? "folder-empty" : "folder-ready")
+            }
+        }
+        #endif
         .task(id: action) {
             guard let action else { return }
             await perform(action)
@@ -207,15 +254,16 @@ struct FilteredFileList: View {
         }
     }
 
-    private func unavailable(error: Bool) -> some View {
+    private func unavailable(title: String, message: String,
+                             icon: String = "exclamationmark.triangle") -> some View {
         ContentUnavailableView {
-            Label(error ? "无法读取文件夹" : "没有符合格式的文件",
-                  systemImage: error ? "exclamationmark.triangle" : "folder")
+            Label(title, systemImage: icon)
         } description: {
-            Text(error ? "请确认选中的是文件夹，并检查访问权限和云盘连接。"
-                       : "只显示当前目录中符合「\(format.label)」要求的文件，不包含子文件夹。")
+            Text(message)
         } actions: {
-            Button("重新读取") { attempt += 1 }.buttonStyle(.bordered)
+            Button(tr("重新读取", "Read again")) { listingState.retry() }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("import-retry-folder")
         }
     }
 
@@ -242,24 +290,5 @@ struct FilteredFileList: View {
         action = nil
         onSelection(items)
         dismiss()
-    }
-
-    private func load() async {
-        failed = false
-        files = nil
-        let work = Task.detached(priority: .userInitiated) { [folder, format] in
-            try folder.files(matching: format)
-        }
-        do {
-            let results = try await withTaskCancellationHandler {
-                try await work.value
-            } onCancel: {
-                work.cancel()
-            }
-            guard !Task.isCancelled else { return }
-            files = results
-        } catch {
-            if !Task.isCancelled { failed = true }
-        }
     }
 }

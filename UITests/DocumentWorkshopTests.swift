@@ -420,17 +420,28 @@
             item.tap()
         }
 
-        @MainActor private func openFiles(_ app: XCUIApplication, codes: Bool = false) {
+        @MainActor private func openFiles(_ app: XCUIApplication, codes: Bool = false, delayed: Bool = false) {
             continueAfterFailure = false
             app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                    "-itb-picker-fixture", "-itb-folder-fixture"]
             if codes { app.launchArguments.append("-itb-codes-fixture") }
+            if delayed { app.launchArguments.append("-itb-delayed-folder-fixture") }
             app.launch()
             tap(app.tabBars.buttons["文件"].firstMatch, in: app)
         }
 
-        @MainActor private func pick(_ name: String, in app: XCUIApplication) {
+        @MainActor private func pick(_ name: String, in app: XCUIApplication, delayed: Bool = false) {
             tap(app.buttons["document-folder"].firstMatch, in: app)
+            if delayed {
+                let retry = app.buttons["import-retry-folder"].firstMatch
+                guard retry.waitForExistence(timeout: 18), retry.isHittable else {
+                    snapshot("FolderRetryMissing")
+                    return XCTFail("慢速读取未给出重试入口")
+                }
+                snapshot("FolderDelayed")
+                guard let point = settledPoint(retry, in: app) else { return }
+                point.tap()
+            }
             // A cold simulator builds the QR image on the first request.
             // Wait for the actual file button without reopening the picker.
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
@@ -438,6 +449,10 @@
                 snapshot("FolderMissingRow")
                 XCTFail("首次打开文件夹没有列出 \(name)")
                 return
+            }
+            if name == "ITBPickerLabel.png" {
+                XCTAssertFalse(app.buttons["import-retry-folder"].firstMatch.exists)
+                snapshot(delayed ? "FolderRetryListed" : "CodesListed")
             }
             guard let point = settledPoint(row, in: app, offset: CGVector(dx: 0.38, dy: 0.5)) else { return }
             XCTAssertFalse(row.isSelected)
@@ -448,7 +463,7 @@
                 return failInteraction(in: app, name: "iToolbox-Workshop-SelectionMissing",
                                        reason: "单击文件行后未出现第一个选中标记")
             }
-            if name == "ITBPickerLabel.png" { snapshot("CodesSelected") }
+            if name == "ITBPickerLabel.png" { snapshot(delayed ? "FolderRetrySelected" : "CodesSelected") }
             tap(app.buttons["导入已选的 1 项"].firstMatch, in: app)
         }
 
@@ -490,6 +505,17 @@
             appendPages()
             XCTAssertTrue(all["pdf-page-34"].firstMatch.waitForExistence(timeout: 15))
             XCTAssertEqual(app.buttons["pdf-export"].firstMatch.label, "导出所选")
+        }
+
+        @MainActor func testRetryDelayedFolderThenDecodeBarcode() {
+            let app = XCUIApplication()
+            openFiles(app, codes: true, delayed: true)
+            tap(app.descendants(matching: .any)["tool-识别二维码与条码"].firstMatch, in: app)
+            pick("ITBPickerLabel.png", in: app, delayed: true)
+            tap(app.descendants(matching: .any)["process"].firstMatch, in: app)
+            XCTAssertTrue(app.staticTexts["ITB-QR-00042"].firstMatch.waitForExistence(timeout: 25))
+            XCTAssertTrue(app.buttons["复制"].firstMatch.waitForExistence(timeout: 5))
+            snapshot("FolderRetryDecoded")
         }
 
         @MainActor func testBarcodeSheetAndCopy() {

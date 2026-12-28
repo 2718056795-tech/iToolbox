@@ -44,21 +44,23 @@ final class FilteredFolder: Identifiable, Sendable {
     }
 
     // Called off the main thread. Never open a file or walk a subdirectory here.
-    func files(matching format: ImportFormat) throws -> [URL] {
-        try Task.checkCancellation()
+    func files(matching format: ImportFormat, isCancelled: () -> Bool = { false }) throws -> [URL] {
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
         let manager = FileManager.default
         guard url.isFileURL, try manager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeDirectory else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey, .isDirectoryKey, .isHiddenKey, .isSymbolicLinkKey,
-            .isPackageKey, .isAliasFileKey, .isUbiquitousItemKey
+            .isPackageKey, .isAliasFileKey
         ]
-        let children = try manager.contentsOfDirectory(at: url, includingPropertiesForKeys: Array(keys),
+        // Filter names first. Do not ask a file provider for download state,
+        // aliases or package metadata of every unrelated item in a directory.
+        let children = try manager.contentsOfDirectory(at: url, includingPropertiesForKeys: [],
                                                        options: [.skipsHiddenFiles])
         var matches = [URL]()
         for child in children {
-            try Task.checkCancellation()
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
             guard !child.hasDirectoryPath, !child.lastPathComponent.hasPrefix("."),
                   format.accepts(child) else { continue }
             let info = try? child.resourceValues(forKeys: keys)
@@ -73,13 +75,14 @@ final class FilteredFolder: Identifiable, Sendable {
                 if let type {
                     guard type == .typeRegular else { continue }
                 } else {
-                    guard info?.isUbiquitousItem == true, info?.isDirectory == false,
-                          info?.isSymbolicLink == false else { continue }
+                    guard info?.isDirectory == false, info?.isSymbolicLink == false,
+                          (try? child.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
+                    else { continue }
                 }
             }
             matches.append(child)
         }
-        try Task.checkCancellation()
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
         return matches.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 }

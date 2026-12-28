@@ -38,7 +38,7 @@ track("37","扩展","VisionKit 相机或 Vision 四角检测 + Core Image 透视
 track("38 40","新增","Core Image 增强、阈值和背景归一","过浅笔迹可能丢失","模拟器逐滤镜校验，待真机","对照纸张亮度与细笔画")
 track("41","新增","双面证件 A4 排版","要求先裁边，默认 85.60 × 53.98 mm","模拟器核对页宽，待打印","100% 打印尺量")
 track("45","已有","Vision + 笔记编辑","长图小字与中英混排","原批量识字测试","分块与去重")
-track("48","新增","Vision 逐页读码、Core Image QR 和 Swift Code 128","200 页、2048 条、4 MiB 负载，不自动打开链接","BarcodeReportTests、Code128ReaderTests、BarcodeReaderTests","反光、低清及多码同页")
+track("48","新增","Vision 逐页读码、Core Image QR 和 Swift Code 128","200 页、2048 条、4 MiB 负载，不自动打开链接","BarcodeReportTests、Code128ReaderTests、BarcodeReaderTests、FolderListingTests","反光、低清及多码同页")
 track("66","新增","PencilKit 手写，指定页位置","视觉签名，无证书签署","CameraPageTests 旧签名回调、OutputProofs 叠印，手写待真机","直接拖动与多页复用")
 track("67","新增","Core Image 背景归一和遮罩","只用于获授权签名","模拟器透明通道核对","真机模糊笔迹")
 track("68","新增","Core Image 透明 PNG 与文件保护","需用户主动保存和选用","OutputProofs 签名保存、重开及删除，手写待真机","低对比笔迹与删除确认")
@@ -61,7 +61,7 @@ assert first <= set(status)
 priority=set("20 25 26 30 31 32 33 48 87 88 93 97 100".split())
 assert len(first)==30 and len(priority)==13 and priority<=set(status)
 
-out=["# iToolbox 100 项功能矩阵","","按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 58 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build58.md)。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
+out=["# iToolbox 100 项功能矩阵","","按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 59 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build58.md)。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
 for n,title,kind,body in rows:
     parts=body.split("。")
     method=parts[0]

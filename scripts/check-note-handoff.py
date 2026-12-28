@@ -14,7 +14,7 @@ import sys
 def check(log, version):
     if re.search(r"^imports\t", log, re.M):
         log = "\n".join(line for line in log.splitlines() if line.startswith("imports\t"))
-    if version in ("53", "57", "58"):
+    if version in ("53", "57", "58", "59"):
         return current(log, version)
     # The tool exports only time-of-day plus a fixed vocabulary. A test can
     # cross midnight, and each serial log covers less than a full day.
@@ -95,7 +95,7 @@ def picker_events(body, duration, events):
 
 def audit_direct(name, body, flow, version):
     """Record retry evidence even if a subsequent tap fails before the final print."""
-    direct = DIRECT_58 if version == "58" else DIRECT
+    direct = DIRECT_58 if version in ("58", "59") else DIRECT
     planned = name.endswith("AfterCancellingOpen")
     stages = list(re.finditer(
         r"iToolbox-Files-[^'\n]*?-(ColdStart|Retry|Reopened|Failure|BeforeCancel|Selected|Imported)\b", body))
@@ -131,7 +131,7 @@ def audit_direct(name, body, flow, version):
     # A normal v57+ note requests one provider copy. Even the first Open
     # after tapping the file is extra. The explicit alternate path and
     # multi-select tools still have their own legitimate confirmation.
-    single_note = version in ("57", "58") and name.startswith("Notes") and not planned
+    single_note = version in ("57", "58", "59") and name.startswith("Notes") and not planned
     if ((single_note and (opens or "Selected" in markers)) or len(opens) > 1
             or markers.count("Selected") > 1 or any(result[2] != "0" for result in results)):
         retries.append("extra-confirmation")
@@ -168,12 +168,12 @@ def audit_direct(name, body, flow, version):
         if planned and ("cancel" not in flow or
                         ("picked" in flow and flow.index("picked") < flow.index("cancel"))):
             problems.append("cancel-order")
-        # 53–56 ask for in-place access first. 57 and 58 request the provider
+        # 53–56 ask for in-place access first. 57 and later request the provider
         # copy first. No version permits a silent second picker.
         if name.startswith("Notes") and ("single-one" in flow or "confirm-one" in flow):
             modes = [s for s in flow if s in ("present-open", "present-copy",
                                                "single-one", "confirm-one", "picked", "cancel")]
-            first, alternate = ("copy", "open") if version in ("57", "58") else ("open", "copy")
+            first, alternate = ("copy", "open") if version in ("57", "58", "59") else ("open", "copy")
             expected = [f"present-{first}", "single-one"]
             if planned:
                 expected.extend(["cancel", f"present-{alternate}", "confirm-one"])
@@ -192,7 +192,7 @@ def current(log, version):
               for stamp, event in re.findall(r"(\d\d:\d\d:\d\d(?:\.\d+)?) ITB_PICKER ([a-z-]+)", log)]
     first = recovered = other = failed = callback_issues = 0
     counts = {}
-    direct = DIRECT_58 if version == "58" else DIRECT
+    direct = DIRECT_58 if version in ("58", "59") else DIRECT
     for name in (*direct, *OTHERS):
         indexes = [i for i, match in enumerate(boundaries) if match[1] == name]
         if (len(indexes) != 2 or indexes[1] != indexes[0] + 1 or
@@ -228,6 +228,6 @@ def current(log, version):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("version", choices=["45", "46", "47", "53", "57", "58"])
+    parser.add_argument("version", choices=["45", "46", "47", "53", "57", "58", "59"])
     args = parser.parse_args()
     sys.exit(0 if check(args.log.read_text(errors="replace"), args.version) else 1)

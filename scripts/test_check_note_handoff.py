@@ -62,6 +62,8 @@ class HandoffTests(unittest.TestCase):
         self.bodies[key] = self.bodies[PDF].replace("Files-PDF-", "Files-Word-") + "\n" + proof
         complete = self.log()
         self.assertIn("Direct first selection 13/13", self.report(complete, True, "58"))
+        self.assertIn("Direct first selection 13/13", self.report(complete, True, "59"))
+        self.report(complete.replace(proof, ""), False, "59")
         self.report(complete.replace(proof, ""), False, "58")
         self.report(complete.replace(proof, proof + "\n" + proof), False, "58")
         self.report(complete.replace(proof, 'Files grid tap (10, 5)\n' + proof), False, "58")
