@@ -10,6 +10,45 @@ final class TableReviewIntegrationTests: XCTestCase {
     private let ordinary = ExtractedTable(page: 1, number: 1, estimated: false,
                                           rows: [["Item", "Amount"], ["A", "-1.25"]])
 
+    func testCurrencyExportFromReviewAndWorkflowUsesTheSameNumberFormats() async throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        let table = ExtractedTable(page: 1, number: 1, estimated: false, rows: [
+            ["Item", "Price"], ["A", "¥1,234.50"], ["B", "-¥19.00"], ["C", "$00042.00"]
+        ])
+        func directory(_ name: String) throws -> URL {
+            let url = root.appending(path: name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            return url
+        }
+        func part(_ url: URL, _ name: String = "worksheets/sheet1.xml") throws -> String {
+            let member = try OfficeText.archiveMember(Data(contentsOf: url), name: "xl/" + name)
+            return String(decoding: member, as: UTF8.self)
+        }
+        let reader = TableReader()
+        let plain = try await reader.export([table], as: .excel, into: directory("plain"))
+        let literal = try part(XCTUnwrap(plain.first))
+        XCTAssertTrue(literal.contains("¥1,234.50"))
+        XCTAssertFalse(literal.contains("<v>"))
+        let files = try await reader.export([table], as: .excel, into: directory("standalone"),
+                                            calculateFormattedNumbers: true)
+        let workflow = try await Composer.workbook([table], .excel, directory("flow"),
+                                                   calculateFormattedNumbers: true)
+        let standalone = try XCTUnwrap(files.first)
+        let preview = try XCTUnwrap(workflow.files.first)
+        let sheet = try part(standalone)
+        XCTAssertEqual(try part(preview), sheet)
+        XCTAssertTrue(sheet.contains("<v>1234.50</v>"))
+        XCTAssertTrue(sheet.contains("<v>-19.00</v>"))
+        XCTAssertTrue(sheet.contains(">$00042.00</t>"))
+        let styles = try part(standalone, "styles.xml")
+        XCTAssertTrue(styles.contains("&quot;¥&quot;#,##0.00"))
+        XCTAssertEqual(try part(preview, "styles.xml"), styles)
+        let csv = try await reader.export([table], as: .csv, into: directory("csv"), calculateFormattedNumbers: true)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(csv.first)), table.csv())
+        XCTAssertEqual(table.rows[1][1], "¥1,234.50")
+    }
+
     func testIncompletePageCannotPassWorkflowOrSilentExport() throws {
         var page = ExtractedTable.PageResult()
         let body = [Cell(rows: 0...0, columns: 0...1, text: "Item")]

@@ -55,6 +55,20 @@ class HandoffTests(unittest.TestCase):
         self.assertIn("Direct first selection 12/12, recovered 0, folder or paste 3/3", report)
         self.assertEqual(report.count(" FIRST\n"), 12)
 
+    def test_58_requires_a_single_selection_and_actual_word_preview_after_import(self):
+        self.report(self.log(), False, "58")
+        key = audit["WORD_IMPORT"]
+        proof = shot("WordPreview").replace("Files-PDF-", "Files-Word-")
+        self.bodies[key] = self.bodies[PDF].replace("Files-PDF-", "Files-Word-") + "\n" + proof
+        complete = self.log()
+        self.assertIn("Direct first selection 13/13", self.report(complete, True, "58"))
+        self.report(complete.replace(proof, ""), False, "58")
+        self.report(complete.replace(proof, proof + "\n" + proof), False, "58")
+        self.report(complete.replace(proof, 'Files grid tap (10, 5)\n' + proof), False, "58")
+        self.report(complete.replace(proof, 'Tap "document-files" Button\n' * 2 + proof), False, "58")
+        self.bodies[key] = proof + "\n" + self.bodies[key].replace(proof, "")
+        self.report(self.log(), False, "58")
+
     def test_cold_reopen_before_counters_is_not_first(self):
         for evidence in (shot("ColdStart"), shot("Reopened"), shot("Retry"),
                          "Synthetic Files reopen: reason=cold", "Synthetic Files reopen: reason=retry"):

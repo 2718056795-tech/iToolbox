@@ -314,6 +314,23 @@ final class TableExtractorTests: XCTestCase {
             XCTAssertTrue(saved.label.contains("Excel") && saved.label.contains("本地副本"))
             XCTAssertFalse(controls["import-error"].firstMatch.exists)
         }
+        if name == "Excel" {
+            let numeric = app.switches["table-calculate-rates"].firstMatch
+            reveal(numeric)
+            XCTAssertEqual(numeric.value as? String, "0")
+            guard let target = settledPoint(numeric, in: app, offset: CGVector(dx: 0.92, dy: 0.5)) else { return }
+            target.tap()
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: numeric)
+            let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: saved)
+            guard XCTWaiter.wait(for: [enabled, cleared], timeout: 10) == .completed else {
+                return failInteraction(in: app, name: "iToolbox-Table-NumberFormatFailed",
+                                       reason: "启用金额转换后应清除上次保存状态")
+            }
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "iToolbox-Table-Currency"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
         let title = name == "Excel" ? "Excel (.xlsx)" : name
         let tabs = app.buttons["CSV"].firstMatch.exists && app.buttons["Word"].firstMatch.exists
         if largeText { XCTAssertFalse(tabs) }

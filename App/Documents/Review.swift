@@ -108,9 +108,9 @@ struct WorkflowTableReview: View {
             }
     }
 
-    private func makePreview(_ sheets: [ExtractedTable], _ format: TableOutput, _ calculateRates: Bool) {
+    private func makePreview(_ sheets: [ExtractedTable], _ format: TableOutput, _ calculateFormattedNumbers: Bool) {
         guard output == nil else { return }
-        session.tablePreview(sheets, as: format, calculateRatesAndExponents: calculateRates) { result in
+        session.tablePreview(sheets, as: format, calculateFormattedNumbers: calculateFormattedNumbers) { result in
             saved = false
             output = Output(product: result)
         }
@@ -121,12 +121,12 @@ extension DocumentSession {
     /// The preview owns its export independently. Do not replace the source
     /// grid or its files when the user may still go back and correct a cell.
     func tablePreview(_ sheets: [ExtractedTable], as format: TableOutput,
-                      calculateRatesAndExponents: Bool = false,
+                      calculateFormattedNumbers: Bool = false,
                       ready: @escaping @MainActor (DocumentProduct) -> Void) {
         guard !busy, preview?.tables.isEmpty == false else { return }
         let earlierMiss = preview?.missed == true
         start { folder, _ in
-            try await Composer.workbook(sheets, format, folder, calculateRatesAndExponents: calculateRatesAndExponents)
+            try await Composer.workbook(sheets, format, folder, calculateFormattedNumbers: calculateFormattedNumbers)
         } commit: { product in
             var result = product
             result.earlierMiss = result.earlierMiss || earlierMiss
@@ -142,7 +142,7 @@ struct GridReview: View {
     @Environment(\.dismiss) private var dismiss
     @State private var index = 0
     @State private var format: TableOutput = .excel
-    @State private var calculateRates = false
+    @State private var calculateFormattedNumbers = false
     @State private var join = false
     @State private var source: UIImage?
     @State private var zoom: CGFloat = 1
@@ -192,7 +192,7 @@ struct GridReview: View {
                 }
             }.id(index)
             if format == .excel && editing == nil {
-                TableCalculationToggle(enabled: $calculateRates).padding(.horizontal)
+                TableCalculationToggle(enabled: $calculateFormattedNumbers).padding(.horizontal)
             }
             if items.count > 1 {
                 Toggle("合并相同表头，去掉重复首行", isOn: $join)
@@ -249,8 +249,8 @@ struct GridReview: View {
     private func send() {
         let tables = items.map(\.table)
         if join {
-            if let merged = ExtractedTable.joined(tables) { export([merged], format, calculateRates) }
-        } else { export(tables, format, calculateRates) }
+            if let merged = ExtractedTable.joined(tables) { export([merged], format, calculateFormattedNumbers) }
+        } else { export(tables, format, calculateFormattedNumbers) }
     }
 
     private func reviewCell(_ row: Int, _ col: Int) -> some View {

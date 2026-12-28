@@ -365,7 +365,10 @@ final class FilteredImportTests: XCTestCase {
     func testSubtitlesAreFilteredAndProduceTimestampedNotes() {
         let app = openFolder(in: "笔记与转写", mode: "字幕")
         let title = waitForRow("ITBPickerCues.srt", in: app, timeout: 12)
-        XCTAssertTrue(title.exists)
+        guard title.exists else {
+            return failInteraction(in: app, name: "iToolbox-FilteredFiles-MissingSRT",
+                                   reason: "选中字幕来源后未发现 SRT 文件")
+        }
         for filename in ["ITBPickerPages.pdf", "ITBPickerText.txt", "ITBPickerWrong.png"] {
             XCTAssertFalse(row(filename, in: app).exists, "字幕筛选不能包含 \(filename)")
         }
@@ -505,8 +508,15 @@ final class FilteredImportTests: XCTestCase {
         for id in path + ["import-folder"] {
             if id == "import-folder", let mode {
                 let tab = app.buttons[mode].firstMatch
-                XCTAssertTrue(tab.waitForExistence(timeout: 10))
-                tab.tap()
+                guard let segment = settledPoint(tab, in: app) else { return app }
+                segment.tap()
+                let active = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: tab)
+                guard XCTWaiter.wait(for: [active], timeout: 10) == .completed,
+                      mode != "字幕" || app.buttons["选择字幕"].firstMatch.waitForExistence(timeout: 8) else {
+                    failInteraction(in: app, name: "iToolbox-FilteredFiles-SourceFailed",
+                                    reason: "来源切换后未出现对应的导入入口")
+                    return app
+                }
             }
             let button = app.descendants(matching: .any)[id].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 8), "找不到 \(id)")

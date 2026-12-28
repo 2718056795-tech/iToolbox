@@ -17,7 +17,7 @@ enum ExcelWorkbook {
     /// Only publish a complete workbook. Each sheet is written before rendering
     /// the next one, so a multi-page PDF never needs a whole second copy in RAM.
     static func write(_ tables: [ExtractedTable], into directory: URL,
-                      calculateRatesAndExponents: Bool = false) throws -> URL {
+                      calculateFormattedNumbers: Bool = false) throws -> URL {
         try Task.checkCancellation()
         guard let first = tables.first else { throw Failure("没有可以导出的表格。") }
         guard tables.count <= 4090 else { throw tooLarge }
@@ -35,7 +35,7 @@ enum ExcelWorkbook {
             try zip.add("_rels/.rels", """
             <Relationships xmlns="\(relations)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="xl/workbook.xml"/></Relationships>
             """)
-            try zip.add("xl/styles.xml", calculateRatesAndExponents ? extendedStyles : styles)
+            var currency = CurrencyStyles()
             var types = """
             <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
             <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -59,8 +59,10 @@ enum ExcelWorkbook {
                 book += "<sheet name=\"\(title)\" sheetId=\"\(index)\" r:id=\"rId\(index)\"/>"
                 links += "<Relationship Id=\"rId\(index)\" Type=\"\(office)/worksheet\" Target=\"\(path)\"/>"
                 types += "<Override PartName=\"/xl/\(path)\" ContentType=\"\(content).worksheet+xml\"/>"
-                try zip.add("xl/" + path, try worksheet(table, calculateRatesAndExponents: calculateRatesAndExponents))
+                try zip.add("xl/" + path, try worksheet(table, calculateFormattedNumbers: calculateFormattedNumbers,
+                                                      currency: &currency))
             }
+            try zip.add("xl/styles.xml", numberStyles(extended: calculateFormattedNumbers, currency: currency.codes))
             try zip.add("xl/workbook.xml", book + "</sheets></workbook>")
             try zip.add("xl/_rels/workbook.xml.rels", links + "</Relationships>")
             try zip.add("[Content_Types].xml", types + "</Types>")
@@ -75,19 +77,25 @@ enum ExcelWorkbook {
         return url
     }
 
+    private static let firstCurrencyStyle = 45
+
     /// Preserve the original decimal precision when the workbook is opened.
-    private static let styles = numberStyles(extended: false)
-    private static let extendedStyles = numberStyles(extended: true)
-    private static func numberStyles(extended: Bool) -> String {
+    private static func numberStyles(extended: Bool, currency: [String]) -> String {
         var formats = ""
         var cells = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
         // Style 0 is General. Each family has 15 possible decimal precisions.
-        let count = extended ? 45 : 15
+        let baseCount = extended ? firstCurrencyStyle : 15
+        let count = baseCount + currency.count
         for index in 1..<count {
-            let places = index % 15
-            let suffix = index < 15 ? "" : index < 30 ? "%" : "E+00"
-            let fraction = places == 0 ? "" : "." + String(repeating: "0", count: places)
-            let format = "0" + fraction + suffix
+            let format: String
+            if index < baseCount {
+                let places = index % 15
+                let suffix = index < 15 ? "" : index < 30 ? "%" : "E+00"
+                let fraction = places == 0 ? "" : "." + String(repeating: "0", count: places)
+                format = "0" + fraction + suffix
+            } else {
+                format = currency[index - baseCount]
+            }
             formats += "<numFmt numFmtId=\"\(163 + index)\" formatCode=\"\(format)\"/>"
             cells += "<xf numFmtId=\"\(163 + index)\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
         }
@@ -102,6 +110,52 @@ enum ExcelWorkbook {
         <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
         </styleSheet>
         """
+    }
+
+    /// A currency value is numeric only on opt-in. Preserve the original
+    /// symbol as a quoted Excel literal. No conversion of exchange rates.
+    /// All format codes come from the fixed grammar below, never OCR text.
+    private struct CurrencyStyles {
+        private(set) var codes = [String]()
+        private var indexes = [String: Int]()
+
+        mutating func number(_ text: String) -> (style: Int, value: String)? {
+            guard text.utf8.count <= TableNumber.byteLimit + 4 else { return nil }
+            var body = text[...]
+            let signs = "-−－﹣"
+            let leadingMinus = body.first.map { signs.contains($0) } == true
+            if leadingMinus { body.removeFirst() }
+            guard let symbol = body.first, "¥￥$€£₩₹₽₺₫฿₱".contains(symbol) else { return nil }
+            body.removeFirst()
+            let space = body.first == " "
+            if space { body.removeFirst() }
+            let innerMinus = body.first.map { signs.contains($0) } == true
+            if innerMinus {
+                guard !leadingMinus else { return nil }
+                body.removeFirst()
+            }
+            // Two decimal places disambiguate comma grouping from a decimal
+            // separator. TableNumber also protects IDs and Excel's digit limit.
+            guard body.utf8.first.map({ (48...57).contains($0) }) == true,
+                  let amount = TableNumber(String(body)), amount.places == 2 else { return nil }
+            let negative = leadingMinus || innerMinus
+            guard !negative || amount.canonical != "0.00" else { return nil }
+            let prefix = "&quot;" + String(symbol) + (space ? " " : "") + "&quot;"
+            let digits = body.contains(",") ? "#,##0.00" : "0.00"
+            let positive = prefix + digits
+            let minus = innerMinus ? prefix + "-" + digits : "-" + positive
+            // At most 12 symbols × 2 spaces × 2 groupings × 2 sign positions.
+            let code = positive + ";" + minus
+            let id: Int
+            if let existing = indexes[code] {
+                id = existing
+            } else {
+                id = firstCurrencyStyle + codes.count
+                indexes[code] = id
+                codes.append(code)
+            }
+            return (id, (negative ? "-" : "") + amount.canonical)
+        }
     }
 
     /// Optional numeric cells. Leave the original text intact on ambiguous
@@ -139,7 +193,8 @@ enum ExcelWorkbook {
         return result
     }
 
-    private static func worksheet(_ table: ExtractedTable, calculateRatesAndExponents: Bool) throws -> String {
+    private static func worksheet(_ table: ExtractedTable, calculateFormattedNumbers: Bool,
+                                  currency: inout CurrencyStyles) throws -> String {
         guard table.conflictingMerges.isEmpty else {
             throw Failure("\(table.title) 的合并范围冲突，请先核对原图并取消冲突的合并。")
         }
@@ -161,7 +216,7 @@ enum ExcelWorkbook {
                 widths[c] = max(widths[c], min(42, length + 2))
                 if let number = TableNumber(value) {
                     data += "<c r=\"\(ref)\" s=\"\(number.places)\" t=\"n\"><v>\(number.canonical)</v></c>"
-                } else if calculateRatesAndExponents, let number = rateOrExponent(value) {
+                } else if calculateFormattedNumbers, let number = currency.number(value) ?? rateOrExponent(value) {
                     widths[c] = max(widths[c], 4 + number.value.utf8.count)
                     data += "<c r=\"\(ref)\" s=\"\(number.style)\" t=\"n\"><v>\(number.value)</v></c>"
                 } else {

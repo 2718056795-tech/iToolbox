@@ -37,8 +37,18 @@ final class NotesTests: XCTestCase {
         switched.name = "iToolbox-Notes-AfterDrag"
         switched.lifetime = .keepAlways
         add(switched)
-        documents.tap()
-        find("notes-new-text").tap()
+        guard let back = settledPoint(documents, in: app) else { return }
+        back.tap()
+        let newText = app.descendants(matching: .any)["notes-new-text"].firstMatch
+        guard newText.waitForExistence(timeout: 12), documents.isSelected, !subtitles.isSelected else {
+            return failInteraction(in: app, name: "iToolbox-Notes-ReturnFailed",
+                                   reason: "单击返回文档后，文档选中状态与文字输入入口不一致")
+        }
+        let returned = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        returned.name = "iToolbox-Notes-ReturnedToDocument"
+        returned.lifetime = .keepAlways
+        add(returned)
+        newText.tap()
         let editor = find("notes-editor")
         let generate = find("notes-generate-summary")
         XCTAssertFalse(generate.isEnabled)

@@ -14,7 +14,7 @@ import sys
 def check(log, version):
     if re.search(r"^imports\t", log, re.M):
         log = "\n".join(line for line in log.splitlines() if line.startswith("imports\t"))
-    if version in ("53", "57"):
+    if version in ("53", "57", "58"):
         return current(log, version)
     # The tool exports only time-of-day plus a fixed vocabulary. A test can
     # cross midnight, and each serial log covers less than a full day.
@@ -75,6 +75,8 @@ DIRECT = {
     "ZemaxThroughFiles": "05-Zemax",
     "CodeVThroughHostedFiles": "06-CodeV",
 }
+WORD_IMPORT = "PDFToWordThroughFiles"
+DIRECT_58 = {**DIRECT, WORD_IMPORT: "01-Pages"}
 OTHERS = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
           "WirelessDrivePasteWithoutSystemPicker")
 
@@ -93,6 +95,7 @@ def picker_events(body, duration, events):
 
 def audit_direct(name, body, flow, version):
     """Record retry evidence even if a subsequent tap fails before the final print."""
+    direct = DIRECT_58 if version == "58" else DIRECT
     planned = name.endswith("AfterCancellingOpen")
     stages = list(re.finditer(
         r"iToolbox-Files-[^'\n]*?-(ColdStart|Retry|Reopened|Failure|BeforeCancel|Selected|Imported)\b", body))
@@ -105,7 +108,7 @@ def audit_direct(name, body, flow, version):
     # signs of a retry, never mandatory proof of tapping a particular control.
     opens = re.findall(r'Tap "(?:打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)'
                        r'(?:\s*[（(]?[0-9]+[^"]*)?" Button', body)
-    presents = re.findall(r'Tap "(?:pdf-import|notes-import|media-files|drive-import|optics-import)" Button', body)
+    presents = re.findall(r'Tap "(?:pdf-import|notes-import|media-files|drive-import|optics-import|document-files)" Button', body)
     problems = []
     retries = []
     # The original counters start *after* the cold-start recovery. Only two
@@ -125,15 +128,15 @@ def audit_direct(name, body, flow, version):
     if (len(selections) > 1 or len(re.findall(r"Files (?:grid|list) tap ", body)) > 1 or
             any(result[1] != "1" for result in results)):
         retries.append("reselection")
-    # A normal v57 note requests one provider copy. Even the first Open
+    # A normal v57+ note requests one provider copy. Even the first Open
     # after tapping the file is extra. The explicit alternate path and
     # multi-select tools still have their own legitimate confirmation.
-    single_note = version == "57" and name.startswith("Notes") and not planned
+    single_note = version in ("57", "58") and name.startswith("Notes") and not planned
     if ((single_note and (opens or "Selected" in markers)) or len(opens) > 1
             or markers.count("Selected") > 1 or any(result[2] != "0" for result in results)):
         retries.append("extra-confirmation")
 
-    if len(selections) != 1 or selections[0][1] != DIRECT[name] or body.count("Synthetic Files selection ") != 1:
+    if len(selections) != 1 or selections[0][1] != direct[name] or body.count("Synthetic Files selection ") != 1:
         problems.append("selection")
     if body.count("Synthetic Files reopen:") != len(attempts):
         problems.append("invalid-reopen")
@@ -145,9 +148,14 @@ def audit_direct(name, body, flow, version):
         problems.append("unexpected-cancellation")
     imported = [s for s in stages if s[1] == "Imported"]
     if ("Failure" in markers or len(imported) != 1 or
-            not imported[0][0].endswith("-" + DIRECT[name] + "-Imported") or
+            not imported[0][0].endswith("-" + direct[name] + "-Imported") or
             (results and imported[0].start() < results[0].start())):
         problems.append("import")
+    if name == WORD_IMPORT:
+        previews = list(re.finditer(r"iToolbox-Files-Word-01-Pages-WordPreview\b", body))
+        if (len(previews) != 1 or len(imported) != 1 or previews[0].start() <= imported[0].start()
+                or len(re.findall(r'Files (?:grid|list) tap ', body)) != 1):
+            problems.append("word-preview")
     # A passing XCTest checks the decoded content/output. Cross-check the
     # callback when diagnostic events are available, without requiring log
     # show, a specific transfer mode or a destination-specific ready event.
@@ -160,12 +168,12 @@ def audit_direct(name, body, flow, version):
         if planned and ("cancel" not in flow or
                         ("picked" in flow and flow.index("picked") < flow.index("cancel"))):
             problems.append("cancel-order")
-        # 53–56 ask for in-place access first. 57 requests the provider
-        # copy first. Neither version permits a silent second picker.
+        # 53–56 ask for in-place access first. 57 and 58 request the provider
+        # copy first. No version permits a silent second picker.
         if name.startswith("Notes") and ("single-one" in flow or "confirm-one" in flow):
             modes = [s for s in flow if s in ("present-open", "present-copy",
                                                "single-one", "confirm-one", "picked", "cancel")]
-            first, alternate = ("copy", "open") if version == "57" else ("open", "copy")
+            first, alternate = ("copy", "open") if version in ("57", "58") else ("open", "copy")
             expected = [f"present-{first}", "single-one"]
             if planned:
                 expected.extend(["cancel", f"present-{alternate}", "confirm-one"])
@@ -184,12 +192,13 @@ def current(log, version):
               for stamp, event in re.findall(r"(\d\d:\d\d:\d\d(?:\.\d+)?) ITB_PICKER ([a-z-]+)", log)]
     first = recovered = other = failed = callback_issues = 0
     counts = {}
-    for name in (*DIRECT, *OTHERS):
+    direct = DIRECT_58 if version == "58" else DIRECT
+    for name in (*direct, *OTHERS):
         indexes = [i for i, match in enumerate(boundaries) if match[1] == name]
         if (len(indexes) != 2 or indexes[1] != indexes[0] + 1 or
                 boundaries[indexes[0]][2] != "started." or boundaries[indexes[1]][2] == "started."):
             print(name, "CHECK missing, repeated or incomplete test")
-            failed += name in DIRECT
+            failed += name in direct
             continue
         start, end = (boundaries[i] for i in indexes)
         status = end[2]
@@ -211,14 +220,14 @@ def current(log, version):
         else:
             first += 1
             print(name, "FIRST")
-    print(f"Direct first selection {first}/{len(DIRECT)}, recovered {recovered}, folder or paste {other}/{len(OTHERS)}")
+    print(f"Direct first selection {first}/{len(direct)}, recovered {recovered}, folder or paste {other}/{len(OTHERS)}")
     print("Direct failed or inconclusive", failed, "callback issues", callback_issues, "retry evidence by case", counts)
-    return first == len(DIRECT) and other == len(OTHERS)
+    return first == len(direct) and other == len(OTHERS)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("version", choices=["45", "46", "47", "53", "57"])
+    parser.add_argument("version", choices=["45", "46", "47", "53", "57", "58"])
     args = parser.parse_args()
     sys.exit(0 if check(args.log.read_text(errors="replace"), args.version) else 1)

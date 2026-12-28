@@ -8,6 +8,11 @@ final class FileImportTests: XCTestCase {
     }
 
     @MainActor
+    func testPDFToWordThroughFiles() {
+        checkImport("01-Pages", in: .word)
+    }
+
+    @MainActor
     func testPDFThroughFilesAfterCancellingOpen() {
         checkImport("01-Pages", cancelBeforeSelection: true)
     }
@@ -109,7 +114,7 @@ final class FileImportTests: XCTestCase {
     }
 
     private enum Destination: Equatable {
-        case pdf, notes([String]), drive, image, zemax, codeV
+        case pdf, word, notes([String]), drive, image, zemax, codeV
     }
 
     @MainActor
@@ -119,6 +124,7 @@ final class FileImportTests: XCTestCase {
         let name: String, tool: String, importID: String
         switch destination {
         case .pdf: (name, tool, importID) = (hosted ? "HostedPDF" : "PDF", "PDF 工具", "pdf-import")
+        case .word: (name, tool, importID) = ("Word", "PDF 工具", "document-files")
         case .notes: (name, tool, importID) = (hosted ? "HostedNotes" : "Notes", "笔记与转写",
                                               "notes-import")
         case .drive: (name, tool, importID) = ("Drive", "无线 U 盘", "drive-import")
@@ -158,6 +164,7 @@ final class FileImportTests: XCTestCase {
         tap(app.tabBars.buttons[optics ? "工具" : "文件"].firstMatch)
         tap(element("tool-" + tool))
         if destination == .image { tap(element("pdf-toPDF")) }
+        if destination == .word { tap(element("pdf-action-word")) }
         if optics {
             // Wait for the loaded tool's actual action, not a segment moving
             // with the push transition. Check the selected file type *before*
@@ -185,6 +192,7 @@ final class FileImportTests: XCTestCase {
         switch destination {
         case .pdf: result = element("pdf-page-2")
         case .notes: result = element("notes-editor")
+        case .word: result = element("process")
         case .drive: result = outgoing.firstMatch
         case .image: result = element("media-file-count")
         case .zemax, .codeV: result = element("optics-summary")
@@ -362,6 +370,28 @@ final class FileImportTests: XCTestCase {
             case .notes(let expectedText):
                 let text = result.value as? String ?? ""
                 for marker in expectedText { XCTAssertTrue(text.contains(marker), "笔记缺少正文 \(marker)") }
+            case .word:
+                guard !currentFolder.exists, !file.exists else { return fail("系统选择器未关闭") }
+                let mode = element("word-mode")
+                guard mode.waitForExistence(timeout: 10),
+                      mode.label.contains("图文混排") || (mode.value as? String)?.contains("图文混排") == true
+                        || app.staticTexts["图文混排"].firstMatch.exists else {
+                    return fail("选择 PDF 后未进入图文混排")
+                }
+                tap(result)
+                let docx = element("word-open-export")
+                guard docx.waitForExistence(timeout: 35), docx.label.contains(filename + ".docx") else {
+                    return fail("未生成可打开的 Word 文档")
+                }
+                // A title or spinner alone is insufficient. Read the title
+                // from the actual DOCX preview of this independent Files item.
+                guard let shot = try? wordPreviewShot(containing: ["NORTHCOAST"], timeout: 30) else {
+                    return fail("生成的 DOCX 预览中未读到样本第一页正文")
+                }
+                let picture = XCTAttachment(screenshot: shot)
+                picture.name = "iToolbox-Files-Word-01-Pages-WordPreview"
+                picture.lifetime = .keepAlways
+                add(picture)
             case .pdf:
                 XCTAssertTrue(element("pdf-page-1").exists)
                 XCTAssertFalse(element("pdf-page-3").exists)
@@ -494,6 +524,8 @@ final class FileImportTests: XCTestCase {
         // Retry the actual user action only if that sheet is still active.
         var selections = 1
         if !ready(result, timeout: 25) {
+            // Keep the actual stalled screen before any diagnostic reopen.
+            capture("WaitingForReturn")
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if notesSelection {
                 let shown = file.exists && visible(file, timeout: 1)

@@ -24,7 +24,12 @@ try original.csv().write(to:destination.appendingPathComponent("test.csv"))
 print(url.lastPathComponent)
 let numeric = destination.appendingPathComponent("numeric")
 try FileManager.default.createDirectory(at: numeric, withIntermediateDirectories: false)
-_ = try ExcelWorkbook.write([original], into: numeric, calculateRatesAndExponents: true)
+let currency = ExtractedTable(page: 2, number: 1, estimated: false, rows: [
+    ["Currency", "Amount", "Code"],
+    ["A", "$1,200.50", "$001.00"], ["B", "−$12.25", "$1,23.00"], ["C", "$-25.25", "$1.00+2"],
+    ["D", "8.00", "$0.000"], ["E", "¥ 75.30", "￥-0.00"], ["F", "€1.40", "=99.00"]
+])
+_ = try ExcelWorkbook.write([original, currency], into: numeric, calculateFormattedNumbers: true)
 
 func fragment(_ text: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat,
               _ height: CGFloat = 0.04) -> ExtractedTable.Fragment {
@@ -75,6 +80,15 @@ assert numeric["C3"].value == .125 and numeric["C3"].number_format == "0.0%"
 assert numeric["D4"].value == 1.2e-7 and numeric["D4"].number_format == "0.0E+00"
 assert numeric["D3"].data_type == "s" and numeric["A3"].value == "000123"
 assert numeric["A4"].value == "12345678901234567890"
+money = numeric.parent.worksheets[1]
+assert [c.data_type for c in money["B"][1:]] == ["n"] * 6
+assert [Decimal(str(c.value)) for c in money["B"][1:]] == list(map(Decimal, ("1200.50", "-12.25", "-25.25", "8.00", "75.30", "1.40")))
+assert money["B2"].number_format == '"$"#,##0.00;-"$"#,##0.00'
+assert money["B4"].number_format == '"$"0.00;"$"-0.00'
+assert money["B6"].number_format == '"¥ "0.00;-"¥ "0.00'
+assert money["B7"].number_format == '"€"0.00;-"€"0.00'
+assert [c.data_type for c in money["C"][1:]] == ["s"] * 6
+assert [c.value for c in money["C"][1:]] == ["$001.00", "$1,23.00", "$1.00+2", "$0.000", "￥-0.00", "=99.00"]
 assert not edited.merged_cells.ranges and edited["B1"].value=="补录"
 with (folder/"test.csv").open(encoding="utf-8-sig") as stream:
     row=list(csv.reader(stream))[2]
@@ -100,6 +114,10 @@ for i, (sheet, (values, total)) in enumerate(zip(book.worksheets, cases), 1):
 if os.environ.get("CHECK_WORKBOOK_CALC") == "1":
     numeric["E3"] = "=C3*8"
     numeric["E4"] = "=D4*100000000"
+    # Keep separate currencies out of the total. These formulas live only on the disposable copy.
+    money["D1"] = "=SUM(B2:B5)"
+    money["D2"] = "=COUNT(B2:B7)"
+    money["D3"] = "=COUNT(C2:C7)"
     rates = folder / "rates.xlsx"
     numeric.parent.save(rates)
     for sheet in book:
@@ -112,6 +130,9 @@ if os.environ.get("CHECK_WORKBOOK_CALC") == "1":
     result = openpyxl.load_workbook(amounts / sample.name, data_only=True)
     calculated = openpyxl.load_workbook(amounts / rates.name, data_only=True).active
     assert calculated["E3"].value == 1 and abs(calculated["E4"].value - 12) < 1e-10
+    money_calc = calculated.parent.worksheets[1]
+    assert [money_calc[f"D{r}"].value for r in (1, 2, 3)] == [1171, 6, 0]
+    print("Grouped currency, both negative positions and numeric counts passed")
     assert [Decimal(str(s["C1"].value)) for s in result] == [Decimal(t) for _, t in cases]
     print("LibreOffice SUM checks passed")
 print("Independent OOXML and CSV checks passed")

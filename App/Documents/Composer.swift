@@ -642,11 +642,11 @@ struct Composer: View {
         return (product, captures.intersection(saved))
     }
     nonisolated static func workbook(_ tables: [ExtractedTable], _ format: TableOutput, _ folder: URL,
-                                     calculateRatesAndExponents: Bool = false) async throws
+                                     calculateFormattedNumbers: Bool = false) async throws
         -> DocumentProduct
     {
         DocumentProduct(files: try await TableReader().export(tables, as: format, into: folder,
-                                                               calculateRatesAndExponents: calculateRatesAndExponents))
+                                                               calculateFormattedNumbers: calculateFormattedNumbers))
     }
     private func resumeWorkflow() {
         guard let retry else { return }

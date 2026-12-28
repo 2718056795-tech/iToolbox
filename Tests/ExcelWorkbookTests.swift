@@ -127,7 +127,7 @@ final class ExcelWorkbookTests: XCTestCase {
         let literal = try part(plain, "xl/worksheets/sheet1.xml")
         XCTAssertFalse(literal.contains("<v>"))
         for text in cells { XCTAssertTrue(literal.contains(">\(text)</t>")) }
-        let book = try Data(contentsOf: ExcelWorkbook.write([table], into: directory(), calculateRatesAndExponents: true))
+        let book = try Data(contentsOf: ExcelWorkbook.write([table], into: directory(), calculateFormattedNumbers: true))
         let xml = try part(book, "xl/worksheets/sheet1.xml")
         let styles = try part(book, "xl/styles.xml")
         let expected = [(17, "12.50E-2"), (16, "-3.0E-2"), (31, "1.2E-7"), (32, "-2.00E+5"),
@@ -147,7 +147,7 @@ final class ExcelWorkbookTests: XCTestCase {
                      "1234567890123456%", "1.234567890123456e-1", "1.0E-1/2", "2.00e+04\n", "1.0e@",
                      "3.0E+2+4", "=A1/100", "1e=3", "1e-01%", "500", "12001230000000000"]
         let table = ExtractedTable(page: 1, number: 1, estimated: false, rows: [cells])
-        let book = try Data(contentsOf: ExcelWorkbook.write([table], into: directory(), calculateRatesAndExponents: true))
+        let book = try Data(contentsOf: ExcelWorkbook.write([table], into: directory(), calculateFormattedNumbers: true))
         let xml = try part(book, "xl/worksheets/sheet1.xml")
         for text in cells where text != "500" {
             XCTAssertTrue(xml.contains(">\(text)</t>"), text)
@@ -155,6 +155,68 @@ final class ExcelWorkbookTests: XCTestCase {
         XCTAssertEqual(xml.components(separatedBy: "<v>").count, 2)
         XCTAssertTrue(xml.contains("<v>500</v>"))
         XCTAssertFalse(xml.contains("<f>"))
+    }
+
+    func testCurrencyRequiresOptInAndKeepsItsDisplayAndPrecisionAcrossSheets() throws {
+        let values = ["$1,234.50", "−¥20.00", "￥-19.99", "€ 0.03", "£ 12,345.60", "$9,876.54"]
+        let first = ExtractedTable(page: 1, number: 1, estimated: false, rows: [values])
+        let next = ExtractedTable(page: 2, number: 1, estimated: false, rows: [["$1,234.50", "12.5%", "1.2E-7"]])
+        let plain = try Data(contentsOf: ExcelWorkbook.write([first], into: directory()))
+        let literal = try part(plain, "xl/worksheets/sheet1.xml")
+        XCTAssertFalse(literal.contains("<v>"))
+        for text in values { XCTAssertTrue(literal.contains(">\(text)</t>")) }
+        let csv = String(decoding: first.csv(), as: UTF8.self)
+        XCTAssertTrue(csv.contains(#""$1,234.50""#))
+        let data = try Data(contentsOf: ExcelWorkbook.write([first, next], into: directory(),
+                                                            calculateFormattedNumbers: true))
+        let sheet = try part(data, "xl/worksheets/sheet1.xml")
+        let styles = try part(data, "xl/styles.xml")
+        let numbers = [(45, "1234.50"), (46, "-20.00"), (47, "-19.99"), (48, "0.03"), (49, "12345.60"), (45, "9876.54")]
+        for (style, number) in numbers {
+            XCTAssertTrue(sheet.contains("s=\"\(style)\" t=\"n\"><v>\(number)</v>"))
+        }
+        XCTAssertTrue(styles.contains(#"<cellXfs count="50">"#))
+        XCTAssertTrue(styles.contains("&quot;$&quot;#,##0.00;-&quot;$&quot;#,##0.00"))
+        XCTAssertTrue(styles.contains("&quot;￥&quot;0.00;&quot;￥&quot;-0.00"))
+        XCTAssertTrue(styles.contains("&quot;€ &quot;0.00;-&quot;€ &quot;0.00"))
+        let other = try part(data, "xl/worksheets/sheet2.xml")
+        XCTAssertTrue(other.contains(#"s="45" t="n"><v>1234.50</v>"#))
+        XCTAssertTrue(other.contains(#"s="16" t="n"><v>12.5E-2</v>"#))
+        XCTAssertTrue(other.contains(#"s="31" t="n"><v>1.2E-7</v>"#))
+        XCTAssertEqual(first.rows, [values])
+        XCTAssertEqual(String(decoding: first.csv(), as: UTF8.self), csv)
+    }
+
+    func testCurrencyDoesNotCoerceAmbiguousAmountsCodesOrFormulaLikeText() throws {
+        let values = ["$000123.45", "$1,20", "￥1,23.00", "$1,000", "-$-2.00", "$--2.00", "¥+4.00",
+                      "-$0.00", "￥-0.00", "$  1.00", "$12345678901234.56", "£1.234", "10.00€", "$1.2",
+                      "$1.00%", "$2.00e+10", "=$4.00", "$1.00+2", "-$2.00/2", "$5.00\n", "$9.00@", "USD 1.00",
+                      "$1.00\"&", "€1.00;[Red]", "$1.00</t>", "€１.００", "€1.000,00", "$1.00\u{200B}"]
+        let sample = ExtractedTable(page: 1, number: 1, estimated: false, rows: [values])
+        let data = try Data(contentsOf: ExcelWorkbook.write([sample], into: directory(), calculateFormattedNumbers: true))
+        let xml = try part(data, "xl/worksheets/sheet1.xml")
+        XCTAssertEqual(xml.components(separatedBy: "t=\"inlineStr\"").count - 1, values.count)
+        XCTAssertFalse(xml.contains("<v>"))
+        XCTAssertFalse(xml.contains("<f>"))
+        XCTAssertTrue(try part(data, "xl/styles.xml").contains(#"<cellXfs count="45">"#))
+    }
+
+    func testCurrencyStyleCountIsBoundedAndRepeatedAmountsReuseTheSameStyle() throws {
+        var rows = [[String]]()
+        for s in "¥￥$€£₩₹₽₺₫฿₱" {
+            for gap in ["", " "] {
+                let start = String(s) + gap
+                rows.append([start + "12.34", start + "-12.34", start + "1,234.56", start + "-1,234.56"])
+            }
+        }
+        let sheet = ExtractedTable(page: 1, number: 1, estimated: false, rows: rows + rows)
+        let data = try Data(contentsOf: ExcelWorkbook.write([sheet], into: directory(), calculateFormattedNumbers: true))
+        let xml = try part(data, "xl/worksheets/sheet1.xml")
+        XCTAssertEqual(xml.components(separatedBy: "<v>").count - 1, 192)
+        let styles = try part(data, "xl/styles.xml")
+        XCTAssertTrue(styles.contains(#"<cellXfs count="141">"#))
+        XCTAssertTrue(styles.contains(#"<numFmts count="140">"#))
+        XCTAssertTrue(xml.contains(#"s="140" t="n"><v>-1234.56</v>"#))
     }
 
     func testInlineStringsAndInvalidXMLControls() throws {

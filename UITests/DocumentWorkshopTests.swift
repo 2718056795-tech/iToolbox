@@ -3,6 +3,32 @@
     import XCTest
 
     extension XCTestCase {
+        /// Capture only a rendered fixture body, never a title or filename.
+        @MainActor func wordPreviewShot(containing markers: [String], timeout: TimeInterval = 25) throws -> XCUIScreenshot? {
+            let deadline = Date().addingTimeInterval(timeout)
+            repeat {
+                let shot = XCUIScreen.main.screenshot()
+                let visible = try autoreleasepool {
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    request.recognitionLanguages = ["en-US"]
+                    request.usesLanguageCorrection = false
+                    request.regionOfInterest = CGRect(x: 0.015, y: 0.17, width: 0.97, height: 0.66)
+                    let image = try XCTUnwrap(shot.image.cgImage)
+                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                    return (request.results ?? []).contains { line in
+                        line.topCandidates(3).contains { candidate in
+                            let text = candidate.string.uppercased().filter(\.isLetter)
+                            return markers.contains { text.contains($0) }
+                        }
+                    }
+                }
+                if visible { return shot }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            } while Date() < deadline
+            return nil
+        }
+
         /// A SwiftUI row can enter the accessibility tree while its sheet or
         /// native menu is still moving. Observe it without sending any input.
         /// Only the caller performs a gesture, exactly once.
@@ -293,33 +319,14 @@
         /// button is enabled. Require the synthetic first page on screen.
         /// The filename, segmented control and navigation bar cannot pass.
         @MainActor private func renderedPage(named name: String, ledger: Bool) throws {
-            let deadline = Date().addingTimeInterval(25)
-            repeat {
-                let shot = XCUIScreen.main.screenshot()
-                let visible = try autoreleasepool {
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = .accurate
-                    request.recognitionLanguages = ["en-US"]
-                    request.usesLanguageCorrection = false
-                    request.regionOfInterest = CGRect(x: 0.015, y: 0.17, width: 0.97, height: 0.66)
-                    let image = try XCTUnwrap(shot.image.cgImage)
-                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-                    return (request.results ?? []).contains { line in
-                        line.topCandidates(3).contains { candidate in
-                            let text = candidate.string.uppercased().filter(\.isLetter)
-                            if ledger { return text.contains("SAMPLE") }
-                            return text.contains("PDFFIRST") || text.contains("PDFIRST")
-                        }
-                    }
-                }
-                if visible {
-                    let attachment = XCTAttachment(screenshot: shot)
-                    attachment.name = "iToolbox-Workshop-" + name
-                    attachment.lifetime = .keepAlways
-                    add(attachment)
-                    return
-                }
-            } while Date() < deadline
+            let markers = ledger ? ["SAMPLE"] : ["PDFFIRST", "PDFIRST"]
+            if let shot = try wordPreviewShot(containing: markers) {
+                let attachment = XCTAttachment(screenshot: shot)
+                attachment.name = "iToolbox-Workshop-" + name
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                return
+            }
             snapshot(name + "-NotRendered")
             XCTFail("预览区没有显示合成文件第一页的正文标记（\(name)）")
         }

@@ -18,7 +18,7 @@ enum TableOutput: String, CaseIterable, Sendable {
 
     var hint: String {
         switch self {
-        case .excel: return "普通数字可计算。带前导零的编号、超过 15 位的数字和公式按文本保存。"
+        case .excel: return "普通数字可计算。前导零编号、超过 15 位的数字和公式按文本保存。"
         case .word: return "导出可编辑的 Word 表格（.docx）。只保留核对后的表格，不含原页其他内容。"
         case .csv: return "CSV 只保留数据。疑似公式的内容会加上单引号。"
         }
@@ -30,12 +30,18 @@ struct TableCalculationToggle: View {
     @Binding var enabled: Bool
     var body: some View {
         Toggle(isOn: $enabled) {
-            Text(tr("百分比和科学计数法按数值导出", "Export percentages and scientific notation as numbers"))
-                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tr("金额、百分比和科学计数法转为数值", "Convert currency, percentages and scientific notation to numbers"))
+                    .font(.subheadline)
+                if enabled {
+                    Text(tr("金额需有前置货币符号和两位小数。不换算币种。", "Use a leading currency symbol and two decimal places. No exchange rate conversion."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.fixedSize(horizontal: false, vertical: true)
         }
         .frame(minHeight: 44)
-        .accessibilityHint(tr("例如 12.5% 和 1.2E-7 可参与计算。含前导零的编号仍保留原文。",
-                              "Use values like 12.5% and 1.2E-7 in calculations. Codes with leading zeros stay as text."))
+        .accessibilityHint(tr("例如 ¥1,234.50、12.5% 和 1.2E-7 可参与计算。含前导零的编号仍保留原文。",
+                              "Calculate with values like $1,234.50, 12.5% and 1.2E-7. Codes with leading zeros stay as text."))
         .accessibilityIdentifier("table-calculate-rates")
     }
 }
@@ -43,7 +49,7 @@ struct TableCalculationToggle: View {
 extension TableReader {
     /// Both table editors run all exports on the same serial worker as recognition.
     func export(_ tables: [ExtractedTable], as format: TableOutput, into directory: URL,
-                calculateRatesAndExponents: Bool = false) throws -> [URL] {
+                calculateFormattedNumbers: Bool = false) throws -> [URL] {
         try Task.checkCancellation()
         if let invalid = tables.first(where: { !$0.conflictingMerges.isEmpty }) {
             throw DocumentIssue("\(invalid.title) 的合并范围冲突，请先核对并取消冲突的合并。",
@@ -51,7 +57,7 @@ extension TableReader {
         }
         switch format {
         case .excel:
-            return [try ExcelWorkbook.write(tables, into: directory, calculateRatesAndExponents: calculateRatesAndExponents)]
+            return [try ExcelWorkbook.write(tables, into: directory, calculateFormattedNumbers: calculateFormattedNumbers)]
         case .csv: return try write(tables, into: directory)
         case .word:
             let output = directory.appendingPathComponent("表格.docx")
@@ -228,7 +234,7 @@ final class TableSession: ObservableObject {
     }
 
     func share(_ format: TableOutput, all: Bool, join: Bool = false, save: Bool = false,
-               calculateRatesAndExponents: Bool = false) {
+               calculateFormattedNumbers: Bool = false) {
         guard tables.indices.contains(selection) else { return }
         let selected = selection
         let items: [ExtractedTable]
@@ -243,7 +249,7 @@ final class TableSession: ObservableObject {
         run("正在生成 \(format.rawValue)", exporting: true) { [self] in
             let folder = try MediaFolder()
             let files = try await reader.export(items, as: format, into: folder.url,
-                                                calculateRatesAndExponents: calculateRatesAndExponents)
+                                                calculateFormattedNumbers: calculateFormattedNumbers)
             try Task.checkCancellation()
             if save {
                 _ = try await repository.publish(files, name: nil, operation: DocumentTool.table.rawValue)
@@ -269,7 +275,7 @@ struct TableExtractorView: View {
     @State private var clear = false
     @State private var discard = false
     @State private var join = false
-    @State private var calculateRates = false
+    @State private var calculateFormattedNumbers = false
     @State private var exportCheck: TableExportCheck?
     @State private var showOriginal = false
     @State private var image: UIImage?
@@ -324,7 +330,7 @@ struct TableExtractorView: View {
                          },
                          trash: { clear = true })
         .onChange(of: output) { session.clearExportFeedback() }
-        .onChange(of: calculateRates) { session.clearExportFeedback() }
+        .onChange(of: calculateFormattedNumbers) { session.clearExportFeedback() }
         .onChange(of: join) { session.clearExportFeedback() }
         .onChange(of: session.selection) { session.clearExportFeedback() }
         .tint(Color.toolboxTint)
@@ -343,7 +349,7 @@ struct TableExtractorView: View {
             Button(tr("放弃修改", "Discard edits"), role: .destructive) {
                 if pages.isEmpty {
                     join = false
-                    calculateRates = false
+                    calculateFormattedNumbers = false
                     showOriginal = false
                     image = nil
                     session.clear()
@@ -359,7 +365,7 @@ struct TableExtractorView: View {
         .alert("清除当前表格和未导出的编辑？", isPresented: $clear) {
             Button("清除并重新选择", role: .destructive) {
                 join = false
-                calculateRates = false
+                calculateFormattedNumbers = false
                 showOriginal = false
                 image = nil
                 session.clear()
@@ -377,7 +383,7 @@ struct TableExtractorView: View {
         .sheet(item: $session.export) { export in MediaShare(files: export.files) }
         .tableExportAlert($exportCheck, selection: $session.selection) { item in
             session.share(output, all: item.only == nil, join: join, save: item.save,
-                          calculateRatesAndExponents: calculateRates)
+                          calculateFormattedNumbers: calculateFormattedNumbers)
         }
         .onAppear {
             guard !started else { return }
@@ -488,7 +494,7 @@ struct TableExtractorView: View {
                 }
             }
             if output == .excel {
-                TableCalculationToggle(enabled: $calculateRates)
+                TableCalculationToggle(enabled: $calculateFormattedNumbers)
             }
             if let saved = session.savedFormat {
                 Label(tr("\(saved.rawValue) 已保存到「本地副本」。", "\(saved.rawValue) saved in Local Copies."),
@@ -512,7 +518,7 @@ struct TableExtractorView: View {
                                         save: save, omissions: session.omissions) {
             exportCheck = check
         } else {
-            session.share(output, all: all, join: join, save: save, calculateRatesAndExponents: calculateRates)
+            session.share(output, all: all, join: join, save: save, calculateFormattedNumbers: calculateFormattedNumbers)
         }
     }
 

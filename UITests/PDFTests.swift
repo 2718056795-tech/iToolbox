@@ -100,6 +100,23 @@ final class PDFTests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(identifier: "import-folder").allElementsBoundByIndex.contains { $0.isHittable })
     }
 
+    /// Wait for the native popup to settle, then send exactly one input.
+    /// An export after a second menu tap would mask a failed transition.
+    @MainActor
+    private func openImageExporter(in app: XCUIApplication) -> XCUIElement {
+        let picker = app.segmentedControls["media-pdf-format"].firstMatch
+        XCTAssertFalse(picker.exists)
+        let item = menuItem(in: app, identifier: "pdf-export-images", label: "PDF 转图片")
+        guard let point = settledPoint(item, in: app) else { return picker }
+        point.tap()
+        guard picker.waitForExistence(timeout: 15) else {
+            failInteraction(in: app, name: "iToolbox-Menu-PDF 转图片",
+                            reason: item.exists ? "单击后图片转换菜单未关闭" : "单击后未进入图片转换页")
+            return picker
+        }
+        return picker
+    }
+
     @MainActor
     func testDirectPDFImagesFromUneditedOriginalInLightMode() {
         let app = launchWorkspace(appearance: 1)
@@ -107,9 +124,7 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue(options.waitForExistence(timeout: 15))
         revealDocumentItem(options, in: app)
         options.tap()
-        let picker = app.segmentedControls["media-pdf-format"].firstMatch
-        chooseMenuAction(in: app, item: menuItem(in: app, identifier: "pdf-export-images", label: "PDF 转图片"),
-                         label: "PDF 转图片", acknowledgement: picker)
+        let picker = openImageExporter(in: app)
         assertCurrentPDF("山海手记.pdf", in: app)
         let jpg = picker.buttons["JPG"].firstMatch
         let ready = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
@@ -174,9 +189,7 @@ final class PDFTests: XCTestCase {
         capture("iToolbox-PDF")
         // No previous PDF export or output sheet may prime this handoff.
         tap(find("pdf-export-options"))
-        let picker = app.segmentedControls["media-pdf-format"].firstMatch
-        chooseMenuAction(in: app, item: menuItem(in: app, identifier: "pdf-export-images", label: "PDF 转图片"),
-                         label: "PDF 转图片", acknowledgement: picker)
+        let picker = openImageExporter(in: app)
         XCTAssertTrue(picker.waitForExistence(timeout: 15))
         XCTAssertTrue(picker.buttons["PNG"].isSelected)
         assertCurrentPDF("选页-山海手记.pdf", in: app)
