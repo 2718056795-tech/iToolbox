@@ -39,6 +39,7 @@ proof = root/"proof"
 proof.mkdir()
 # A filtered or renamed test must not silently drop the appearance evidence.
 required = {"iToolbox-Dark-" + name for name in ("Files", "Tools", "PDFTools", "Share")}
+required.update("iToolbox-Table-" + name for name in ("ReviewFocused", "ReviewEdited", "ReviewRetained", "WorkflowCSV"))
 required.update("iToolbox-Workshop-" + name for name in (
     "Home", "PDF", "Order", "Preview", "Saved", "SavedBatch", "Flows", "WordOptions",
     "Word", "WordBeforeSaving", "WordSource", "Codes", "Difference", "Layout", "OriginalPrint",

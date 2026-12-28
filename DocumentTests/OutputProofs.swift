@@ -154,9 +154,23 @@
             var joined = try XCTUnwrap(ExtractedTable.joined(pages))
             XCTAssertEqual(joined.rows.count, 7)
             guard joined.rows.count == 7, joined.width == 3 else { return XCTFail("Missing cells") }
-            joined.rows[4][0] = "手动核对 0001"
+            joined.correct(.init(row: 4, column: 0), to: "手动核对 0001")
             keep(joined.csv(), "reviewed.csv")
             let reader = TableReader()
+            // Match the two keystrokes in the workflow review UI. Reopen a
+            // real CSV from the exporter independently of the editing view.
+            var edited = try XCTUnwrap(pages.first)
+            let cell = ExtractedTable.Position(row: 1, column: 0)
+            edited.flagged.insert(cell)
+            edited.correct(cell, to: "Coffee9")
+            XCTAssertFalse(edited.flagged.contains(cell))
+            edited.correct(cell, to: "Coffee99")
+            let csv = try await reader.export([edited], as: .csv, into: stage())
+            XCTAssertEqual(csv.count, 1)
+            let output = try XCTUnwrap(csv.first)
+            XCTAssertEqual(try Data(contentsOf: output), edited.csv())
+            XCTAssertEqual(pages.first?.rows[1][0], "Coffee")
+            try keep(output, "review-entry.csv")
             let excel = try await reader.export([joined], as: .excel, into: stage())
             try keep(XCTUnwrap(excel.first), "reviewed.xlsx")
             let word = try await reader.export([joined], as: .word, into: stage())

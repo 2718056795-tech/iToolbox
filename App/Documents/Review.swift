@@ -259,10 +259,6 @@ struct GridReview: View {
         let flagged = items[sheet].table.flagged.contains(position)
         let label = "\(row + 1), \(col + 1)" + (flagged ? tr("，请核对", ", check reading") : "")
         return HStack(spacing: 4) {
-            if flagged {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-            }
             TextField("", text: Binding(
                 get: { items[sheet].table.rows[row][col] },
                 set: { text in
@@ -273,6 +269,12 @@ struct GridReview: View {
                 .focused($editing, equals: position)
                 .autocorrectionDisabled().accessibilityLabel(label)
                 .accessibilityIdentifier("table-review-\(sheet)-\(row)-\(col)")
+            // Correcting a reading clears its warning on the first keystroke.
+            // Let the field grow at its trailing edge without moving the text.
+            if flagged {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(width: 126, height: 44).padding(.horizontal, 6)
         .background(flagged ? Color.orange.opacity(0.06) : .clear)

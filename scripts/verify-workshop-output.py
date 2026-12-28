@@ -239,6 +239,7 @@ def recognition_spreadsheet_and_csv():
     source = [["Item", "Count", "Price"], ["Coffee", "12", "36.50"], ["Tea", "25", "44.00"], ["Milk", "18", "20.50"]]
     for i in (1, 2):
         assert rows(f"raw-{i}.csv") == source, rows(f"raw-{i}.csv")
+    assert rows("review-entry.csv") == [source[0], ["Coffee99", "12", "36.50"], *source[2:]]
     expected = source + [["手动核对 0001", "12", "36.50"]] + source[2:]
     assert rows("reviewed.csv") == expected
     wb = openpyxl.load_workbook(root/"reviewed.xlsx")

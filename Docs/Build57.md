@@ -31,6 +31,12 @@
 
 ## 复现
 
+候选 `2beccce` 的[文档测试](https://github.com/2718056795-tech/iToolbox/actions/runs/52227859418/job/161508564340)中，308 个处理用例通过，15 个交互中有 1 个未通过。工作流校正表格时，录屏中出现了 Coffee9，随后是 Coffee99。测试曾在发送按键后立即断言，未记录断言当时的实际字段值，无法据此认定丢字。第一位数字输入时标记消失，原文字起点会向左移动，已将标记移到末端。
+
+新测试仅键入一次，等待两个数字全部出现，要求原文不变且只增加两个字符。核对编辑前后文字起点、继续核对、打开 CSV、预览返回和明确放弃。缺少 Table-ReviewFocused、Table-ReviewEdited、Table-ReviewRetained 或 Table-WorkflowCSV 任一截图都不能通过文档专项。
+
+另在 OutputProofs 中对 Vision 实际识别出的合成表格逐次调用单元格校正，导出 review-entry.csv。独立脚本逐格比对，要求 Coffee99 完整、相邻数量和价格不变、原识别表仍为 Coffee。这个文件由处理测试生成，界面测试单独核对用户看到的值和预览文件。
+
 编译及模拟器检查需要 iOS SDK 26 或更新版本，应用最低运行系统仍为 iOS 17。托管的 Intel 和 Apple 芯片机器都先检测目标 SDK。优先使用 Xcode 26.3，缺失时检查系统默认与其他已安装的稳定版。可运行 `python3 -B scripts/test_ci_xcode.py` 复现默认 Xcode 16.4、目标 SDK 缺失和候选版本回退等情形。
 
 1. 本地运行 `swift test`、`python3 -B scripts/test_check_note_handoff.py`、`bash scripts/check-word.sh`、`CHECK_WORKBOOK_CALC=1 bash scripts/check-workbook.sh` 和 `bash scripts/check-media.sh`。后两项办公文档复读需要 LibreOffice 等测试依赖，参见工作流。

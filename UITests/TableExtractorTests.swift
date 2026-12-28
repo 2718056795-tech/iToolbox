@@ -3,6 +3,28 @@ import UIKit
 import XCTest
 
 final class TableExtractorTests: XCTestCase {
+    // XCTest can return from typeText while the software keyboard is still
+    // delivering the second digit. Observe the same field without typing again.
+    @MainActor
+    private func enterDigits(_ digits: String, in field: XCUIElement, app: XCUIApplication,
+                             file: StaticString = #filePath, line: UInt = #line) -> String? {
+        guard let original = field.value as? String, !original.contains(digits) else {
+            failInteraction(in: app, name: "iToolbox-Table-UnexpectedInitialValue",
+                            reason: "单元格初始内容不符合样本", file: file, line: line)
+            return nil
+        }
+        field.typeText(digits)
+        let received = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", digits),
+                                                object: field)
+        guard XCTWaiter.wait(for: [received], timeout: 10) == .completed,
+              let value = field.value as? String, value.contains(digits) else {
+            failInteraction(in: app, name: "iToolbox-Table-IncompleteEntry",
+                            reason: "单次输入后未读到完整数字", file: file, line: line)
+            return nil
+        }
+        return value
+    }
+
     @MainActor
     func testReadTableEditAndShareCSV() {
         checkExport("CSV")
@@ -55,15 +77,9 @@ final class TableExtractorTests: XCTestCase {
         let menuSelection = app.buttons.matching(NSPredicate(
             format: "label BEGINSWITH '输出格式' AND (value == 'CSV' OR label CONTAINS 'CSV')")).firstMatch
         if tabs {
-            XCTAssertTrue(csv.waitForExistence(timeout: 5) && csv.isHittable)
-            csv.tap()
+            guard let point = settledPoint(csv, in: app) else { return }
+            point.tap()
             let chosen = NSPredicate(format: "isSelected == true")
-            // The review sheet can still be settling when the format control appears.
-            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: csv)],
-                              timeout: 4) != .completed {
-                XCTAssertTrue(csv.isHittable)
-                csv.tap()
-            }
             wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: csv)], timeout: 8)
         } else {
             let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '输出格式' OR label == 'XLSX'")).firstMatch
@@ -76,11 +92,23 @@ final class TableExtractorTests: XCTestCase {
             return XCTFail("未找到样例表格的 Coffee 单元格")
         }
         field.tap()
-        field.typeText("99")
-        guard let edited = field.value as? String, edited.contains("99"),
+        guard settledPoint(field, in: app) != nil else { return }
+        let textStart = field.frame.minX
+        let focused = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        focused.name = "iToolbox-Table-ReviewFocused"
+        focused.lifetime = .keepAlways
+        add(focused)
+        guard let edited = enterDigits("99", in: field, app: app) else { return }
+        guard edited.count == original.count + 2,
               edited.replacingOccurrences(of: "99", with: "") == original else {
-            return XCTFail("未写入单元格修改")
+            return failInteraction(in: app, name: "iToolbox-Table-IncorrectEntry",
+                                   reason: "单元格原文被覆盖或数字重复输入")
         }
+        let entry = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        entry.name = "iToolbox-Table-ReviewEdited"
+        entry.lifetime = .keepAlways
+        add(entry)
+        XCTAssertEqual(field.frame.minX, textStart, accuracy: 1, "清除核对标记时文字起点不应左右移动")
         bar.swipeDown()
         XCTAssertTrue(cancel.waitForExistence(timeout: 5) && cancel.isHittable)
         XCTAssertEqual(field.value as? String, edited)
@@ -118,6 +146,9 @@ final class TableExtractorTests: XCTestCase {
             alert.buttons["按当前内容导出"].firstMatch.tap()
         }
         XCTAssertTrue(preview.waitForExistence(timeout: 30))
+        let csvFile = controls.matching(NSPredicate(
+            format: "label CONTAINS[c] '.csv' AND label != '.csv'")).firstMatch
+        XCTAssertTrue(csvFile.waitForExistence(timeout: 8), "导出预览缺少 CSV 文件")
         XCTAssertTrue(saveButton.waitForExistence(timeout: 8) && saveButton.isHittable)
         XCTAssertFalse(controls["table-review-done"].firstMatch.exists)
         let exportPreview = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -197,12 +228,14 @@ final class TableExtractorTests: XCTestCase {
             let field = alert.textFields.firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 8))
             XCTAssertEqual(field.value as? String, before)
-            if !addition.isEmpty {
+            let submitted: String
+            if addition.isEmpty {
+                submitted = field.value as? String ?? ""
+            } else {
                 field.tap()
-                field.typeText(addition)
+                guard let value = enterDigits(addition, in: field, app: app) else { return "" }
+                submitted = value
             }
-            let submitted = field.value as? String ?? ""
-            if !addition.isEmpty { XCTAssertTrue(submitted.contains(addition)) }
             alert.buttons["确定"].firstMatch.tap()
             gone(field)
             XCTAssertEqual(cell.value as? String, submitted)
@@ -325,8 +358,7 @@ final class TableExtractorTests: XCTestCase {
         let field = sheet ? editor : alert.textFields.firstMatch
         XCTAssertTrue(field.isHittable)
         field.tap()
-        field.typeText("99")
-        XCTAssertTrue((field.value as? String)?.contains("99") == true)
+        guard let edited = enterDigits("99", in: field, app: app) else { return }
         let confirm = sheet ? app.navigationBars.buttons["确定"].firstMatch : alert.buttons["确定"].firstMatch
         if largeText {
             let bar = app.navigationBars["第 1 行 · 第 1 列"].firstMatch
@@ -337,7 +369,7 @@ final class TableExtractorTests: XCTestCase {
         confirm.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: field)],
              timeout: 8)
-        XCTAssertTrue((cell.value as? String ?? "").contains("99"))
+        XCTAssertEqual(cell.value as? String, edited)
         XCTAssertFalse(saved.exists)
         reveal(export)
         XCTAssertTrue(export.label.contains(name))
