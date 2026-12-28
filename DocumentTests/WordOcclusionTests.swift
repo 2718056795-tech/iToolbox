@@ -152,7 +152,9 @@ final class WordOcclusionTests: XCTestCase {
         }
         let page = try PDFWordArtwork.compose(XCTUnwrap(image.cgImage), points: size, lines: [amount], shapes: [shape])
         XCTAssertEqual(page.lines, [amount])
-        XCTAssertEqual(page.shapes, [shape])
+        XCTAssertEqual(page.shapes.count, 1)
+        XCTAssertEqual(page.shapes.first?.rect, ruleRect)
+        XCTAssertEqual(page.shapes.first?.fill, 0x366092)
         XCTAssertTrue(page.graphics.isEmpty)
     }
 }
