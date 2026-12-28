@@ -25,7 +25,7 @@ on:
         type: boolean
         default: false
       newer_runtime:
-        description: Use the standard macOS 26 image for the Files suite
+        description: Use the standard macOS 26 image for every selected suite
         type: boolean
         default: false
 permissions:
@@ -55,14 +55,15 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     # Split the first wave across standard macOS images. Navigation and
     # documents previously timed out before a macos-15 runner was assigned.
-    # Keep the explicit Intel fallback for a test-only push.
+    # A manual cross-check can run the same tests on the newer image.
+    # If the second attempt never gets a macOS 15 runner, switch pools.
     runs-on: >-
       ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') &&
         (matrix.suite == 'imports' || contains(github.event.head_commit.message, '[ui-appearance]')) &&
         'macos-15-intel' ||
-        ((inputs.newer_runtime && matrix.suite == 'imports') ||
+        (inputs.newer_runtime ||
         (github.run_attempt == 2 && matrix.suite != 'navigation' && matrix.suite != 'documents') ||
-        github.run_attempt == 4 ||
+        github.run_attempt == 3 || github.run_attempt == 4 ||
         (github.run_attempt == 1 && (matrix.suite == 'navigation' || matrix.suite == 'documents' ||
         contains(github.event.head_commit.message, '[ui-appearance]')))) &&
         'macos-26' || 'macos-15' }}

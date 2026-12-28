@@ -6,6 +6,30 @@ import XCTest
 @testable import iToolbox
 
 final class MediaHandoffTests: XCTestCase {
+    @MainActor
+    func testBatchNamePreviewMatchesPublishedNamesAcrossTheThousandthFile() async throws {
+        let originals = try [image(in: directory(), name: "前页.PNG", landscape: true),
+                             image(in: directory(), name: "后页.png", landscape: false)]
+        let bytes = try originals.map { try Data(contentsOf: $0) }
+        let unedited = try DocumentOutputName.plan("  ", files: originals)
+        XCTAssertNil(unedited.base)
+        XCTAssertEqual(unedited.first, "前页.PNG")
+        let repository = Repository(root: try directory())
+        for prefix in ["5", "53", "530", "5301", "5301.png"] {
+            let preview = try DocumentOutputName.plan(prefix, files: originals, start: 999)
+            let expected = String(prefix.prefix(4))
+            XCTAssertEqual(preview.base, expected)
+            XCTAssertEqual(preview.first, expected + "-999.PNG")
+            let record = try await repository.publish(originals, name: preview.base, operation: "png", start: 999)
+            XCTAssertEqual(record.names.first, preview.first)
+            XCTAssertEqual(record.names, [expected + "-999.PNG", expected + "-1000.png"])
+            XCTAssertEqual(try record.files.map { try Data(contentsOf: $0) }, bytes)
+        }
+        XCTAssertEqual(try originals.map { try Data(contentsOf: $0) }, bytes)
+        XCTAssertThrowsError(try DocumentOutputName.plan("../5301", files: originals))
+        XCTAssertThrowsError(try DocumentOutputName.plan("5301", files: originals, start: 0))
+    }
+
     func testNameChecksCountTheActualExtensionAndSequenceNumber() throws {
         let word = URL(fileURLWithPath: "/input.docx")
         let zip = URL(fileURLWithPath: "/output.zip")
@@ -309,6 +333,8 @@ final class MediaHandoffTests: XCTestCase {
             let named = try await batch.prepared(name: "Report.\(ext)")
             defer { withExtendedLifetime(named) {} }
             XCTAssertEqual(named.files.map { $0.url.lastPathComponent }, expected)
+            let preview = try DocumentOutputName.plan("Report.\(ext)", files: batch.files.map(\.url))
+            XCTAssertEqual(preview.first, named.files.first?.url.lastPathComponent)
             let last = try XCTUnwrap(batch.files.last)
             let single = try await batch.prepared(name: "Report", only: last.url)
             defer { withExtendedLifetime(single) {} }

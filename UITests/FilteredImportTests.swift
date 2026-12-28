@@ -198,9 +198,18 @@ final class FilteredImportTests: XCTestCase {
         capture("JPEG")
         let prefix = app.textFields["pdf-images-name"].firstMatch
         revealDocumentItem(prefix, in: app, towardTop: true)
+        let first = app.staticTexts["output-sequence"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(first.label.hasSuffix(jpg[0]))
         prefix.tap()
-        prefix.typeText("5301\n")
-        XCTAssertEqual(prefix.value as? String, "5301")
+        enterOutputName("5301", in: prefix, app: app)
+        let numbered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label ENDSWITH %@", "5301-001.jpg"), object: first)
+        guard XCTWaiter.wait(for: [numbered], timeout: 8) == .completed else {
+            return failInteraction(in: app, name: "iToolbox-FilteredFiles-FilenamePreview",
+                                   reason: "输入完整前缀后未显示第一张图片的目标文件名")
+        }
+        capture("JPEG-Name")
         revealDocumentItem(store, in: app)
         store.tap()
         assertSavedMedia(["5301-001.jpg", "5301-002.jpg"], receipt: .images, in: app)

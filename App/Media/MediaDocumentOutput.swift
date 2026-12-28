@@ -24,8 +24,8 @@ extension MediaResult {
         let copies = try indices.map { index in
             try Task.checkCancellation()
             let source = files[index]
-            let suffix = files.count > 1 ? String(format: "-%03d", index + 1) : ""
-            let url = try DocumentDisk.available(staging.url, base + suffix, source.url.pathExtension)
+            let stem = DocumentOutputName.stem(base, count: files.count, number: index + 1)
+            let url = try DocumentDisk.available(staging.url, stem, source.url.pathExtension)
             try FileManager.default.copyItem(at: source.url, to: url)
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
             guard try Int64(url.bytes()) == source.bytes else { throw DocumentIssue.write }

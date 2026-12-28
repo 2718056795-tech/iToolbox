@@ -16,6 +16,19 @@
 | 链接下载 → 批量识字 | 改动笔记后阻止误滑返回，点返回能取消或放弃。撤回改动后可正常返回，保留下载选择。处理菜单可收起、展开。 | DownloadActionsTests |
 | 无线 U 盘、媒体 | 未另存接收件、活动会话和临时结果须确认清除，取消应保留。已保存的文件可重新选择或继续操作。 | FilteredImportTests、MediaOperationTests |
 
+## 交互复核
+
+早期候选 `72efd3f` 的 [PR 首次运行](https://github.com/2718056795-tech/iToolbox/actions/runs/52214871913/attempts/1) 中，笔记分段拖动、收藏直达 Word 的断言在 iOS 26.5 失败。[独立复测](https://github.com/2718056795-tech/iToolbox/actions/runs/52221319985/attempts/1) 在同一系统版本通过了两项，但文件夹内条码图片未勾选，JPG 命名前缀只读到前两位。这两项在 PR 首次运行通过。仅凭日志无法确认是系统输入、测试设备负载还是应用响应造成的差异。不得丢弃首次失败，也不要把无执行步骤的调度取消记作应用故障。
+
+| 操作 | 验收和截图 |
+| --- | --- |
+| 笔记与转写 | 从「文档」拖至「字幕」并抬手。只做一次手势，验证分段选中状态和「选择字幕」按钮。截图 Notes-AfterDrag。 |
+| 文件 → 收藏 | 同时包含旧的 PDF 工具和新的 PDF 转 Word。单击后者进入有文件和文件夹入口的编辑页，截图 FileTools-WordFromFavorite。返回后单击前者，核对 PDF 分类。 |
+| 识别二维码与条码 → 按文件夹筛选 | 只点一次图片行，核对选中标记、顺序和确认按钮。截图 Workshop-CodesSelected。实际识别并复制内容，保存后检查分享入口。 |
+| PDF 转图片 | 用同一份两页素材依次生成 PNG、长图、JPG。一次输入 5301，提交前后核对完整文本，检查首个文件预览，保存后核对 5301-001.jpg 和 5301-002.jpg。截图 FilteredFiles-JPEG-Name 与 FilteredFiles-JPEG-Saved。 |
+
+另用 MediaHandoffTests 核对跨越第 999 个编号、大小写扩展名、单独分享某一页、无效名称与原文件字节不变。文件夹内点按与系统「文件」直选分别验收。模拟器不替代真机键盘、手势和云盘文件提供器。
+
 ## 复现
 
 编译及模拟器检查需要 iOS SDK 26 或更新版本，应用最低运行系统仍为 iOS 17。托管的 Intel 和 Apple 芯片机器都先检测目标 SDK。优先使用 Xcode 26.3，缺失时检查系统默认与其他已安装的稳定版。可运行 `python3 -B scripts/test_ci_xcode.py` 复现默认 Xcode 16.4、目标 SDK 缺失和候选版本回退等情形。

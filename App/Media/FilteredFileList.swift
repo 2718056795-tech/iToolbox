@@ -89,6 +89,9 @@ struct FilteredFileList: View {
             Section {
                 ForEach(rows, id: \.self) { url in
                     row(url, position: selection.firstIndex { $0.url == url })
+                        // Keep the horizontal and vertical padding inside the
+                        // button. The checkmark and whitespace are tappable too.
+                        .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.toolboxSurface)
                 }
             } header: {
@@ -124,7 +127,7 @@ struct FilteredFileList: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon)
+                Image(systemName: icon(for: url))
                     .symbolRenderingMode(.hierarchical)
                     .font(.title2).foregroundStyle(Color.toolboxTint)
                     .frame(width: 28).accessibilityHidden(true)
@@ -149,14 +152,18 @@ struct FilteredFileList: View {
                     }
                 }
             }
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(blocked)
+        .accessibilityAddTraits(position == nil ? [] : .isSelected)
         .accessibilityValue(position.map { "已选，第 \($0 + 1) 项" } ?? (multiple ? "未选" : ""))
     }
 
-    private var icon: String {
+    private func icon(for url: URL) -> String {
         switch format {
         case .pdf: return "doc.richtext.fill"
         case .documents: return "doc.text.fill"
@@ -166,7 +173,7 @@ struct FilteredFileList: View {
         case .movies: return "film.fill"
         case .whisperModel: return "waveform.circle.fill"
         case .drive, .localFiles: return "doc.fill"
-        case .tableSources: return "tablecells"
+        case .tableSources: return url.isPDF ? "doc.richtext.fill" : "photo.fill"
         case .zipArchive: return "doc.zipper"
         case .cad: return "cube"
         case .zemax, .codeV: return "camera.aperture"

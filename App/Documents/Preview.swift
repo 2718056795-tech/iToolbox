@@ -107,9 +107,19 @@ struct Thumbnail: View {
 /// The repository appends the extension and numbers batches. Accept a pasted
 /// filename as well as a stem without duplicating a matching extension.
 enum DocumentOutputName {
+    static func stem(_ base: String, count: Int, number: Int) -> String {
+        count > 1 ? base + String(format: "-%03d", number) : base
+    }
+
     static func base(_ text: String, files: [URL], start: Int = 1) throws -> String? {
+        try plan(text, files: files, start: start).base
+    }
+
+    /// Show the first complete filename without creating a file. The same
+    /// ordinal is used when publishing to the library and when sharing a page.
+    static func plan(_ text: String, files: [URL], start: Int = 1) throws -> (base: String?, first: String?) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty else { return (nil, files.first?.lastPathComponent) }
         var name = trimmed
         if let ext = files.first?.pathExtension, !ext.isEmpty,
            trimmed.lowercased().hasSuffix("." + ext.lowercased()),
@@ -120,12 +130,14 @@ enum DocumentOutputName {
         guard (1...999_999).contains(start) else { throw DocumentIssue.invalid }
         // Test the final component, including the extension and each actual
         // ordinal. A mixed-format batch can have its longest extension first.
+        var first: String?
         for (offset, file) in files.enumerated() {
-            let suffix = files.count > 1 ? String(format: "-%03d", start + offset) : ""
+            let numbered = stem(base, count: files.count, number: start + offset)
             let ext = file.pathExtension
-            _ = try DocumentDisk.safe(base + suffix + (ext.isEmpty ? "" : "." + ext))
+            let filename = try DocumentDisk.safe(numbered + (ext.isEmpty ? "" : "." + ext))
+            if offset == 0 { first = filename }
         }
-        return base
+        return (base, first)
     }
 }
 
@@ -134,8 +146,10 @@ struct DocumentNameField: View {
     let files: [URL]
     var sequenceStart = 1
     var identifier = "outputName"
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let preview = try? DocumentOutputName.plan(name, files: files, start: sequenceStart)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 TextField(tr("保留原名", "Keep names"), text: $name)
@@ -148,12 +162,15 @@ struct DocumentNameField: View {
                     Text("." + ext).foregroundStyle(.secondary)
                 }
             }
-            if files.count > 1, let base = try? DocumentOutputName.base(name, files: files, start: sequenceStart) {
-                Text(tr("按顺序编号", "Numbered in order") + " · \(base)-" + String(format: "%03d", sequenceStart) + "…")
-                    .font(.caption).lineLimit(2).truncationMode(.middle)
+            // Keep the row height steady as the first character arrives.
+            // The unedited batch already has real output names to preview.
+            if files.count > 1, let first = preview?.first {
+                Text(verbatim: tr("首个文件", "First file") + " · " + first)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
+                    .privacySensitive()
                     .accessibilityIdentifier("output-sequence")
-            } else if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      (try? DocumentOutputName.base(name, files: files, start: sequenceStart)) == nil {
+            } else if preview == nil {
                 Label(tr("请缩短文件名或移除无效字符。", "Shorten the name or remove invalid characters."),
                       systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.secondary)

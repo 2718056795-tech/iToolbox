@@ -31,10 +31,12 @@ final class ToolNavigationTests: XCTestCase {
     @MainActor
     private func checkEditor(_ app: XCUIApplication) {
         let all = app.descendants(matching: .any)
-        XCTAssertTrue(app.navigationBars["PDF 转 Word"].firstMatch.waitForExistence(timeout: 12))
-        XCTAssertTrue(all["document-files"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(all["document-folder"].firstMatch.exists)
-        XCTAssertFalse(all["pdf-action-word"].firstMatch.exists)
+        guard app.navigationBars["PDF 转 Word"].firstMatch.waitForExistence(timeout: 12),
+              all["document-files"].firstMatch.waitForExistence(timeout: 8),
+              all["document-folder"].firstMatch.exists, !all["pdf-action-word"].firstMatch.exists else {
+            return failInteraction(in: app, name: "iToolbox-FileTools-WordMissing",
+                                   reason: "点按后未直接进入含文件和文件夹入口的 Word 编辑页")
+        }
     }
 
     @MainActor
@@ -62,11 +64,15 @@ final class ToolNavigationTests: XCTestCase {
         let star = menuItem(in: app, identifier: "file-favorites", label: "常用工具")
         XCTAssertTrue(star.waitForExistence(timeout: 10))
         star.tap()
-        let editor = menuItem(in: app, identifier: "favorite-pdfWord", label: "PDF 转 Word")
+        let editor = app.buttons.matching(NSPredicate(format:
+            "identifier == %@ OR (label == %@ AND identifier != %@)",
+            "favorite-pdfWord", "PDF 转 Word", "tool-PDF 转 Word")).firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        guard let wordPoint = settledPoint(editor, in: app) else { return }
         keep("Favorites")
-        editor.tap()
+        wordPoint.tap()
         checkEditor(app)
+        keep("WordFromFavorite")
         let close = app.navigationBars["PDF 转 Word"].buttons["关闭"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         close.tap()
@@ -81,7 +87,8 @@ final class ToolNavigationTests: XCTestCase {
             "identifier == %@ OR (label == %@ AND identifier != %@)",
             "favorite-pdf", "PDF 工具", "tool-PDF 工具")).firstMatch
         XCTAssertTrue(legacy.waitForExistence(timeout: 8))
-        legacy.tap()
+        guard let legacyPoint = settledPoint(legacy, in: app) else { return }
+        legacyPoint.tap()
         XCTAssertTrue(app.navigationBars["PDF 工具"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["pdf-action-word"].firstMatch.waitForExistence(timeout: 10))
         keep("Legacy")

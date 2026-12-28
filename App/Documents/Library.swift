@@ -256,7 +256,7 @@ actor Repository {
         var reserved = Set<String>()
         for (i, url) in urls.enumerated() {
             try Task.checkCancellation()
-            let base = name.map { $0 + (urls.count > 1 ? String(format: "-%03d", i + start) : "") } ?? url.stem
+            let base = name.map { DocumentOutputName.stem($0, count: urls.count, number: i + start) } ?? url.stem
             let dst = try DocumentDisk.available(tmp, base, url.pathExtension, excluding: reserved, generated: name == nil)
             try DocumentDisk.fm.copyItem(at: url, to: dst)
             try DocumentDisk.fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: dst.path)

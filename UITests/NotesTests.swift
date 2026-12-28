@@ -23,15 +23,20 @@ final class NotesTests: XCTestCase {
         XCTAssertTrue(documents.waitForExistence(timeout: 12))
         XCTAssertTrue(documents.isHittable && subtitles.isHittable)
         XCTAssertTrue(documents.isSelected)
-        let center = CGVector(dx: 0.5, dy: 0.5)
         // The system segmented control commits the new choice when the drag
         // ends on the destination segment. A short lift can leave 文档 selected.
-        documents.coordinate(withNormalizedOffset: center).press(
-            forDuration: 0.2, thenDragTo: subtitles.coordinate(withNormalizedOffset: center),
-            withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertTrue(app.buttons["选择字幕"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(subtitles.isSelected)
-        XCTAssertFalse(documents.isSelected)
+        guard let from = settledPoint(documents, in: app), let to = settledPoint(subtitles, in: app) else { return }
+        XCTAssertGreaterThan(to.screenPoint.x, from.screenPoint.x)
+        from.press(forDuration: 0.2, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.45)
+        guard app.buttons["选择字幕"].firstMatch.waitForExistence(timeout: 10),
+              subtitles.isSelected, !documents.isSelected else {
+            return failInteraction(in: app, name: "iToolbox-Notes-DragFailed",
+                                   reason: "一次拖动后字幕选中状态与导入入口不一致")
+        }
+        let switched = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        switched.name = "iToolbox-Notes-AfterDrag"
+        switched.lifetime = .keepAlways
+        add(switched)
         documents.tap()
         find("notes-new-text").tap()
         let editor = find("notes-editor")

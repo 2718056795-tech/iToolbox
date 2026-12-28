@@ -3,6 +3,51 @@
     import XCTest
 
     extension XCTestCase {
+        /// A SwiftUI row can enter the accessibility tree while its sheet or
+        /// native menu is still moving. Observe it without sending any input.
+        /// Only the caller performs a gesture, exactly once.
+        @MainActor func settledPoint(_ item: XCUIElement, in app: XCUIApplication,
+                                     offset: CGVector = CGVector(dx: 0.5, dy: 0.5),
+                                     file: StaticString = #filePath, line: UInt = #line) -> XCUICoordinate? {
+            let deadline = Date().addingTimeInterval(15)
+            var previous = CGRect.null
+            repeat {
+                if item.exists && item.isEnabled && item.isHittable {
+                    let rect = item.frame
+                    if !rect.isEmpty, rect == previous {
+                        let point = item.coordinate(withNormalizedOffset: offset)
+                        let location = point.screenPoint
+                        if rect.contains(location), app.frame.contains(location) { return point }
+                    }
+                    previous = rect
+                } else {
+                    previous = .null
+                }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            } while Date() < deadline
+            failInteraction(in: app, name: "iToolbox-UnsettledControl",
+                            reason: "控件未稳定或不可点按 \(item)，末次区域 \(previous)", file: file, line: line)
+            return nil
+        }
+
+        /// Submit only when the field has received all keystrokes. No retyping,
+        /// paste or automatic correction of a partial value.
+        @MainActor func enterOutputName(_ value: String, in field: XCUIElement, app: XCUIApplication,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+            field.typeText(value)
+            let accepted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value),
+                                                      object: field)
+            guard XCTWaiter.wait(for: [accepted], timeout: 10) == .completed else {
+                return failInteraction(in: app, name: "iToolbox-OutputIncomplete",
+                                       reason: "文件名未完整输入", file: file, line: line)
+            }
+            field.typeText("\n")
+            guard field.value as? String == value else {
+                return failInteraction(in: app, name: "iToolbox-OutputAfterSubmit",
+                                       reason: "提交后的文件名与输入不符", file: file, line: line)
+            }
+        }
+
         /// Form and List may omit distant rows entirely. Use their frame when
         /// available, otherwise search in the expected direction, then reverse.
         @MainActor func revealDocumentItem(_ item: XCUIElement, in app: XCUIApplication,
@@ -219,8 +264,7 @@
             guard let previous = name.value as? String, !previous.isEmpty else { return XCTFail("没有默认文件名") }
             name.tap()
             name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count + 1))
-            name.typeText("5320\n")
-            XCTAssertEqual(name.value as? String, "5320")
+            enterOutputName("5320", in: name, app: app)
             tap("save")
             assertPublishedPreview(in: app)
             capture("Saved")
@@ -388,7 +432,16 @@
                 XCTFail("首次打开文件夹没有列出 \(name)")
                 return
             }
-            tap(row, in: app)
+            guard let point = settledPoint(row, in: app, offset: CGVector(dx: 0.38, dy: 0.5)) else { return }
+            XCTAssertFalse(row.isSelected)
+            point.tap()
+            let checked = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "selected == true AND value == %@", "已选，第 1 项"), object: row)
+            guard XCTWaiter.wait(for: [checked], timeout: 12) == .completed else {
+                return failInteraction(in: app, name: "iToolbox-Workshop-SelectionMissing",
+                                       reason: "单击文件行后未出现第一个选中标记")
+            }
+            if name == "ITBPickerLabel.png" { snapshot("CodesSelected") }
             tap(app.buttons["导入已选的 1 项"].firstMatch, in: app)
         }
 
