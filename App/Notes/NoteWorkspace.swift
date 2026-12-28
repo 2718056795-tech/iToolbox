@@ -16,6 +16,7 @@ struct NoteWorkspace: View {
     var images: [DownloadedFile]? = nil
     @State private var copied = false
     @StateObject private var session = NotesSession()
+    @AppStorage(NoteDocumentOpening.preferenceKey) private var documentOpening = NoteDocumentOpening.initial
     @State private var mode = Mode.documents
     @State private var exportFormat = ExportKind.markdown
     @State private var focusWhisper = false
@@ -338,11 +339,11 @@ struct NoteWorkspace: View {
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 primary(session.retryNeedsOpen ? "重新选择文档" : "选择文档", "doc") {
-                    session.picking = .files
+                    session.picking = ImportRoute(isFolder: false, noteOpening: documentOpening)
                 }
                 .accessibilityIdentifier("notes-import")
-                if session.retryNeedsOpen {
-                    hint("选中一份文档后点「打开」。也可按文件夹筛选。")
+                if documentOpening == .confirm || session.retryNeedsOpen {
+                    hint("选中一份文档，再点「打开」。")
                         .accessibilityIdentifier("notes-confirm-open")
                 }
                 Button {

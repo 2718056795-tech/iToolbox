@@ -4,6 +4,58 @@ import XCTest
 
 final class AdaptiveLayoutTests: XCTestCase {
     @MainActor
+    func testNotesOpeningSettingPersistsAndRestoresConfirmation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        let controls = app.descendants(matching: .any)
+        func tap(_ element: XCUIElement) {
+            let ready = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
+            wait(for: [XCTNSPredicateExpectation(predicate: ready, object: element)], timeout: 12)
+            element.tap()
+        }
+        func setMode(_ mode: String) {
+            tap(app.buttons["open-settings"].firstMatch)
+            let picker = controls["notes-opening-mode"].firstMatch
+            tap(picker)
+            tap(app.buttons[mode].firstMatch)
+            let selected = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", mode, mode)
+            wait(for: [XCTNSPredicateExpectation(predicate: selected, object: picker)], timeout: 8)
+            tap(app.buttons["完成"].firstMatch)
+            XCTAssertTrue(app.tabBars.buttons["文件"].firstMatch.waitForExistence(timeout: 10))
+        }
+        func verifyAfterRelaunch(_ needsConfirmation: Bool) {
+            app.terminate()
+            app.launch()
+            tap(app.tabBars.buttons["文件"].firstMatch)
+            let notes = controls["tool-笔记与转写"].firstMatch
+            XCTAssertTrue(notes.waitForExistence(timeout: 12))
+            if !notes.isHittable { app.swipeUp() }
+            tap(notes)
+            XCTAssertTrue(controls["notes-import"].firstMatch.waitForExistence(timeout: 12))
+            let hint = controls["notes-confirm-open"].firstMatch
+            if needsConfirmation {
+                XCTAssertTrue(hint.waitForExistence(timeout: 8) && hint.label.contains("打开"))
+            } else {
+                XCTAssertFalse(hint.exists)
+            }
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = needsConfirmation ? "iToolbox-Notes-Confirm" : "iToolbox-Notes-Tap"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        // The layout suite runs on a different phone from the Files suite.
+        // Persist both choices through Settings without any launch override.
+        app.launch()
+        setMode("轻点即打开")
+        verifyAfterRelaunch(false)
+        app.terminate()
+        app.launch()
+        setMode("选中后确认")
+        verifyAfterRelaunch(true)
+    }
+
+    @MainActor
     func testNarrowDashboardRetainsContractAndSwitchesToList() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -118,14 +118,16 @@ final class NoteImportCallbackTests: XCTestCase {
 
         for reopening in [false, true] {
             XCTAssertEqual(session.retryNeedsOpen, reopening)
-            session.picking = .files
+            session.picking = ImportRoute(isFolder: false, noteOpening: .tap)
             let request = session.importID
-            let history = try XCTUnwrap(session.documentRoute?.history)
+            let route = try XCTUnwrap(session.documentRoute)
+            let history = try XCTUnwrap(route.history)
             XCTAssertIdentical(history, session.documentPicks)
             let copying = history.transfer.begin(.documents, folder: false)
             XCTAssertEqual(copying, !reopening)
             XCTAssertEqual(ImportFormat.documents.showsOpenButton(
-                folder: false, multiple: false, singleTap: false, copying: copying), reopening)
+                folder: false, multiple: false, singleTap: false, copying: copying,
+                noteOpening: route.noteOpening), reopening)
             let selected = try XCTUnwrap(history.transfer.capture([url], format: .documents).first)
             session.picking = nil
             if !reopening { try FileManager.default.removeItem(at: url) }
@@ -150,6 +152,30 @@ final class NoteImportCallbackTests: XCTestCase {
         XCTAssertEqual(session.draft, "# Same\n\nnew body")
         XCTAssertFalse(session.retryNeedsOpen)
         XCTAssertTrue(session.documentPicks.transfer.begin(.documents, folder: false))
+    }
+
+    @MainActor
+    func testConfirmedNotesKeepSelectionSeparateFromRetryAndRejection() async throws {
+        let session = NotesSession()
+        for retry in [false, true] {
+            XCTAssertEqual(session.retryNeedsOpen, retry)
+            session.picking = .files
+            let route = try XCTUnwrap(session.documentRoute)
+            let history = try XCTUnwrap(route.history)
+            XCTAssertEqual(route.noteOpening, .confirm)
+            XCTAssertFalse(route.singleTap)
+            let copying = history.transfer.begin(.documents, folder: false)
+            XCTAssertEqual(copying, !retry)
+            XCTAssertTrue(ImportFormat.documents.showsOpenButton(
+                folder: route.isFolder, multiple: false, singleTap: route.singleTap,
+                copying: copying, noteOpening: route.noteOpening))
+            session.picking = nil
+            history.transfer.finish(receivedURL: false)
+            session.pickerCancelled(route.id)
+            XCTAssertFalse(session.acceptsImport(route.id))
+            XCTAssertTrue(session.draft.isEmpty)
+        }
+        XCTAssertFalse(session.retryNeedsOpen)
     }
 
     @MainActor

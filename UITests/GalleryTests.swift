@@ -12,17 +12,30 @@ final class GalleryTests: XCTestCase {
 
         func find(_ identifier: String) -> XCUIElement {
             let item = app.descendants(matching: .any)[identifier].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 8), "缺少 \(identifier)")
+            if !item.waitForExistence(timeout: 8) {
+                failInteraction(in: app, name: "iToolbox-Gallery-Missing-" + identifier,
+                                reason: "图集流程缺少 \(identifier)")
+            }
             return item
         }
 
         let filesTab = app.tabBars.buttons["文件"].firstMatch
-        XCTAssertTrue(filesTab.waitForExistence(timeout: 12))
+        guard filesTab.waitForExistence(timeout: 12), filesTab.isEnabled, filesTab.isHittable else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-FilesTab", reason: "文件标签不可点按")
+        }
         filesTab.tap()
-        find("tool-链接下载").tap()
+        let download = find("tool-链接下载")
+        guard download.isEnabled, download.isHittable, !download.frame.isEmpty,
+              app.frame.contains(download.frame) else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-DownloadEntry", reason: "链接下载入口不可点按")
+        }
+        download.tap()
         let input = find("link-input")
         let resolve = find("link-resolve")
-        XCTAssertTrue(resolve.isEnabled, "预填链接未生效")
+        guard resolve.isEnabled, resolve.isHittable else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-Resolve",
+                                   reason: "预填链接未生效或解析按钮不可点按")
+        }
         resolve.tap()
 
         let first = find("link-item-1")

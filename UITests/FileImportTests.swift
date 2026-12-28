@@ -61,6 +61,35 @@ final class FileImportTests: XCTestCase {
         checkImport("01-Pages", in: .notes(["NORTH COAST", "LIGHTHOUSE"]))
     }
 
+    // Run the confirmation default on a fresh launch. Keep all five original
+    // single-tap cases above, including the intentional cancel-before-pick.
+    @MainActor
+    func testNotesFromPDFWithOpen() {
+        checkImport("01-Pages", in: .notes(["NORTH COAST", "LIGHTHOUSE"]), confirmedNote: true)
+    }
+
+    @MainActor
+    func testNotesFromWordWithOpen() {
+        checkImport("03-Word", in: .notes(["海岸观察记录"]), confirmedNote: true)
+    }
+
+    @MainActor
+    func testNotesFromTextWithOpen() {
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]), confirmedNote: true)
+    }
+
+    @MainActor
+    func testNotesFromTextThroughHostedWithOpen() {
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
+                    hosted: true, confirmedNote: true)
+    }
+
+    @MainActor
+    func testNotesFromTextWithOpenAfterCancellingOpen() {
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
+                    cancelBeforeSelection: true, confirmedNote: true)
+    }
+
     @MainActor
     func testWirelessDrivePasteWithoutSystemPicker() {
         continueAfterFailure = false
@@ -119,14 +148,15 @@ final class FileImportTests: XCTestCase {
 
     @MainActor
     private func checkImport(_ filename: String, in destination: Destination = .pdf, selectDirectory: Bool = false,
-                             hosted: Bool = false, cancelBeforeSelection: Bool = false) {
+                             hosted: Bool = false, cancelBeforeSelection: Bool = false, confirmedNote: Bool = false) {
         continueAfterFailure = false
         let name: String, tool: String, importID: String
         switch destination {
         case .pdf: (name, tool, importID) = (hosted ? "HostedPDF" : "PDF", "PDF 工具", "pdf-import")
         case .word: (name, tool, importID) = ("Word", "PDF 工具", "document-files")
-        case .notes: (name, tool, importID) = (hosted ? "HostedNotes" : "Notes", "笔记与转写",
-                                              "notes-import")
+        case .notes:
+            name = (hosted ? "Hosted" : "") + (confirmedNote ? "ConfirmedNotes" : "Notes")
+            (tool, importID) = ("笔记与转写", "notes-import")
         case .drive: (name, tool, importID) = ("Drive", "无线 U 盘", "drive-import")
         case .image: (name, tool, importID) = ("PNG", "PDF 工具", "media-files")
         case .zemax: (name, tool, importID) = ("Zemax", "光学文件", "optics-import")
@@ -135,9 +165,14 @@ final class FileImportTests: XCTestCase {
         let optics = destination == .zemax || destination == .codeV
         let notesSelection: Bool
         if case .notes = destination { notesSelection = true } else { notesSelection = false }
+        let tapNote = notesSelection && !confirmedNote && !selectDirectory
+        let singleNote = tapNote && !cancelBeforeSelection
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-picker-fixture"]
         if hosted { app.launchArguments.append("-itb-hosted-filter") }
+        // Use the production preference through NSArgumentDomain, scoped to
+        // this process. It must not change the default for a later launch.
+        if tapNote { app.launchArguments += ["-noteDocumentOpening", "tap"] }
         app.launch()
 
         func capture(_ stage: String) {
@@ -422,6 +457,17 @@ final class FileImportTests: XCTestCase {
             XCTAssertFalse(app.buttons["直接选择文件"].exists)
             capture("Entry")
         }
+        if confirmedNote {
+            let hint = element("notes-confirm-open")
+            guard hint.waitForExistence(timeout: 8), hint.label.contains("打开"),
+                  importer.label.contains("选择文档"), !importer.label.contains("重新") else {
+                return fail("默认入口缺少首次选取确认提示")
+            }
+            capture("ConfirmHint")
+        } else if tapNote {
+            XCTAssertTrue(importer.waitForExistence(timeout: 8))
+            XCTAssertFalse(element("notes-confirm-open").exists, "轻点即打开不应提示首次确认")
+        }
         tap(importer)
         if optics || hosted {
             XCTAssertFalse(element("import-select-directory").exists)
@@ -498,19 +544,21 @@ final class FileImportTests: XCTestCase {
         if !optics {
             guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
             // Record the initial selection. The editor must still show the decoded body.
-            if notesSelection && !cancelBeforeSelection { capture("Tapped") }
+            if singleNote || confirmedNote { capture("Tapped") }
         } else {
             file.tap()
         }
-        let singleSelection = optics || (notesSelection && !cancelBeforeSelection)
+        let singleSelection = optics || singleNote
         var extraConfirmations = 0
         do {
             // A one-tap transfer may already have replaced Files with the
             // editor. Do not mistake the editor's Done button for Open.
             if ready(open, timeout: singleSelection ? 3 : 20), currentFolder.exists, file.exists {
                 capture("Selected")
-                if notesSelection && !cancelBeforeSelection { extraConfirmations += 1 }
+                if singleNote { extraConfirmations += 1 }
                 open.tap()
+            } else if confirmedNote {
+                return fail("默认笔记入口必须能在第一次选取时点一次系统「打开」")
             } else if !singleSelection {
                 // A thumbnail tap can close Files and finish the import before
                 // Open becomes hittable. The later checks still require the document.
@@ -614,8 +662,10 @@ final class FileImportTests: XCTestCase {
         // Always verify the recovered document first. Recovery is useful
         // diagnostic evidence but cannot make a first-selection test pass.
         XCTAssertEqual(selections, 1, "首次选取没有交付文件，重选不算首次成功")
-        if notesSelection && !cancelBeforeSelection {
+        if singleNote {
             XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
+        } else if confirmedNote {
+            XCTAssertEqual(extraConfirmations, 0, "笔记打开后不应需要再次确认")
         }
     }
 }

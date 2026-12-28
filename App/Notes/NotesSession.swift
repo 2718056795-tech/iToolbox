@@ -82,8 +82,7 @@ final class NotesSession: ObservableObject {
     // The provider can lose a read on the worker after returning its URL.
     // Derive the hint from the exact state the next picker will consume.
     var retryNeedsOpen: Bool {
-        picking == nil && !busy && documentPicks.transfer.willShowOpenButton(
-            .documents, folder: false, multiple: false, singleTap: false)
+        picking == nil && !busy && documentPicks.transfer.needsAlternateRead(for: .documents)
     }
 
     // DocumentImport clears the route before delivery, including when it

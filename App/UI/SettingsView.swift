@@ -16,12 +16,26 @@ struct SettingsView: View {
     let bridge: DisplayBridge
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage(NoteDocumentOpening.preferenceKey) private var documentOpening = NoteDocumentOpening.initial
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("外观") {
                     GlassTabs("外观", selection: $appearance, options: Appearance.allCases, title: { $0.title })
+                }
+                Section {
+                    Picker("打开文档", selection: $documentOpening) {
+                        Text("选中后确认").tag(NoteDocumentOpening.confirm)
+                        Text("轻点即打开").tag(NoteDocumentOpening.tap)
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityValue(documentOpening == .confirm ? Text("选中后确认") : Text("轻点即打开"))
+                    .accessibilityIdentifier("notes-opening-mode")
+                } header: {
+                    Text("笔记与转写")
+                } footer: {
+                    Text("若轻点后没有打开文档，请取消，重新选择后点「打开」。")
                 }
                 #if STANDALONE
                 DisplaySection(bridge: bridge)

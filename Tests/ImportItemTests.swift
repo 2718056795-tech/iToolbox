@@ -46,11 +46,43 @@ final class ImportItemTests: XCTestCase {
             for copy in [false, true] {
                 XCTAssertFalse(format.showsOpenButton(folder: true, multiple: true, singleTap: false, copying: copy))
                 XCTAssertFalse(format.showsOpenButton(folder: false, multiple: true, singleTap: true, copying: copy))
-                let confirm = format == .pdf || (format == .documents && !copy)
+                let confirm = format == .pdf || format == .documents
                 XCTAssertEqual(format.showsOpenButton(folder: false, multiple: false, singleTap: false, copying: copy),
                                confirm)
+                XCTAssertEqual(format.showsOpenButton(folder: false, multiple: false, singleTap: false, copying: copy,
+                                                      noteOpening: .tap), format == .pdf || (format == .documents && !copy))
                 XCTAssertTrue(format.showsOpenButton(folder: false, multiple: true, singleTap: false, copying: copy))
             }
+        }
+    }
+
+    func testDefaultNoteConfirmationDoesNotChangeFileAccessOrOtherTools() throws {
+        XCTAssertEqual(NoteDocumentOpening.initial, .confirm)
+        for opening in NoteDocumentOpening.allCases {
+            var transfer = PickerTransfer()
+            for (copyExpected, delivered) in [(true, false), (false, true), (true, true)] {
+                XCTAssertEqual(transfer.needsAlternateRead(for: .documents), !copyExpected)
+                let copy = transfer.begin(.documents, folder: false)
+                XCTAssertEqual(copy, copyExpected)
+                XCTAssertEqual(ImportFormat.documents.showsOpenButton(
+                    folder: false, multiple: false, singleTap: false, copying: copy, noteOpening: opening),
+                               opening == .confirm || !copy)
+                XCTAssertFalse(ImportFormat.documents.showsOpenButton(
+                    folder: true, multiple: false, singleTap: false, copying: copy, noteOpening: opening))
+                XCTAssertFalse(ImportFormat.documents.showsOpenButton(
+                    folder: false, multiple: false, singleTap: true, copying: copy, noteOpening: opening))
+                XCTAssertFalse(transfer.needsAlternateRead(for: .pdf))
+                transfer.finish(receivedURL: delivered)
+            }
+            XCTAssertFalse(transfer.needsAlternateRead(for: .documents))
+            XCTAssertTrue(transfer.begin(.documents, folder: false))
+            let old = try XCTUnwrap(transfer.finish(receivedURL: true))
+            old.markFailed()
+            XCTAssertTrue(transfer.needsAlternateRead(for: .documents))
+            XCTAssertFalse(transfer.begin(.documents, folder: false))
+            transfer.finish(receivedURL: true)
+            old.markFailed()
+            XCTAssertFalse(transfer.needsAlternateRead(for: .documents))
         }
     }
 
@@ -81,15 +113,14 @@ final class ImportItemTests: XCTestCase {
         var transfer = PickerTransfer()
         func choose(expectCopy: Bool, line: UInt = #line) {
             for _ in 0..<2 {
-                XCTAssertEqual(transfer.willShowOpenButton(.documents, folder: false, multiple: false,
-                                                            singleTap: false), !expectCopy, line: line)
-                XCTAssertFalse(transfer.willShowOpenButton(.documents, folder: true, multiple: false,
-                                                          singleTap: false), line: line)
+                XCTAssertEqual(transfer.needsAlternateRead(for: .documents), !expectCopy, line: line)
+                XCTAssertFalse(ImportFormat.documents.showsOpenButton(
+                    folder: true, multiple: false, singleTap: false, copying: expectCopy, noteOpening: .tap), line: line)
             }
             let copy = transfer.begin(.documents, folder: false)
             XCTAssertEqual(copy, expectCopy, line: line)
             let confirm = ImportFormat.documents.showsOpenButton(
-                folder: false, multiple: false, singleTap: false, copying: copy)
+                folder: false, multiple: false, singleTap: false, copying: copy, noteOpening: .tap)
             XCTAssertEqual(confirm, !expectCopy, line: line)
         }
         choose(expectCopy: true)

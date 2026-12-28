@@ -1,6 +1,6 @@
 # iToolbox 100 项功能矩阵
 
-按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 59 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build58.md)。
+按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 60 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build60.md)。
 
 编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步
 ---|---|---|---|---|---|---|---|---|---|---
@@ -9,7 +9,7 @@
 03|PDF 转 PPT|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|难恢复独立对象。可选整页图像并说明无法逐元素编辑|候选待审|未测|原型验证
 04 ★|PDF 转 JPG/PNG|扩展|PDFImageExport + PDFRaster / ImageIO|可本地|—|17+|多份同名文件与格式切换，重选失败保留原结果|SDK|OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests、MediaSourceValidationTests|跨应用重开和低内存设备
 05 ★|PDF 转 TXT|已有|PDFPageText + Vision|可本地|—|17+|无文字页、混排和分栏|SDK|PDFProcessorTests|阅读顺序与低清扫描件
-06|PDF 转 Markdown|已有基础|DocumentMarkdown|可本地|—|17+|单栏文本优先|SDK|核心测试|复杂版面与跨页表格
+06|PDF 转 Markdown|已有基础|DocumentMarkdown|可本地|—|17+|单栏文本优先。笔记默认选中后确认，可设置轻点即打开|SDK|FileImportTests、NoteImportCallbackTests、笔记导出与打开方式复核|复杂版面与跨页表格、真实云盘
 07|Word 转 PDF|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|字体、页眉和分页会变化。先验证指定模板|候选待审|未测|原型验证
 08|Excel 转 PDF|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|需处理打印区域、缩放和公式结果。先支持选区|候选待审|未测|原型验证
 09|PPT 转 PDF|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|母版、字体与图形渲染。先验证静态页|候选待审|未测|原型验证

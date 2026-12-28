@@ -74,6 +74,8 @@ final class InPlaceImportVersionTests: XCTestCase {
             let firstCopy = picker.begin(.documents, folder: false)
             XCTAssertTrue(firstCopy, state)
             XCTAssertFalse(ImportFormat.documents.showsOpenButton(
+                folder: false, multiple: false, singleTap: false, copying: firstCopy, noteOpening: .tap), state)
+            XCTAssertTrue(ImportFormat.documents.showsOpenButton(
                 folder: false, multiple: false, singleTap: false, copying: firstCopy), state)
             if state != "missing" { try (state == "empty" ? Data() : bytes).write(to: file) }
             let selected = try XCTUnwrap(picker.capture([file], format: .documents).first)
@@ -92,6 +94,8 @@ final class InPlaceImportVersionTests: XCTestCase {
             XCTAssertFalse(copying, state)
             XCTAssertTrue(ImportFormat.documents.showsOpenButton(
                 folder: false, multiple: false, singleTap: false, copying: copying))
+            XCTAssertTrue(ImportFormat.documents.showsOpenButton(
+                folder: false, multiple: false, singleTap: false, copying: copying, noteOpening: .tap))
             let retry = try XCTUnwrap(picker.capture([file], format: .documents).first)
             let result = try await retry.copy(into: output)
             XCTAssertEqual(try Data(contentsOf: result.url), bytes)

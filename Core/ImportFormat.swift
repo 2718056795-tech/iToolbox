@@ -3,6 +3,15 @@ import Foundation
 import UniformTypeIdentifiers
 #endif
 
+/// Only affects the document source in Notes. Selecting an item and
+/// confirming in Files gives the user visible feedback before transfer.
+enum NoteDocumentOpening: String, CaseIterable, Sendable {
+    case confirm, tap
+
+    static let preferenceKey = "noteDocumentOpening"
+    static let initial: Self = .confirm
+}
+
 /// Hosts can widen a system picker's allowed types. Keep the same rules for
 /// the in-app list, file picker, drop and paste, before invoking any decoder.
 enum ImportFormat: Sendable, Equatable {
@@ -18,10 +27,13 @@ enum ImportFormat: Sendable, Equatable {
         }
     }
 
-    // A single tap on the Notes document requests a provider copy. If the
-    // user reopens after a failed transfer, use a scoped read with Open.
-    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, copying: Bool) -> Bool {
-        !folder && !singleTap && (multiple || self == .pdf || (self == .documents && !copying))
+    // The toggle changes the first provider-copy request only. If a single
+    // tap didn't deliver a URL, the explicit scoped retry always uses Open.
+    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, copying: Bool,
+                         noteOpening: NoteDocumentOpening = .initial) -> Bool {
+        guard !folder, !singleTap else { return false }
+        if multiple || self == .pdf { return true }
+        return self == .documents && (noteOpening == .confirm || !copying)
     }
 
     var label: String {
@@ -202,18 +214,15 @@ struct PickerTransfer {
     private var primary: ImportFormat?
     private var read: ReadStatus?
 
-    /// Explain the next explicit selection without consuming the alternate
-    /// read mode or granting access. A preview must never start a picker.
-    func willShowOpenButton(_ format: ImportFormat, folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
-        var preview = self
-        return format.showsOpenButton(folder: folder, multiple: multiple, singleTap: singleTap,
-                                      copying: preview.begin(format, folder: folder))
+    /// An explicit retry depends on delivery, never on the display preference.
+    func needsAlternateRead(for format: ImportFormat) -> Bool {
+        primary == format && (read?.failed ?? true)
     }
 
     mutating func begin(_ format: ImportFormat, folder: Bool) -> Bool {
         // No response, or a URL that failed on the worker. Detach the old
         // status before presenting so late failures cannot affect this pick.
-        let retry = primary == format && (read?.failed ?? true)
+        let retry = needsAlternateRead(for: format)
         read = nil
         guard !folder && format.supportsDocumentCopy else {
             primary = nil

@@ -16,7 +16,7 @@ track("43","部分","多图合成 + 本机逐页 OCR + WordDocument","工作流�
 track("02 44","扩展","Vision + TableReader + ExcelWorkbook / WordDocument","原图校正、低置信提示、跨度与同表头拼接、30 页上限。可选转换前置货币符号和两位小数的金额","TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、TableReviewIntegrationTests、Calc 求和与 DOCX 复读","真实票据与混合语言验证")
 track("04","扩展","PDFImageExport + PDFRaster / ImageIO","多份同名文件与格式切换，重选失败保留原结果","OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests、MediaSourceValidationTests","跨应用重开和低内存设备")
 track("05 24","已有","PDFPageText + Vision","无文字页、混排和分栏","PDFProcessorTests","阅读顺序与低清扫描件")
-track("06","已有基础","DocumentMarkdown","单栏文本优先","核心测试","复杂版面与跨页表格")
+track("06","已有基础","DocumentMarkdown","单栏文本优先。笔记默认选中后确认，可设置轻点即打开","FileImportTests、NoteImportCallbackTests、笔记导出与打开方式复核","复杂版面与跨页表格、真实云盘")
 track("10","扩展","ImageIO + Core Graphics + 拖排","白底、横向、随图尺寸和大图下采样","MediaHandoffTests、DocumentWorkshopTests","真机内存与打印尺寸")
 track("14","扩展","PDFImageExport 逐文件拼接 PNG","每张 1200 像素宽，上限 2400 万像素","OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests","分段长图")
 track("15","已有","PDFSearch + CoreText + Vision","保留已有文字、重开校验","PDFSearchTests","多栏、低清和倾斜原件")
@@ -61,7 +61,7 @@ assert first <= set(status)
 priority=set("20 25 26 30 31 32 33 48 87 88 93 97 100".split())
 assert len(first)==30 and len(priority)==13 and priority<=set(status)
 
-out=["# iToolbox 100 项功能矩阵","","按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 59 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build58.md)。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
+out=["# iToolbox 100 项功能矩阵","","按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 60 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build60.md)。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
 for n,title,kind,body in rows:
     parts=body.split("。")
     method=parts[0]

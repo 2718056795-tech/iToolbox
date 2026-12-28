@@ -45,8 +45,23 @@ final class NavigationTests: XCTestCase {
             if !item.isHittable { app.swipeUp() }
             item.tap()
         }
-        func goBack(_ title: String) {
-            app.navigationBars[title].buttons.firstMatch.tap()
+        func goBack(_ title: String, to parent: String) {
+            func failBack(_ stage: String, _ reason: String) {
+                #if targetEnvironment(simulator)
+                failInteraction(in: app, name: "iToolbox-Back-\(title)-\(parent)-\(stage)", reason: reason)
+                #else
+                XCTFail(reason)
+                #endif
+            }
+            let back = app.navigationBars[title].buttons.firstMatch
+            guard back.exists, back.isEnabled, back.isHittable, !back.frame.isEmpty,
+                  app.frame.contains(back.frame) else {
+                return failBack("BeforeTap", "「\(title)」的返回按钮不可点按")
+            }
+            back.tap()
+            guard app.navigationBars[parent].waitForExistence(timeout: 12) else {
+                return failBack("AfterTap", "点按「\(title)」返回按钮后未出现「\(parent)」页面")
+            }
         }
         checkPage("充电")
         let tabs = app.tabBars.buttons
@@ -73,8 +88,7 @@ final class NavigationTests: XCTestCase {
         tap("open-adapter")
         checkPage("充电头")
         capture("Adapter")
-        goBack("充电头")
-        checkPage("充电")
+        goBack("充电头", to: "充电")
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         tap("toggle-adapter")
         assertCollapsed(adapter, details)
@@ -184,20 +198,19 @@ final class NavigationTests: XCTestCase {
                         XCTAssertFalse(app.descendants(matching: .any)["media-generate"].firstMatch.isEnabled)
                         capture("Cutout")
                     }
-                    goBack(job)
-                    checkPage(title)
+                    goBack(job, to: title)
                 }
             }
             if title == "笔记与转写" {
                 XCTAssertTrue(app.buttons["notes-import"].firstMatch.waitForExistence(timeout: 4))
                 capture("Notes")
             }
-            goBack(title)
             if title == "多图转 PDF" || title == "PDF 转图片" {
-                checkPage("PDF 工具")
-                goBack("PDF 工具")
+                goBack(title, to: "PDF 工具")
+                goBack("PDF 工具", to: parent)
+            } else {
+                goBack(title, to: parent)
             }
-            checkPage(parent)
         }
         tabs["充电"].firstMatch.tap()
         checkPage("充电")

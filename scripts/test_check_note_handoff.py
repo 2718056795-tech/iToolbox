@@ -10,11 +10,24 @@ audit = runpy.run_path(str(Path(__file__).with_name("check-note-handoff.py")))
 PDF = "PDFThroughFiles"
 NOTES = "NotesFromTextThroughFiles"
 CANCEL = "NotesFromTextThroughFilesAfterCancellingOpen"
+WITH_OPEN = "NotesFromPDFWithOpen"
+REOPEN = "NotesFromTextWithOpenAfterCancellingOpen"
+CONFIRMED = {
+    WITH_OPEN: ("ConfirmedNotes", "01-Pages"),
+    "NotesFromWordWithOpen": ("ConfirmedNotes", "03-Word"),
+    "NotesFromTextWithOpen": ("ConfirmedNotes", "04-Windows"),
+    "NotesFromTextThroughHostedWithOpen": ("HostedConfirmedNotes", "04-Windows"),
+    REOPEN: ("ConfirmedNotes-Reopen", "04-Windows"),
+}
 RESULT = "Synthetic Files result: selections=1 extraConfirmations=0"
 
 
-def shot(stage, filename="01-Pages"):
-    return f"    t = 10.00s Added attachment named 'iToolbox-Files-PDF-{filename}-{stage}'"
+def shot(stage, filename="01-Pages", screen="PDF"):
+    return f"    t = 10.00s Added attachment named 'iToolbox-Files-{screen}-{filename}-{stage}'"
+
+
+def trace(*events):
+    return "\n".join("ITB_PICKER " + event for event in events)
 
 
 def case(name, body, status="passed"):
@@ -48,6 +61,40 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(passed, expected, output.getvalue())
         return output.getvalue()
 
+    def add_60_cases(self):
+        self.bodies["PDFToWordThroughFiles"] = (self.bodies[PDF].replace("Files-PDF-", "Files-Word-")
+                                               + "\n" + shot("WordPreview", screen="Word"))
+        for name, (screen, filename) in CONFIRMED.items():
+            def capture(stage):
+                return shot(stage, filename, screen)
+
+            actions = [capture("ConfirmHint")]
+            if name == REOPEN:
+                actions.extend([capture("BeforeCancel"), "Synthetic Files reopen: reason=cancel", capture("OpenHint")])
+            actions.extend([capture("Picker"), f"Synthetic Files selection {filename}, visible frame (0, 0)",
+                            "Files list tap (12, 7)" if "Hosted" in name else "Files grid tap (10, 5)",
+                            capture("Tapped"), capture("Selected"), RESULT, capture("Imported")])
+            self.bodies[name] = "\n".join(actions)
+
+    def test_45_to_47_keep_the_original_confirmed_transfer_modes(self):
+        notes = [(name, filename) for name, filename in audit["DIRECT"].items() if name.startswith("Notes")]
+        for version, first, alternate in [("45", "open", "copy"), ("46", "copy", "open"), ("47", "copy", "copy")]:
+            log = ""
+            for minute, (name, filename) in enumerate(notes):
+                clock = f"09:{minute:02d}"
+                events = ["present-" + first, "confirm-one", "presented"]
+                body = f"Start Test at 2026-12-27 {clock}:00.000\n"
+                if name == CANCEL:
+                    body += 'Tap "Cancel" Button\n'
+                    events += ["cancel", "present-" + alternate, "confirm-one", "presented"]
+                events += ["picked", "receive", "note-copy", "note-convert", "note-ready"]
+                log += case(name, body + f'Tap "{filename}" Cell\nTap "Open" Button')
+                log += "".join(f"{clock}:{i:02d}.100 ITB_PICKER {event}\n" for i, event in enumerate(events))
+            with self.subTest(version=version):
+                self.report(log, True, version)
+                self.report(log.replace("confirm-one", "single-one", 1), False, version)
+                self.report(log.replace("note-ready", "note-error", 1), False, version)
+
     def test_complete_serial_run_without_optional_system_diagnostics(self):
         lines = self.log().splitlines()
         log = "other\tITB_PICKER note-error\n" + "\n".join("imports\tstep\t" + s for s in lines)
@@ -71,6 +118,112 @@ class HandoffTests(unittest.TestCase):
         self.bodies[key] = proof + "\n" + self.bodies[key].replace(proof, "")
         self.report(self.log(), False, "58")
 
+    def test_60_requires_all_18_direct_and_three_other_cases(self):
+        self.add_60_cases()
+        log = self.log()
+        report = self.report(log, True, "60")
+        self.assertIn("Direct first selection 18/18, recovered 0, folder or paste 3/3", report)
+        self.assertEqual(report.count(" FIRST\n"), 18)
+        self.assertIn("Direct first selection 13/13", self.report(log, True, "59"))
+        for name, body in self.bodies.items():
+            block = case(name, body)
+            with self.subTest(name=name):
+                self.report(log.replace(block, ""), False, "60")
+                if name in CONFIRMED:
+                    self.report(log + block, False, "60")
+                    for status in ("failed", "skipped"):
+                        self.report(log.replace(block, case(name, body, status)), False, "60")
+        self.report(log.replace(shot("WordPreview", screen="Word"), ""), False, "60")
+        self.bodies[NOTES] = self.bodies[NOTES].replace(RESULT, shot("Selected") + "\n" + RESULT)
+        self.report(self.log(), False, "60")
+
+    def test_60_requires_exact_screens_samples_and_order_for_confirmed_notes(self):
+        self.add_60_cases()
+        log = self.log()
+        for name, (screen, filename) in CONFIRMED.items():
+            body = self.bodies[name]
+            for bad in [body.replace(screen, "Notes"), body.replace(f"selection {filename},", "selection 02-Scan,"),
+                        body.replace(f"{filename}-Selected", "02-Scan-Selected"),
+                        body.replace("reason=cancel", "reason=retry") if name == REOPEN else
+                        "Synthetic Files reopen: reason=cancel\n" + body]:
+                with self.subTest(name=name, bad=bad):
+                    self.report(log.replace(case(name, body), case(name, bad)), False, "60")
+        for name in (WITH_OPEN, REOPEN):
+            body = self.bodies[name]
+            lines = body.splitlines()
+            for i, line in enumerate(lines):
+                with self.subTest(name=name, line=line):
+                    # OpenHint describes the retry. It cannot replace the initial ConfirmHint.
+                    self.report(log.replace(body, body.replace(line, "")), line.endswith("-OpenHint'"), "60")
+                    self.report(log.replace(body, body.replace(line, line + "\n" + line)), False, "60")
+                    if i:
+                        swapped = lines.copy()
+                        swapped[i - 1], swapped[i] = swapped[i], swapped[i - 1]
+                        self.report(log.replace(body, "\n".join(swapped)), False, "60")
+
+    def test_60_confirmed_open_label_is_optional_but_recovery_never_counts(self):
+        self.add_60_cases()
+        original = self.bodies[WITH_OPEN]
+        for label in ("打开", "Open (1)", "Ouvrir"):
+            self.bodies[WITH_OPEN] = original.replace(RESULT, f'Tap "{label}" Button\n' + RESULT)
+            self.report(self.log(), True, "60")
+        selected = shot("Selected", screen="ConfirmedNotes")
+        self.bodies[WITH_OPEN] = original.replace(selected, 'Tap "Open" Button\n' + selected)
+        self.report(self.log(), False, "60")
+        for evidence in ['Tap "Open" Button\nTap "打开" Button', 'Tap "notes-import" Button\n' * 2,
+                         "Files list tap (5, 8)", "Synthetic Files reopen: reason=retry", shot("ColdStart"),
+                         shot("Retry"), shot("Reopened"), shot("Failure")]:
+            self.bodies[WITH_OPEN] = original.replace(RESULT, evidence + "\n" + RESULT)
+            self.report(self.log(), False, "60")
+        for counter in ("selections=2 extraConfirmations=0", "selections=1 extraConfirmations=1"):
+            self.bodies[WITH_OPEN] = original.replace(RESULT, "Synthetic Files result: " + counter)
+            self.assertIn("17/18, recovered 1", self.report(self.log(), False, "60"))
+
+    def test_60_distinguishes_single_tap_and_confirmed_diagnostics(self):
+        self.add_60_cases()
+        for name in self.bodies:
+            if not name.startswith("Notes") or name in audit["OTHERS"]:
+                continue
+            events = ["present-copy", "confirm-one" if name in CONFIRMED else "single-one", "presented"]
+            if name in (CANCEL, REOPEN):
+                events += ["cancel", "present-open", "confirm-one", "presented"]
+            self.bodies[name] += "\n" + trace(*events, "picked", "receive", "note-copy", "note-convert", "note-ready")
+        log = self.log()
+        self.report(log, True, "60")
+        for name in (*CONFIRMED, NOTES, CANCEL):
+            body = self.bodies[name]
+            mode = "confirm-one" if name in CONFIRMED else "single-one"
+            other = "single-one" if name in CONFIRMED else "confirm-one"
+            bad = [body.replace(mode, other, 1), body.replace("present-copy", "present-open", 1),
+                   body.replace(trace("picked", "receive"), trace("receive", "picked")),
+                   body.replace(trace("receive"), trace("receive", "receive")),
+                   body + "\n" + trace("stale-delivery")]
+            if name in CONFIRMED:
+                bad += [body.split("ITB_PICKER")[0], body.replace(trace("confirm-one"), ""),
+                        body.replace(trace("present-copy"), "")]
+            if name in (CANCEL, REOPEN):
+                bad += [body.replace(trace("cancel"), ""), body.replace("present-open", "present-copy"),
+                        body.replace(trace("cancel", "present-open"), trace("present-open", "cancel"))]
+            for changed in bad:
+                with self.subTest(name=name, changed=changed):
+                    self.report(log.replace(case(name, body), case(name, changed)), False, "60")
+
+    def test_60_scopes_appended_diagnostics_to_each_new_case(self):
+        self.add_60_cases()
+        diagnostics = []
+        for i, name in enumerate(CONFIRMED):
+            clock = f"08:{i:02d}"
+            self.bodies[name] = f"Start Test at 2026-12-27 {clock}:00.000\n" + self.bodies[name]
+            events = ["present-copy", "confirm-one"]
+            if name == REOPEN:
+                events += ["cancel", "present-open", "confirm-one"]
+            events += ["picked", "receive"]
+            diagnostics.extend(f"{clock}:{j:02d}.500 ITB_PICKER {event}" for j, event in enumerate(events))
+        log = self.log() + "\n".join(diagnostics)
+        self.report(log, True, "60")
+        self.report(log.replace("08:00:03.500", "08:00:20.000"), False, "60")
+        self.report(log.replace("08:00:01.500 ITB_PICKER confirm-one", ""), False, "60")
+
     def test_cold_reopen_before_counters_is_not_first(self):
         for evidence in (shot("ColdStart"), shot("Reopened"), shot("Retry"),
                          "Synthetic Files reopen: reason=cold", "Synthetic Files reopen: reason=retry"):
@@ -91,8 +244,6 @@ class HandoffTests(unittest.TestCase):
         self.assertIn(NOTES + " RETRY reopen", self.report(self.log()))
 
     def test_single_file_then_user_initiated_copy_in_that_order(self):
-        def trace(*events):
-            return "\n".join("ITB_PICKER " + event for event in events)
         single = trace("present-open", "single-one", "presented")
         alternate = trace("present-copy", "confirm-one", "presented")
         accepted = trace("picked", "receive", "note-ready")

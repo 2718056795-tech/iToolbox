@@ -14,7 +14,7 @@ import sys
 def check(log, version):
     if re.search(r"^imports\t", log, re.M):
         log = "\n".join(line for line in log.splitlines() if line.startswith("imports\t"))
-    if version in ("53", "57", "58", "59"):
+    if version in DIRECT_BY_VERSION:
         return current(log, version)
     # The tool exports only time-of-day plus a fixed vocabulary. A test can
     # cross midnight, and each serial log covers less than a full day.
@@ -77,6 +77,15 @@ DIRECT = {
 }
 WORD_IMPORT = "PDFToWordThroughFiles"
 DIRECT_58 = {**DIRECT, WORD_IMPORT: "01-Pages"}
+CONFIRMED_NOTES = {
+    "NotesFromPDFWithOpen": "01-Pages",
+    "NotesFromWordWithOpen": "03-Word",
+    "NotesFromTextWithOpen": "04-Windows",
+    "NotesFromTextThroughHostedWithOpen": "04-Windows",
+    "NotesFromTextWithOpenAfterCancellingOpen": "04-Windows",
+}
+DIRECT_60 = {**DIRECT_58, **CONFIRMED_NOTES}
+DIRECT_BY_VERSION = {"53": DIRECT, "57": DIRECT, "58": DIRECT_58, "59": DIRECT_58, "60": DIRECT_60}
 OTHERS = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
           "WirelessDrivePasteWithoutSystemPicker")
 
@@ -93,26 +102,57 @@ def picker_events(body, duration, events):
             if (datetime.combine(clock.date(), stamp) - clock) % timedelta(days=1) < span]
 
 
+def confirmed_sequence(name, body, actions):
+    """Match each screenshot to this case and interleave it with the actual actions."""
+    planned = name.endswith("AfterCancellingOpen")
+    screen = "HostedConfirmedNotes" if "ThroughHosted" in name else "ConfirmedNotes"
+    if planned:
+        screen += "-Reopen"
+    prefix = f"iToolbox-Files-{screen}-{CONFIRMED_NOTES[name]}-"
+    steps = []
+    for shot in re.finditer(r"iToolbox-Files-[^'\n]*?-(ConfirmHint|BeforeCancel|OpenHint|Picker|Tapped|"
+                            r"Selected|Imported)(?=['\s]|$)", body):
+        if shot[0] != prefix + shot[1]:
+            return False
+        steps.append((shot.start(), shot[1]))
+    for action, matches in actions.items():
+        steps.extend((match.start(), action) for match in matches)
+
+    expected = ["ConfirmHint"]
+    if planned:
+        expected.extend(["BeforeCancel", "reopen"])
+        if any(step == "OpenHint" for _, step in steps):
+            expected.append("OpenHint")
+    expected.extend(["Picker", "selection", "tap", "Tapped", "Selected"])
+    # Some XCTest logs omit the localized system button label altogether.
+    if actions["open"]:
+        expected.append("open")
+    expected.extend(["result", "Imported"])
+    return [step for _, step in sorted(steps)] == expected
+
+
 def audit_direct(name, body, flow, version):
     """Record retry evidence even if a subsequent tap fails before the final print."""
-    direct = DIRECT_58 if version in ("58", "59") else DIRECT
+    direct = DIRECT_BY_VERSION[version]
+    confirmed = name in CONFIRMED_NOTES
     planned = name.endswith("AfterCancellingOpen")
     stages = list(re.finditer(
         r"iToolbox-Files-[^'\n]*?-(ColdStart|Retry|Reopened|Failure|BeforeCancel|Selected|Imported)\b", body))
     markers = [stage[1] for stage in stages]
     attempts = list(re.finditer(r"Synthetic Files reopen: reason=(\w+)", body))
     selections = list(re.finditer(r"Synthetic Files selection ([\w-]+),", body))
+    taps = list(re.finditer(r"Files (?:grid|list) tap ", body))
     results = list(re.finditer(
         r"Synthetic Files result: selections=([1-9]\d*) extraConfirmations=(0|[1-9]\d*)(?=\s|$)", body))
     # XCTest prints the identifier or a localized label. These are additional
     # signs of a retry, never mandatory proof of tapping a particular control.
-    opens = re.findall(r'Tap "(?:打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)'
-                       r'(?:\s*[（(]?[0-9]+[^"]*)?" Button', body)
+    opens = list(re.finditer(r'Tap "(?:打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)'
+                             r'(?:\s*[（(]?[0-9]+[^"]*)?" Button', body))
     presents = re.findall(r'Tap "(?:pdf-import|notes-import|media-files|drive-import|optics-import|document-files)" Button', body)
     problems = []
     retries = []
-    # The original counters start *after* the cold-start recovery. Only two
-    # tests intentionally reopen once, before touching the target document.
+    # The counters start after cold-start recovery. A planned cancellation
+    # must precede the first selection.
     planned_cancel = (planned and len(attempts) == 1 and attempts[0][1] == "cancel"
                       and selections and attempts[0].start() < selections[0].start()
                       and any(s[1] == "BeforeCancel" and s.start() < attempts[0].start() for s in stages))
@@ -125,13 +165,11 @@ def audit_direct(name, body, flow, version):
         retries.append("reopen")
     if "Retry" in markers:
         retries.append("retry")
-    if (len(selections) > 1 or len(re.findall(r"Files (?:grid|list) tap ", body)) > 1 or
-            any(result[1] != "1" for result in results)):
+    if len(selections) > 1 or len(taps) > 1 or any(result[1] != "1" for result in results):
         retries.append("reselection")
-    # A normal v57+ note requests one provider copy. Even the first Open
-    # after tapping the file is extra. The explicit alternate path and
-    # multi-select tools still have their own legitimate confirmation.
-    single_note = version in ("57", "58", "59") and name.startswith("Notes") and not planned
+    # Only the original single-tap path treats the first Open as extra.
+    # The planned reopen and the v60 default each allow one confirmation.
+    single_note = version != "53" and name.startswith("Notes") and not planned and not confirmed
     if ((single_note and (opens or "Selected" in markers)) or len(opens) > 1
             or markers.count("Selected") > 1 or any(result[2] != "0" for result in results)):
         retries.append("extra-confirmation")
@@ -154,11 +192,13 @@ def audit_direct(name, body, flow, version):
     if name == WORD_IMPORT:
         previews = list(re.finditer(r"iToolbox-Files-Word-01-Pages-WordPreview\b", body))
         if (len(previews) != 1 or len(imported) != 1 or previews[0].start() <= imported[0].start()
-                or len(re.findall(r'Files (?:grid|list) tap ', body)) != 1):
+                or len(taps) != 1):
             problems.append("word-preview")
-    # A passing XCTest checks the decoded content/output. Cross-check the
-    # callback when diagnostic events are available, without requiring log
-    # show, a specific transfer mode or a destination-specific ready event.
+    if confirmed and not confirmed_sequence(name, body, {
+            "reopen": attempts, "selection": selections, "tap": taps, "open": opens, "result": results}):
+        problems.append("confirmation-order")
+    # XCTest checks decoded content after Imported. Diagnostics are optional,
+    # but a traced v60 confirmation must prove the mode as well as delivery.
     if flow:
         delivery = [event for event in flow if event in ("picked", "receive")]
         if delivery != ["picked", "receive"] or any(
@@ -170,14 +210,14 @@ def audit_direct(name, body, flow, version):
             problems.append("cancel-order")
         # 53–56 ask for in-place access first. 57 and later request the provider
         # copy first. No version permits a silent second picker.
-        if name.startswith("Notes") and ("single-one" in flow or "confirm-one" in flow):
+        if name.startswith("Notes") and (confirmed or "single-one" in flow or "confirm-one" in flow):
             modes = [s for s in flow if s in ("present-open", "present-copy",
                                                "single-one", "confirm-one", "picked", "cancel")]
-            first, alternate = ("copy", "open") if version in ("57", "58", "59") else ("open", "copy")
-            expected = [f"present-{first}", "single-one"]
+            first, alternate = ("open", "copy") if version == "53" else ("copy", "open")
+            expected = [f"present-{first}", "confirm-one" if confirmed else "single-one"]
             if planned:
                 expected.extend(["cancel", f"present-{alternate}", "confirm-one"])
-            if not retries and modes != expected + ["picked"]:
+            if (confirmed or not retries) and modes != expected + ["picked"]:
                 problems.append("selection-mode")
     return retries, problems
 
@@ -192,7 +232,8 @@ def current(log, version):
               for stamp, event in re.findall(r"(\d\d:\d\d:\d\d(?:\.\d+)?) ITB_PICKER ([a-z-]+)", log)]
     first = recovered = other = failed = callback_issues = 0
     counts = {}
-    direct = DIRECT_58 if version in ("58", "59") else DIRECT
+    direct = DIRECT_BY_VERSION[version]
+    has_diagnostics = re.search(r"\bITB_PICKER [a-z-]+", log) is not None
     for name in (*direct, *OTHERS):
         indexes = [i for i, match in enumerate(boundaries) if match[1] == name]
         if (len(indexes) != 2 or indexes[1] != indexes[0] + 1 or
@@ -207,7 +248,10 @@ def current(log, version):
             other += status == "passed"
             continue
         body = log[start.end():end.start()]
-        retries, problems = audit_direct(name, body, picker_events(body, end[3], events), version)
+        flow = picker_events(body, end[3], events)
+        retries, problems = audit_direct(name, body, flow, version)
+        if name in CONFIRMED_NOTES and has_diagnostics and not flow:
+            problems.append("callback")
         callback_issues += "callback" in problems
         for reason in retries:
             counts[reason] = counts.get(reason, 0) + 1
@@ -228,6 +272,6 @@ def current(log, version):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("version", choices=["45", "46", "47", "53", "57", "58", "59"])
+    parser.add_argument("version", choices=["45", "46", "47", *DIRECT_BY_VERSION])
     args = parser.parse_args()
     sys.exit(0 if check(args.log.read_text(errors="replace"), args.version) else 1)

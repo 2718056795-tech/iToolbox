@@ -14,6 +14,7 @@ struct ImportRoute: Identifiable {
     let id = UUID()
     let isFolder: Bool
     var singleTap = false
+    var noteOpening: NoteDocumentOpening = .initial
     var history: History?
     static var singleFile: Self { Self(isFolder: false, singleTap: true) }
     static var files: Self { Self(isFolder: false) }
@@ -191,7 +192,8 @@ struct ImportPicker: UIViewControllerRepresentable {
             let copy = history.transfer.begin(configuration.format, folder: folder)
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = configuration.format.showsOpenButton(
-                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap, copying: copy)
+                folder: folder, multiple: configuration.multiple, singleTap: route.singleTap,
+                copying: copy, noteOpening: route.noteOpening)
             picker.shouldShowFileExtensions = true
             let proxy = RequestDelegate(self, id: route.id)
             callback = proxy

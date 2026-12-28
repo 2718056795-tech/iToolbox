@@ -171,15 +171,12 @@ final class DownloadActionsTests: XCTestCase {
             XCTAssertTrue(item.isHittable && item.isEnabled, id)
             item.tap()
         }
-        let action = controls["link-open-批量识字"].firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 8))
-        revealAction(action, in: app)
-        XCTAssertTrue(action.isHittable && action.isEnabled)
-        let started = controls.matching(NSPredicate(format:
-            "identifier == %@ OR identifier == %@", "link-cancel", "notes-editor")).firstMatch
-        chooseMenuAction(in: app, item: action, label: "批量识字", acknowledgement: started)
+        openBatchRecognition(in: app)
         let editor = app.textViews["notes-editor"].firstMatch
-        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        if !editor.waitForExistence(timeout: 20) {
+            failInteraction(in: app, name: "iToolbox-DownloadNote-EditorMissing",
+                            reason: "批量识字已启动，但未进入笔记编辑器")
+        }
         let original = try XCTUnwrap(editor.value as? String)
         XCTAssertTrue(original.contains("沿海岸步道向北。"))
         let back = app.navigationBars["批量识字"].buttons["workspace-back"].firstMatch
@@ -189,6 +186,29 @@ final class DownloadActionsTests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         XCTAssertTrue((editor.value as? String)?.contains("7") == true)
         return (app, original)
+    }
+
+    @MainActor
+    private func openBatchRecognition(in app: XCUIApplication) {
+        let action = app.buttons["link-open-批量识字"].firstMatch
+        guard action.waitForExistence(timeout: 8) else {
+            return failInteraction(in: app, name: "iToolbox-DownloadNote-ActionMissing",
+                                   reason: "选择第二张图片后未出现批量识字按钮")
+        }
+        revealAction(action, in: app)
+        let started = app.descendants(matching: .any).matching(NSPredicate(format:
+            "identifier == %@ OR identifier == %@", "link-cancel", "notes-editor")).firstMatch
+        guard !started.exists, action.exists, action.isEnabled, action.isHittable,
+              !action.frame.isEmpty, app.frame.contains(action.frame) else {
+            return failInteraction(in: app, name: "iToolbox-DownloadNote-BeforeTap",
+                                   reason: "批量识字按钮不可点按，或点按前已有进度或编辑器")
+        }
+        // This is an inline button. A single activation must start the download or open the editor.
+        action.tap()
+        guard started.waitForExistence(timeout: 4) else {
+            return failInteraction(in: app, name: "iToolbox-DownloadNote-AfterTap",
+                                   reason: "点按批量识字后未出现下载进度或笔记编辑器")
+        }
     }
 
     @MainActor
