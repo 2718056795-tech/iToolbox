@@ -31,7 +31,9 @@ class HandoffTests(unittest.TestCase):
                 actions.extend([shot("BeforeCancel"), "Synthetic Files reopen: reason=cancel"])
             actions += [shot("Picker"), f"Synthetic Files selection {filename}, visible frame (0, 0)"]
             if name not in ("ZemaxThroughFiles", "CodeVThroughHostedFiles"):
-                actions += ["Files grid tap (10, 5)", shot("Selected")]
+                actions += ["Files grid tap (10, 5)"]
+                if not name.startswith("Notes") or name.endswith("AfterCancellingOpen"):
+                    actions += [shot("Selected")]
             actions += [RESULT, shot("Imported", filename)]
             self.bodies[name] = "\n".join(actions)
         self.bodies.update(dict.fromkeys(audit["OTHERS"], ""))
@@ -103,6 +105,17 @@ class HandoffTests(unittest.TestCase):
                        log.replace("ITB_PICKER cancel\n", ""),
                        log.replace("single-one", "confirm-one", 1)]:
             self.report(change, False, "57")
+
+    def test_57_note_requires_single_tap_even_without_a_retry_counter(self):
+        original = self.bodies[NOTES]
+        self.bodies[PDF] = self.bodies[PDF].replace(RESULT, 'Tap "Open" Button\n' + RESULT)
+        self.bodies[CANCEL] = self.bodies[CANCEL].replace(RESULT, 'Tap "打开" Button\n' + RESULT)
+        self.report(self.log(), True, "57")
+        for event in (shot("Selected"), 'Tap "打开" Button', 'Tap "Open (1)" Button'):
+            with self.subTest(event=event):
+                self.bodies[NOTES] = original.replace(RESULT, event + "\n" + RESULT)
+                self.assertIn(NOTES + " RETRY extra-confirmation", self.report(self.log(), False, "57"))
+                self.report(self.log(), True, "53")
 
     def test_repeat_selection_and_extra_open_count_even_when_recovered(self):
         self.bodies[NOTES] = self.bodies[NOTES].replace("extraConfirmations=0", "extraConfirmations=1")

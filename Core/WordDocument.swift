@@ -167,6 +167,7 @@ enum WordDocument {
             try Task.checkCancellation()
             guard count == 0 || mixedSection != nil else { throw invalid }
             guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
+            guard page.lines.allSatisfy({ $0.preservedInk == nil }) else { throw invalid }
             let layout = try WordLayout(page)
             if !page.lines.isEmpty { usesLayoutFonts = true }
             quality.add(page, layout: layout)

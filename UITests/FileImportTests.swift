@@ -455,11 +455,13 @@ final class FileImportTests: XCTestCase {
             file.tap()
         }
         let singleSelection = optics || (notesSelection && !cancelBeforeSelection)
+        var extraConfirmations = 0
         do {
             // A one-tap transfer may already have replaced Files with the
             // editor. Do not mistake the editor's Done button for Open.
             if ready(open, timeout: singleSelection ? 3 : 20), currentFolder.exists, file.exists {
                 capture("Selected")
+                if notesSelection && !cancelBeforeSelection { extraConfirmations += 1 }
                 open.tap()
             } else if !singleSelection {
                 // A thumbnail tap can close Files and finish the import before
@@ -472,7 +474,6 @@ final class FileImportTests: XCTestCase {
 
         // A visible document in the system sheet is never an import result.
         // Retry the actual user action only if that sheet is still active.
-        var extraConfirmations = 0
         var selections = 1
         if !ready(result, timeout: 25) {
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
@@ -536,6 +537,9 @@ final class FileImportTests: XCTestCase {
         print("Synthetic Files result: selections=\(selections) extraConfirmations=\(extraConfirmations)")
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         if notesSelection {
+            if !cancelBeforeSelection {
+                XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
+            }
             XCTAssertFalse(file.exists, "正文出现后系统文件选择器应已关闭")
             XCTAssertFalse(currentFolder.exists)
         }

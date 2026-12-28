@@ -214,6 +214,48 @@ def verify_clipped_ledger(folder, proof):
     print("PASS fractional A4, clipped decoration, CID glyph, logo, eight edited and eight cleared amounts")
 
 
+def verify_unmapped_ledger(folder, proof):
+    """Printed ink must still say 48.27. Do not accept 4827 or an empty image."""
+    with fitz.open(proof / "unmapped-ledger.pdf") as source:
+        original = source[0]
+        assert "48\ue00027" in original.get_text()
+        reference = rgb(original)
+        chars = [c for b in original.get_text("rawdict", flags=0)["blocks"]
+                 for line in b.get("lines", []) for span in line["spans"] for c in span["chars"]
+                 if c["origin"][0] >= 390 and 190 < c["origin"][1] < 205]
+        assert "".join(c["c"] for c in chars) == "48\ue00027"
+    with ZipFile(proof / "unmapped-ledger.docx") as z:
+        doc = ElementTree.fromstring(z.read("word/document.xml"))
+        runs = [t.text for t in doc.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t") if t.text]
+        assert not set(runs).intersection({"48", "27", "4827", "48\ue00027"})
+        assert "4827" not in "".join(runs)
+        assert all(runs.count(v) == 1 for v in CLIPPED_VALUES[1:]), "Other amounts must remain editable"
+    with fitz.open(folder / "unmapped-ledger.pdf") as printed:
+        assert len(printed) == 1 and not printed.is_repaired
+        page = printed[0]
+        pixels = rgb(page)
+        cell = "".join(page.get_text(clip=fitz.Rect(300, 174, 570, 211)).split())
+        assert cell in ("", "48.27"), ("partial or rewritten value", cell)
+        assert runs.count("48.27") == int(bool(cell))
+        for i, value in enumerate(CLIPPED_VALUES[1:], 1):
+            row = fitz.Rect(300, 174 + i * 38, 570, 211 + i * 38)
+            assert "".join(page.get_text(clip=row).split()) == value
+        if not cell:
+            # Check each glyph separately. A whole-row similarity score can
+            # easily miss the handful of pixels occupied by the period.
+            for c in chars:
+                box = fitz.Rect(c["bbox"]) * fitz.Matrix(2, 2)
+                x0, y0, x1, y1 = box.irect
+                roi = np.s_[y0:y1, x0:x1]
+                ink = (reference[roi].mean(2) < 160)
+                assert ink.any()
+                visible = pixels[roi].mean(2) < 180
+                nearby = np.asarray(Image.fromarray(visible.astype(np.uint8)).filter(ImageFilter.MaxFilter(5)))
+                assert nearby[ink].mean() >= 0.80, ("lost glyph", c["c"])
+                assert 0.4 < visible.sum() / ink.sum() < 2.2, ("changed ink", c["c"])
+    print("PASS unmapped decimal retains printed value and seven independent editable amounts")
+
+
 def bilingual_inputs(proof, profile):
     original = proof / "bilingual.docx"
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -441,6 +483,7 @@ def main():
         files = [proof / (n + ".docx") for n in ("mixed", "crop-image", "logo-curves-no-text")]
         files.extend(ledger_inputs(proof, profile))
         files.extend(clipped_ledger_inputs(proof, profile))
+        files.append(proof / "unmapped-ledger.docx")
         files.extend(bilingual_inputs(proof, profile))
         files.extend(band_inputs(proof, profile))
         files.extend(sign_inputs(proof, profile))
@@ -453,6 +496,7 @@ def main():
         verify_artwork(folder, proof)
         verify_ledger(folder, proof)
         verify_clipped_ledger(folder, proof)
+        verify_unmapped_ledger(folder, proof)
         verify_bilingual(folder)
         verify_bands(folder, proof)
         verify_signs(folder, proof)

@@ -22,6 +22,7 @@ enum PDFWordLines {
         try Task.checkCancellation()
 
         var lines = [WordLine]()
+        var unmapped = [CGRect]()
         var run = ""
         var spaces = ""
         var bounds = CGRect.null
@@ -72,9 +73,13 @@ enum PDFWordLines {
                 continue
             }
             guard length <= 64 else { return nil }
-            // One unmapped glyph must not turn the rest of a readable page
-            // into a picture. Leave that character in the artwork instead.
             guard character.unicodeScalars.allSatisfy(readable) else {
+                // Keep the printed glyph and its number together. If we
+                // cannot locate the glyph, do not guess at a safe amount.
+                guard unmapped.count < 256, let box = layout.bounds(
+                    page, range: glyphOffset..<(glyphOffset + length)
+                ) else { return nil }
+                unmapped.append(box)
                 finish()
                 continue
             }
@@ -148,7 +153,8 @@ enum PDFWordLines {
         }
         finish()
         try Task.checkCancellation()
-        return ordered(lines)
+        guard let rows = ordered(lines) else { return nil }
+        return try WordAmount.protectingNumbers(rows, near: unmapped)
     }
 
     private struct Style: Equatable {

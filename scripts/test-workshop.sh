@@ -7,11 +7,7 @@ xcodebuild -version
 bash scripts/build-whisper.sh iphonesimulator
 bash scripts/build-cad.sh
 xcodegen generate --spec document-tests.yml
-runtime=$(xcrun simctl list runtimes -j | python3 -c '
-import json,sys
-available = (r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and ".iOS-" in r["identifier"])
-print(max(available, key=lambda r:tuple(map(int,r["version"].split("."))))["identifier"])
-')
+runtime=$(xcrun simctl list runtimes -j | python3 -B scripts/ci_xcode.py runtime)
 echo "$runtime"
 phone=$(xcrun simctl create "iToolbox Workshop" com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max "$runtime")
 trap 'xcrun simctl delete "$phone" || true' EXIT

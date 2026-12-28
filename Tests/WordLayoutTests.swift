@@ -31,6 +31,50 @@ final class WordLayoutTests: XCTestCase {
         return String(decoding: bytes, as: UTF8.self)
     }
 
+    func testUnmappedDecimalCannotJoinTwoValidDigitsOrEnterWriter() throws {
+        let parts = [line("48", 10, 40, 12), line("27", 25, 40, 12)]
+        let dot = CGRect(x: 22, y: 51, width: 3, height: 2)
+        XCTAssertEqual(WordAmount.merge(parts).map(\.text), ["4827"])
+        let marked = try WordAmount.protectingNumbers(parts, near: [dot])
+        XCTAssertEqual(WordAmount.merge(marked), marked)
+        XCTAssertEqual(marked.compactMap(\.preservedInk), Array(repeating: parts[0].rect.union(parts[1].rect), count: 2))
+        let url = try destination()
+        XCTAssertThrowsError(try WordDocument.write(to: url) { writer in
+            try writer.append(mixed: WordPage(points: portrait, lines: marked, graphics: []))
+        })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testUnmappedSignKeepsAllStyledFragmentsAndOnlyThatAmount() throws {
+        let sign = CGRect(x: 17, y: 44, width: 5, height: 2)
+        var runs = [line("¥", 10, 40, 7), line("２５０", 22, 40, 32), line(".", 54, 40, 3),
+                    line("01", 57, 40, 12), line("%", 69, 40, 7),
+                    line("915.08", 120, 40), line("915.08", 10, 65)]
+        runs[3].italic = true
+        let marked = try WordAmount.protectingNumbers(runs, near: [sign])
+        let amount = runs[0].rect.union(runs[4].rect)
+        XCTAssertEqual(marked.compactMap(\.preservedInk), Array(repeating: amount, count: 5))
+        XCTAssertEqual(marked.suffix(2), runs.suffix(2))
+    }
+
+    func testUnmappedMiddleDigitCannotPublishEitherSideAsAnIndependentAmount() throws {
+        let missing = CGRect(x: 19, y: 40, width: 10, height: 14)
+        let runs = [line("3", 10, 40, 9), line("1.54", 29, 40, 32), line("000123", 140, 40)]
+        let marked = try WordAmount.protectingNumbers(runs, near: [missing])
+        for item in marked.prefix(2) {
+            XCTAssertTrue(try XCTUnwrap(item.preservedInk).contains(missing))
+        }
+        XCTAssertNil(marked[2].preservedInk)
+    }
+
+    func testUnmappedArtworkBesideLabelsLeavesReadableColumnsIntact() throws {
+        let lines = [line("E", 10, 40, 10), line("AMOUNT", 32, 40, 88), line("0021", 155, 40)]
+        XCTAssertEqual(try WordAmount.protectingNumbers(lines, near: []), lines)
+        XCTAssertEqual(try WordAmount.protectingNumbers(lines, near: [
+            CGRect(x: 20, y: 40, width: 6, height: 8), CGRect(x: 160, y: 85, width: 6, height: 8)
+        ]), lines)
+    }
+
     func testMixedPagesDeclareLocalSansFallbacksWithoutEmbeddingFonts() throws {
         let url = try destination()
         try WordDocument.write(to: url) { writer in

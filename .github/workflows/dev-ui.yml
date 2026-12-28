@@ -61,7 +61,8 @@ jobs:
         (matrix.suite == 'imports' || contains(github.event.head_commit.message, '[ui-appearance]')) &&
         'macos-15-intel' ||
         ((inputs.newer_runtime && matrix.suite == 'imports') ||
-        github.run_attempt == 2 || github.run_attempt == 4 ||
+        (github.run_attempt == 2 && matrix.suite != 'navigation' && matrix.suite != 'documents') ||
+        github.run_attempt == 4 ||
         (github.run_attempt == 1 && (matrix.suite == 'navigation' || matrix.suite == 'documents' ||
         contains(github.event.head_commit.message, '[ui-appearance]')))) &&
         'macos-26' || 'macos-15' }}

@@ -54,16 +54,7 @@ xcodegen generate --spec ui-tests.yml
 # A dedicated phone avoids stale Files locations, existing documents and other
 # apps with the same display name. Delete only the simulator created here.
 xcodebuild -version
-runtime=$(xcrun simctl list runtimes -j | python3 -c '
-import json,sys
-available = [r for r in json.load(sys.stdin)["runtimes"]
-             if r.get("isAvailable") and ".iOS-" in r["identifier"]]
-if not available: sys.exit("No available iOS simulator runtime")
-def priority(runtime):
-    version = tuple(int(n) for n in runtime["version"].split("."))
-    return version[0] == 26, version
-print(max(available, key=priority)["identifier"])
-')
+runtime=$(xcrun simctl list runtimes -j | python3 -B scripts/ci_xcode.py runtime)
 echo "Simulator runtime: $runtime"
 phone=$(xcrun simctl create "iPhone 15 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max "$runtime")
 trap 'xcrun simctl delete "$phone" || true' EXIT

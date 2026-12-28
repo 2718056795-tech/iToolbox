@@ -26,6 +26,7 @@ enum WordExport {
         var blank = 0
         var imagePages = 0
         var partialPages = 0
+        var protectedNumbers = false
         var editablePages = 0
         var quality = WordQualityReport()
         for source in inputs {
@@ -51,6 +52,7 @@ enum WordExport {
                             if !native, askedForProof, lines.isEmpty, page.numberOfCharacters > 0 {
                                 lines = try clipProof.visibleText(page, points: points)
                             }
+                            if lines.contains(where: { $0.preservedInk != nil }) { protectedNumbers = true }
                             try PDFProcessor.check(progress)
                             // Render once, after the clip comparison releases its temporary buffers.
                             guard let ref = page.pageRef,
@@ -109,11 +111,15 @@ enum WordExport {
                           "Pages with editable text: \(editablePages). Image-only pages: \(imagePages).")
             if partialPages > 0 {
                 note += tr("其中 \(partialPages) 页的部分文字保留在图片中。",
-                           "Some text remains in graphics on \(partialPages) pages.")
+                           " Some text remains in graphics on \(partialPages) pages.")
+            }
+            if protectedNumbers {
+                note += tr("部分数字附近有无法解码的字符，已保留原图，请对照原件。",
+                           " Some numbers remain in the image because nearby characters could not be decoded.")
             }
             note += imagePages > 0
-                ? tr("需要编辑扫描件文字时请选择「整页识字」。", "Use OCR all pages to edit scanned text.")
-                : tr("请核对图文位置、列对齐和数字。", "Check placement, columns and numbers.")
+                ? tr("需要编辑扫描件文字时请选择「整页识字」。", " Use OCR all pages to edit scanned text.")
+                : tr("请核对图文位置、列对齐和数字。", " Check placement, columns and numbers.")
             result.notice = note
             result.quality = quality
         } else if mode == .layout {

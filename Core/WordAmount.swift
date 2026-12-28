@@ -35,12 +35,63 @@ enum WordAmount {
         return (numbers ? min(left.fontSize, right.fontSize) : right.fontSize) * 0.5
     }
 
+    /// A private-use glyph between 48 and 27 may paint a decimal point.
+    /// Removing the glyph and joining the two runs would publish 4827.
+    /// Use displayed coordinates because PDF painting order can differ from
+    /// the order of cells. Keep adjoining styled fragments of the same value.
+    static func protectingNumbers(_ lines: [WordLine], near missing: [CGRect]) throws -> [WordLine] {
+        guard !missing.isEmpty, !lines.isEmpty else { return lines }
+        var marked = lines
+        var start = 0
+        var area = CGRect.null
+        var hasDigit = false
+        var touchesMissingGlyph = false
+        func finish(before end: Int) {
+            if hasDigit && touchesMissingGlyph {
+                for index in start..<end { marked[index].preservedInk = area }
+            }
+            start = end
+            area = .null
+            hasDigit = false
+            touchesMissingGlyph = false
+        }
+        for (i, line) in lines.enumerated() {
+            try Task.checkCancellation()
+            let numeric = line.text.contains(where: \.isNumber)
+            let symbol = !numeric && !line.text.isEmpty && line.text.unicodeScalars.allSatisfy {
+                $0.properties.generalCategory == .currencySymbol ||
+                    ".,+-−﹣－＋()（）％%‰eE'’，．٫٬".unicodeScalars.contains($0)
+            }
+            guard numeric || symbol else {
+                finish(before: i)
+                start = i + 1
+                continue
+            }
+            if i > start {
+                let prior = lines[i - 1]
+                if !prior.sharesBand(with: line) || line.rect.minX - prior.rect.maxX >= columnGap(prior, line) {
+                    finish(before: i)
+                }
+            }
+            hasDigit = hasDigit || numeric
+            area = area.union(line.rect)
+            let neighborhood = line.rect.insetBy(dx: -line.fontSize * 0.6, dy: -line.fontSize * 0.10)
+            for glyph in missing where neighborhood.intersects(glyph) {
+                touchesMissingGlyph = true
+                area = area.union(glyph)
+            }
+        }
+        finish(before: lines.count)
+        return marked
+    }
+
     /// Join neighbouring fragments of one amount so `document.xml` keeps `17.25`
     /// in a single text node. A real column gap stays split.
     static func merge(_ runs: [WordLine]) -> [WordLine] {
         var result = [WordLine]()
         for run in runs {
             guard let last = result.last,
+                  last.preservedInk == nil, run.preservedInk == nil,
                   isToken(last.text), isToken(run.text),
                   last.bold == run.bold, last.italic == run.italic,
                   colorsMatch(last.color, run.color),

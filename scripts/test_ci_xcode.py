@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ci_xcode import select
+from ci_xcode import select, simulator_runtime
 
 
 class SDKSelectionTests(unittest.TestCase):
@@ -31,6 +31,27 @@ class SDKSelectionTests(unittest.TestCase):
     def test_supported_system_default_on_new_host(self):
         self.default = self.install("26.5", "26.5")
         self.assertEqual(self.choose(), self.default)
+
+    def test_missing_selection_does_not_hide_unversioned_xcode(self):
+        self.default = None
+        directory = self.apps / "Xcode.app/Contents/Developer"
+        directory.mkdir(parents=True)
+        self.versions[directory] = "26.4"
+        self.assertEqual(self.choose(), directory)
+
+    def test_runtime_must_be_available_and_supported_by_the_selected_xcode(self):
+        def runtime(version, platform="iOS", available=True):
+            return dict(identifier="com.apple.CoreSimulator.SimRuntime." + platform + "-" + version.replace(".", "-"),
+                        version=version, isAvailable=available)
+        raw = [runtime("18.5"), runtime("26.2", available=False), runtime("26.3", "watchOS"),
+               runtime("27.0"), runtime("26.beta"), {}]
+        with self.assertRaisesRegex(SystemExit, "No available"):
+            simulator_runtime(raw, "26.2")
+        self.assertEqual(simulator_runtime(raw, "27.0"), runtime("27.0")["identifier"])
+        raw.extend([runtime("26.9"), runtime("26.10")])
+        self.assertEqual(simulator_runtime(raw, "26.2"), runtime("26.10")["identifier"])
+        with self.assertRaisesRegex(SystemExit, "Cannot determine"):
+            simulator_runtime(raw, "")
 
     def test_unusable_pin_falls_back_to_newest_stable_sdk(self):
         self.install("26.3", "")

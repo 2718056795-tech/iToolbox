@@ -50,14 +50,62 @@ final class CADAndOpticsTests: XCTestCase {
         return cancel
     }
 
+    // Compare the middle of the viewport. Movement of the navigation bar
+    // or of the XYZ compass alone must not count as rotating the assembly.
+    @MainActor
+    private func sample(_ viewport: XCUIElement) -> [UInt8] {
+        guard let source = viewport.screenshot().image.cgImage else { return [] }
+        let w = CGFloat(source.width), h = CGFloat(source.height)
+        guard let crop = source.cropping(to: CGRect(x: w * 0.24, y: h * 0.20,
+                                                   width: w * 0.52, height: h * 0.60)) else { return [] }
+        var bytes = [UInt8](repeating: 0, count: 96 * 72)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: 96, height: 72, bitsPerComponent: 8,
+                                    bytesPerRow: 96, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            context?.draw(crop, in: CGRect(x: 0, y: 0, width: 96, height: 72))
+        }
+        return bytes
+    }
+
+    @MainActor
+    private func rendered(_ viewport: XCUIElement, like reference: [UInt8]? = nil,
+                          unlike other: [UInt8]? = nil) -> [UInt8] {
+        func difference(_ a: [UInt8], _ b: [UInt8]) -> Int {
+            zip(a, b).filter { abs(Int($0.0) - Int($0.1)) > 10 }.count
+        }
+        // The model data and selected tab can change before WebKit paints.
+        // Wait for two stable nonblank frames without repeating any gestures.
+        let limit = Date().addingTimeInterval(12)
+        var previous = [UInt8]()
+        repeat {
+            let pixels = sample(viewport)
+            if !pixels.isEmpty, pixels.count == previous.count,
+               Int(pixels.max() ?? 0) - Int(pixels.min() ?? 0) > 30,
+               difference(previous, pixels) <= 20,
+               other.map({ difference($0, pixels) > 80 }) ?? true,
+               reference.map({ difference($0, pixels) <= 40 }) ?? true {
+                return pixels
+            }
+            previous = pixels
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        } while Date() < limit
+        capture("CAD-Render-Failure")
+        XCTFail("模型中央没有稳定显示预期画面")
+        return previous
+    }
+
     @MainActor
     func testReadStepAndIsolateLens() {
         let app = enter("3D 文件", fixture: "-itb-cad-fixture")
         let items = app.descendants(matching: .any)
         let loaded = items.matching(NSPredicate(format: "identifier == 'cad-parts' OR identifier == 'import-error'")).firstMatch
         XCTAssertTrue(loaded.waitForExistence(timeout: 140))
-        capture("CAD")
         XCTAssertEqual(loaded.identifier, "cad-parts", loaded.label)
+        let viewport = app.webViews.firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 12))
+        let initial = rendered(viewport)
+        capture("CAD")
         let size = items["cad-size"].firstMatch
         XCTAssertTrue(size.label.contains("76") && size.label.contains("46") && size.label.contains("60"), size.label)
         loaded.tap()
@@ -68,6 +116,7 @@ final class CADAndOpticsTests: XCTestCase {
         let all = items["cad-all"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 15))
         XCTAssertTrue(size.label.contains("36"), size.label)
+        let isolated = rendered(viewport, unlike: initial)
         capture("CAD-Lens")
         let change = app.navigationBars.buttons["更换文件"].firstMatch
         XCTAssertTrue(change.waitForExistence(timeout: 10))
@@ -94,26 +143,35 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(solid.isHittable && wireframe.isHittable)
         XCTAssertTrue(solid.isSelected)
         XCTAssertFalse(wireframe.isSelected)
+        let filled = rendered(viewport, unlike: isolated)
 
         let center = CGVector(dx: 0.5, dy: 0.5)
         let solidCenter = solid.coordinate(withNormalizedOffset: center)
         let wireframeCenter = wireframe.coordinate(withNormalizedOffset: center)
         let selected = NSPredicate(format: "isSelected == true")
-        solidCenter.press(forDuration: 0.1, thenDragTo: wireframeCenter)
+        // Match the optics check: drag to the other segment and release
+        // there. A flick on a system picker can spring back to its origin.
+        solidCenter.press(forDuration: 0.2, thenDragTo: wireframeCenter,
+                          withVelocity: .slow, thenHoldForDuration: 0.3)
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: wireframe)], timeout: 10)
         XCTAssertFalse(solid.isSelected)
+        let outline = rendered(viewport, unlike: filled)
         capture("CAD-Glass-Wireframe")
 
-        wireframeCenter.press(forDuration: 0.1, thenDragTo: solidCenter)
+        wireframeCenter.press(forDuration: 0.2, thenDragTo: solidCenter,
+                              withVelocity: .slow, thenHoldForDuration: 0.3)
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: solid)], timeout: 10)
         XCTAssertFalse(wireframe.isSelected)
+        _ = rendered(viewport, like: filled, unlike: outline)
         capture("CAD-Glass-Solid")
 
         wireframe.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: wireframe)], timeout: 10)
+        _ = rendered(viewport, like: outline, unlike: filled)
         solid.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: solid)], timeout: 10)
         XCTAssertFalse(wireframe.isSelected)
+        _ = rendered(viewport, like: filled, unlike: outline)
     }
 
     @MainActor
@@ -128,25 +186,9 @@ final class CADAndOpticsTests: XCTestCase {
         XCTAssertTrue(rays.waitForExistence(timeout: 10))
         XCTAssertTrue(rays.label.contains("12"), rays.label)
 
-        // Compare the middle of the viewport. Movement of the navigation bar
-        // or of the XYZ compass alone must not count as rotating the assembly.
-        func sample() -> [UInt8] {
-            guard let source = viewport.screenshot().image.cgImage else { return [] }
-            let w = CGFloat(source.width), h = CGFloat(source.height)
-            guard let crop = source.cropping(to: CGRect(x: w * 0.24, y: h * 0.20,
-                                                       width: w * 0.52, height: h * 0.60)) else { return [] }
-            var bytes = [UInt8](repeating: 0, count: 96 * 72)
-            bytes.withUnsafeMutableBytes { buffer in
-                let context = CGContext(data: buffer.baseAddress, width: 96, height: 72, bitsPerComponent: 8,
-                                        bytesPerRow: 96, space: CGColorSpaceCreateDeviceGray(),
-                                        bitmapInfo: CGImageAlphaInfo.none.rawValue)
-                context?.draw(crop, in: CGRect(x: 0, y: 0, width: 96, height: 72))
-            }
-            return bytes
-        }
         func changed(from previous: [UInt8]) -> [UInt8] {
             for _ in 0..<6 {
-                let next = sample()
+                let next = sample(viewport)
                 let difference = zip(previous, next).filter { abs(Int($0.0) - Int($0.1)) > 10 }.count
                 if difference > 80 { return next }
                 RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
@@ -157,12 +199,12 @@ final class CADAndOpticsTests: XCTestCase {
         func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
             viewport.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
         }
-        var initial = sample()
+        var initial = sample(viewport)
         // The web view and ray count can appear before the canvas has painted.
         let painted = Date().addingTimeInterval(12)
         while Int(initial.max() ?? 0) - Int(initial.min() ?? 0) <= 30, Date() < painted {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
-            initial = sample()
+            initial = sample(viewport)
         }
         XCTAssertGreaterThan(Int(initial.max() ?? 0) - Int(initial.min() ?? 0), 30)
         capture("CAD-Beam")

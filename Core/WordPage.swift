@@ -9,6 +9,9 @@ struct WordLine: Equatable {
     let bold: Bool
     var italic: Bool = false
     let color: UInt32 // 0xRRGGBB
+    // During PDF sampling, preserve a whole uncertain number, including
+    // any unmappable separator. These fragments must never enter the DOCX.
+    var preservedInk: CGRect?
 
     /// Same visual row when baselines are close. Fragments that occupy the
     /// same column stay separate unless they share a baseline, so a bilingual

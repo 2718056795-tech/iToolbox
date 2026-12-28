@@ -125,7 +125,12 @@ def audit_direct(name, body, flow, version):
     if (len(selections) > 1 or len(re.findall(r"Files (?:grid|list) tap ", body)) > 1 or
             any(result[1] != "1" for result in results)):
         retries.append("reselection")
-    if len(opens) > 1 or markers.count("Selected") > 1 or any(result[2] != "0" for result in results):
+    # A normal v57 note requests one provider copy. Even the first Open
+    # after tapping the file is extra. The explicit alternate path and
+    # multi-select tools still have their own legitimate confirmation.
+    single_note = version == "57" and name.startswith("Notes") and not planned
+    if ((single_note and (opens or "Selected" in markers)) or len(opens) > 1
+            or markers.count("Selected") > 1 or any(result[2] != "0" for result in results)):
         retries.append("extra-confirmation")
 
     if len(selections) != 1 or selections[0][1] != DIRECT[name] or body.count("Synthetic Files selection ") != 1:

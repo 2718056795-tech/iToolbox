@@ -26,6 +26,11 @@ enum PDFWordArtwork {
         var budget = width * height * 3
         for (index, line) in lines.enumerated() {
             try Task.checkCancellation()
+            if let area = line.preservedInk {
+                guard let originalArea = bitmap.box(area) else { return try original() }
+                if protectedAmounts.last != originalArea.rect { protectedAmounts.append(originalArea.rect) }
+                continue
+            }
             // A lone decimal point covers only a few pixels. Sample the em box
             // above the baseline so the amount keeps the digits' ink.
             var sample = line.rect
