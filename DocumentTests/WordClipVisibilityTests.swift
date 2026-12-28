@@ -162,6 +162,34 @@ final class WordClipVisibilityTests: XCTestCase {
                        ["cell.docx", "cell.pdf", "half.docx", "half.pdf", "thin.docx", "thin.pdf"])
     }
 
+    func testClippedDecorationOutsideGlyphsPreservesEditableTextWithoutRestoringClippedInk() throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        // The unbounded control draws an additional rectangle far to the right.
+        // Neither the top line nor the CID cell has a glyph reflected across
+        // the page centre, so intersecting Word boxes with PDF boxes fails.
+        let heading = "BT /F1 18 Tf 174 136 Td (-17.25) Tj ET"
+        let lower = "BT /F2 24 Tf 32 54 Td <0001> Tj ET"
+        for (name, clip, allowed) in [("decorated", cell, true), ("trimmed", "16 30 29 64 re W n", false)] {
+            let file = root.appending(path: name + ".pdf")
+            let data = pdf("\(heading) q \(clip) 264 42 28 15 re f \(lower) Q")
+            try data.write(to: file)
+            let document = try XCTUnwrap(PDFDocument(url: file))
+            defer { withExtendedLifetime(document) {} }
+            let page = try XCTUnwrap(document.page(at: 0))
+            let proof = PDFWordClipProof(source: file)
+            XCTAssertFalse(try PDFTextVisibility.useNativeText(page))
+            XCTAssertFalse(try proof.isUnchanged(page))
+            let words = try proof.visibleText(page, points: CGSize(width: 320, height: 180))
+            XCTAssertEqual(!words.isEmpty, allowed, name)
+            let xml = try mixed(file)
+            XCTAssertEqual(xml.contains("中"), allowed, name)
+            XCTAssertEqual(xml.contains("-17.25"), allowed, name)
+            if !allowed { XCTAssertTrue(xml.contains("<pic:pic>")) }
+            XCTAssertEqual(try Data(contentsOf: file), data)
+        }
+    }
+
     func testMixedFontsRequireEveryLocalCandidateToFit() throws {
         let heading = "q 0 0 320 180 re W n BT /F2 24 Tf 32 128 Td <0001> Tj ET Q"
         let text = "BT /F3 24 Tf 32 54 Td [(SEC) 0 (RET)] TJ ET"

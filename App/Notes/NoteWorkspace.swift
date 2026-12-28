@@ -24,6 +24,7 @@ struct NoteWorkspace: View {
     @State private var reference = ""
     @StateObject private var resources = NoteResources()
     @State private var showResources = false
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -31,6 +32,8 @@ struct NoteWorkspace: View {
     @ScaledMetric(relativeTo: .body) private var compactEditorHeight: CGFloat = 108
     @State private var photos = false
     @State private var clearing = false
+    @State private var originalDownloadDraft: String?
+    @State private var confirmReturn = false
     @State private var undoSummary = false
     @FocusState private var editing: Bool
 
@@ -41,6 +44,11 @@ struct NoteWorkspace: View {
         if session.title.isEmpty { return .source }
         return session.unfinished == nil ? .editor : .recovery
     }
+    private var needsWorkspaceBack: Bool {
+        guard openedFromDownload else { return stage != .source }
+        guard stage == .editor, let originalDownloadDraft else { return false }
+        return session.draft != originalDownloadDraft
+    }
     private var format: ImportFormat {
         switch mode {
         case .documents: return .documents
@@ -50,6 +58,7 @@ struct NoteWorkspace: View {
     }
 
     var body: some View {
+        let customBack = needsWorkspaceBack
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 16) {
@@ -109,12 +118,17 @@ struct NoteWorkspace: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(images == nil ? "笔记与转写" : "批量识字")
         .navigationBarTitleDisplayMode(.inline)
-        .loadedWorkspace(active: stage != .source && !openedFromDownload, trashTitle: "清除当前笔记",
-                         trashIdentifier: "notes-trash",
-                         back: { clearing = true },
+        .loadedWorkspace(active: customBack,
+                         backTitle: openedFromDownload ? "返回下载结果" : "返回选择文件",
+                         trashTitle: "清除当前笔记", trashIdentifier: "notes-trash",
+                         actionsDisabled: openedFromDownload && session.busy,
+                         back: {
+                             if openedFromDownload { confirmReturn = true }
+                             else { clearing = true }
+                         },
                          trash: { clearing = true })
         .toolbar {
-            if openedFromDownload && stage != .source {
+            if openedFromDownload && stage != .source && !customBack {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .destructive) { clearing = true } label: {
                         Image(systemName: "trash")
@@ -169,6 +183,12 @@ struct NoteWorkspace: View {
             Button("清除并新建", role: .destructive) { startNewNote() }
             Button("取消", role: .cancel) {}
         }
+        .alert("放弃当前笔记的修改？", isPresented: $confirmReturn) {
+            Button("放弃修改并返回", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: {
+            Text("返回下载结果后，未导出的修改将丢失。")
+        }
         .alert("恢复到整理前的内容？整理后的修改也会移除。", isPresented: $undoSummary) {
             Button("恢复原文", role: .destructive) { session.restore() }
             Button("取消", role: .cancel) {}
@@ -195,6 +215,7 @@ struct NoteWorkspace: View {
         link = ""
         exportFormat = .markdown
         copied = false
+        originalDownloadDraft = nil
         session.clear()
     }
 
@@ -613,6 +634,12 @@ struct NoteWorkspace: View {
         .padding(10)
         .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 15))
         .privacySensitive()
+        .onAppear {
+            // Reopening a tab or dismissing a sheet must not accept the edits as the original.
+            if openedFromDownload && originalDownloadDraft == nil {
+                originalDownloadDraft = session.draft
+            }
+        }
     }
 
     private var exportControls: some View {

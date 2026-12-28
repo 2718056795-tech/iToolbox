@@ -14,8 +14,8 @@ import sys
 def check(log, version):
     if re.search(r"^imports\t", log, re.M):
         log = "\n".join(line for line in log.splitlines() if line.startswith("imports\t"))
-    if version == "53":
-        return current(log)
+    if version in ("53", "57"):
+        return current(log, version)
     # The tool exports only time-of-day plus a fixed vocabulary. A test can
     # cross midnight, and each serial log covers less than a full day.
     events = [(datetime.strptime(t, "%H:%M:%S.%f").time(), event)
@@ -91,7 +91,7 @@ def picker_events(body, duration, events):
             if (datetime.combine(clock.date(), stamp) - clock) % timedelta(days=1) < span]
 
 
-def audit_direct(name, body, flow):
+def audit_direct(name, body, flow, version):
     """Record retry evidence even if a subsequent tap fails before the final print."""
     planned = name.endswith("AfterCancellingOpen")
     stages = list(re.finditer(
@@ -155,21 +155,21 @@ def audit_direct(name, body, flow):
         if planned and ("cancel" not in flow or
                         ("picked" in flow and flow.index("picked") < flow.index("cancel"))):
             problems.append("cancel-order")
-        # If the single-file trace is available, the implicit handoff
-        # must precede a copy retry, never the reverse. This also catches
-        # a second picker that opens in the background.
-        if name.startswith("Notes") and "single-one" in flow:
+        # 53–56 ask for in-place access first. 57 requests the provider
+        # copy first. Neither version permits a silent second picker.
+        if name.startswith("Notes") and ("single-one" in flow or "confirm-one" in flow):
             modes = [s for s in flow if s in ("present-open", "present-copy",
                                                "single-one", "confirm-one", "picked", "cancel")]
-            expected = ["present-open", "single-one"]
+            first, alternate = ("copy", "open") if version == "57" else ("open", "copy")
+            expected = [f"present-{first}", "single-one"]
             if planned:
-                expected.extend(["cancel", "present-copy", "confirm-one"])
+                expected.extend(["cancel", f"present-{alternate}", "confirm-one"])
             if not retries and modes != expected + ["picked"]:
                 problems.append("selection-mode")
     return retries, problems
 
 
-def current(log):
+def current(log, version):
     # Pair only adjacent XCTest boundaries. Never borrow a result from the
     # next test or count a successful rerun of a failed or truncated case.
     boundaries = list(re.finditer(
@@ -193,7 +193,7 @@ def current(log):
             other += status == "passed"
             continue
         body = log[start.end():end.start()]
-        retries, problems = audit_direct(name, body, picker_events(body, end[3], events))
+        retries, problems = audit_direct(name, body, picker_events(body, end[3], events), version)
         callback_issues += "callback" in problems
         for reason in retries:
             counts[reason] = counts.get(reason, 0) + 1
@@ -214,6 +214,6 @@ def current(log):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("version", choices=["45", "46", "47", "53"])
+    parser.add_argument("version", choices=["45", "46", "47", "53", "57"])
     args = parser.parse_args()
     sys.exit(0 if check(args.log.read_text(errors="replace"), args.version) else 1)

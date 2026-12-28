@@ -44,7 +44,6 @@ struct MediaDocumentOutput: View {
     @Binding var share: MediaResult?
     @State private var name = ""
     @State private var quick: URL?
-    @State private var photosSaved = false
     @State private var photoError: String?
     @State private var access = PhotoExport.Access.available
     @Environment(\.scenePhase) private var phase
@@ -138,7 +137,7 @@ struct MediaDocumentOutput: View {
     }
 
     @ViewBuilder private var photos: some View {
-        if photosSaved {
+        if batch.savedToPhotos {
             let receipt = tr("已保存 \(batch.files.count) 张图片到相册",
                              batch.files.count == 1 ? "1 image saved to Photos" : "\(batch.files.count) images saved to Photos")
             MediaSuccessLabel(receipt)
@@ -158,7 +157,7 @@ struct MediaDocumentOutput: View {
                     do {
                         try await PhotoExport.requestAccess()
                         try await PhotoExport.save(prepared.files, as: .photo)
-                        photosSaved = true
+                        session.markPhotosSaved(for: batch.id)
                     } catch {
                         photoError = error.localizedDescription
                     }

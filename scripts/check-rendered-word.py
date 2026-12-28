@@ -143,6 +143,57 @@ def verify_ledger(folder, proof):
     print("PASS single A4 sheet, embedded alpha, offsets, editable signs, leading zeros, footer and cleared ink")
 
 
+CLIPPED_VALUES = ["48.27", "-63.80", "301.54", "915.08", "-24.97", "76.31", "520.46", "609.13"]
+
+
+def clipped_ledger_inputs(proof, profile):
+    source = proof / "clipped-ledger.docx"
+    document = Document(source)
+    table, = document.tables
+    rows = [[c.text for c in row.cells] for row in table.rows]
+    assert rows == [["ID", "AMOUNT"]] + [[f"{201+i:06d}", v] for i, v in enumerate(CLIPPED_VALUES)]
+    for row in table.rows[1:]:
+        for paragraph in row.cells[1].paragraphs:
+            for run in paragraph.runs:
+                run.clear()
+    cleared = profile / "clipped-ledger-cleared.docx"
+    document.save(cleared)
+    assert all(not row.cells[1].text for row in Document(cleared).tables[0].rows[1:])
+    return [source, cleared]
+
+
+def verify_clipped_ledger(folder, proof):
+    with fitz.open(proof / "clipped-ledger.pdf") as original:
+        page = original[0]
+        assert len(original) == 1 and not original.is_repaired
+        reference = rgb(page)
+        positions = [page.search_for(value)[0] for value in CLIPPED_VALUES]
+    for cleared in [False, True]:
+        name = "clipped-ledger-cleared" if cleared else "clipped-ledger"
+        with fitz.open(folder / (name + ".pdf")) as doc:
+            assert len(doc) == 1 and not doc.is_repaired
+            page = doc[0]
+            assert abs(page.rect.width - 595.28) < 1 and abs(page.rect.height - 841.89) < 1
+            pixels = rgb(page)
+            text = "".join(page.get_text().split())
+            for token in ["中", "SAMPLE", "ARCHIVE", "000201", "000208"]:
+                assert text.count(token) == 1, (name, token)
+            for x in (54, 106):
+                roi = np.s_[115:134, 2*x-8:2*x+8]
+                assert np.max(abs(pixels[roi].mean((0, 1)) - reference[roi].mean((0, 1)))) < 30, "Logo"
+            # The comparison stream contains this red rectangle. The original does not.
+            assert pixels[1148:1190, 780:970].min() > 235, "Clipped drawing reappeared"
+            for i, (box, value) in enumerate(zip(positions, CLIPPED_VALUES)):
+                row = fitz.Rect(300, box.y0 - 6, 580, box.y1 + 6)
+                cells = "".join(page.get_text(clip=row).split())
+                assert cells == ("" if cleared else value), (name, i, cells)
+                assert text.count(value) == (0 if cleared else 1), (name, i)
+                if cleared:
+                    x0, y0, x1, y1 = (row * fitz.Matrix(2, 2)).irect
+                    assert pixels[y0:y1, x0:x1].min() > 235, (name, i, "residual ink")
+    print("PASS fractional A4, clipped decoration, CID glyph, logo and eight cleared amounts")
+
+
 def bilingual_inputs(proof, profile):
     original = proof / "bilingual.docx"
     ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -369,6 +420,7 @@ def main():
             "Item", "Total", "A001", "91.64"]
         files = [proof / (n + ".docx") for n in ("mixed", "crop-image", "logo-curves-no-text")]
         files.extend(ledger_inputs(proof, profile))
+        files.extend(clipped_ledger_inputs(proof, profile))
         files.extend(bilingual_inputs(proof, profile))
         files.extend(band_inputs(proof, profile))
         files.extend(sign_inputs(proof, profile))
@@ -380,6 +432,7 @@ def main():
         verify_mixed(folder, "revised", "91.64")
         verify_artwork(folder, proof)
         verify_ledger(folder, proof)
+        verify_clipped_ledger(folder, proof)
         verify_bilingual(folder)
         verify_bands(folder, proof)
         verify_signs(folder, proof)

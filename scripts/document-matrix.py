@@ -11,7 +11,7 @@ def track(nums, state, method, risk, test, todo, lib="—"):
     for n in nums.split():
         status[n]=(state,method,lib,risk,test,todo)
 
-track("01","部分","PDFKit / Vision + WordDocument 图文混排","复杂页可能退回图片，批注遮挡需先处理","WordLedgerTests、WordVisibilityTests、WordAmountSignTests、WordAlignmentTests、PDFSourceNameTests、LibreOffice 修改与打印复核","真机 Word / WPS、复杂排版")
+track("01","部分","PDFKit / Vision + WordDocument 图文混排","复杂页可能退回图片，批注遮挡需先处理","WordLedgerTests、WordClippedLedgerTests、WordClipInkTests、WordClipVisibilityTests、WordVisibilityTests、WordAmountSignTests、WordAlignmentTests、PDFSourceNameTests、LibreOffice 修改与打印复核","真机 Word / WPS、复杂排版")
 track("43","部分","多图合成 + 本机逐页 OCR + WordDocument","工作流导出正文，不复刻原版式","模拟器用例见专项记录","弱光拍摄及段落还原")
 track("02 44","扩展","Vision + TableReader + ExcelWorkbook / WordDocument","原图校正、低置信提示、跨度与同表头拼接、30 页上限","TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、DOCX 复读","真实票据与混合语言验证")
 track("04","扩展","PDFImageExport + PDFRaster / ImageIO","多份同名文件与格式切换，重选失败保留原结果","OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests、MediaSourceValidationTests","跨应用重开和低内存设备")
@@ -50,7 +50,7 @@ track("86","扩展","前缀与自定义起始编号","原件和原扩展名保�
 track("87","新增","按需读取 PDF、DOCX、TXT、Markdown 正文","仅本地副本，跳过风险 PDF 页，不自动识字","LibraryFilesTests、LibraryRepositoryTests","复杂文件分词与耗时")
 track("88","新增","文件大小、CryptoKit 摘要及分块逐字节确认","仅本地副本，不自动删除","LibraryFilesTests、LibraryRepositoryTests","真机存储压力")
 track("89","扩展 ZIP","ZIPFoundation 顺序压缩、按原目录导出","仅 ZIP，拒绝链接与空文件，512 MiB、1000 条","ArchiveDirectoryTests、ArchiveEngineTests、GeneratedOutputNameTests","大归档及系统文件提供方","ZIPFoundation")
-track("91","已有","原无线 U 盘服务","仅用户启动后在局域网传输","原回环测试","真机局域网权限")
+track("91","已有","原无线 U 盘服务","仅用户启动后在局域网传输","回环测试、FilteredImportTests 保护接收件","真机局域网权限")
 track("93","新增","按文件保存标签、收藏和筛选","标签长度、重名和旧记录迁移","LibraryFilesTests、LibraryRepositoryTests、LibraryRemovalTests","真机大字号与批量筛选")
 track("94","扩展","DocumentRecord、最近打开与可选搜索记录","只记录保存的本地副本，默认不记搜索词","LibraryRepositoryTests、DocumentWorkshopTests","跨批次撤销删除")
 track("95","扩展","Recipe + DocumentStep 失败步骤重试","只保留本次编辑会话，签名需单独确认","WorkflowContinuationTests、WorkflowStoreTests、MediaHandoffTests、DocumentWorkshopTests","跨进程恢复")
@@ -61,7 +61,7 @@ assert first <= set(status)
 priority=set("20 25 26 30 31 32 33 48 87 88 93 97 100".split())
 assert len(first)==30 and len(priority)==13 and priority<=set(status)
 
-out=["# iToolbox 100 项功能矩阵","","按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 53 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收记录](Build53.md)。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
+out=["# iToolbox 100 项功能矩阵","","按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 57 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收记录](Build57.md)。","","编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步","---|---|---|---|---|---|---|---|---|---|---"]
 for n,title,kind,body in rows:
     parts=body.split("。")
     method=parts[0]

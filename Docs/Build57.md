@@ -1,0 +1,23 @@
+# 第 57 版验收清单
+
+版本 0.3.37（57）。在 [PR #1](https://github.com/2718056795-tech/iToolbox/pull/1) 上复核。下载时请核对运行页的源提交和两份 Info.plist。旧版 Downloads 和 dev-latest 都无法证明本次构建结果。
+
+## 本轮复核
+
+| 路径 | 操作与验收标准 | 对应证据 |
+| --- | --- | --- |
+| 笔记与转写 → 文件 | 单击 PDF、Word、文本，首次就应读到正文。另测主动取消后再选。系统未交付地址也要记一次失败，禁止用重选计入首次成功。 | FileImportTests、check-note-handoff.py 57 |
+| 光学文件 | 核对 Zemax、CODE V 切换后按钮分别指明 ZMX、SEQ。选择匹配文件，核对实际读出的光学数据。 | FileImportTests |
+| PDF → Word → 图文混排 | 透明图标、分数页宽、中文及裁剪装饰应共存。表内八笔金额、负号、小数点和前导零可编辑。重印后仍为一页，清空金额不残留旧数字。 | WordClippedLedgerTests、check-rendered-word.py |
+| PDF 隐藏内容 | 页面坐标下逐字比较去裁剪对照件和去文字对照件，阻止恢复裁去、遮盖或缺乏独立可见笔画的文字。对照失败时用原页图像。仅在内存中构造对照件，保留原图形的裁剪。 | WordClipInkTests、WordClipVisibilityTests |
+| 链接下载 → 批量识字 | 改动笔记后阻止误滑返回，点返回能取消或放弃。撤回改动后可正常返回，保留下载选择。处理菜单可收起、展开。 | DownloadActionsTests |
+| 无线 U 盘、媒体 | 未另存接收件、活动会话和临时结果须确认清除，取消应保留。已保存的文件可重新选择或继续操作。 | FilteredImportTests、MediaOperationTests |
+
+## 复现
+
+1. 本地运行 `swift test`、`python3 -B scripts/test_check_note_handoff.py`、`bash scripts/check-word.sh`、`CHECK_WORKBOOK_CALC=1 bash scripts/check-workbook.sh` 和 `bash scripts/check-media.sh`。后两项办公文档复读需要 LibreOffice 等测试依赖，参见工作流。
+2. 在同一源提交核对编译、document tests、dev UI 的五个组。用 `python3 scripts/check-note-handoff.py navigation.log 57` 复核 imports 组原始日志。区分 GitHub 等待机器被取消、模拟器断言失败和二次选择成功。
+3. 解开 workshop-results。执行 `python3 scripts/verify-workshop-output.py screens/proof` 及 `python3 scripts/check-rendered-word.py screens/proof printed`。核对模拟器实际导出的文件，单独检查退出或清除之后保留的原件。
+4. 用同一分支手动生成两种测试附件，各执行 `python3 scripts/verify-ipa.py 路径 构建类型`，构建类型为 `compatible` 或 `standalone`。正式签名、iOS 27 真机、LiveContainer、相机、云端文件提供器、局域网权限及实物打印仍需单列验证。
+
+首批 30 项见[操作用例](WorkshopCases.md)，其他项目见[原始编号矩阵](DocumentMatrix.md)。本页列出验收条件。每项通过情况以对应提交的实际运行结果为准。只用合成样本进仓库和 CI。

@@ -9,6 +9,7 @@ struct LoadedWorkspaceChrome: ViewModifier {
     let trashTitle: String
     let trashIdentifier: String
     let backIdentifier: String
+    let actionsDisabled: Bool
     let back: () -> Void
     let trash: () -> Void
 
@@ -25,6 +26,7 @@ struct LoadedWorkspaceChrome: ViewModifier {
                         }
                         .accessibilityLabel(backTitle)
                         .accessibilityIdentifier(backIdentifier)
+                        .disabled(actionsDisabled)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(role: .destructive, action: trash) {
@@ -33,6 +35,7 @@ struct LoadedWorkspaceChrome: ViewModifier {
                         .tint(.red)
                         .accessibilityLabel(trashTitle)
                         .accessibilityIdentifier(trashIdentifier)
+                        .disabled(actionsDisabled)
                     }
                 }
             }
@@ -47,9 +50,11 @@ extension View {
     func loadedWorkspace(active: Bool, backTitle: String = "返回选择文件",
                          trashTitle: String, trashIdentifier: String,
                          backIdentifier: String = "workspace-back",
+                         actionsDisabled: Bool = false,
                          back: @escaping () -> Void, trash: @escaping () -> Void) -> some View {
         modifier(LoadedWorkspaceChrome(active: active, backTitle: backTitle, trashTitle: trashTitle,
                                        trashIdentifier: trashIdentifier, backIdentifier: backIdentifier,
+                                       actionsDisabled: actionsDisabled,
                                        back: back, trash: trash))
     }
 }

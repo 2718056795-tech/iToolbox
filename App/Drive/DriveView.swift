@@ -5,6 +5,7 @@ import UIKit
 private final class DriveModel: ObservableObject {
     @Published var sending: [DriveFile] = []
     @Published var received: [DriveFile] = []
+    @Published var saved = Set<UUID>()
     @Published var message: String?
     @Published private(set) var offersNetworkSettings = false
     @Published private(set) var server: DriveServer?
@@ -15,6 +16,31 @@ private final class DriveModel: ObservableObject {
     var importing: Bool { !stage.isEmpty }
     private var generation = UUID()
     private var selection: Task<Void, Never>?
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var exportedFixture: DriveFile?
+
+    init() {
+        let arguments = ProcessInfo.processInfo.arguments
+        let active = arguments.contains("-itb-drive-active-fixture")
+        guard active || arguments.contains("-itb-drive-inbox-fixture") else { return }
+        do {
+            let bytes = Data("Synthetic transfer".utf8)
+            let file = try DriveFile(name: "ITBTransfer.txt", size: bytes.count)
+            let upload = try DriveUpload(file: file)
+            guard let completed = try upload.append(bytes), try Data(contentsOf: completed.url) == bytes else { return }
+            received = [completed]
+            if active {
+                let copy = try DriveFile(name: completed.name, size: completed.size)
+                try FileManager.default.copyItem(at: completed.url, to: copy.url)
+                exportedFixture = copy
+                saved.insert(completed.id)
+                // Exercise the session controls without starting a network listener.
+                server = DriveServer(files: []) { _ in }
+            }
+        } catch { importIssue = error.localizedDescription }
+    }
+    #endif
 
     func add(_ items: [ImportItem]) {
         guard server == nil, !importing else {
@@ -62,6 +88,7 @@ private final class DriveModel: ObservableObject {
         if server != nil { stop() }
         sending = []
         received = []
+        saved.removeAll()
         message = nil
         importIssue = nil
     }
@@ -104,6 +131,8 @@ private final class DriveModel: ObservableObject {
 }
 
 struct DriveView: View {
+    private enum ClearAction { case reset, leave }
+
     static let canTransfer = PermissionPurpose.has("NSLocalNetworkUsageDescription")
     var downloads: [DownloadedFile] = []
     @State private var loadedDownloads = false
@@ -111,12 +140,33 @@ struct DriveView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var importing: ImportRoute?
     @State private var exporting: DriveFile?
-    @State private var saved = Set<UUID>()
     @State private var pendingRemoval: DriveFile?
+    @State private var pendingClear: ClearAction?
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     private let isHosted = FileManager.default.fileExists(atPath: Bundle.main.bundleURL
         .appendingPathComponent("LCAppInfo.plist").path)
+
+    private var needsClearConfirmation: Bool {
+        drive.server != nil || drive.received.contains { !drive.saved.contains($0.id) }
+    }
+
+    private var hasFiles: Bool { !drive.sending.isEmpty || !drive.received.isEmpty }
+
+    private var showsWorkspaceControls: Bool {
+        drive.importing || needsClearConfirmation || (downloads.isEmpty && hasFiles)
+    }
+
+    private func clearSession(_ action: ClearAction, confirmed: Bool = false) {
+        guard !drive.importing else { return }
+        guard confirmed || !needsClearConfirmation else {
+            pendingClear = action
+            return
+        }
+        drive.clearSession()
+        if action == .leave { dismiss() }
+    }
 
     var body: some View {
         List {
@@ -222,7 +272,7 @@ struct DriveView: View {
                         Button {
                             exporting = file
                         } label: {
-                            Text(saved.contains(file.id) ? "另存" : "保存")
+                            Text(drive.saved.contains(file.id) ? "另存" : "保存")
                                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
                         .accessibilityHint("将副本存到「文件」")
@@ -237,12 +287,12 @@ struct DriveView: View {
                             set: { if !$0 && pendingRemoval?.id == file.id { pendingRemoval = nil } }
                         )) {
                             Button("丢弃临时文件", role: .destructive) {
-                                saved.remove(file.id)
+                                drive.saved.remove(file.id)
                                 drive.received.removeAll { $0.id == file.id }
                             }
                             Button("取消", role: .cancel) {}
                         } message: {
-                            Text(verbatim: file.name + (saved.contains(file.id)
+                            Text(verbatim: file.name + (drive.saved.contains(file.id)
                                 ? "\n已另存的副本会保留。" : "\n此文件尚未另存，丢弃后无法恢复。"))
                         }
                     }
@@ -255,14 +305,16 @@ struct DriveView: View {
         }
         .toolboxList()
         .navigationTitle("无线 U 盘")
-        .loadedWorkspace(active: downloads.isEmpty && (drive.server != nil || !drive.sending.isEmpty || !drive.received.isEmpty),
+        .loadedWorkspace(active: showsWorkspaceControls,
+                         backTitle: downloads.isEmpty ? "返回选择文件" : "返回链接下载",
                          trashTitle: "清除本次传输", trashIdentifier: "drive-trash",
-                         back: { drive.clearSession() },
-                         trash: { drive.clearSession() })
+                         actionsDisabled: drive.importing,
+                         back: { clearSession(downloads.isEmpty ? .reset : .leave) },
+                         trash: { clearSession(.reset) })
         .toolbar {
-            if !downloads.isEmpty && (drive.server != nil || !drive.sending.isEmpty || !drive.received.isEmpty) {
+            if !downloads.isEmpty && hasFiles && !showsWorkspaceControls {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) { drive.clearSession() } label: {
+                    Button(role: .destructive) { clearSession(.reset) } label: {
                         Image(systemName: "trash")
                     }
                     .tint(.red)
@@ -270,6 +322,14 @@ struct DriveView: View {
                     .accessibilityIdentifier("drive-trash")
                 }
             }
+        }
+        .alert("清除本次传输？", isPresented: Binding(
+            get: { pendingClear != nil }, set: { if !$0 { pendingClear = nil } }
+        ), presenting: pendingClear) { action in
+            Button("清除本次传输", role: .destructive) { clearSession(action, confirmed: true) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text((drive.server == nil ? "" : "当前会话将停止。") + "未另存的接收文件将无法恢复。原件和已另存的副本会保留。")
         }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
@@ -283,7 +343,7 @@ struct DriveView: View {
                                  issue: $drive.importIssue, receive: drive.add))
         .sheet(item: $exporting) { file in
             LocalExportPicker(url: file.url) { completed in
-                if completed { saved.insert(file.id) }
+                if completed { drive.saved.insert(file.id) }
                 exporting = nil
             }
         }
@@ -329,7 +389,7 @@ struct DriveView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
                     .font(.caption).foregroundStyle(.secondary)
-                if saved.contains(file.id) {
+                if drive.saved.contains(file.id) {
                     Label("已保存副本", systemImage: "checkmark.circle.fill")
                         .font(.caption).foregroundStyle(Color.toolboxTint)
                 }

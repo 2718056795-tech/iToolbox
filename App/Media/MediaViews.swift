@@ -171,6 +171,7 @@ struct MediaResult: Identifiable {
     let background: SubjectBackground?
     var files: [MediaFile]
     var stored: Bool { folder == nil }
+    fileprivate(set) var savedToPhotos = false
 
     init(folder: MediaFolder, inputDirectory: URL? = nil, background: SubjectBackground? = nil, files: [MediaFile]) {
         id = folder.url
@@ -372,6 +373,15 @@ final class MediaSession: ObservableObject {
                 self.results[index].use(record)
             }
         }
+    }
+
+    var hasUnsavedResults: Bool {
+        results.contains { !$0.stored && !$0.savedToPhotos }
+    }
+
+    func markPhotosSaved(for id: MediaResult.ID) {
+        guard let index = results.firstIndex(where: { $0.id == id }) else { return }
+        results[index].savedToPhotos = true
     }
 
     func clearInputs() {
@@ -645,6 +655,7 @@ struct MediaWorkbench: View {
     @State private var documents: ImportRoute?
     @State private var share: MediaResult?
     @State private var confirmingClear = false
+    @State private var confirmingClearInputs = false
     @State private var prefix = "图片"
     @State private var background = SubjectBackground.clear
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -844,7 +855,10 @@ struct MediaWorkbench: View {
             }
             if !session.inputs.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .destructive) { session.clearInputs() } label: {
+                    Button(role: .destructive) {
+                        if session.hasUnsavedResults { confirmingClearInputs = true }
+                        else { session.clearInputs() }
+                    } label: {
                         Image(systemName: "trash")
                     }
                     .tint(.red)
@@ -853,6 +867,12 @@ struct MediaWorkbench: View {
                     .accessibilityIdentifier("media-trash")
                 }
             }
+        }
+        .alert("清除已选文件和临时结果？", isPresented: $confirmingClearInputs) {
+            Button("清除选择和结果", role: .destructive) { session.clearInputs() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("未保存的结果将无法恢复。原件和已保存的副本会保留。")
         }
         .onAppear {
             if let workspace, !loadedDownloads {
@@ -903,8 +923,10 @@ struct MediaWorkbench: View {
                 }
             }
             if [.jpg, .png, .cutout, .liveGIF].contains(mode), let folder = batch.folder {
-                SaveImagesButton(files: batch.files, folder: folder)
-                    .id(batch.id)
+                SaveImagesButton(files: batch.files, folder: folder) {
+                    session.markPhotosSaved(for: batch.id)
+                }
+                .id(batch.id)
             }
             Button { share = batch } label: {
                 Label(session.results.count > 1 ? "保存或分享本组" : "保存或分享全部", systemImage: "square.and.arrow.up")

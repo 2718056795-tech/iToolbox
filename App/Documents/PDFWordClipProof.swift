@@ -26,12 +26,16 @@ final class PDFWordClipProof {
         return cache
     }
 
-    /// When the strict clip proof cannot accept the page, keep only lines
-    /// whose glyphs still paint visible ink. Hidden or clipped-away text
-    /// stays in the page image.
+    /// Only a page whose text passed the original paint/overlay checks can
+    /// take this path. Keep the original clips on the output artwork.
     func visibleText(_ page: PDFPage, points: CGSize) throws -> [WordLine] {
         do {
-            return try autoreleasepool { try recover(page, points: points) }
+            return try autoreleasepool {
+                guard try PDFTextVisibility.usesOrdinaryInk(page),
+                      let lines = try PDFWordLines.read(page, points: points), !lines.isEmpty,
+                      try compare(page, scope: .glyphs) else { return [] }
+                return lines
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -51,38 +55,7 @@ final class PDFWordClipProof {
         }
     }
 
-    private func recover(_ page: PDFPage, points: CGSize) throws -> [WordLine] {
-        try Task.checkCancellation()
-        guard try PDFTextVisibility.usesOrdinaryInk(page),
-              let lines = try PDFWordLines.read(page, points: points), !lines.isEmpty,
-              source.isFileURL, let original = page.document,
-              Self.sameFile(original.documentURL, source),
-              !original.isEncrypted, !original.isLocked, original.allowsCopying,
-              let ref = page.pageRef, let input = Self.stream(ref),
-              let index = try index(),
-              let raw = index.encodedStream(length: input.length, flate: input.flate),
-              let decoded = try PDFClipPayload.decode(raw, flate: input.flate),
-              let views = try PDFClipOperators.variants(decoded, allowUnclippedText: true),
-              views.withoutText != decoded else { return [] }
-        let position = original.index(for: page)
-        guard (0..<original.pageCount).contains(position),
-              let opened = try index.replacingSingleStream(encodedLength: input.length,
-                                                           flate: input.flate, with: views.unclipped),
-              let openDoc = PDFDocument(data: opened), openDoc.pageCount == original.pageCount,
-              let unclipped = openDoc.page(at: position)?.pageRef,
-              let bytes = try index.replacingSingleStream(encodedLength: input.length,
-                                                          flate: input.flate, with: views.withoutText),
-              let doc = PDFDocument(data: bytes), doc.pageCount == original.pageCount,
-              let noText = doc.page(at: position)?.pageRef else { return [] }
-        defer {
-            withExtendedLifetime(openDoc) {}
-            withExtendedLifetime(doc) {}
-        }
-        let kept = try PDFWordClipInk.keepingVisible(lines, on: page, unclipped: unclipped, withoutText: noText)
-        return kept.count == lines.count ? kept : []
-    }
-
-    private func compare(_ page: PDFPage) throws -> Bool {
+    private func compare(_ page: PDFPage, scope: PDFWordClipInk.Comparison = .page) throws -> Bool {
         try Task.checkCancellation()
         guard source.isFileURL, let original = page.document,
               Self.sameFile(original.documentURL, source),
@@ -126,13 +99,19 @@ final class PDFWordClipProof {
             if i.isMultiple(of: 256) { try Task.checkCancellation() }
             guard page.characterBounds(at: i) == other.characterBounds(at: i) else { return false }
         }
-        return try PDFTextVisibility.verifyInkControl(other) {
-            guard try Self.identicalPixels(ref, probe),
-                  let suppressed = try control(views.withoutText),
+        func verifyInk() throws -> Bool {
+            if scope == .page {
+                guard try Self.identicalPixels(ref, probe) else { return false }
+            }
+            guard let suppressed = try control(views.withoutText),
                   let noText = suppressed.page(at: position)?.pageRef else { return false }
             defer { withExtendedLifetime(suppressed) {} }
-            return try PDFWordClipInk.verify(page, against: probe, withoutText: noText)
+            return try PDFWordClipInk.verify(page, against: probe, withoutText: noText, comparison: scope)
         }
+        // Removing a graphic's clip can change the background of the control.
+        // In that case measure ink only against the original, clipped paper.
+        if scope == .glyphs { return try verifyInk() }
+        return try PDFTextVisibility.verifyInkControl(other, verify: verifyInk)
     }
 
     /// PDFKit may report the document URL with a different symlink spelling

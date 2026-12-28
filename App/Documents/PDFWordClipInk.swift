@@ -9,141 +9,14 @@ enum PDFWordClipInk {
     // second context is reused for the text-free rendering after memcmp.
     private static let bandPixels = 1_280 * 1_024
 
-    /// Keep a recovered line only when every character in its box paints ink
-    /// that disappears after the text operators are suppressed. A rule or
-    /// nearby letter cannot stand in for a clipped or invisible glyph.
-    static func keepingVisible(_ lines: [WordLine], on page: PDFPage, unclipped: CGPDFPage,
-                               withoutText: CGPDFPage) throws -> [WordLine] {
-        try Task.checkCancellation()
-        guard let original = page.pageRef else { return [] }
-        let media = original.getBoxRect(.mediaBox)
-        let crop = original.getBoxRect(.cropBox).intersection(media)
-        guard !crop.isEmpty, crop.width <= 2_048, crop.height <= 2_048 else { return [] }
-        for other in [unclipped, withoutText] {
-            guard other.rotationAngle == original.rotationAngle,
-                  other.getBoxRect(.mediaBox) == media,
-                  other.getBoxRect(.cropBox) == original.getBoxRect(.cropBox) else { return [] }
-        }
-        let width = Int(ceil(crop.width * scale)), height = Int(ceil(crop.height * scale))
-        guard width > 0, height > 0, width * height <= 24_000_000,
-              let glyphs = try markedGlyphs(page, crop: crop, width: width, height: height) else { return [] }
-        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let painted = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
-              let opened = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                     bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
-              let paper = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
-              let paintedData = painted.data, let openedData = opened.data, let paperData = paper.data else { return [] }
-        defer { withExtendedLifetime((painted, opened, paper)) {} }
-        func draw(_ ref: CGPDFPage, into context: CGContext) {
-            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-            context.saveGState()
-            context.scaleBy(x: scale, y: scale)
-            context.translateBy(x: -crop.minX, y: -crop.minY)
-            context.clip(to: crop)
-            context.drawPDFPage(ref)
-            context.restoreGState()
-        }
-        draw(original, into: painted)
-        draw(unclipped, into: opened)
-        draw(withoutText, into: paper)
-        let count = width * height * 4
-        let ink = UnsafeRawBufferPointer(start: paintedData, count: count)
-        let open = UnsafeRawBufferPointer(start: openedData, count: count)
-        let blank = UnsafeRawBufferPointer(start: paperData, count: count)
-        var kept = [WordLine]()
-        for line in lines {
-            try Task.checkCancellation()
-            let members = glyphs.filter { line.rect.insetBy(dx: -1, dy: -1).intersects($0.box) }
-            guard !members.isEmpty, members.allSatisfy({ glyph in
-                unchanged(glyph, width: width, height: height, original: ink, open: open)
-                    && inkVisible(glyph, width: width, height: height, original: ink, paper: blank)
-            }) else { continue }
-            kept.append(line)
-        }
-        // A hidden or clipped glyph means the page still needs the strict
-        // proof. Keep the rendered page rather than publishing the heading
-        // beside text whose ink could not be authenticated.
-        return kept.count == lines.count ? kept : []
-    }
+    /// A clipped graphic outside the text can make the control look different.
+    /// Word may still use the *original* artwork when the pixels beneath every
+    /// PDF glyph are identical. Never intersect unrotated PDF boxes with the
+    /// top-left, rotated Word layout. Both comparisons require unshared ink.
+    enum Comparison { case page, glyphs }
 
-    private static func unchanged(_ glyph: Mark, width: Int, height: Int,
-                                  original: UnsafeRawBufferPointer, open: UnsafeRawBufferPointer) -> Bool {
-        for y in glyph.bottom..<glyph.top {
-            let row = (height - 1 - y) * width
-            for x in glyph.left..<glyph.right {
-                let pixel = (row + x) * 4
-                for channel in 0..<4 where original[pixel + channel] != open[pixel + channel] {
-                    return false
-                }
-            }
-        }
-        return true
-    }
-
-    private struct Mark {
-        let box: CGRect
-        let left, right, bottom, top: Int
-        let character: Character
-    }
-
-    private static func markedGlyphs(_ page: PDFPage, crop: CGRect, width: Int, height: Int) throws -> [Mark]? {
-        let count = page.numberOfCharacters
-        guard (1...32_000).contains(count), let text = page.string, text.utf16.count == count else { return nil }
-        let indexing = WordGlyphBox.indexing(text, rotated: page.rotation % 180 != 0) {
-            page.characterBounds(at: $0)
-        }
-        guard indexing != .ambiguous else { return nil }
-        var marks = [Mark]()
-        var offset = 0
-        for character in text {
-            if offset % 128 == 0 { try Task.checkCancellation() }
-            if character.isNewline, indexing == .compact { continue }
-            let length = character.utf16.count
-            defer { offset += length }
-            if character.isWhitespace { continue }
-            var rect = CGRect.null
-            for i in offset..<(offset + length) {
-                let part = page.characterBounds(at: i)
-                if !part.isEmpty { rect = rect.union(part.standardized) }
-            }
-            guard !rect.isEmpty else { continue }
-            let clipped = rect.intersection(crop)
-            guard !clipped.isEmpty else { continue }
-            let mark = Mark(box: rect,
-                            left: max(0, Int(floor((clipped.minX - crop.minX) * scale))),
-                            right: min(width, Int(ceil((clipped.maxX - crop.minX) * scale))),
-                            bottom: max(0, Int(floor((clipped.minY - crop.minY) * scale))),
-                            top: min(height, Int(ceil((clipped.maxY - crop.minY) * scale))),
-                            character: character)
-            guard mark.left < mark.right, mark.bottom < mark.top else { continue }
-            marks.append(mark)
-        }
-        return marks
-    }
-
-    private static func inkVisible(_ glyph: Mark, width: Int, height: Int,
-                                   original: UnsafeRawBufferPointer, paper: UnsafeRawBufferPointer) -> Bool {
-        var ink = Ink()
-        for y in glyph.bottom..<glyph.top {
-            let row = (height - 1 - y) * width
-            for x in glyph.left..<glyph.right {
-                let pixel = (row + x) * 4
-                let alpha = Int(original[pixel + 3]) - Int(paper[pixel + 3])
-                for channel in pixel..<(pixel + 3) {
-                    let delta = Int(original[channel]) - Int(paper[channel]) - alpha
-                    if abs(delta) >= 32 {
-                        ink.add(x: x, y: y)
-                        break
-                    }
-                }
-            }
-        }
-        return ink.visible(for: glyph.character, width: glyph.right - glyph.left, height: glyph.top - glyph.bottom)
-    }
-
-    static func verify(_ page: PDFPage, against probe: CGPDFPage, withoutText: CGPDFPage) throws -> Bool {
+    static func verify(_ page: PDFPage, against probe: CGPDFPage, withoutText: CGPDFPage,
+                       comparison: Comparison = .page) throws -> Bool {
         try Task.checkCancellation()
         guard let original = page.pageRef else { return false }
         let media = original.getBoxRect(.mediaBox)
@@ -194,7 +67,20 @@ enum PDFWordClipInk {
                 try draw(original, into: a)
                 try draw(probe, into: b)
                 let size = width * (top - bottom) * 4
-                guard memcmp(x, y, size) == 0 else { return false }
+                if comparison == .page {
+                    guard memcmp(x, y, size) == 0 else { return false }
+                } else {
+                    for glyph in glyphs where glyph.bottom < top && glyph.top > bottom {
+                        try Task.checkCancellation()
+                        let bytes = (glyph.right - glyph.left) * 4
+                        for row in max(bottom, glyph.bottom)..<min(top, glyph.top) {
+                            let start = ((top - 1 - row) * width + glyph.left) * 4
+                            guard memcmp(x.advanced(by: start), y.advanced(by: start), bytes) == 0 else {
+                                return false
+                            }
+                        }
+                    }
+                }
                 guard glyphs.contains(where: { $0.bottom < top && $0.top > bottom }) else { return true }
                 try draw(withoutText, into: b)
                 return try measure(&glyphs, width: width, bottom: bottom, top: top,

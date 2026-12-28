@@ -18,10 +18,10 @@ enum ImportFormat: Sendable, Equatable {
         }
     }
 
-    // Notes starts with a real single-file picker. Use the explicit Open
-    // confirmation only when the user retries through the copy path.
+    // A single tap on the Notes document requests a provider copy. If the
+    // user reopens after a failed transfer, use a scoped read with Open.
     func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, copying: Bool) -> Bool {
-        !folder && !singleTap && (multiple || self == .pdf || (self == .documents && copying))
+        !folder && !singleTap && (multiple || self == .pdf || (self == .documents && !copying))
     }
 
     var label: String {
@@ -180,8 +180,8 @@ enum ImportFormat: Sendable, Equatable {
     }
 }
 
-/// Notes reads one scoped file into its own local copy. Other eligible
-/// tools start with a provider copy. Change modes only on explicit reopen
+/// Start with a provider copy for eligible tools. This avoids asking Files
+/// for a persistent in-place URL first. Change modes only on explicit reopen
 /// after an unanswered request or an unreadable source, never retry in
 /// the background.
 struct PickerTransfer {
@@ -208,7 +208,7 @@ struct PickerTransfer {
             return false
         }
         primary = retry ? nil : format
-        return format == .documents ? retry : !retry
+        return !retry
     }
 
     // Files reports the same cancellation when a user dismisses an empty

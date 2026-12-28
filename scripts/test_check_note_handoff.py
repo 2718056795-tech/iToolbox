@@ -39,10 +39,10 @@ class HandoffTests(unittest.TestCase):
     def log(self):
         return "".join(case(name, body) for name, body in self.bodies.items())
 
-    def report(self, log, expected=False):
+    def report(self, log, expected=False, version="53"):
         output = StringIO()
         with redirect_stdout(output):
-            passed = audit["check"](log, "53")
+            passed = audit["check"](log, version)
         self.assertEqual(passed, expected, output.getvalue())
         return output.getvalue()
 
@@ -87,6 +87,22 @@ class HandoffTests(unittest.TestCase):
         self.report(log.replace(trace("cancel") + "\n", "") + "\n")
         self.report(log.replace(trace("cancel") + "\n", "").replace(alternate + "\n" + accepted,
                      alternate + "\n" + accepted + "\n" + trace("cancel")))
+
+    def test_57_copy_first_and_only_one_scoped_read_after_an_explicit_cancel(self):
+        single = "ITB_PICKER present-copy\nITB_PICKER single-one\n"
+        reopen = "ITB_PICKER cancel\nITB_PICKER present-open\nITB_PICKER confirm-one\n"
+        done = "ITB_PICKER picked\nITB_PICKER receive\nITB_PICKER note-ready"
+        self.bodies[NOTES] += "\n" + single + done
+        self.bodies[CANCEL] += "\n" + single + reopen + done
+        log = self.log()
+        self.report(log, True, "57")
+        self.report(log, False, "53")
+        for change in [log.replace("present-copy", "present-open", 1),
+                       log.replace("present-open", "present-copy"),
+                       log.replace(single, single + reopen, 1),
+                       log.replace("ITB_PICKER cancel\n", ""),
+                       log.replace("single-one", "confirm-one", 1)]:
+            self.report(change, False, "57")
 
     def test_repeat_selection_and_extra_open_count_even_when_recovered(self):
         self.bodies[NOTES] = self.bodies[NOTES].replace("extraConfirmations=0", "extraConfirmations=1")

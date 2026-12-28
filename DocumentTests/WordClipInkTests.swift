@@ -25,7 +25,7 @@ final class WordClipInkTests: XCTestCase {
     }
 
     private func check(_ body: String, text: String, expected: Bool, boxes: String = "/MediaBox [0 0 320 180]",
-                       extra: String = "", line: UInt = #line) throws {
+                       extra: String = "", glyphsExpected: Bool? = nil, line: UInt = #line) throws {
         let probe = body.replacingOccurrences(of: " W n", with: " n") + extra
         let paper = body.replacingOccurrences(of: "BT ", with: "BT 3 Tr ")
             .replacingOccurrences(of: "0 Tr ", with: "0 Tr 3 Tr ")
@@ -38,6 +38,8 @@ final class WordClipInkTests: XCTestCase {
         let a = try XCTUnwrap(other.page(at: 0)?.pageRef)
         let b = try XCTUnwrap(background.page(at: 0)?.pageRef)
         XCTAssertEqual(try PDFWordClipInk.verify(page, against: a, withoutText: b), expected, line: line)
+        XCTAssertEqual(try PDFWordClipInk.verify(page, against: a, withoutText: b, comparison: .glyphs),
+                       glyphsExpected ?? expected, line: line)
     }
 
     func testWhiteHeadingAndSmallEditableDecimalOnSeparateLines() throws {
@@ -121,9 +123,16 @@ final class WordClipInkTests: XCTestCase {
         // Opaque white and transparency look identical on white paper.
         // Check the raw RGBA even in the last band, which contains no text.
         try check(letter, text: "I", expected: false, boxes: boxes,
-                  extra: " 1 g 18.125 404.25 0.25 0.25 re f")
+                  extra: " 1 g 18.125 404.25 0.25 0.25 re f", glyphsExpected: true)
         try check(letter, text: "I", expected: false, boxes: boxes,
-                  extra: " 0 g 18.125 184 0.25 0.5 re f")
+                  extra: " 0 g 18.125 184 0.25 0.5 re f", glyphsExpected: true)
+        for angle in [0, 90, 180, 270] {
+            let page = "\(boxes) /Rotate \(angle)"
+            try check(letter, text: "I", expected: false, boxes: page,
+                      extra: " 0 g 275 180 18 12 re f", glyphsExpected: true)
+            try check(letter, text: "I", expected: false, boxes: page,
+                      extra: " 1 g 48 182 12 6 re f", glyphsExpected: false)
+        }
     }
 
     func testCommonSheetSizesAndSafetyLimit() throws {

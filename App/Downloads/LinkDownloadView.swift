@@ -64,7 +64,7 @@ struct LinkDownloadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
         .loadedWorkspace(active: !session.items.isEmpty, trashTitle: "清除下载结果",
-                         trashIdentifier: "link-trash",
+                         trashIdentifier: "link-trash", actionsDisabled: session.busy,
                          back: { request(.clear) },
                          trash: { request(.clear) })
         .toolbar {
@@ -94,12 +94,16 @@ struct LinkDownloadView: View {
     }
 
     private func request(_ next: Replacement) {
+        guard !session.busy else { return }
         editing = false
         if session.hasTemporaryFiles { replacement = next }
         else { perform(next) }
     }
 
     private func perform(_ next: Replacement) {
+        // An alert can outlive the state in which the replacement was requested.
+        guard !session.busy else { return }
+        showingActions = true
         switch next {
         case .clear:
             text = ""
@@ -327,7 +331,7 @@ struct LinkDownloadView: View {
             // reveal full-width buttons with a real 44 pt hit target.
             VStack(spacing: 8) {
                 Button {
-                    showingActions = true
+                    showingActions.toggle()
                 } label: {
                     HStack {
                         Label("继续处理所选", systemImage: "square.stack.3d.up")

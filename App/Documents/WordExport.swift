@@ -43,9 +43,6 @@ enum WordExport {
                                 askedForProof = true
                                 return try clipProof.isUnchanged(page)
                             }
-                            guard let ref = page.pageRef, let raster = PDFRaster.png.render(ref, transparent: native) else {
-                                throw PDFProcessor.Failure.render(index + 1)
-                            }
                             let points = try PageEngine.dimensions(page)
                             var lines = native ? try PDFWordLines.read(page, points: points) ?? [] : []
                             // Recover only when the scanner stopped at a clip
@@ -55,13 +52,10 @@ enum WordExport {
                                 lines = try clipProof.visibleText(page, points: points)
                             }
                             try PDFProcessor.check(progress)
-                            let artwork: CGImage
-                            if !native, !lines.isEmpty, let ref = page.pageRef,
-                               let lifted = PDFRaster.png.render(ref, transparent: true) {
-                                artwork = lifted
-                            } else {
-                                artwork = raster
-                            }
+                            // Render once, after the clip comparison releases its temporary buffers.
+                            guard let ref = page.pageRef,
+                                  let artwork = PDFRaster.png.render(ref, transparent: native || !lines.isEmpty)
+                            else { throw PDFProcessor.Failure.render(index + 1) }
                             let shapes = lines.isEmpty ? [] : (try? PDFWordVectors.extract(page, points: points)) ?? []
                             let mixed = try PDFWordArtwork.compose(artwork, points: points, lines: lines,
                                                                   shapes: shapes)

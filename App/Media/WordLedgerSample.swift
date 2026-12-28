@@ -5,10 +5,6 @@ import Foundation
 /// Word preview, the saved copy and the independent print reader.
 enum LedgerFixture {
     static func make() -> Data {
-        func stream(_ content: String, _ options: String = "") -> String {
-            "<< \(options) /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
-        }
-        let image = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /Filter /ASCIIHexDecode"
         var drawing = "q 80 0 0 40 40 760 cm /Symbol Do Q\n"
         func label(_ word: String, at x: Int, _ y: Int, size: Int = 16) {
             drawing += "BT /F \(size) Tf \(x) \(y) Td (\(word)) Tj ET\n"
@@ -19,15 +15,24 @@ enum LedgerFixture {
             label(pair.1, at: 395, 682 - 32 * row)
         }
         label("ARCHIVE", at: 48, 17, size: 11)
+        return page(drawing, size: "595 842")
+    }
+
+    static func page(_ drawing: String, size: String, cidObjects: [String] = []) -> Data {
+        func stream(_ content: String, _ options: String = "") -> String {
+            "<< \(options) /Length \(content.utf8.count) >>\nstream\n\(content)\nendstream"
+        }
+        let image = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /Filter /ASCIIHexDecode"
+        let extraFont = cidObjects.isEmpty ? "" : " /CID 8 0 R"
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F 4 0 R >> /XObject << /Symbol 6 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 \(size)] /Resources << /Font << /F 4 0 R\(extraFont) >> /XObject << /Symbol 6 0 R >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             stream(drawing),
             stream("DC10300650CC>", image + " /ColorSpace /DeviceRGB /SMask 7 0 R"),
             stream("80FF>", image + " /ColorSpace /DeviceGray")
-        ]
+        ] + cidObjects
         var value = "%PDF-1.5\n"
         var table = "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for (index, object) in objects.enumerated() {

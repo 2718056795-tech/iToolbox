@@ -48,8 +48,19 @@ final class DownloadActionsTests: XCTestCase {
         files.tap()
         tap("tool-链接下载")
         tap("link-resolve")
-        tap("link-continue")
         let audio = menuItem(in: app, identifier: "link-open-提取音频", label: "提取音频")
+        let disclosure = app.buttons["link-continue"].firstMatch
+        XCTAssertTrue(disclosure.waitForExistence(timeout: 12))
+        XCTAssertEqual(disclosure.value as? String, "已展开")
+        XCTAssertTrue(audio.waitForExistence(timeout: 8))
+        revealAction(disclosure, in: app)
+        disclosure.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: audio)], timeout: 8)
+        XCTAssertEqual(disclosure.value as? String, "已收起")
+        revealAction(disclosure, in: app)
+        disclosure.tap()
+        XCTAssertTrue(audio.waitForExistence(timeout: 8))
         revealAction(audio, in: app)
         let audioStarted = controls.matching(NSPredicate(format:
             "identifier == %@ OR identifier == %@", "link-cancel", "link-message")).firstMatch
@@ -80,11 +91,117 @@ final class DownloadActionsTests: XCTestCase {
         shot.name = "iToolbox-ScreenCaptions"
         shot.lifetime = .keepAlways
         add(shot)
+        XCTAssertFalse(app.navigationBars["笔记与转写"].buttons["workspace-back"].firstMatch.exists)
         app.navigationBars["笔记与转写"].buttons.firstMatch.tap()
         let choice = controls["link-item-1"].firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertEqual(choice.value as? String, "已选")
         XCTAssertTrue(controls["link-photos"].firstMatch.isEnabled)
+    }
+
+    @MainActor
+    func testEditedDownloadNoteCanCancelOrConfirmReturn() throws {
+        let (app, original) = try editDownloadedNote()
+        let editor = app.textViews["notes-editor"].firstMatch
+        let edited = try XCTUnwrap(editor.value as? String)
+        XCTAssertEqual(edited.count, original.count + 1)
+        XCTAssertEqual(edited.replacingOccurrences(of: "7", with: ""), original)
+        let back = app.navigationBars["批量识字"].buttons["workspace-back"].firstMatch
+        let alert = app.alerts.firstMatch
+        let keep = alert.buttons["继续编辑"].firstMatch
+        let discard = alert.buttons["放弃修改并返回"].firstMatch
+        func requestReturn() {
+            XCTAssertTrue(back.isHittable && back.isEnabled)
+            back.tap()
+            XCTAssertTrue(discard.waitForExistence(timeout: 8) && discard.isHittable)
+            XCTAssertTrue(keep.waitForExistence(timeout: 8) && keep.isHittable)
+            let question = "放弃当前笔记的修改？"
+            XCTAssertTrue(alert.label == question || alert.staticTexts[question].firstMatch.exists)
+        }
+        swipeBack(in: app)
+        XCTAssertFalse(alert.exists)
+        XCTAssertEqual(editor.value as? String, edited)
+        requestReturn()
+        keep.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                             object: alert)], timeout: 8)
+        XCTAssertEqual(editor.value as? String, edited)
+        requestReturn()
+        discard.tap()
+        assertGallerySelection(in: app)
+    }
+
+    @MainActor
+    func testRestoringDownloadedNoteAllowsSwipeBackWithoutConfirmation() throws {
+        let (app, original) = try editDownloadedNote()
+        let editor = app.textViews["notes-editor"].firstMatch
+        editor.typeText(XCUIKeyboardKey.delete.rawValue)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", original),
+                                             object: editor)], timeout: 8)
+        XCTAssertFalse(app.navigationBars["批量识字"].buttons["workspace-back"].firstMatch.exists)
+        swipeBack(in: app)
+        assertGallerySelection(in: app)
+    }
+
+    @MainActor
+    private func swipeBack(in app: XCUIApplication) {
+        let close = app.buttons["收起"].firstMatch
+        if close.exists && close.isHittable { close.tap() }
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)))
+    }
+
+    @MainActor
+    private func editDownloadedNote() throws -> (XCUIApplication, String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // Exercise the download route with a synthetic image and a fixed note, independent of OCR.
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-itb-gallery-fixture", "-itb-notes-fixture"]
+        app.launch()
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 20))
+        files.tap()
+        let controls = app.descendants(matching: .any)
+        for id in ["tool-链接下载", "link-resolve", "link-item-2"] {
+            let item = controls[id].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 15), id)
+            revealAction(item, in: app)
+            XCTAssertTrue(item.isHittable && item.isEnabled, id)
+            item.tap()
+        }
+        let action = controls["link-open-批量识字"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        revealAction(action, in: app)
+        XCTAssertTrue(action.isHittable && action.isEnabled)
+        let started = controls.matching(NSPredicate(format:
+            "identifier == %@ OR identifier == %@", "link-cancel", "notes-editor")).firstMatch
+        chooseMenuAction(in: app, item: action, label: "批量识字", acknowledgement: started)
+        let editor = app.textViews["notes-editor"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        let original = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(original.contains("沿海岸步道向北。"))
+        let back = app.navigationBars["批量识字"].buttons["workspace-back"].firstMatch
+        XCTAssertFalse(back.exists)
+        editor.tap()
+        editor.typeText("7")
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        XCTAssertTrue((editor.value as? String)?.contains("7") == true)
+        return (app, original)
+    }
+
+    @MainActor
+    private func assertGallerySelection(in app: XCUIApplication) {
+        XCTAssertTrue(app.navigationBars["链接下载"].firstMatch.waitForExistence(timeout: 12))
+        let controls = app.descendants(matching: .any)
+        let selected = controls["link-item-2"].firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(controls["notes-editor"].firstMatch.exists)
+        XCTAssertEqual(controls["link-item-1"].firstMatch.value as? String, "未选")
+        XCTAssertEqual(selected.value as? String, "已选")
+        XCTAssertTrue(controls["link-share"].firstMatch.isEnabled)
     }
 
     @MainActor

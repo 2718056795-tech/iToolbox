@@ -128,6 +128,14 @@ final class FilteredImportTests: XCTestCase {
         assertSavedMedia([publishedName], receipt: .pdf, in: app)
         XCTAssertFalse(quick.exists)
         capture("ImagesToPDF-Saved")
+
+        let trash = app.buttons["media-trash"].firstMatch
+        XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        trash.tap()
+        waitUntilGone(trash)
+        XCTAssertFalse(app.alerts.firstMatch.exists, "已存入本地副本，无需确认")
+        let generate = app.buttons["media-generate"].firstMatch
+        XCTAssertTrue(generate.waitForExistence(timeout: 8) && !generate.isEnabled)
     }
 
     @MainActor
@@ -233,6 +241,100 @@ final class FilteredImportTests: XCTestCase {
         remove.tap()
         XCTAssertFalse(rowExists("ITBPickerWord.docx", in: app))
         // The separate macOS loopback test covers the network transaction.
+    }
+
+    @MainActor
+    private func waitUntilGone(_ item: XCUIElement) {
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: item)],
+             timeout: 8)
+    }
+
+    @MainActor
+    private func openDrive(_ fixture: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+                               "-itb-picker-fixture", "-itb-folder-fixture", fixture]
+        app.launch()
+        let files = app.tabBars.buttons["文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        files.tap()
+        let entry = app.descendants(matching: .any)["tool-无线 U 盘"].firstMatch
+        revealDocumentItem(entry, in: app)
+        entry.tap()
+        XCTAssertTrue(app.buttons["drive-trash"].firstMatch.waitForExistence(timeout: 10))
+        return app
+    }
+
+    @MainActor
+    func testDriveBackAndTrashProtectReceivedFileAndAllowNewSelectionAfterClear() {
+        let app = openDrive("-itb-drive-inbox-fixture")
+        let alert = app.alerts.firstMatch
+        let discard = alert.buttons["清除本次传输"].firstMatch
+        let single = app.buttons["丢弃临时文件"].firstMatch
+        revealDocumentItem(single, in: app)
+        XCTAssertTrue(rowExists("ITBTransfer.txt", in: app))
+        app.buttons["workspace-back"].firstMatch.tap()
+        XCTAssertTrue(discard.waitForExistence(timeout: 8))
+        alert.buttons["取消"].firstMatch.tap()
+        waitUntilGone(alert)
+        XCTAssertTrue(rowExists("ITBTransfer.txt", in: app))
+        single.tap()
+        XCTAssertTrue(alert.buttons["丢弃临时文件"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(discard.exists)
+        alert.buttons["取消"].firstMatch.tap()
+        waitUntilGone(alert)
+
+        let trash = app.buttons["drive-trash"].firstMatch
+        trash.tap()
+        XCTAssertTrue(discard.waitForExistence(timeout: 8))
+        discard.tap()
+        waitUntilGone(alert)
+        waitUntilGone(trash)
+        revealDocumentItem(app.staticTexts["还没有收到文件"].firstMatch, in: app)
+        XCTAssertFalse(rowExists("ITBTransfer.txt", in: app))
+
+        let folder = app.buttons["import-folder"].firstMatch
+        revealDocumentItem(folder, in: app, towardTop: true)
+        folder.tap()
+        let item = waitForRow("ITBPickerText.txt", in: app, timeout: 20)
+        revealDocumentItem(item, in: app)
+        item.tap()
+        let confirm = app.buttons["导入已选的 1 项"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8) && confirm.isEnabled)
+        confirm.tap()
+        let remove = app.buttons["取消共享"].firstMatch
+        revealDocumentItem(remove, in: app, timeout: 15)
+        XCTAssertTrue(rowExists("ITBPickerText.txt", in: app))
+        app.buttons["workspace-back"].firstMatch.tap()
+        waitUntilGone(remove)
+        waitUntilGone(trash)
+        XCTAssertFalse(alert.exists)
+        XCTAssertTrue(app.buttons["drive-import"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testDriveAsksWhileActiveButClearsSavedFileDirectlyAfterStop() {
+        let app = openDrive("-itb-drive-active-fixture")
+        let trash = app.buttons["drive-trash"].firstMatch
+        let alert = app.alerts.firstMatch
+        trash.tap()
+        XCTAssertTrue(alert.buttons["清除本次传输"].firstMatch.waitForExistence(timeout: 8))
+        alert.buttons["取消"].firstMatch.tap()
+        waitUntilGone(alert)
+        let stop = app.buttons["停止传输"].firstMatch
+        revealDocumentItem(stop, in: app, towardTop: true)
+        stop.tap()
+        waitUntilGone(stop)
+        revealDocumentItem(app.buttons["另存"].firstMatch, in: app)
+        XCTAssertTrue(rowExists("ITBTransfer.txt", in: app))
+        XCTAssertTrue(rowExists("已保存副本", in: app))
+        XCTAssertTrue(trash.exists)
+        trash.tap()
+        waitUntilGone(trash)
+        XCTAssertFalse(alert.exists)
+        revealDocumentItem(app.staticTexts["还没有收到文件"].firstMatch, in: app)
+        XCTAssertFalse(rowExists("ITBTransfer.txt", in: app))
     }
 
     @MainActor

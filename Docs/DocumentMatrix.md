@@ -1,10 +1,10 @@
 # iToolbox 100 项功能矩阵
 
-按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 53 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收记录](Build53.md)。
+按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 57 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收记录](Build57.md)。
 
 编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步
 ---|---|---|---|---|---|---|---|---|---|---
-01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument 图文混排|可本地|—|17+|复杂页可能退回图片，批注遮挡需先处理|SDK|WordLedgerTests、WordVisibilityTests、WordAmountSignTests、WordAlignmentTests、PDFSourceNameTests、LibreOffice 修改与打印复核|真机 Word / WPS、复杂排版
+01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument 图文混排|可本地|—|17+|复杂页可能退回图片，批注遮挡需先处理|SDK|WordLedgerTests、WordClippedLedgerTests、WordClipInkTests、WordClipVisibilityTests、WordVisibilityTests、WordAmountSignTests、WordAlignmentTests、PDFSourceNameTests、LibreOffice 修改与打印复核|真机 Word / WPS、复杂排版
 02 ★|PDF 转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限|SDK|TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、DOCX 复读|真实票据与混合语言验证
 03|PDF 转 PPT|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|难恢复独立对象。可选整页图像并说明无法逐元素编辑|候选待审|未测|原型验证
 04 ★|PDF 转 JPG/PNG|扩展|PDFImageExport + PDFRaster / ImageIO|可本地|—|17+|多份同名文件与格式切换，重选失败保留原结果|SDK|OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests、MediaSourceValidationTests|跨应用重开和低内存设备
@@ -94,7 +94,7 @@
 88|重复文件检测|新增|文件大小、CryptoKit 摘要及分块逐字节确认|可本地|—|17+|仅本地副本，不自动删除|SDK|LibraryFilesTests、LibraryRepositoryTests|真机存储压力
 89 ★|ZIP、7Z 等压缩与解压|扩展 ZIP|ZIPFoundation 顺序压缩、按原目录导出|可本地|ZIPFoundation|17+|仅 ZIP，拒绝链接与空文件，512 MiB、1000 条|MIT|ArchiveDirectoryTests、ArchiveEngineTests、GeneratedOutputNameTests|大归档及系统文件提供方
 90|文件夹整体生成 PDF|规划|PDFKit 与 Core Graphics 拆合、渲染、绘制|可本地|pdf-lib|17+|长图需限制像素，文件夹合并限可读取格式。pdf-lib 可替代部分页面操作|候选待审|未测|样本验证与断网回归
-91|Wi-Fi 无线 U 盘|已有|原无线 U 盘服务|否，局域网|—|17+|仅用户启动后在局域网传输|SDK|原回环测试|真机局域网权限
+91|Wi-Fi 无线 U 盘|已有|原无线 U 盘服务|否，局域网|—|17+|仅用户启动后在局域网传输|SDK|回环测试、FilteredImportTests 保护接收件|真机局域网权限
 92|iCloud 文件同步|未接入|iCloud 跨设备同步需要苹果云服务，严格离线版只能保留本地文件管理|否，云|—|17+|iCloud 跨设备同步需要苹果云服务，严格离线版只能保留本地文件管理|SDK|未测|仅用户选取系统文件
 93|文件标签与收藏|新增|按文件保存标签、收藏和筛选|可本地|—|17+|标签长度、重名和旧记录迁移|SDK|LibraryFilesTests、LibraryRepositoryTests、LibraryRemovalTests|真机大字号与批量筛选
 94 ★|最近打开与处理历史|扩展|DocumentRecord、最近打开与可选搜索记录|可本地|—|17+|只记录保存的本地副本，默认不记搜索词|SDK|LibraryRepositoryTests、DocumentWorkshopTests|跨批次撤销删除

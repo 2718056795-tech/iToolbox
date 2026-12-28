@@ -159,8 +159,22 @@ final class FileImportTests: XCTestCase {
         tap(element("tool-" + tool))
         if destination == .image { tap(element("pdf-toPDF")) }
         if optics {
-            let segment = destination == .zemax ? "optics-zemax" : "optics-codev"
-            tap(app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", segment, name)).firstMatch)
+            // Wait for the loaded tool's actual action, not a segment moving
+            // with the push transition. Check the selected file type *before*
+            // opening Files so a missed format change is reported separately.
+            let button = app.buttons["optics-import"].firstMatch
+            func selectedFormat(_ ext: String) -> Bool {
+                let ready = NSPredicate(format: "exists == true AND isHittable == true AND label CONTAINS %@", ext)
+                return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: button)],
+                                      timeout: 12) == .completed
+            }
+            guard selectedFormat("ZMX") else { return fail("光学文件入口未就绪") }
+            if destination == .codeV {
+                let segment = app.segmentedControls.buttons.matching(NSPredicate(
+                    format: "identifier == %@ OR label == %@", "optics-codev", name)).firstMatch
+                tap(segment)
+                guard selectedFormat("SEQ") else { return fail("点击 CODE V 后选择文件按钮没有切换到 SEQ") }
+            }
             for id in ["import-folder", "import-direct", "import-paste"] {
                 XCTAssertFalse(element(id).exists)
             }

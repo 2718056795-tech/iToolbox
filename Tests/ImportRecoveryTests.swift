@@ -16,12 +16,11 @@ final class ImportRecoveryTests: XCTestCase {
     func testLostTemporaryURLRequiresANewSelectionAndSwitchesModeOnce() async throws {
         for format in [ImportFormat.documents, .pdf, .drive] {
             var transfer = PickerTransfer()
-            let firstCopy = format != .documents
             let output = try directory()
             let inbox = try directory().appendingPathComponent("guest-Inbox", isDirectory: true)
             try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
             let source = inbox.appendingPathComponent("同名.pdf")
-            XCTAssertEqual(transfer.begin(format, folder: false), firstCopy)
+            XCTAssertTrue(transfer.begin(format, folder: false))
             let lost = try XCTUnwrap(transfer.capture([source], format: format).first)
             let replacement = Data("%PDF-1.7\nsecond selection".utf8)
             try replacement.write(to: source)
@@ -31,16 +30,16 @@ final class ImportRecoveryTests: XCTestCase {
             } catch ImportFailure.unavailable {}
             XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
 
-            XCTAssertEqual(transfer.begin(format, folder: false), !firstCopy)
+            XCTAssertFalse(transfer.begin(format, folder: false))
             let retry = try XCTUnwrap(transfer.capture([source], format: format).first)
             try FileManager.default.removeItem(at: source)
             let copy = try await retry.copy(into: output)
             XCTAssertEqual(try Data(contentsOf: copy.url), replacement)
-            XCTAssertEqual(transfer.begin(format, folder: false), firstCopy)
+            XCTAssertTrue(transfer.begin(format, folder: false))
             _ = transfer.capture([source], format: format)
-            XCTAssertEqual(transfer.begin(format, folder: false), !firstCopy)
+            XCTAssertFalse(transfer.begin(format, folder: false))
             _ = transfer.capture([source], format: format)
-            XCTAssertEqual(transfer.begin(format, folder: false), firstCopy)
+            XCTAssertTrue(transfer.begin(format, folder: false))
         }
     }
 
@@ -68,11 +67,11 @@ final class ImportRecoveryTests: XCTestCase {
         try Data("正文".utf8).write(to: text)
         var transfer = PickerTransfer()
         for urls in [[text], [root.appendingPathComponent("错误.seq.tmp")], Array(repeating: text, count: 501)] {
-            XCTAssertFalse(transfer.begin(.documents, folder: false))
+            XCTAssertTrue(transfer.begin(.documents, folder: false))
             let items = transfer.capture(urls, format: .documents)
             XCTAssertEqual(items.count, urls.count)
         }
-        XCTAssertFalse(transfer.begin(.documents, folder: false))
+        XCTAssertTrue(transfer.begin(.documents, folder: false))
     }
 
     func testEmptyPlaceholderCanSwitchTransferButDriveStillAllowsEmptyFiles() async throws {
@@ -80,13 +79,13 @@ final class ImportRecoveryTests: XCTestCase {
         let output = try directory()
         try Data().write(to: source)
         var picker = PickerTransfer()
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
         let note = try XCTUnwrap(picker.capture([source], format: .documents).first)
         do {
             _ = try await note.copy(into: output)
             XCTFail("A zero-length note was accepted")
         } catch ImportFailure.empty {}
-        XCTAssertTrue(picker.begin(.documents, folder: false))
+        XCTAssertFalse(picker.begin(.documents, folder: false))
         XCTAssertTrue(picker.begin(.drive, folder: false))
         let item = try XCTUnwrap(picker.capture([source], format: .drive).first)
         let file = try await DriveFile.selected(item)
@@ -102,8 +101,7 @@ final class ImportRecoveryTests: XCTestCase {
             let data = Data("%PDF-1.7\noriginal".utf8)
             try data.write(to: file)
             var picker = PickerTransfer()
-            let initial = format != .documents
-            XCTAssertEqual(picker.begin(format, folder: false), initial)
+            XCTAssertTrue(picker.begin(format, folder: false))
             let selected = try XCTUnwrap(picker.capture([file], format: format).first)
             // Truncate the pinned inode after the delegate has returned a usable URL.
             let writer = try FileHandle(forWritingTo: file)
@@ -115,12 +113,12 @@ final class ImportRecoveryTests: XCTestCase {
             } catch ImportFailure.unavailable {}
             XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
             try data.write(to: file)
-            XCTAssertEqual(picker.begin(format, folder: false), !initial)
+            XCTAssertFalse(picker.begin(format, folder: false))
             let retry = try XCTUnwrap(picker.capture([file], format: format).first)
             let copy = try await retry.copy(into: output)
             XCTAssertEqual(try Data(contentsOf: copy.url), data)
             try FileManager.default.removeItem(at: copy.url)
-            XCTAssertEqual(picker.begin(format, folder: false), initial)
+            XCTAssertTrue(picker.begin(format, folder: false))
         }
     }
 
@@ -151,9 +149,9 @@ final class ImportRecoveryTests: XCTestCase {
         try Data([1]).write(to: old)
         try Data([2]).write(to: fresh)
         var picker = PickerTransfer()
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
         let first = try XCTUnwrap(picker.capture([old], format: .documents).first)
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
         let second = try XCTUnwrap(picker.capture([fresh], format: .documents).first)
         let writer = try FileHandle(forWritingTo: old)
         try writer.truncate(atOffset: 0)
@@ -164,7 +162,7 @@ final class ImportRecoveryTests: XCTestCase {
         } catch ImportFailure.unavailable {}
         let copy = try await second.copy(into: root)
         XCTAssertEqual(try Data(contentsOf: copy.url), Data([2]))
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
     }
 
     func testCancellationValidationAndLocalWriteFailuresKeepNotesSingleTap() async throws {
@@ -175,7 +173,7 @@ final class ImportRecoveryTests: XCTestCase {
         try Data("unknown".utf8).write(to: anonymous)
         var picker = PickerTransfer()
         func select(_ file: URL) throws -> ImportItem {
-            XCTAssertFalse(picker.begin(.documents, folder: false))
+            XCTAssertTrue(picker.begin(.documents, folder: false))
             return try XCTUnwrap(picker.capture([file], format: .documents).first)
         }
         let badFormat = try select(anonymous)
@@ -209,7 +207,7 @@ final class ImportRecoveryTests: XCTestCase {
         } catch ImportFailure.message(let reason) {
             XCTAssertTrue(reason.contains("更改"))
         }
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
     }
 
     func testAnonymousWordUsesOnlyPinnedBytesAndConvertsUnderRecoveredName() async throws {
