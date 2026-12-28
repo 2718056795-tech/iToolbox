@@ -12,7 +12,7 @@
 
 Excel 导出时，每张表分别设置 A4 打印方向。普通宽表尽量把最右侧金额列和同一行的其他列一起打印。长表可以向下分页，极宽表可以横向分多页。含小数点且分组正确的金额会按本机区域显示千位分隔符。
 
-**[第 61 版 Word 排版与表格打印复核](Docs/Build61.md)** · [第 60 版文档选取复核](Docs/Build60.md) · [第 59 版文件夹读取](Docs/Build59.md) · [第 58 版 Word 与 Excel](Docs/Build58.md) · [第 57 版复核](Docs/Build57.md) · [接手清单](HANDOFF.md) · [开发记录](Docs/AI_REVIEW_LOG.md) · PR #1 中的改动尚未合入 dev。下方旧下载链接对应各自标出的版本。
+**[第 62 版分类重构、苹果多色视觉与 PDF 转 Word 复核](Docs/Build62.md)** · [GitHub 125 项参考总目](Docs/GitHubReferences.md) · [第 61 版 Word 与 Excel](Docs/Build61.md) · [第 60 版文档选取](Docs/Build60.md) · [第 59 版文件夹读取](Docs/Build59.md) · [接手清单](HANDOFF.md) · [开发记录](Docs/AI_REVIEW_LOG.md) · PR #1 中的改动尚未合入 dev。下方旧下载链接对应各自标出的版本。
 
 **PDF 转 Word**　在「文件 → PDF 工具 → 格式转换」选择「图文混排」。导出后可切回原 PDF 对照标题、图案、金额与页脚。如果小数点或负号后的数字无法解码，应用会尽量让该笔金额和符号一起保留为原图，并提示核对。扫描件想改文字可改用「整页识字」。复杂或被遮挡的内容可能保留为图片。
 
@@ -28,17 +28,17 @@ Excel 导出时，每张表分别设置 A4 打印方向。普通宽表尽量把�
 
 适用于 **iOS 17.0 及以上的 iPhone**。用 Swift、SwiftUI、Swift Charts 与 SF Symbols 实现。iOS 26 起使用系统 Liquid Glass，旧系统使用原生导航和控件。免费、无广告、无需应用账号。目标设备为 iPhone 15 Pro Max，**iOS 27.3 及具体充电器仍待真机验证**。
 
-[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [开发参考与来源清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
+[下载 dev 开发构建](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev.yml?query=branch%3Adev) · [模拟器测试](https://github.com/2718056795-tech/iToolbox/actions/workflows/dev-ui.yml?query=branch%3Adev) · [43 项进度和限制](FEATURES.md) · [界面规范](Docs/Design.md) · [手机指南](Docs/Guide.pdf) · [开源功能取舍和样本测试](Docs/TechnologyOptions.md) · [GitHub 125 项参考总目](Docs/GitHubReferences.md) · [历史参考清单](Docs/References.md) · [开源许可与改动](Resources/Legal/NOTICE.txt)
 
 **第 50 版文件导入**　「选择 PDF」「选择文档」直接打开系统「文件」。需要先看符合格式的文件时，点「按文件夹筛选」。从系统拷贝的文件可用「粘贴」。[操作和实测](Docs/Import50.md)
 
 **保留压缩包目录**　在「文件 → 工作流」里把解压和压缩相邻放置，子目录与空目录随文件一并保留。只想展开到「文件」可在解压完成后点「按原目录导出到文件」。
 
-**第 49 版配色**　文件和工具页改用单色线条图标，链接与选中操作使用蓝色。充电功率保留绿色。深色模式下，白字主按钮采用比操作链接更深的底色。右上角「设置」可切换浅色、深色或跟随系统。[配色与验证](Docs/Colors49.md)
+**第 62 版苹果多色配色**　保留系统分组背景、蓝色主操作与 iOS 26 Liquid Glass，并新增 8 组经 WCAG AA 对比度校验的语义分类色（`ToolboxCategory`）区分功能入口，同步修复多处警示与辅助文本在浅/深色下的对比度。右上角「设置」可切换浅色、深色或跟随系统并查看当前版本号。[第 62 版复核](Docs/Build62.md) · [第 49 版历史配色记录](Docs/Colors49.md)
 
-**文档工具**　「文件 → PDF 工具 → PDF 转 Word」默认使用图文混排，也可选择仅文字、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
+**文档工具**　「文件 → PDF 工具 → PDF 转 Word」默认使用图文混排，也可选择仅文字、整页识字或整页图片。已导入文档时也可以从导出菜单处理选页。照片在「工具 → 批量识字」或「文件 → 工作流 → 图片识字转 Word」处理。需要改表格里的数字时，点「文件 → 提取表格 → Word」，对照原图逐格核对再导出。整页图片不能逐字编辑。[转换与 GitHub 调研](Docs/ConversionResearch.md) · [更多原生候选](Docs/NativeConversionCandidates.md)
 
-**文件页**　PDF 编辑和图片互转都在「PDF 工具」，原图核对和跨页合并在「提取表格」。向下滚动可打开「扫描文稿」「证件排版」「本地副本」和「工作流」。长按工具可以收藏。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
+**文件与工具页**　文件页分为「文件与传输」（本地副本、无线 U 盘）、「文档处理」（PDF 工具、笔记与转写、提取表格）与「扫描与归档」（扫描文稿、证件排版、工作流）；工具页承接「媒体与下载」「图像识别」「附近设备」与「3D 与光学」。两页均支持跨页检索与长按收藏。[操作与限制](Docs/Workshop.md) · [100 项矩阵](Docs/DocumentMatrix.md) · [本机测试样本](Docs/WorkshopCheck.zip) · [测试记录](Docs/WorkshopTests.md)
 
 [竞品与交互依据](Docs/CompetitorAnalysis.md) · [文档需求](Docs/ProductRequirements.md) · [后续工作](Docs/FeatureRoadmap.md) · [依赖许可](Docs/Dependencies.md)
 
@@ -46,7 +46,7 @@ Excel 导出时，每张表分别设置 A4 打印方向。普通宽表尽量把�
 
 | 充电 | 文件 | 工具 |
 |---|---|---|
-| 输入功率、充电头、温度与热状态、充电历史和报告 | 链接下载、无线 U 盘、PDF 工具（含图片互转）、笔记与转写、批量识字、提取表格、扫描文稿、证件排版、本地副本、工作流 | 按大小压缩、视频转 GIF、主体抠图等媒体转换、蓝牙扫描、NFC 标签、3D 文件、光学文件 |
+| 输入功率、充电头、温度与热状态、充电历史和报告 | 本地副本、无线 U 盘、PDF 工具（含图片互转）、笔记与转写、提取表格、扫描文稿、证件排版、工作流 | 链接下载、按大小压缩、视频转 GIF/抠图等媒体转换、批量识字、识别二维码与条码、蓝牙扫描、NFC 标签、3D 文件、光学文件 |
 
 充电页的曲线图下直接显示充电器摘要，日常查看无需点开。第一行优先显示有效名称或产品描述，也可显示厂商、型号。下一行显示连接方式和协商档位，例如「USB-C · 9 V × 3 A」。右侧标出「协商上限 27 W」，上方大数字仍是手机端的实际输入。缺少身份时，只展示能读到的连接信息和档位。没有协商档位时，仅将设备返回的 Watts 标为「上报功率」。点摘要可原地展开握手详情，再点一次收起。
 

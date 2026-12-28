@@ -132,5 +132,28 @@ final class WordOcclusionTests: XCTestCase {
             }
         }
     }
+
+    func testThinFilledRuleOnFractionalCoordinatesBecomesEditableShapeWithoutRasterGhost() throws {
+        // 1.8 pt divider bar rendered at ~2.85x covers fractional top/bottom
+        // rows; its solid interior and antialiased boundary should still
+        // promote cleanly to DrawingML without leaving 1 px PNG slivers.
+        let ruleRect = CGRect(x: 12.2, y: 36.4, width: 135.6, height: 1.8)
+        let shape = WordShape(rect: ruleRect, fill: 0x366092, stroke: nil, lineWidth: 0)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(origin: .zero, size: size))
+            context.setFillColor(UIColor(red: 0x36 / 255.0, green: 0x60 / 255.0, blue: 0x92 / 255.0, alpha: 1).cgColor)
+            context.fill(ruleRect)
+            drawAmount(context)
+        }
+        let page = try PDFWordArtwork.compose(XCTUnwrap(image.cgImage), points: size, lines: [amount], shapes: [shape])
+        XCTAssertEqual(page.lines, [amount])
+        XCTAssertEqual(page.shapes, [shape])
+        XCTAssertTrue(page.graphics.isEmpty)
+    }
 }
 #endif

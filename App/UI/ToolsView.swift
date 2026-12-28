@@ -557,16 +557,22 @@ struct ToolIcon: View {
     var tile = false
     @ScaledMetric(relativeTo: .body) private var rowEdge: CGFloat = 32
     @ScaledMetric(relativeTo: .body) private var tileEdge: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var rowSymbol: CGFloat = 15.5
+    @ScaledMetric(relativeTo: .body) private var tileSymbol: CGFloat = 17
 
     private var edge: CGFloat {
         min(tile ? 48 : 42, tile ? tileEdge : rowEdge)
+    }
+
+    private var symbolSize: CGFloat {
+        min(tile ? 23 : 20, tile ? tileSymbol : rowSymbol)
     }
 
     var body: some View {
         let category = tool.category
         let corner: CGFloat = tile ? 10 : 9
         Image(systemName: tool.info.symbol)
-            .font(.system(size: tile ? 17 : 15.5, weight: .semibold))
+            .font(.system(size: symbolSize, weight: .semibold))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(tile ? Color.white : category.foregroundColor)
             .frame(width: edge, height: edge)
@@ -582,27 +588,27 @@ extension Tool {
     var category: ToolboxCategory {
         switch self {
         case .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites,
-             .copyRecent, .copyRename, .copyZip, .copyUnzip, .drive,
+             .copyRecent, .copyRename, .copyZip, .copyUnzip,
              .pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity:
             return .teal
+        case .drive, .cad:
+            return .cyan
         case .pdf, .pdfPages, .pdfSplit, .pdfCrop, .pdfCompress, .download:
             return .cobalt
-        case .table:
+        case .table, .readCodes:
             return .emerald
-        case .notes, .scan, .cards, .imageText, .readCodes, .pdfSearchable:
+        case .notes, .scan, .imageText, .pdfSearchable:
             return .amber
-        case .flows, .bluetooth, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
+        case .flows, .bluetooth, .optics, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
             return .indigo
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
         case .nfc:
-            return .indigo
+            return .teal
         #endif
         case .compression, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
             return .purple
-        case .conversion, .pdfDiff, .pdfPrivacy, .pdfRedact:
+        case .conversion, .cards, .pdfDiff, .pdfPrivacy, .pdfRedact:
             return .rose
-        case .cad, .optics:
-            return .cyan
         }
     }
 

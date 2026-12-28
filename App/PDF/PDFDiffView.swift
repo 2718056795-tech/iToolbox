@@ -33,9 +33,9 @@ struct PDFDiffView: View {
             if let report, job.first != nil, job.second != nil {
                 Section {
                     HStack(spacing: 8) {
-                        stat("新增", report.addedCount, .green)
+                        stat("新增", report.addedCount, .toolboxSuccess)
                         stat("删除", report.removedCount, .red)
-                        stat("修改", report.modifiedCount, .orange)
+                        stat("修改", report.modifiedCount, .toolboxWarning)
                     }
                     .accessibilityIdentifier("pdf-diff-summary")
                     Picker("范围", selection: $onlyChanges) {
@@ -92,12 +92,12 @@ struct PDFDiffView: View {
         VStack(alignment: .leading, spacing: 4) {
             switch hunk.kind {
             case .added:
-                Text(hunk.after).foregroundStyle(.green)
+                Text(hunk.after).foregroundStyle(Color.toolboxSuccess)
             case .removed:
                 Text(hunk.before).strikethrough().foregroundStyle(.red)
             case .modified:
                 Text(hunk.before).strikethrough().foregroundStyle(.red)
-                Text(hunk.after).foregroundStyle(.green)
+                Text(hunk.after).foregroundStyle(Color.toolboxSuccess)
             case .unchanged:
                 Text(hunk.before).foregroundStyle(.secondary)
             }

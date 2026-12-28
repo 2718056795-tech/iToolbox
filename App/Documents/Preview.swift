@@ -290,7 +290,7 @@ struct ResultPreview: View {
             }
             if product.earlierMiss {
                 Text(tr("前序压缩未达到当时的目标。", "An earlier compression step missed its own target."))
-                    .font(.footnote).foregroundStyle(.orange)
+                    .font(.footnote).foregroundStyle(Color.toolboxWarning)
                     .accessibilityIdentifier("result-earlier-miss")
             }
             if product.before > 0 {
@@ -305,7 +305,7 @@ struct ResultPreview: View {
                     }
                     if product.misses > 0 {
                         Label(targetWarning, systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(.orange)
+                            .font(.footnote).foregroundStyle(Color.toolboxWarning)
                             .accessibilityIdentifier("result-current-miss")
                     }
                     if let baseline = product.baseline, baseline != product.files.first {
@@ -426,12 +426,12 @@ private struct WordQualityCard: View {
                          "\(report.scannedPages) pages are images. Use OCR to edit them."),
                       systemImage: "text.viewfinder")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.toolboxWarning)
             }
             ForEach(report.overflowWarnings, id: \.self) { warning in
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.toolboxWarning)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

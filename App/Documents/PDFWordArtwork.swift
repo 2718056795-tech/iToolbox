@@ -565,9 +565,12 @@ enum PDFWordArtwork {
                     }
                 }
             }
-            guard matches * 10 >= region.x.count * region.y.count * 8 else { return false }
+            let interior = max(0, right - left) * max(0, bottom - top)
+            let solidEnough = matches * 10 >= region.x.count * region.y.count * 8
+                || (interior > 0 && matches >= interior)
+            guard solidEnough else { return false }
             for y in region.y {
-                for x in region.x where pixels[y * width + x].distance(to: ink) <= 8 { pixels[y * width + x] = paper }
+                for x in region.x { pixels[y * width + x] = paper }
             }
             return true
         }

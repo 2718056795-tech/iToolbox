@@ -194,10 +194,20 @@ enum PDFWordVectors {
             return rgb(gray, gray, gray)
         }
         if name == "DeviceCMYK", let color = cmyk(tokens, at: index) { return color }
-        if index >= 3, let r = Double(tokens[index - 3]), let g = Double(tokens[index - 2]), let b = Double(tokens[index - 1]) {
-            return rgb(r, g, b)
+        var values = [Double]()
+        var cursor = index - 1
+        while cursor >= 0 && values.count < 4, let value = Double(tokens[cursor]) {
+            values.append(value)
+            cursor -= 1
         }
-        return nil
+        values.reverse()
+        switch values.count {
+        case 1: return rgb(values[0], values[0], values[0])
+        case 3: return rgb(values[0], values[1], values[2])
+        case 4: return rgb((1 - values[0]) * (1 - values[3]), (1 - values[1]) * (1 - values[3]),
+                           (1 - values[2]) * (1 - values[3]))
+        default: return nil
+        }
     }
 
     private static func matrix(_ tokens: [String], at index: Int) -> CGAffineTransform? {

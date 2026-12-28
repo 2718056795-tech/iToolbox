@@ -75,7 +75,7 @@ struct HistorySection: View {
                 .contentShape(Rectangle())
             }
             if let warning = history.storageWarning {
-                Text(warning).foregroundStyle(.orange).font(.footnote)
+                Text(warning).foregroundStyle(Color.toolboxWarning).font(.footnote)
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 8)
@@ -163,7 +163,7 @@ private struct ChargeArchive: View {
     var body: some View {
         List {
             if let warning = history.storageWarning {
-                Text(warning).font(.footnote).foregroundStyle(.orange)
+                Text(warning).font(.footnote).foregroundStyle(Color.toolboxWarning)
             }
             Section {
                 if history.entries.isEmpty {
@@ -235,7 +235,7 @@ private struct SessionDetail: View {
             if let entry {
                 List {
                     if let warning = history.storageWarning {
-                        Text(warning).font(.footnote).foregroundStyle(.orange)
+                        Text(warning).font(.footnote).foregroundStyle(Color.toolboxWarning)
                     }
                     Section {
                         Text(entry.identity ?? "未识别品牌与型号")
@@ -318,7 +318,7 @@ private struct SessionEditor: View {
         NavigationStack {
             Form {
                 if let warning = history.storageWarning {
-                    Text(warning).font(.footnote).foregroundStyle(.orange)
+                    Text(warning).font(.footnote).foregroundStyle(Color.toolboxWarning)
                 }
                 Section {
                     TextField("充电头手动备注", text: $note)

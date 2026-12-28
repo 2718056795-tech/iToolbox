@@ -56,7 +56,8 @@ struct MediaConversionView: View {
             NavigationLink {
                 job.destination
             } label: {
-                Label(job.rawValue, systemImage: job.icon).foregroundStyle(.purple)
+                Label(job.rawValue, systemImage: job.icon)
+                    .foregroundStyle(ToolboxCategory.purple.foregroundColor)
             }
             .accessibilityIdentifier("media-" + job.rawValue)
         }
@@ -1074,7 +1075,7 @@ struct MediaSuccessLabel: View {
             Text(title).font(.subheadline.weight(.medium))
         } icon: {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(Color.toolboxSuccess)
                 .scaleEffect(motion && !revealed ? 0.75 : 1)
                 .opacity(motion && !revealed ? 0.5 : 1)
         }

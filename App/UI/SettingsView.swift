@@ -41,6 +41,11 @@ struct SettingsView: View {
                 DisplaySection(bridge: bridge)
                 #endif
                 Section("关于 iToolbox") {
+                    if let version = Self.versionLabel {
+                        LabeledContent("版本", value: version)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("settings-version")
+                    }
                     DisclosureGroup("隐私与数据处理") {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("充电和温度数据保留在本机。仅当你开启无线 U 盘时，应用才会在局域网内监听文件传输请求。")
@@ -90,6 +95,18 @@ struct SettingsView: View {
         let name: String
         let text: String
         var id: String { name }
+    }
+
+    private static var versionLabel: String? {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String
+        let build = info?["CFBundleVersion"] as? String
+        switch (short, build) {
+        case let (s?, b?) where !s.isEmpty && !b.isEmpty: return "\(s) (\(b))"
+        case let (s?, _) where !s.isEmpty: return s
+        case let (_, b?) where !b.isEmpty: return b
+        default: return nil
+        }
     }
 
     private static let licenses: [License] = [

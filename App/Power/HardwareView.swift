@@ -24,7 +24,7 @@ struct HardwareView: View {
             } label: {
                 HStack(spacing: 8) {
                     ResponsiveRow {
-                        Label("温度与功率对比", systemImage: "chart.xyaxis.line").foregroundStyle(.orange)
+                        Label("温度与功率对比", systemImage: "chart.xyaxis.line").foregroundStyle(Color.toolboxWarning)
                             .font(.subheadline.weight(.medium))
                         Spacer(minLength: 0)
                         if let chip = PhoneChip.name {

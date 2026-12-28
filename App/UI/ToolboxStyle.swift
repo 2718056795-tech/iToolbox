@@ -113,6 +113,8 @@ extension Color {
     static let toolboxTint = Color(uiColor: ToolboxPalette.tint)
     static let toolboxAction = Color(uiColor: ToolboxPalette.action)
     static let toolboxPower = Color(uiColor: ToolboxPalette.power)
+    static let toolboxWarning = ToolboxCategory.amber.foregroundColor
+    static let toolboxSuccess = ToolboxCategory.emerald.foregroundColor
     static let toolboxDetail = Color(uiColor: ToolboxPalette.detail)
     static let toolboxSurface = Color(uiColor: ToolboxPalette.surface)
     static let toolboxWell = Color(uiColor: ToolboxPalette.well)

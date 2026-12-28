@@ -1,8 +1,8 @@
-# iToolbox 第 61 版验收交接
+# iToolbox 第 62 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.42 (62)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
 
-## 本轮补充备注（信息架构、苹果风格多色视觉与 PDF 转 Word 描边字修复）
+## 第 62 版变更摘要（[复核说明](Docs/Build62.md) · [GitHub 125 项参考总目](Docs/GitHubReferences.md)）
 
 1. **「文件」与「工具」重新分类（消除交叉、均衡入口）**：
    - **文件页**聚焦文件资产与办公文档：
@@ -15,13 +15,14 @@
      - `附近设备`：`蓝牙扫描`、`NFC 标签`（硬件可用时显示）
      - `3D 与光学`：`3D 文件`、`光学文件`
    - 两页均支持 `.searchable`（含跨页兜底检索）与左上角「常用工具」星标菜单，所有一级入口与子工具均可长按置顶。
-2. **参照 `apple-style-ui-design` 调整视觉且保留多语义分类色**：
-   - 底栏「工具」图标改为 `wrench.and.screwdriver.fill`；卡片与图标采用同心圆角（外卡 `22pt`、磁贴图标 `10pt`、列表图标 `9pt`），图标尺寸随 Dynamic Type 缩放并设上限。
-   - 新增 8 组动态语义分类色（`ToolboxCategory`：钴蓝、海青、翠绿、暖琥珀、深靛蓝、紫罗兰、珊瑚粉红、光学青蓝），首屏焦点卡采用实心语义色白字图标与极轻顶部渐变微光，普通分组列表采用柔色浅底徽章与校准前景图标；`PaletteTests` 已补充 8 种外观组合下的对比度（≥ 4.5∶1）自动化校验。
-3. **修复 PDF 转 Word 遇到「局部裁剪 + 伪粗体描边 CJK 字符」时退化为整页图片的问题**：
-   - 根因：部分 iOS Quartz/印刷类双语 PDF 在含子集字体单元格裁剪（`re W n`）的同时，对 CJK 字符叠加了同色细描边轮廓（`0.2–0.31 pt` `S`）。原 `PDFWordClipProof` 生成的 `withoutText` 对照流仅用 `3 Tr` 隐藏 `Tj/TJ` 而保留了这些同色描边，导致小字号或细笔画字符在逐字墨迹差值检查中几乎无差值，整页回退为单张图片。
-   - 修复：`Core/PDFClipOperators.swift` 新增 `suppressGlyphOutlines` 选项，仅在 `withoutText` 对照流中将与附近已绘制正文**同色**且满足既有严格轮廓几何条件的细描边 `S/s` 转为 `n`（保留异色描边、直线、粗线与独立矢量图形，不削弱隐藏文字防护）；同步修复 `App/Documents/PDFWordVectors.swift` 分词器对转义括号与注释的处理。已补充 `PDFClipOperatorTests` 与 `WordClipVisibilityTests` 合成回归用例。
-   - **待在 macOS / 真机复核**：请通过 GitHub Actions CI 核查全部 5 组模拟器 UI 测试、文档专项与 Linux `swift test`，并在真机对照双语 PDF 导出 Word 确认图文可编辑性与视觉层级。
+2. **参照 `apple-style-ui-design` 调整视觉且保留多语义分类色与对比度合规**：
+   - 底栏「工具」图标改为 `wrench.and.screwdriver.fill`；卡片与图标采用同心圆角（外卡 `22pt`、磁贴图标 `10pt`、列表图标 `9pt`），图标框与符号字号均随 Dynamic Type 缩放并设上限。
+   - 新增 8 组动态语义分类色（`ToolboxCategory`：钴蓝、海青、翠绿、暖琥珀、深靛蓝、紫罗兰、珊瑚粉红、光学青蓝），并确保并排焦点卡与同组相邻入口不重复同色；`PaletteTests` 校验 8 种外观组合下全部 ≥ 4.5∶1。
+   - 统一替换本地副本快捷项、媒体转换、温度功率对比、历史与预览警示、PDF 差异对比中的低对比度原生色文本，改用校准后的 `toolboxWarning` / `toolboxSuccess` / `ToolboxCategory`；「设置 → 关于 iToolbox」新增版本号展示。
+3. **修复 PDF 转 Word 遇到「局部裁剪 + 伪粗体描边 CJK 字符」时退化为整页图片的问题，并增强矢量提取**：
+   - `Core/PDFClipOperators.swift` 新增 `suppressGlyphOutlines` 选项，仅在 `withoutText` 对照流中将与附近已绘制正文**同色**且满足既有严格轮廓几何条件的细描边 `S/s` 转为 `n`（保留异色描边、直线、粗线与独立矢量图形，不削弱隐藏文字防护）。
+   - `App/Documents/PDFWordVectors.swift` 修复分词器对转义括号/注释的处理，以及 `/Cs1`、`/Cs2` 命名色彩空间的单/三/四分量解析；`App/Documents/PDFWordArtwork.swift` 支持将亚像素边界的细实线（如 `1.8 pt` 蓝灰横线）提升为清晰 DrawingML 矢量并清除抗锯齿残边。已补充 `PDFClipOperatorTests`、`WordClipVisibilityTests` 与 `WordOcclusionTests` 合成回归用例。
+4. **开源与参考项目长期记忆**：完整归档 125 个关联 GitHub 仓库至 [Docs/GitHubReferences.md](Docs/GitHubReferences.md)。
 
 先读[第 61 版 Word 排版与表格打印复核](Docs/Build61.md)。图文混排请核对双语堆叠标签、不同字号的行位置和修改后的金额。Excel 重点检查金额末列、千位分组、跨页行和不同工作表的打印方向。普通导出及工作流都应保留数值、合并范围与编号。
 
