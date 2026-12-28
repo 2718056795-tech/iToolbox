@@ -39,7 +39,7 @@ final class FolderListingTests: XCTestCase {
     }
 
     @MainActor func testReadsRealFolderOnFirstPresentationAndKeepsOnlyEligibleFiles() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         for name in ["Code10.PNG", "Code2.png", "image.JpG", "test.PDF", "note.txt", ".hidden.png"] {
@@ -122,16 +122,37 @@ final class FolderListingTests: XCTestCase {
     }
 
     @MainActor func testCannotReadEmptyAndPopulatedDirectoriesHaveDifferentResults() async throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let listing = FolderListing(folder: FilteredFolder(url: root), format: .pdf)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let folder = FilteredFolder(url: root)
+        let listing = FolderListing(folder: folder, format: .pdf)
         try await eventually { listing.state == .failed }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         listing.retry()
         try await eventually { listing.state == .ready([]) }
-        let file = root.appending(path: "Page.PDF")
-        try Data([42]).write(to: file)
+        let file = root.appending(path: "Page.PDF", directoryHint: .notDirectory)
+        let payload = Data([42, 17, 23])
+        try payload.write(to: file, options: .withoutOverwriting)
         listing.retry()
-        try await eventually { listing.state == .ready([file]) }
+        // Foundation can return a URL relative to the enumerated directory.
+        // Wait for the read, then check the actual entry and its contents.
+        try await eventually { listing.state != .loading }
+        guard case .ready(let entries) = listing.state else {
+            return XCTFail("Unexpected result after populating the directory: \(listing.state)")
+        }
+        XCTAssertEqual(entries.map(\.lastPathComponent), ["Page.PDF"])
+        let entry = try XCTUnwrap(entries.first)
+        XCTAssertEqual(entry.resolvingSymlinksInPath().path, file.resolvingSymlinksInPath().path)
+        XCTAssertEqual(try OpenedImport.Version(at: entry), try OpenedImport.Version(at: file))
+        print("Folder listing URL equality: \(entry == file), relative entry: \(entry.baseURL != nil)")
+        let selection = await folder.check(entry)
+        let imports = await ImportItem.checked([selection], format: .pdf, in: folder)
+        XCTAssertEqual(imports.count, 1)
+        let item = try XCTUnwrap(imports.first)
+        let saved = try await item.copy(into: root)
+        XCTAssertEqual(saved.name, "Page.PDF")
+        XCTAssertNotEqual(saved.url.resolvingSymlinksInPath().path, file.resolvingSymlinksInPath().path)
+        XCTAssertEqual(try Data(contentsOf: saved.url), payload)
+        XCTAssertEqual(try Data(contentsOf: file), payload)
     }
 }
