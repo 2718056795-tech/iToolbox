@@ -6,9 +6,10 @@
 
 | 路径 | 操作与验收标准 | 对应证据 |
 | --- | --- | --- |
-| 笔记与转写 → 文件 | 单击 PDF、Word、文本，首次就应读到正文。另测主动取消后再选。系统未交付地址也要记一次失败，禁止用重选计入首次成功。 | FileImportTests、check-note-handoff.py 57 |
+| 笔记与转写 → 文件 | 单击 PDF、Word、文本，首次就应读到正文。单独验证取消再选、首次临时副本被同名文件替换、空文件和地址失效。系统未交付地址也要记一次失败，禁止用重选计入首次成功。 | FileImportTests、NoteImportCallbackTests、InPlaceImportVersionTests、check-note-handoff.py 57 |
 | 光学文件 | 核对 Zemax、CODE V 切换后按钮分别指明 ZMX、SEQ。选择匹配文件，核对实际读出的光学数据。 | FileImportTests |
-| PDF → Word → 图文混排 | 透明图标、分数页宽、中文及裁剪装饰应共存。表内八笔金额、负号、小数点和前导零可编辑。重印后仍为一页，清空金额不残留旧数字。 | WordClippedLedgerTests、check-rendered-word.py |
+| PDF → Word → 图文混排 | 透明图标、分数页宽、中文及裁剪装饰应共存。表内八笔金额、负号、小数点和前导零可编辑。改值后图像资源字节不变。重印后仍为一页，清空金额不残留旧数字。 | WordClippedLedgerTests、check-rendered-word.py |
+| 在非苹果设备打开图文 Word | 缺少 Helvetica Neue 或苹方时，提供无衬线字体族和 Arial、Microsoft YaHei 候选名称。无网络或字体文件依赖，实际替代字形由阅读器决定。 | WordLayoutTests、check-word.sh、check-rendered-word.py |
 | PDF 隐藏内容 | 页面坐标下逐字比较去裁剪对照件和去文字对照件，阻止恢复裁去、遮盖或缺乏独立可见笔画的文字。对照失败时用原页图像。仅在内存中构造对照件，保留原图形的裁剪。 | WordClipInkTests、WordClipVisibilityTests |
 | 链接下载 → 批量识字 | 改动笔记后阻止误滑返回，点返回能取消或放弃。撤回改动后可正常返回，保留下载选择。处理菜单可收起、展开。 | DownloadActionsTests |
 | 无线 U 盘、媒体 | 未另存接收件、活动会话和临时结果须确认清除，取消应保留。已保存的文件可重新选择或继续操作。 | FilteredImportTests、MediaOperationTests |

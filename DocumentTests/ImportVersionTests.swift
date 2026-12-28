@@ -64,20 +64,23 @@ final class InPlaceImportVersionTests: XCTestCase {
         }
     }
 
-    func testNotesInPlaceFailureSwitchesOnlyOnExplicitReopen() async throws {
+    func testNotesCopyFailureSwitchesOnlyOnExplicitReopen() async throws {
         let root = try directory()
         let output = try directory()
         let file = root.appendingPathComponent("note.txt")
         let bytes = Data("second choice".utf8)
         for state in ["missing", "empty", "disappeared"] {
             var picker = PickerTransfer()
-            XCTAssertFalse(picker.begin(.documents, folder: false))
+            let firstCopy = picker.begin(.documents, folder: false)
+            XCTAssertTrue(firstCopy, state)
+            XCTAssertFalse(ImportFormat.documents.showsOpenButton(
+                folder: false, multiple: false, singleTap: false, copying: firstCopy), state)
             if state != "missing" { try (state == "empty" ? Data() : bytes).write(to: file) }
             let selected = try XCTUnwrap(picker.capture([file], format: .documents).first)
             if state == "disappeared" { try FileManager.default.removeItem(at: file) }
             do {
                 _ = try await selected.copy(into: output)
-                XCTFail("Read a missing or empty in-place document")
+                XCTFail("Read a missing or empty document")
             } catch ImportFailure.empty {
                 XCTAssertEqual(state, "empty")
             } catch ImportFailure.unavailable {
@@ -86,13 +89,13 @@ final class InPlaceImportVersionTests: XCTestCase {
             XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
             try bytes.write(to: file)
             let copying = picker.begin(.documents, folder: false)
-            XCTAssertTrue(copying)
+            XCTAssertFalse(copying, state)
             XCTAssertTrue(ImportFormat.documents.showsOpenButton(
                 folder: false, multiple: false, singleTap: false, copying: copying))
             let retry = try XCTUnwrap(picker.capture([file], format: .documents).first)
             let result = try await retry.copy(into: output)
             XCTAssertEqual(try Data(contentsOf: result.url), bytes)
-            XCTAssertFalse(picker.begin(.documents, folder: false))
+            XCTAssertTrue(picker.begin(.documents, folder: false), state)
             try FileManager.default.removeItem(at: result.url)
             try FileManager.default.removeItem(at: file)
         }

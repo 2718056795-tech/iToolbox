@@ -65,7 +65,7 @@ jobs:
         (github.run_attempt == 1 && (matrix.suite == 'navigation' || matrix.suite == 'documents' ||
         contains(github.event.head_commit.message, '[ui-appearance]')))) &&
         'macos-26' || 'macos-15' }}
-    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || 60 }}
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || matrix.suite == 'documents' && 70 || 60 }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       # Publish each item at its final URL through NSFileCoordinator. Retain
@@ -83,7 +83,7 @@ jobs:
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
         # Includes cold boot, the Files picker and both document workspaces.
-        timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || 50 }}
+        timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || matrix.suite == 'documents' && 60 || 50 }}
         run: ./scripts/navigation.sh "${{ matrix.suite }}"
       - name: Inspect first selection and recovery separately
         if: ${{ !cancelled() && matrix.suite == 'imports' }}

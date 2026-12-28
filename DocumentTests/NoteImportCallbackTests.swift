@@ -1,6 +1,7 @@
 #if targetEnvironment(simulator)
 import Combine
 import Foundation
+import UIKit
 import XCTest
 @testable import iToolbox
 
@@ -65,7 +66,47 @@ final class NoteImportCallbackTests: XCTestCase {
     }
 
     @MainActor
-    func testLostScopedNoteWaitsForReopenAndUsesOnlyTheNewSelection() async throws {
+    func testFirstPDFCopySurvivesProviderRemovalAndSameNameReplacement() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            .appending(path: "Provider-Inbox")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let url = folder.appending(path: "Receipt.pdf")
+        func receipt(_ number: String) -> Data {
+            UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 450, height: 300)).pdfData { context in
+                context.beginPage()
+                ("Receipt \(number)" as NSString).draw(at: CGPoint(x: 36, y: 52), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 20), .foregroundColor: UIColor.black
+                ])
+            }
+        }
+        try receipt("31415").write(to: url)
+        let session = NotesSession()
+        var picker = PickerTransfer()
+        session.picking = .files
+        let request = session.importID
+        XCTAssertTrue(picker.begin(.documents, folder: false))
+        let selected = try XCTUnwrap(picker.capture([url], format: .documents).first)
+        session.picking = nil
+        // The provider is free to reclaim its temporary name when the delegate returns.
+        try FileManager.default.removeItem(at: url)
+        let later = receipt("92831")
+        try later.write(to: url)
+        let done = expectation(description: "The first selected PDF reached Notes")
+        let observation = session.$status.dropFirst().filter { $0.isEmpty }.prefix(1).sink { _ in done.fulfill() }
+        defer { observation.cancel() }
+        session.importFile(selected, request: request, reference: nil, locale: .current)
+        await fulfillment(of: [done], timeout: 15)
+        XCTAssertNil(session.importIssue)
+        XCTAssertFalse(session.busy)
+        XCTAssertTrue(session.draft.contains("31415"))
+        XCTAssertFalse(session.draft.contains("92831"))
+        XCTAssertEqual(try Data(contentsOf: url), later)
+        XCTAssertTrue(picker.begin(.documents, folder: false))
+    }
+
+    @MainActor
+    func testLostNoteWaitsForReopenAndUsesOnlyTheNewSelection() async throws {
         // Keep the first path out of tmp/Inbox so failure happens in the
         // worker, after the delegate and Notes have both retired the route.
         let root = URL.cachesDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -79,7 +120,10 @@ final class NoteImportCallbackTests: XCTestCase {
         for reopening in [false, true] {
             session.picking = .files
             let request = session.importID
-            XCTAssertEqual(picker.begin(.documents, folder: false), reopening)
+            let copying = picker.begin(.documents, folder: false)
+            XCTAssertEqual(copying, !reopening)
+            XCTAssertEqual(ImportFormat.documents.showsOpenButton(
+                folder: false, multiple: false, singleTap: false, copying: copying), reopening)
             let selected = try XCTUnwrap(picker.capture([url], format: .documents).first)
             session.picking = nil
             if !reopening { try FileManager.default.removeItem(at: url) }
@@ -102,7 +146,7 @@ final class NoteImportCallbackTests: XCTestCase {
         XCTAssertNil(session.importIssue)
         XCTAssertEqual(session.title, "Same")
         XCTAssertEqual(session.draft, "# Same\n\nnew body")
-        XCTAssertFalse(picker.begin(.documents, folder: false))
+        XCTAssertTrue(picker.begin(.documents, folder: false))
     }
 
     @MainActor

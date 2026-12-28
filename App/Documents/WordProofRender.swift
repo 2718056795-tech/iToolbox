@@ -5,7 +5,7 @@ import UIKit
 /// The system DOCX preview can reflow page anchors into a table. Render the
 /// actual export's XML, relationships and embedded pixels, never the input PDF.
 /// This protected scratch file is only for viewing. Save and Share use the DOCX.
-final class WordProofRender {
+final class WordProofRender: Sendable {
     let url: URL
 
     init(_ output: URL) throws {

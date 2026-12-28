@@ -108,7 +108,7 @@ final class MediaHandoffTests: XCTestCase {
     @MainActor
     func testPDFSnapshotStaysAvailableAcrossFormatChangesAndFailedReplacement() async throws {
         var source: MediaFolder? = try MediaFolder()
-        weak var retained = source
+        let retained = { [weak source] in source }
         let url = try XCTUnwrap(source).url.appending(path: "selection.pdf")
         let bounds = CGRect(x: 0, y: 0, width: 180, height: 120)
         try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { pdf in
@@ -121,7 +121,7 @@ final class MediaHandoffTests: XCTestCase {
         session.usePDFSnapshot([url], retainedBy: try XCTUnwrap(source))
         source = nil
         await session.work?.value
-        XCTAssertNotNil(retained)
+        XCTAssertNotNil(retained())
         XCTAssertEqual(session.inputs.map(\.url), [url])
         for format in [DocumentTool.png, .jpg, .long] {
             session.resetResults()
@@ -149,8 +149,10 @@ final class MediaHandoffTests: XCTestCase {
         session.resetResults()
         XCTAssertEqual(session.sourceIssue, issue)
         XCTAssertEqual(session.inputs.map(\.url), [url])
-        XCTAssertNotNil(retained)
+        XCTAssertNotNil(retained())
         XCTAssertEqual(try Data(contentsOf: url), original)
+        session.clearInputs()
+        XCTAssertNil(retained(), "A cleared selection must release the original snapshot")
     }
 
     @MainActor

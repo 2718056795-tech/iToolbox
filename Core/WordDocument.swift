@@ -10,6 +10,17 @@ enum WordDocument {
     private static let namespaces = """
         xmlns:w="\(word)" xmlns:r="\(office)" xmlns:wp="\(drawing)/wordprocessingDrawing" xmlns:a="\(drawing)/main" xmlns:pic="\(drawing)/picture"
         """
+    // Retain the iOS typefaces on Apple devices. The OOXML family and
+    // alternate names guide readers without them to sans-serif substitutes.
+    // Only names are included. The document embeds no fonts or external URLs.
+    private static let layoutFonts = """
+        <w:fonts xmlns:w="\(word)">
+        <w:font w:name="Helvetica Neue"><w:altName w:val="Arial"/><w:charset w:val="00"/>
+        <w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font>
+        <w:font w:name="PingFang SC"><w:altName w:val="Microsoft YaHei"/><w:charset w:val="86"/>
+        <w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font>
+        </w:fonts>
+        """
     static let xmlLimit = 8 * 1024 * 1024
     private static let pageWidth = 12_240 // twips
     private static let margin = 1_440
@@ -27,6 +38,7 @@ enum WordDocument {
         fileprivate var sizes: [CGSize] = []
         fileprivate var count = 0
         fileprivate var mixedSection: String?
+        fileprivate var usesLayoutFonts = false
         fileprivate var graphicCount = 0
         fileprivate var footerGraphicIDs = Set<Int>()
         fileprivate var drawingCount = 0
@@ -156,6 +168,7 @@ enum WordDocument {
             guard count == 0 || mixedSection != nil else { throw invalid }
             guard page.lines.count <= 16_384, page.graphics.count + page.shapes.count <= 4092 - graphicCount else { throw large }
             let layout = try WordLayout(page)
+            if !page.lines.isEmpty { usesLayoutFonts = true }
             quality.add(page, layout: layout)
             if let section = mixedSection {
                 text += spacer(20, section: section)
@@ -672,9 +685,15 @@ enum WordDocument {
                 \(body)</w:body></w:document>
                 """
             guard xml.utf8.count <= xmlLimit else { throw large }
-            var footerTypes = ""
+            var extraTypes = ""
+            if usesLayoutFonts {
+                try archive.add("word/fontTable.xml", layoutFonts)
+                extraTypes += """
+                    <Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>
+                    """
+            }
             for index in 0..<footerCount {
-                footerTypes += """
+                extraTypes += """
                     <Override PartName="/word/footer\(index + 1).xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
                     """
             }
@@ -687,7 +706,7 @@ enum WordDocument {
                 <Default Extension="png" ContentType="image/png"/>
                 <Default Extension="jpg" ContentType="image/jpeg"/>
                 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-                \(footerTypes)
+                \(extraTypes)
                 </Types>
                 """)
             try archive.add(
@@ -695,8 +714,13 @@ enum WordDocument {
                 """
                 <Relationships xmlns="\(rels)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="word/document.xml"/></Relationships>
                 """)
-            if !sizes.isEmpty || graphicCount > 0 || footerCount > 0 {
+            if usesLayoutFonts || !sizes.isEmpty || graphicCount > 0 || footerCount > 0 {
                 var links = "<Relationships xmlns=\"\(rels)\">"
+                if usesLayoutFonts {
+                    links += """
+                        <Relationship Id="rFonts" Type="\(office)/fontTable" Target="fontTable.xml"/>
+                        """
+                }
                 if !sizes.isEmpty || graphicCount > 0 {
                     for number in 1...(graphicCount > 0 ? graphicCount : count) where !footerGraphicIDs.contains(number) {
                         links += imageLink(number)

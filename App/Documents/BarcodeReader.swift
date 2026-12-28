@@ -1,4 +1,7 @@
 import CoreImage
+#if targetEnvironment(simulator)
+import CoreML
+#endif
 import PDFKit
 import SwiftUI
 import Vision
@@ -13,17 +16,27 @@ enum BarcodeReader {
     private static func requests() -> [VNDetectBarcodesRequest] {
         let standard = VNDetectBarcodesRequest()
         var requests = [standard]
-        if standard.revision != VNDetectBarcodesRequestRevision1,
-           VNDetectBarcodesRequest.supportedRevisions.contains(VNDetectBarcodesRequestRevision1) {
+        // Retain a fallback for CPU-only simulators without assuming the
+        // oldest Vision revision still ships in the installed SDK/runtime.
+        if let earliest = VNDetectBarcodesRequest.supportedRevisions.first, earliest != standard.revision {
             let compatible = VNDetectBarcodesRequest()
-            compatible.revision = VNDetectBarcodesRequestRevision1
+            compatible.revision = earliest
             requests.append(compatible)
         }
         #if targetEnvironment(simulator)
         // Virtualized simulators can only compile the detector for CPU. Start
-        // with revision 1 before attempting to load the newer detection model.
+        // with the oldest supported revision before trying the current one.
         requests.reverse()
-        for request in requests { request.usesCPUOnly = true }
+        for request in requests {
+            guard let stages = try? request.supportedComputeStageDevices else { continue }
+            for (stage, devices) in stages {
+                for device in devices {
+                    guard case .cpu = device else { continue }
+                    request.setComputeDevice(device, for: stage)
+                    break
+                }
+            }
+        }
         #endif
         return requests
     }

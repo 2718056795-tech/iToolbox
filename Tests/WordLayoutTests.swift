@@ -31,6 +31,31 @@ final class WordLayoutTests: XCTestCase {
         return String(decoding: bytes, as: UTF8.self)
     }
 
+    func testMixedPagesDeclareLocalSansFallbacksWithoutEmbeddingFonts() throws {
+        let url = try destination()
+        try WordDocument.write(to: url) { writer in
+            for value in ["Receipt 17.25", "编号 000201"] {
+                try writer.append(mixed: WordPage(points: portrait, lines: [line(value, 40, 80, 170)], graphics: []))
+            }
+        }
+        let bytes = try Data(contentsOf: url)
+        let body = try xml(bytes)
+        XCTAssertTrue(body.contains(#"w:ascii="Helvetica Neue""#))
+        XCTAssertTrue(body.contains(#"w:eastAsia="PingFang SC""#))
+        let rels = try xml(bytes, "word/_rels/document.xml.rels")
+        XCTAssertEqual(rels.components(separatedBy: #"Target="fontTable.xml""#).count, 2)
+        XCTAssertFalse(rels.contains("TargetMode"))
+        let types = try xml(bytes, "[Content_Types].xml")
+        XCTAssertTrue(types.contains(#"PartName="/word/fontTable.xml""#))
+        XCTAssertTrue(types.contains("wordprocessingml.fontTable+xml"))
+        let fonts = try xml(bytes, "word/fontTable.xml")
+        XCTAssertTrue(fonts.contains(#"<w:font w:name="Helvetica Neue"><w:altName w:val="Arial"/>"#))
+        XCTAssertTrue(fonts.contains(#"<w:font w:name="PingFang SC"><w:altName w:val="Microsoft YaHei"/>"#))
+        XCTAssertEqual(fonts.components(separatedBy: #"<w:family w:val="swiss"/>"#).count, 3)
+        XCTAssertFalse(fonts.contains("w:embed"))
+        XCTAssertEqual(try WordProof(bytes).pages.count, 2)
+    }
+
     func testIndependentArtworkAndPageSections() throws {
         let url = try destination()
         let banner = WordGraphic(png: blue, rect: CGRect(x: 0, y: 40, width: 612, height: 40))

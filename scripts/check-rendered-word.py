@@ -144,14 +144,33 @@ def verify_ledger(folder, proof):
 
 
 CLIPPED_VALUES = ["48.27", "-63.80", "301.54", "915.08", "-24.97", "76.31", "520.46", "609.13"]
+CLIPPED_EDITS = ["93.62", "-72.19", "102.93", "317.29", "-35.16", "23.46", "281.75", "460.32"]
 
 
 def clipped_ledger_inputs(proof, profile):
     source = proof / "clipped-ledger.docx"
+    with ZipFile(source) as archive:
+        fonts = ElementTree.fromstring(archive.read("word/fontTable.xml"))
+        w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        alternatives = {f.get(w + "name"): f.find(w + "altName").get(w + "val")
+                        for f in fonts.findall(w + "font")}
+        assert alternatives == {"Helvetica Neue": "Arial", "PingFang SC": "Microsoft YaHei"}
+        assert not any(name.startswith("word/fonts/") for name in archive.namelist())
+        images = {name: archive.read(name) for name in archive.namelist() if name.startswith("word/media/")}
+        assert images
     document = Document(source)
     table, = document.tables
     rows = [[c.text for c in row.cells] for row in table.rows]
     assert rows == [["ID", "AMOUNT"]] + [[f"{201+i:06d}", v] for i, v in enumerate(CLIPPED_VALUES)]
+    for row, value in zip(table.rows[1:], CLIPPED_EDITS):
+        runs = [run for paragraph in row.cells[1].paragraphs for run in paragraph.runs if run.text]
+        assert len(runs) == 1, "Keep the minus sign, decimal and amount together"
+        runs[0].text = value
+    edited = profile / "clipped-ledger-edited.docx"
+    document.save(edited)
+    assert [row.cells[1].text for row in Document(edited).tables[0].rows[1:]] == CLIPPED_EDITS
+    with ZipFile(edited) as archive:
+        assert all(archive.read(name) == data for name, data in images.items())
     for row in table.rows[1:]:
         for paragraph in row.cells[1].paragraphs:
             for run in paragraph.runs:
@@ -159,7 +178,7 @@ def clipped_ledger_inputs(proof, profile):
     cleared = profile / "clipped-ledger-cleared.docx"
     document.save(cleared)
     assert all(not row.cells[1].text for row in Document(cleared).tables[0].rows[1:])
-    return [source, cleared]
+    return [source, edited, cleared]
 
 
 def verify_clipped_ledger(folder, proof):
@@ -168,8 +187,8 @@ def verify_clipped_ledger(folder, proof):
         assert len(original) == 1 and not original.is_repaired
         reference = rgb(page)
         positions = [page.search_for(value)[0] for value in CLIPPED_VALUES]
-    for cleared in [False, True]:
-        name = "clipped-ledger-cleared" if cleared else "clipped-ledger"
+    for suffix, values in [("", CLIPPED_VALUES), ("-edited", CLIPPED_EDITS), ("-cleared", [""] * 8)]:
+        name = "clipped-ledger" + suffix
         with fitz.open(folder / (name + ".pdf")) as doc:
             assert len(doc) == 1 and not doc.is_repaired
             page = doc[0]
@@ -183,15 +202,16 @@ def verify_clipped_ledger(folder, proof):
                 assert np.max(abs(pixels[roi].mean((0, 1)) - reference[roi].mean((0, 1)))) < 30, "Logo"
             # The comparison stream contains this red rectangle. The original does not.
             assert pixels[1148:1190, 780:970].min() > 235, "Clipped drawing reappeared"
-            for i, (box, value) in enumerate(zip(positions, CLIPPED_VALUES)):
+            for i, (box, value) in enumerate(zip(positions, values)):
                 row = fitz.Rect(300, box.y0 - 6, 580, box.y1 + 6)
                 cells = "".join(page.get_text(clip=row).split())
-                assert cells == ("" if cleared else value), (name, i, cells)
-                assert text.count(value) == (0 if cleared else 1), (name, i)
-                if cleared:
+                assert cells == value, (name, i, cells)
+                assert text.count(CLIPPED_VALUES[i]) == int(not suffix), (name, i)
+                assert text.count(CLIPPED_EDITS[i]) == int(suffix == "-edited"), (name, i)
+                if not value:
                     x0, y0, x1, y1 = (row * fitz.Matrix(2, 2)).irect
                     assert pixels[y0:y1, x0:x1].min() > 235, (name, i, "residual ink")
-    print("PASS fractional A4, clipped decoration, CID glyph, logo and eight cleared amounts")
+    print("PASS fractional A4, clipped decoration, CID glyph, logo, eight edited and eight cleared amounts")
 
 
 def bilingual_inputs(proof, profile):
