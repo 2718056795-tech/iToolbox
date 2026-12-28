@@ -85,7 +85,8 @@ CONFIRMED_NOTES = {
     "NotesFromTextWithOpenAfterCancellingOpen": "04-Windows",
 }
 DIRECT_60 = {**DIRECT_58, **CONFIRMED_NOTES}
-DIRECT_BY_VERSION = {"53": DIRECT, "57": DIRECT, "58": DIRECT_58, "59": DIRECT_58, "60": DIRECT_60}
+DIRECT_BY_VERSION = {"53": DIRECT, "57": DIRECT, "58": DIRECT_58, "59": DIRECT_58,
+                     "60": DIRECT_60, "61": DIRECT_60}
 OTHERS = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
           "WirelessDrivePasteWithoutSystemPicker")
 
@@ -102,13 +103,14 @@ def picker_events(body, duration, events):
             if (datetime.combine(clock.date(), stamp) - clock) % timedelta(days=1) < span]
 
 
-def confirmed_sequence(name, body, actions):
+def note_sequence(name, body, actions, version):
     """Match each screenshot to this case and interleave it with the actual actions."""
     planned = name.endswith("AfterCancellingOpen")
-    screen = "HostedConfirmedNotes" if "ThroughHosted" in name else "ConfirmedNotes"
+    confirmed = name in CONFIRMED_NOTES
+    screen = ("Hosted" if "ThroughHosted" in name else "") + ("ConfirmedNotes" if confirmed else "Notes")
     if planned:
         screen += "-Reopen"
-    prefix = f"iToolbox-Files-{screen}-{CONFIRMED_NOTES[name]}-"
+    prefix = f"iToolbox-Files-{screen}-{DIRECT_BY_VERSION[version][name]}-"
     steps = []
     for shot in re.finditer(r"iToolbox-Files-[^'\n]*?-(ConfirmHint|BeforeCancel|OpenHint|Picker|Tapped|"
                             r"Selected|Imported)(?=['\s]|$)", body):
@@ -118,12 +120,19 @@ def confirmed_sequence(name, body, actions):
     for action, matches in actions.items():
         steps.extend((match.start(), action) for match in matches)
 
-    expected = ["ConfirmHint"]
+    expected = ["ConfirmHint"] if confirmed else []
     if planned:
         expected.extend(["BeforeCancel", "reopen"])
-        if any(step == "OpenHint" for _, step in steps):
+        # reopenPicker("cancel") checks the retry hint for both Notes modes.
+        # Historical v60 logs allowed this attachment to be absent.
+        if version == "61" or any(step == "OpenHint" for _, step in steps):
             expected.append("OpenHint")
-    expected.extend(["Picker", "selection", "tap", "Tapped", "Selected"])
+    expected.extend(["Picker", "selection", "tap"])
+    if confirmed:
+        expected.extend(["Tapped", "Selected"])
+    elif any(step == "Selected" for _, step in steps):
+        # The original tap-mode cancellation path does not capture Tapped.
+        expected.append("Selected")
     # Some XCTest logs omit the localized system button label altogether.
     if actions["open"]:
         expected.append("open")
@@ -194,9 +203,12 @@ def audit_direct(name, body, flow, version):
         if (len(previews) != 1 or len(imported) != 1 or previews[0].start() <= imported[0].start()
                 or len(taps) != 1):
             problems.append("word-preview")
-    if confirmed and not confirmed_sequence(name, body, {
-            "reopen": attempts, "selection": selections, "tap": taps, "open": opens, "result": results}):
-        problems.append("confirmation-order")
+    if confirmed or (version == "61" and planned and name.startswith("Notes")):
+        actions = {"reopen": attempts, "selection": selections, "tap": taps, "open": opens, "result": results}
+        if not note_sequence(name, body, actions, version):
+            problems.append("confirmation-order")
+    elif version == "61" and re.search(r"iToolbox-Files-[^'\n]*-OpenHint\b", body):
+        problems.append("unexpected-open-hint")
     # XCTest checks decoded content after Imported. Diagnostics are optional,
     # but a traced v60 confirmation must prove the mode as well as delivery.
     if flow:
@@ -231,6 +243,8 @@ def current(log, version):
     events = [(time.fromisoformat(stamp), event)
               for stamp, event in re.findall(r"(\d\d:\d\d:\d\d(?:\.\d+)?) ITB_PICKER ([a-z-]+)", log)]
     first = recovered = other = failed = callback_issues = 0
+    retry_cases = 0
+    retry_imported = {"passed": 0, "failed": 0}
     counts = {}
     direct = DIRECT_BY_VERSION[version]
     has_diagnostics = re.search(r"\bITB_PICKER [a-z-]+", log) is not None
@@ -255,6 +269,13 @@ def current(log, version):
         callback_issues += "callback" in problems
         for reason in retries:
             counts[reason] = counts.get(reason, 0) + 1
+        # Imported follows the result counters but precedes content checks and
+        # the first-selection assertion. Count the UI milestone once per case
+        # independently of the XCTest verdict and never grant first-try credit.
+        if version == "61" and retries:
+            retry_cases += 1
+            if status in retry_imported and not {"selection", "result", "import"}.intersection(problems):
+                retry_imported[status] += 1
         if status != "passed" or problems:
             failed += 1
             print(name, "CHECK", status, *retries, *problems)
@@ -266,6 +287,11 @@ def current(log, version):
             print(name, "FIRST")
     print(f"Direct first selection {first}/{len(direct)}, recovered {recovered}, folder or paste {other}/{len(OTHERS)}")
     print("Direct failed or inconclusive", failed, "callback issues", callback_issues, "retry evidence by case", counts)
+    if version == "61":
+        reached = sum(retry_imported.values())
+        print(f"Retry cases {retry_cases}, reached Imported {reached} "
+              f"(XCTest passed {retry_imported['passed']}, failed {retry_imported['failed']}), "
+              f"unverified {retry_cases - reached}")
     return first == len(direct) and other == len(OTHERS)
 
 

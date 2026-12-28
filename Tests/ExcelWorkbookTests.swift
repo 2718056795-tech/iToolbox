@@ -40,6 +40,63 @@ final class ExcelWorkbookTests: XCTestCase {
         XCTAssertTrue(try sheet(grid).contains("已校正"))
     }
 
+    func testPrintLayoutUsesFinalWidthsForEachSheetAndKeepsLongTablesPaginated() throws {
+        let title = ExtractedTable.Cell(rows: 0...0, columns: 0...4, text: "Ledger")
+        let narrow = ExtractedTable(page: 1, number: 1, estimated: false,
+                                   rows: Array(repeating: ["000023", "29.50"], count: 500))
+        let wide = ExtractedTable(page: 2, number: 1, estimated: false, rows: [
+            ["Ledger", "", "", "", ""],
+            ["000023", "Quarterly statement", "2026-01-10", "Unsettled transactions online store", "$12,000.40"]
+        ], merged: [title])
+        let archive = try Data(contentsOf: ExcelWorkbook.write([narrow, wide, narrow], into: directory(),
+                                                               calculateFormattedNumbers: true))
+        let one = try part(archive, "xl/worksheets/sheet1.xml")
+        let two = try part(archive, "xl/worksheets/sheet2.xml")
+        XCTAssertTrue(one.contains(#"<dimension ref="A1:B500"/>"#))
+        XCTAssertTrue(one.contains(#"<pageSetup paperSize="9" fitToWidth="1" fitToHeight="0" orientation="portrait"/>"#))
+        XCTAssertTrue(two.contains(#"<pageSetup paperSize="9" fitToWidth="1" fitToHeight="0" orientation="landscape"/>"#))
+        XCTAssertTrue(two.contains(#"<mergeCell ref="A1:E1"/>"#))
+        XCTAssertTrue(two.contains(#"t="n"><v>12000.40</v>"#))
+        for xml in [one, two] {
+            XCTAssertTrue(xml.contains(#"<pageSetUpPr fitToPage="1"/>"#))
+            XCTAssertLessThan(try XCTUnwrap(xml.range(of: "</sheetData>")?.upperBound),
+                              try XCTUnwrap(xml.range(of: "<pageMargins ")?.lowerBound))
+        }
+        XCTAssertEqual(one, try part(archive, "xl/worksheets/sheet3.xml"))
+    }
+
+    func testPrintThresholdsUseFinalCurrencyWidthsAt90And160() throws {
+        // The short columns each use 12 digits. Numeric currency adds one
+        // digit to the last column, moving the totals from 90/160 to 91/161.
+        let orientation = ExtractedTable(page: 1, number: 1, estimated: false,
+                                         rows: [Array(repeating: "Cell", count: 6) + ["$123456789012.34"]])
+        let pagination = ExtractedTable(page: 2, number: 1, estimated: false,
+                                        rows: [Array(repeating: "Cell", count: 12) + ["$1234567890.12"]])
+        for numeric in [false, true] {
+            let url = try ExcelWorkbook.write([orientation, pagination], into: directory(),
+                                              calculateFormattedNumbers: numeric)
+            let archive = try Data(contentsOf: url)
+            let first = try part(archive, "xl/worksheets/sheet1.xml")
+            let second = try part(archive, "xl/worksheets/sheet2.xml")
+            let direction = numeric ? "landscape" : "portrait"
+            let across = numeric ? 2 : 1
+            XCTAssertTrue(first.contains(#"<col min="7" max="7" width="\#(numeric ? 19 : 18)""#))
+            XCTAssertTrue(second.contains(#"<col min="13" max="13" width="\#(numeric ? 17 : 16)""#))
+            XCTAssertTrue(first.contains(#"fitToWidth="1" fitToHeight="0" orientation="\#(direction)""#))
+            XCTAssertTrue(second.contains(#"fitToWidth="\#(across)" fitToHeight="0" orientation="landscape""#))
+        }
+    }
+
+    func testPrintWidthDoesNotForceVeryWideSheetsOntoOnePage() throws {
+        let row = Array(repeating: "Cell", count: 64)
+        let table = ExtractedTable(page: 1, number: 1, estimated: false, rows: [row])
+        let archive = try Data(contentsOf: ExcelWorkbook.write([table], into: directory()))
+        let sheet = try part(archive, "xl/worksheets/sheet1.xml")
+        XCTAssertTrue(sheet.contains(#"fitToWidth="5" fitToHeight="0" orientation="landscape""#))
+        XCTAssertTrue(sheet.contains(#"ref="A1:BL1""#))
+        XCTAssertTrue(sheet.contains(#"r="BL1""#))
+    }
+
     func testSheetOrderReferencesAndEdits() throws {
         var row = Array(repeating: "", count: 64)
         row[0] = "咖啡 ☕️"
@@ -94,12 +151,42 @@ final class ExcelWorkbookTests: XCTestCase {
         XCTAssertEqual(table.rows.map { $0[1] }, values)
         XCTAssertTrue(table.readings.isEmpty)
         let url = try ExcelWorkbook.write([table], into: directory())
-        let xml = try part(Data(contentsOf: url), "xl/worksheets/sheet1.xml")
+        let archive = try Data(contentsOf: url)
+        let xml = try part(archive, "xl/worksheets/sheet1.xml")
+        let styles = try part(archive, "xl/styles.xml")
+        XCTAssertTrue(styles.contains(##"<numFmt numFmtId="178" formatCode="#,##0.00"/>"##))
+        XCTAssertTrue(styles.contains(#"<cellXfs count="16">"#))
         for (i, value) in expected.enumerated() {
-            XCTAssertTrue(xml.contains(#"<c r="B\#(i+1)" s="2" t="n"><v>\#(value)</v></c>"#), value)
+            let style = values[i].contains(",") ? 15 : 2
+            XCTAssertTrue(xml.contains(#"<c r="B\#(i+1)" s="\#(style)" t="n"><v>\#(value)</v></c>"#), value)
         }
         XCTAssertEqual(String(decoding: table.csv(), as: UTF8.self),
                        "\u{feff}" + expected.map { "\"\",\"\($0)\"\r\n" }.joined())
+    }
+
+    func testGroupedNumbersShareFormatsAcrossSheetsWithoutChangingCurrencyOrOtherNumericStyles() throws {
+        let a = ExtractedTable(page: 1, number: 1, estimated: false,
+                               rows: [["€1,234.50", "1,234.50", "1,234.500", "-1,234.5", "12.5%"]])
+        let b = ExtractedTable(page: 2, number: 1, estimated: false,
+                               rows: [["-7,800.40", "7800.40", "7,800.400", "1.0E+2", "1,024"]])
+        let archive = try Data(contentsOf: ExcelWorkbook.write([a, b], into: directory(),
+                                                               calculateFormattedNumbers: true))
+        let styles = try part(archive, "xl/styles.xml")
+        XCTAssertTrue(styles.contains(#"<cellXfs count="49">"#))
+        for code in ["#,##0.00", "#,##0.000", "#,##0.0"] {
+            XCTAssertEqual(styles.components(separatedBy: "formatCode=\"\(code)\"").count, 2)
+        }
+        let first = try part(archive, "xl/worksheets/sheet1.xml")
+        let next = try part(archive, "xl/worksheets/sheet2.xml")
+        XCTAssertTrue(first.contains(#"s="45" t="n"><v>1234.50</v>"#))
+        XCTAssertTrue(first.contains(#"s="46" t="n"><v>1234.50</v>"#))
+        XCTAssertTrue(first.contains(#"s="48" t="n"><v>-1234.5</v>"#))
+        XCTAssertTrue(first.contains(#"s="16" t="n"><v>12.5E-2</v>"#))
+        XCTAssertTrue(next.contains(#"s="46" t="n"><v>-7800.40</v>"#))
+        XCTAssertTrue(next.contains(#"s="2" t="n"><v>7800.40</v>"#))
+        XCTAssertTrue(next.contains(#"s="47" t="n"><v>7800.400</v>"#))
+        XCTAssertTrue(next.contains(#"s="31" t="n"><v>1.0E+2</v>"#))
+        XCTAssertTrue(next.contains(">1,024</t>"))
     }
 
     func testMalformedGroupsExcessPrecisionAndFormulaSuffixesAreNeverRewrittenAsNumbers() throws {

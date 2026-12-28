@@ -244,6 +244,8 @@ def recognition_spreadsheet_and_csv():
     assert rows("reviewed.csv") == expected
     wb = openpyxl.load_workbook(root/"reviewed.xlsx")
     sheet = wb.active
+    assert sheet.sheet_properties.pageSetUpPr.fitToPage
+    assert int(sheet.page_setup.paperSize) == 9 and sheet.page_setup.orientation == "portrait"
     assert sheet.max_row == 7 and sheet.max_column == 3
     for n, row in enumerate(sheet.values):
         assert row[0] == expected[n][0]
@@ -253,6 +255,14 @@ def recognition_spreadsheet_and_csv():
     stream = BytesIO()
     wb.save(stream)
     assert openpyxl.load_workbook(stream).active["A2"].value == "updated"
+
+    narrow, wide = openpyxl.load_workbook(root/"print-layout.xlsx").worksheets
+    assert narrow["B1"].value == "00031" and wide["A2"].value == "000023"
+    for tab, orientation in [(narrow, "portrait"), (wide, "landscape")]:
+        assert tab.sheet_properties.pageSetUpPr.fitToPage and tab.page_setup.orientation == orientation
+        assert int(tab.page_setup.paperSize) == 9 and tab.page_setup.fitToWidth == 1 and tab.page_setup.fitToHeight == 0
+    assert wide["E2"].value == -1721.25 and wide["E2"].number_format == "#,##0.00"
+    assert wide["E3"].value == 1234.50 and wide["E3"].number_format == '"$"#,##0.00;-"$"#,##0.00'
 
 
 @check

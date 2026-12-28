@@ -255,6 +255,116 @@ final class WordLayoutTests: XCTestCase {
         }
     }
 
+    func testStackedValueAfterTableHeaderOrSpanningTitleKeepsBothRows() throws {
+        let captions = [line("金额", 30, 100), line("010.80", 395, 105), line("Amount", 30, 114)]
+        let headers = [[line("Item", 30, 80), line("Value", 395, 80)], [line("Summary", 260, 80, 92)]]
+        for header in headers {
+            let source = WordPage(points: portrait, lines: header + captions + [line("Next", 30, 158)], graphics: [])
+            let layout = try WordLayout(source)
+            XCTAssertNotNil(layout.stackedValue(at: 1))
+            if header.count == 2 { XCTAssertEqual(layout.table(at: 0).end, 1) }
+
+            let url = try destination()
+            let report = try WordDocument.write(to: url, cumulative: WordQualityReport()) {
+                try $0.append(mixed: source)
+            }
+            let bytes = try Data(contentsOf: url)
+            let body = try xml(bytes)
+            XCTAssertEqual(body.components(separatedBy: "<w:tbl>").count - 1, report.tables)
+            XCTAssertEqual(body.components(separatedBy: #"<w:vMerge w:val="restart"/>"#).count - 1, 1)
+            XCTAssertEqual(body.components(separatedBy: #"<w:vMerge w:val="continue"/>"#).count - 1, 1)
+            let pages = try WordProof(bytes).pages
+            XCTAssertEqual(pages.count, 1)
+            let lines = try XCTUnwrap(pages.first).lines
+            XCTAssertEqual(lines.flatMap(\.runs).map(\.text), source.lines.map(\.text))
+            for (text, center) in [("金额", 107), ("Amount", 121), ("Next", 165)] {
+                let row = try XCTUnwrap(lines.first { $0.runs.first?.text == text })
+                XCTAssertEqual(row.y + row.height / 2, CGFloat(center), accuracy: 0.1, text)
+                XCTAssertEqual(row.runs.first?.size, 12)
+            }
+        }
+    }
+
+    private func captions(_ offset: CGFloat) -> [WordLine] {
+        [WordLine(text: "金额", rect: CGRect(x: 30, y: 100 + offset, width: 36, height: 12),
+                  fontSize: 12, bold: false, color: 0),
+         WordLine(text: "Amount", rect: CGRect(x: 30, y: 112 + offset, width: 40, height: 10),
+                  fontSize: 9, bold: false, color: 0),
+         WordLine(text: "010.80", rect: CGRect(x: 395, y: 108 + offset, width: 36, height: 10),
+                  fontSize: 9, bold: false, color: 0)]
+    }
+
+    func testStackedValueBorrowsOnlyUnusedSpaceBeforeNextRowOrFooter() throws {
+        let next = line("Next", 30, 140)
+        let source = WordPage(points: portrait, lines: captions(0) + [next], graphics: [])
+        let layout = try WordLayout(source)
+        let tight = try WordLayout(WordPage(points: portrait, lines: captions(0) + [line("Next", 30, 121)], graphics: []))
+        XCTAssertNil(tight.stackedValue(at: 0))
+        let footer = try WordLayout(WordPage(points: portrait, lines: captions(638) + [line("Foot", 30, 768)], graphics: []))
+        XCTAssertEqual(footer.footerRows.first?.first?.text, "Foot")
+        XCTAssertNil(footer.stackedValue(at: 0))
+        let rule = WordShape(rect: CGRect(x: 30, y: 122.6, width: 440, height: 0.4),
+                             fill: 0x445566, stroke: nil, lineWidth: 0)
+        let ruled = try WordLayout(WordPage(points: portrait, lines: source.lines, graphics: [], shapes: [rule]))
+        XCTAssertNil(ruled.stackedValue(at: 0))
+
+        let adjacent = try WordLayout(WordPage(points: portrait, lines: captions(0) + captions(24), graphics: []))
+        let first = try XCTUnwrap(adjacent.stackedValue(at: 0))
+        let second = try XCTUnwrap(adjacent.stackedValue(at: first.end))
+        XCTAssertGreaterThanOrEqual(first.height, 24 * 20)
+        XCTAssertLessThanOrEqual(first.top + first.height, second.top)
+        let crowded = try WordLayout(WordPage(points: portrait, lines: captions(0) + captions(23.8), graphics: []))
+        XCTAssertNotNil(crowded.stackedValue(at: 2))
+        XCTAssertNil(crowded.stackedValue(at: 0))
+
+        let pair = try XCTUnwrap(layout.stackedValue(at: 0))
+        XCTAssertGreaterThanOrEqual(pair.height, 24 * 20)
+        XCTAssertLessThanOrEqual(pair.top + pair.height, layout.rows[pair.end].top)
+        let url = try destination()
+        try WordDocument.write(to: url) { try $0.append(mixed: source) }
+        let proof = try WordProof(Data(contentsOf: url))
+        XCTAssertEqual(proof.pages.count, 1)
+        let rows = try XCTUnwrap(proof.pages.first).lines
+        XCTAssertEqual(rows.flatMap(\.runs).map(\.text), ["金额", "010.80", "Amount", "Next"])
+        XCTAssertEqual(rows.flatMap(\.runs).map(\.size), [12, 9, 9, 12])
+        let following = try XCTUnwrap(rows.last)
+        XCTAssertEqual(following.y + following.height / 2, next.rect.midY, accuracy: 0.03)
+    }
+
+    func testStackedValueNearFooterKeepsPictureAndNextSectionIndependent() throws {
+        let logo = WordGraphic(png: blue, rect: CGRect(x: 36, y: 40, width: 30, height: 30))
+        let first = WordPage(points: portrait, lines: captions(637) + [line("Foot", 30, 768)], graphics: [logo])
+        let layout = try WordLayout(first)
+        let pair = try XCTUnwrap(layout.stackedValue(at: 0))
+        XCTAssertLessThanOrEqual(pair.top + pair.height, layout.height - layout.bottomMargin - 60)
+        let url = try destination()
+        let report = try WordDocument.write(to: url, cumulative: WordQualityReport()) {
+            try $0.append(mixed: first)
+            try $0.append(mixed: WordPage(points: portrait, lines: [line("002.01", 395, 80)], graphics: []))
+        }
+        XCTAssertEqual(report.editableParagraphs, 4)
+        XCTAssertEqual(report.tables, 1)
+        XCTAssertTrue(report.overflowWarnings.isEmpty)
+        let bytes = try Data(contentsOf: url)
+        let proof = try WordProof(bytes)
+        XCTAssertEqual(proof.pages.count, 2)
+        let page = try XCTUnwrap(proof.pages.first)
+        XCTAssertEqual(page.drawings.map(\.frame), [logo.rect])
+        XCTAssertEqual(try proof.picture(XCTUnwrap(page.drawings.first?.part)), blue)
+        XCTAssertEqual(page.lines.flatMap(\.runs).map(\.text), ["金额", "010.80", "Amount", "Foot"])
+        let amount = try XCTUnwrap(page.lines.first { $0.runs.first?.text == "010.80" })
+        XCTAssertEqual(amount.y + amount.height / 2, 748.5, accuracy: 0.03)
+        let next = try XCTUnwrap(proof.pages.last)
+        XCTAssertTrue(next.drawings.isEmpty)
+        // An explicit empty footer prevents inheritance from the first section.
+        XCTAssertEqual(page.footer, "footer1.xml")
+        XCTAssertEqual(next.footer, "footer2.xml")
+        let empty = try xml(bytes, "word/footer2.xml")
+        XCTAssertFalse(empty.contains("<w:t "))
+        XCTAssertFalse(empty.contains("<w:drawing>"))
+        XCTAssertEqual(next.lines.flatMap(\.runs).map(\.text), ["002.01"])
+    }
+
     func testBilingualLabelsKeepReadableSizeAmountsAndFooter() throws {
         let url = try destination()
         func fragment(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, size: CGFloat) -> WordLine {
@@ -295,6 +405,12 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertTrue(doc.contains(#"<w:vMerge w:val="restart"/>"#))
         XCTAssertTrue(doc.contains(#"<w:vMerge w:val="continue"/>"#))
         XCTAssertTrue(doc.contains(#"<w:vAlign w:val="center"/>"#))
+        let proof = try WordProof(Data(contentsOf: url))
+        let lines = try XCTUnwrap(proof.pages.first).lines
+        let amount = try XCTUnwrap(lines.first { $0.runs.first?.text == "1,250.00" })
+        XCTAssertEqual(amount.y + amount.height / 2, 110, accuracy: 0.025)
+        let next = try XCTUnwrap(lines.first { $0.runs.first?.text == "00125" })
+        XCTAssertEqual(next.y + next.height / 2, 146, accuracy: 0.025)
         XCTAssertEqual(doc.components(separatedBy: #"<w:sz w:val="16"/>"#).count, 3)
         XCTAssertFalse(doc.contains(#"<w:sz w:val="12"/>"#))
         XCTAssertFalse(doc.contains(#"<w:sz w:val="15"/>"#))
@@ -309,6 +425,39 @@ final class WordLayoutTests: XCTestCase {
             .sharesBand(with: fragment("1,250.00", x: 500, y: 101, width: 62, height: 12, size: 10)))
         XCTAssertFalse(fragment("金额", x: 40, y: 100, width: 36, height: 10, size: 8)
             .sharesBand(with: fragment("Amount", x: 40, y: 110, width: 52, height: 10, size: 8)))
+    }
+
+    func testOffsetCellsStayEditableAndReclaimSpaceWithoutMovingTheFollowingLine() throws {
+        // Two staggered rows. The taller line initially competes with the
+        // labels below. A free gap above can absorb the difference.
+        let page = WordPage(points: portrait, lines: [
+            line("Title", 30, 20),
+            line("Ref", 32, 99), line("Value", 210, 103),
+            line("Name", 32, 112), line("12.25", 210, 112),
+            line("End", 30, 170)
+        ], graphics: [])
+        let layout = try WordLayout(page)
+        XCTAssertEqual(layout.rows.count, 4)
+        guard layout.rows.count == 4 else { return }
+        let row = layout.rows[1]
+        XCTAssertEqual(row.cells.count, 2)
+        XCTAssertGreaterThanOrEqual(row.height, 12 * 20)
+        XCTAssertGreaterThanOrEqual(row.top, layout.rows[0].top + layout.rows[0].height)
+        XCTAssertLessThanOrEqual(row.top + row.height, layout.rows[2].top)
+        let url = try destination()
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let proof = try WordProof(Data(contentsOf: url))
+        let lines = try XCTUnwrap(proof.pages.first).lines
+        func result(_ text: String) throws -> WordProof.Line {
+            try XCTUnwrap(lines.first { $0.runs.first?.text == text })
+        }
+        let left = try result("Ref"), right = try result("Value")
+        XCTAssertEqual(left.y, right.y)
+        XCTAssertLessThan(left.height, right.height)
+        XCTAssertEqual(left.runs.first?.size, 12)
+        XCTAssertEqual(right.runs.first?.size, 12)
+        let end = try result("End")
+        XCTAssertEqual(end.y + end.height / 2, 177, accuracy: 0.05)
     }
 
     func testSameRowJitterStillGroupsTableHeaders() throws {

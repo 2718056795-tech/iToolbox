@@ -133,6 +133,25 @@
                 XCTAssertTrue(page.string?.uppercased().contains(label) == true)
             }
         }
+        func testWorkbookKeepsTheLastColumnAndGroupingInThePrintLayout() async throws {
+            let summary = ExtractedTable(page: 1, number: 1, estimated: false, rows: [["Entry", "00031"]])
+            let detail = ExtractedTable(page: 2, number: 1, estimated: false, rows: [
+                ["Section", "Quarterly statement", "Reference", "Unsettled transactions online store", "Total"],
+                ["000023", "Refund", "Q4", "Adjusted", "-1,721.25"],
+                ["000024", "Goods", "Q4", "Cleared", "$1,234.50"]
+            ])
+            let tables = [summary, detail]
+            let direct = try await TableReader().export(tables, as: .excel, into: stage(), calculateFormattedNumbers: true)
+            let flow = try await Composer.workbook(tables, .excel, stage(), calculateFormattedNumbers: true)
+            let file = try XCTUnwrap(direct.first)
+            let workflow = try XCTUnwrap(flow.files.first)
+            let a = try Data(contentsOf: file), b = try Data(contentsOf: workflow)
+            for name in ["xl/styles.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"] {
+                XCTAssertEqual(try OfficeText.archiveMember(a, name: name), try OfficeText.archiveMember(b, name: name))
+            }
+            try keep(file, "print-layout.xlsx")
+        }
+
         #if DEBUG
         func testVisionTablesAndCorrection() async throws {
             let folder = try stage()

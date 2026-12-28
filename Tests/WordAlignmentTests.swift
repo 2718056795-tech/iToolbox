@@ -216,6 +216,44 @@ final class WordAlignmentTests: XCTestCase {
         XCTAssertFalse(try xml(data, "document.xml").contains("69.12"))
     }
 
+    func testMixedSizeBodyRowPreservesAmountAndBaseline() throws {
+        let amount = AlignmentPages.line("69.12", 460, 300, 60, 24)
+        let page = WordPage(points: AlignmentPages.a4, lines: [
+            AlignmentPages.line("Grand", 40, 300, 25, 8),
+            AlignmentPages.line("Total", 80, 300, 20, 8), amount
+        ], graphics: [])
+        let layout = try WordLayout(page)
+        XCTAssertEqual(layout.rows.count, 1)
+        let row = try XCTUnwrap(layout.rows.first)
+        XCTAssertEqual(row.cells.count, 3)
+        XCTAssertEqual(row.top + row.height / 2, Int((amount.rect.midY * 20).rounded()))
+        XCTAssertGreaterThanOrEqual(row.height, 24 * 20)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".docx")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try WordDocument.write(to: url) { try $0.append(mixed: page) }
+        let proof = try WordProof(Data(contentsOf: url))
+        let lines = try XCTUnwrap(proof.pages.first).lines
+        XCTAssertEqual(lines.flatMap(\.runs).map(\.text), ["Grand", "Total", "69.12"])
+        XCTAssertEqual(lines.flatMap(\.runs).map(\.size), [8, 8, 24])
+        XCTAssertEqual(Set(lines.map(\.y)).count, 1)
+    }
+
+    func testMixedSizeBodyFallbackRejectsStackedLabelsDifferentBaselinesAndShortDots() throws {
+        let amount = AlignmentPages.line("69.12", 460, 300, 60, 24)
+        let label = AlignmentPages.line("Total", 40, 300, 25, 8)
+        let dot = WordLine(text: ".", rect: CGRect(x: 100, y: 300, width: 2, height: 2),
+                           fontSize: 8, bold: false, color: 0)
+        for others in [[AlignmentPages.line("Same", 460, 300, 25, 8)],
+                       [AlignmentPages.line("Top", 40, 296, 25, 8), label],
+                       [AlignmentPages.line("Below", 40, 303, 25, 8)], [dot]] {
+            let page = WordPage(points: AlignmentPages.a4, lines: others + [amount], graphics: [])
+            let layout = try WordLayout(page)
+            XCTAssertEqual(layout.rows.count, 2, others.map(\.text).joined())
+            XCTAssertEqual(layout.rows.flatMap(\.cells).flatMap(\.runs).count, others.count + 1)
+        }
+    }
+
     func testLargeNumberUsesItsBaselineEvenWhenTwoSmallerLabelsShareTheFooter() throws {
         let page = WordPage(points: AlignmentPages.a4, lines: [
             AlignmentPages.line("Grand", 40, 819, 25, 8), AlignmentPages.line("Total", 80, 819, 20, 8),

@@ -40,14 +40,27 @@ class HandoffTests(unittest.TestCase):
         self.bodies = {}
         for name, filename in audit["DIRECT"].items():
             actions = []
+            screen = "HostedNotes" if "ThroughHosted" in name else "Notes"
+            if name == CANCEL:
+                screen += "-Reopen"
+            if not name.startswith("Notes"):
+                screen = "PDF"
+
+            def capture(stage):
+                return shot(stage, filename, screen)
+
             if name.endswith("AfterCancellingOpen"):
-                actions.extend([shot("BeforeCancel"), "Synthetic Files reopen: reason=cancel"])
-            actions += [shot("Picker"), f"Synthetic Files selection {filename}, visible frame (0, 0)"]
+                actions.extend([capture("BeforeCancel"), "Synthetic Files reopen: reason=cancel"])
+                if name == CANCEL:
+                    actions.append(capture("OpenHint"))
+            actions += [capture("Picker"), f"Synthetic Files selection {filename}, visible frame (0, 0)"]
             if name not in ("ZemaxThroughFiles", "CodeVThroughHostedFiles"):
                 actions += ["Files grid tap (10, 5)"]
                 if not name.startswith("Notes") or name.endswith("AfterCancellingOpen"):
-                    actions += [shot("Selected")]
-            actions += [RESULT, shot("Imported", filename)]
+                    actions += [capture("Selected")]
+                else:
+                    actions += [capture("Tapped")]
+            actions += [RESULT, capture("Imported")]
             self.bodies[name] = "\n".join(actions)
         self.bodies.update(dict.fromkeys(audit["OTHERS"], ""))
 
@@ -122,6 +135,9 @@ class HandoffTests(unittest.TestCase):
         self.add_60_cases()
         log = self.log()
         report = self.report(log, True, "60")
+        lines = self.report(log, True, "61").splitlines()
+        self.assertEqual(lines[:-1], report.splitlines())
+        self.assertEqual(lines[-1], "Retry cases 0, reached Imported 0 (XCTest passed 0, failed 0), unverified 0")
         self.assertIn("Direct first selection 18/18, recovered 0, folder or paste 3/3", report)
         self.assertEqual(report.count(" FIRST\n"), 18)
         self.assertIn("Direct first selection 13/13", self.report(log, True, "59"))
@@ -190,6 +206,7 @@ class HandoffTests(unittest.TestCase):
             self.bodies[name] += "\n" + trace(*events, "picked", "receive", "note-copy", "note-convert", "note-ready")
         log = self.log()
         self.report(log, True, "60")
+        self.report(log, True, "61")
         for name in (*CONFIRMED, NOTES, CANCEL):
             body = self.bodies[name]
             mode = "confirm-one" if name in CONFIRMED else "single-one"
@@ -223,6 +240,71 @@ class HandoffTests(unittest.TestCase):
         self.report(log, True, "60")
         self.report(log.replace("08:00:03.500", "08:00:20.000"), False, "60")
         self.report(log.replace("08:00:01.500 ITB_PICKER confirm-one", ""), False, "60")
+
+    def test_61_requires_open_hint_only_after_planned_notes_cancellation(self):
+        self.add_60_cases()
+        log = self.log()
+        self.report(log, True, "61")
+        for name, screen in [(CANCEL, "Notes-Reopen"), (REOPEN, "ConfirmedNotes-Reopen")]:
+            body = self.bodies[name]
+            hint = shot("OpenHint", "04-Windows", screen)
+            missing = body.replace(hint, "")
+            self.report(log.replace(body, missing), True, "60")
+            for bad in (missing, hint + "\n" + missing, missing + "\n" + hint,
+                        body.replace(hint, hint + "\n" + hint),
+                        body.replace(hint, shot("OpenHint", "01-Pages", screen)),
+                        body.replace(hint, shot("OpenHint", "04-Windows", "Notes"))):
+                with self.subTest(name=name, bad=bad):
+                    report = self.report(log.replace(body, bad), False, "61")
+                    self.assertIn(name + " CHECK passed confirmation-order", report)
+        for name in (NOTES, WITH_OPEN, "PDFThroughFilesAfterCancellingOpen"):
+            body = self.bodies[name]
+            self.report(log.replace(body, shot("OpenHint") + "\n" + body), False, "61")
+
+    def test_61_reselection_reaches_imported_before_xctest_fails(self):
+        self.add_60_cases()
+        body = self.bodies[WITH_OPEN]
+        retry = "\n".join(['Tap "打开" Button', shot("WaitingForReturn", screen="ConfirmedNotes"),
+                           "Synthetic Files reopen: reason=retry", 'Tap "notes-import" Button',
+                           "Files grid tap (10, 5)", 'Tap "打开" Button',
+                           "Synthetic Files result: selections=2 extraConfirmations=1"])
+        recovered = body.replace(RESULT, retry)
+        log = self.log().replace(case(WITH_OPEN, body), case(WITH_OPEN, recovered, "failed"))
+        report = self.report(log, False, "61")
+        self.assertIn("Direct first selection 17/18, recovered 0, folder or paste 3/3", report)
+        self.assertIn("Direct failed or inconclusive 1 callback issues 0 retry evidence by case "
+                      "{'reopen': 1, 'reselection': 1, 'extra-confirmation': 1}", report)
+        self.assertIn("Retry cases 1, reached Imported 1 (XCTest passed 0, failed 1), unverified 0", report)
+        self.assertNotIn(WITH_OPEN + " FIRST", report)
+
+    def test_61_extra_confirmation_and_unfinished_retry_are_separate_cases(self):
+        self.add_60_cases()
+        log = self.log()
+        for name, status in [(NOTES, "failed"), (WITH_OPEN, "passed")]:
+            body = self.bodies[name]
+            repeated = body.replace("extraConfirmations=0", "extraConfirmations=1")
+            log = log.replace(case(name, body), case(name, repeated, status))
+        body = self.bodies[PDF]
+        incomplete = body.split(RESULT)[0] + "Synthetic Files reopen: reason=retry\n" + shot("Failure")
+        log = log.replace(case(PDF, body), case(PDF, incomplete, "failed"))
+        report = self.report(log, False, "61")
+        self.assertIn("Direct first selection 15/18, recovered 1, folder or paste 3/3", report)
+        self.assertIn("Retry cases 3, reached Imported 2 (XCTest passed 1, failed 1), unverified 1", report)
+
+    def test_61_requires_result_and_matching_imported_evidence_for_recovery(self):
+        self.add_60_cases()
+        body = self.bodies[NOTES]
+        retry = body.replace(RESULT, "Synthetic Files reopen: reason=retry\nFiles list tap (10, 5)\n"
+                             "Synthetic Files result: selections=2 extraConfirmations=0")
+        imported = shot("Imported", "04-Windows", "Notes")
+        for bad in (retry.replace(imported, ""), retry.replace(imported, shot("Imported")),
+                    retry.replace(imported, imported + "\n" + imported),
+                    imported + "\n" + retry.replace(imported, ""),
+                    retry.replace("selections=2", "selections=0"), retry + "\n" + shot("Failure")):
+            with self.subTest(bad=bad):
+                log = self.log().replace(case(NOTES, body), case(NOTES, bad, "failed"))
+                report = self.report(log, False, "61")
+                self.assertIn("Retry cases 1, reached Imported 0 (XCTest passed 0, failed 0), unverified 1", report)
 
     def test_cold_reopen_before_counters_is_not_first(self):
         for evidence in (shot("ColdStart"), shot("Reopened"), shot("Retry"),

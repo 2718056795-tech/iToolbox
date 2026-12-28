@@ -35,7 +35,7 @@ enum ExcelWorkbook {
             try zip.add("_rels/.rels", """
             <Relationships xmlns="\(relations)"><Relationship Id="rId1" Type="\(office)/officeDocument" Target="xl/workbook.xml"/></Relationships>
             """)
-            var currency = CurrencyStyles()
+            var styles = ExtraNumberStyles(extended: calculateFormattedNumbers)
             var types = """
             <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
             <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -60,9 +60,9 @@ enum ExcelWorkbook {
                 links += "<Relationship Id=\"rId\(index)\" Type=\"\(office)/worksheet\" Target=\"\(path)\"/>"
                 types += "<Override PartName=\"/xl/\(path)\" ContentType=\"\(content).worksheet+xml\"/>"
                 try zip.add("xl/" + path, try worksheet(table, calculateFormattedNumbers: calculateFormattedNumbers,
-                                                      currency: &currency))
+                                                      styles: &styles))
             }
-            try zip.add("xl/styles.xml", numberStyles(extended: calculateFormattedNumbers, currency: currency.codes))
+            try zip.add("xl/styles.xml", numberStyles(styles))
             try zip.add("xl/workbook.xml", book + "</sheets></workbook>")
             try zip.add("xl/_rels/workbook.xml.rels", links + "</Relationships>")
             try zip.add("[Content_Types].xml", types + "</Types>")
@@ -77,15 +77,13 @@ enum ExcelWorkbook {
         return url
     }
 
-    private static let firstCurrencyStyle = 45
-
     /// Preserve the original decimal precision when the workbook is opened.
-    private static func numberStyles(extended: Bool, currency: [String]) -> String {
+    private static func numberStyles(_ extra: ExtraNumberStyles) -> String {
         var formats = ""
         var cells = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
         // Style 0 is General. Each family has 15 possible decimal precisions.
-        let baseCount = extended ? firstCurrencyStyle : 15
-        let count = baseCount + currency.count
+        let baseCount = extra.start
+        let count = baseCount + extra.codes.count
         for index in 1..<count {
             let format: String
             if index < baseCount {
@@ -94,7 +92,7 @@ enum ExcelWorkbook {
                 let fraction = places == 0 ? "" : "." + String(repeating: "0", count: places)
                 format = "0" + fraction + suffix
             } else {
-                format = currency[index - baseCount]
+                format = extra.codes[index - baseCount]
             }
             formats += "<numFmt numFmtId=\"\(163 + index)\" formatCode=\"\(format)\"/>"
             cells += "<xf numFmtId=\"\(163 + index)\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
@@ -112,14 +110,35 @@ enum ExcelWorkbook {
         """
     }
 
-    /// A currency value is numeric only on opt-in. Preserve the original
-    /// symbol as a quoted Excel literal. No conversion of exchange rates.
-    /// All format codes come from the fixed grammar below, never OCR text.
-    private struct CurrencyStyles {
+    /// One style table for the workbook. Format codes come only from a
+    /// bounded grammar. Never interpolate OCR text as an Excel format.
+    private struct ExtraNumberStyles {
+        let start: Int
         private(set) var codes = [String]()
         private var indexes = [String: Int]()
 
-        mutating func number(_ text: String) -> (style: Int, value: String)? {
+        init(extended: Bool) {
+            start = extended ? 45 : 15
+        }
+
+        private mutating func index(for code: String) -> Int {
+            if let existing = indexes[code] { return existing }
+            let id = start + codes.count
+            indexes[code] = id
+            codes.append(code)
+            return id
+        }
+
+        mutating func style(for number: TableNumber, source: String) -> Int {
+            // TableNumber has already validated every group and decimal.
+            // Keep the value numeric and let Excel localize the separator.
+            guard source.contains(",") else { return number.places }
+            return index(for: "#,##0." + String(repeating: "0", count: number.places))
+        }
+
+        // Only on opt-in. Quote the currency symbol and preserve its sign
+        // position. No currency conversion or rates are involved.
+        mutating func currency(_ text: String) -> (style: Int, value: String)? {
             guard text.utf8.count <= TableNumber.byteLimit + 4 else { return nil }
             var body = text[...]
             let signs = "-−－﹣"
@@ -145,16 +164,7 @@ enum ExcelWorkbook {
             let positive = prefix + digits
             let minus = innerMinus ? prefix + "-" + digits : "-" + positive
             // At most 12 symbols × 2 spaces × 2 groupings × 2 sign positions.
-            let code = positive + ";" + minus
-            let id: Int
-            if let existing = indexes[code] {
-                id = existing
-            } else {
-                id = firstCurrencyStyle + codes.count
-                indexes[code] = id
-                codes.append(code)
-            }
-            return (id, (negative ? "-" : "") + amount.canonical)
+            return (index(for: positive + ";" + minus), (negative ? "-" : "") + amount.canonical)
         }
     }
 
@@ -194,7 +204,7 @@ enum ExcelWorkbook {
     }
 
     private static func worksheet(_ table: ExtractedTable, calculateFormattedNumbers: Bool,
-                                  currency: inout CurrencyStyles) throws -> String {
+                                  styles: inout ExtraNumberStyles) throws -> String {
         guard table.conflictingMerges.isEmpty else {
             throw Failure("\(table.title) 的合并范围冲突，请先核对原图并取消冲突的合并。")
         }
@@ -215,8 +225,9 @@ enum ExcelWorkbook {
                 let length = value.unicodeScalars.prefix(40).reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
                 widths[c] = max(widths[c], min(42, length + 2))
                 if let number = TableNumber(value) {
-                    data += "<c r=\"\(ref)\" s=\"\(number.places)\" t=\"n\"><v>\(number.canonical)</v></c>"
-                } else if calculateFormattedNumbers, let number = currency.number(value) ?? rateOrExponent(value) {
+                    let style = styles.style(for: number, source: value)
+                    data += "<c r=\"\(ref)\" s=\"\(style)\" t=\"n\"><v>\(number.canonical)</v></c>"
+                } else if calculateFormattedNumbers, let number = styles.currency(value) ?? rateOrExponent(value) {
                     widths[c] = max(widths[c], 4 + number.value.utf8.count)
                     data += "<c r=\"\(ref)\" s=\"\(number.style)\" t=\"n\"><v>\(number.value)</v></c>"
                 } else {
@@ -246,11 +257,22 @@ enum ExcelWorkbook {
             spans.append("<mergeCell ref=\"\(columns[c.lowerBound])\(r.lowerBound+1):\(columns[c.upperBound])\(r.upperBound+1)\"/>")
         }
         let merges = spans.isEmpty ? "" : "<mergeCells count=\"\(spans.count)\">\(spans.joined())</mergeCells>"
+        // The worksheet width is in default-font digits, not points. A4
+        // portrait fits roughly 90 digits after margins and font variation.
+        // Keep ordinary ledgers together, without reducing 64 columns to a
+        // single unreadable strip or scaling 500 rows to one page vertically.
+        let printWidth = widths.reduce(0, +)
+        let orientation = printWidth > 90 ? "landscape" : "portrait"
+        let digitsPerPage = 160
+        let pagesAcross = (printWidth + digitsPerPage - 1) / digitsPerPage
         return """
         <worksheet xmlns="\(spreadsheet)">
-        <sheetPr><tabColor rgb="FF29966F"/></sheetPr>
+        <sheetPr><tabColor rgb="FF29966F"/><pageSetUpPr fitToPage="1"/></sheetPr>
         <dimension ref="A1:\(columns[width-1])\(table.rows.count)"/>
-        <cols>\(cols)</cols><sheetData>\(data)</sheetData>\(merges)</worksheet>
+        <cols>\(cols)</cols><sheetData>\(data)</sheetData>\(merges)
+        <pageMargins left="0.39" right="0.39" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>
+        <pageSetup paperSize="9" fitToWidth="\(pagesAcross)" fitToHeight="0" orientation="\(orientation)"/>
+        </worksheet>
         """
     }
 

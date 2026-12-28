@@ -268,7 +268,8 @@ enum WordDocument {
                     let nextTable = index + 1 < layout.rows.count && layout.rows[index + 1].cells.count > 1
                     let wide = cell.right - cell.left > layout.width / 2
                     let centered = abs((cell.left + cell.right) / 2 - layout.width / 2) < layout.width / 6
-                    if nextTable && layout.rows[index + 1].top - row.top <= row.height * 3 && (wide || centered) {
+                    if nextTable && layout.rows[index + 1].top - row.top <= row.height * 3 && (wide || centered),
+                       layout.stackedValue(at: index + 1) == nil {
                         let table = layout.table(at: index + 1)
                         try appendRows(layout, range: index..<table.end, edges: table.edges, shapes: page.shapes)
                         index = table.end
@@ -501,7 +502,8 @@ enum WordDocument {
                     let paint = shading(cell, row: row, left: left, right: right, height: height,
                                         scale: layout.scale, shapes: shapes)
                     text += cellStart(edges, columns: first..<(column + 1), fill: paint.cell)
-                    try paragraph(cell, height: row.height, left: left, right: right, scale: layout.scale,
+                    let leading = cell.paragraphHeight(in: row, scale: layout.scale)
+                    try paragraph(cell, height: leading, left: left, right: right, scale: layout.scale,
                                   runFill: paint.run)
                     text += "</w:tc>"
                     column += 1

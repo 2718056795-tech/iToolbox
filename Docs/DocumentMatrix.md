@@ -1,11 +1,11 @@
 # iToolbox 100 项功能矩阵
 
-按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 60 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build60.md)。
+按[原文件](offline100.md)编号。★ 标记首版 30 项。状态依据第 61 版源码。测试列列出用例或此前验证范围，运行结果以对应提交的 CI 为准。规划项的库及最低系统为候选方案。SDK 指 Apple 系统条款。详见[验收清单](Build60.md)。
 
 编号|功能|状态|方式|离线|库|iOS|难点|商用许可|测试|下一步
 ---|---|---|---|---|---|---|---|---|---|---
 01|PDF 转 Word，保留排版|部分|PDFKit / Vision + WordDocument 图文混排|可本地|—|17+|复杂页可能退回图片，批注遮挡需先处理|SDK|WordLedgerTests、WordClippedLedgerTests、WordClipInkTests、WordClipVisibilityTests、WordVisibilityTests、WordAmountSignTests、WordAlignmentTests、PDFSourceNameTests、FileImportTests、LibreOffice 修改与打印复核|真机 Word / WPS、复杂排版
-02 ★|PDF 转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限。可选转换前置货币符号和两位小数的金额|SDK|TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、TableReviewIntegrationTests、Calc 求和与 DOCX 复读|真实票据与混合语言验证
+02 ★|PDF 转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限。Excel 按列宽设置 A4 方向，保留有效数字分组。可选转换前置货币符号和两位小数的金额|SDK|TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、TableReviewIntegrationTests、Calc 求和与实际分页、DOCX 复读|真实票据与混合语言验证
 03|PDF 转 PPT|规划|没有核实到能直接保真往返的高星 iOS 库|待验证|docx, PptxGenJS, Mammoth|17+|难恢复独立对象。可选整页图像并说明无法逐元素编辑|候选待审|未测|原型验证
 04 ★|PDF 转 JPG/PNG|扩展|PDFImageExport + PDFRaster / ImageIO|可本地|—|17+|多份同名文件与格式切换，重选失败保留原结果|SDK|OutputProofTests、FilteredImportTests、PDFTests、MediaHandoffTests、MediaSourceValidationTests|跨应用重开和低内存设备
 05 ★|PDF 转 TXT|已有|PDFPageText + Vision|可本地|—|17+|无文字页、混排和分栏|SDK|PDFProcessorTests|阅读顺序与低清扫描件
@@ -47,7 +47,7 @@
 41 ★|身份证正反面自动排版|新增|双面证件 A4 排版|可本地|—|17+|要求先裁边，默认 85.60 × 53.98 mm|SDK|模拟器核对页宽，待打印|100% 打印尺量
 42|银行卡、证件识别|规划|Vision OCR + 字段规则与校验 + 可编辑确认|可本地|ExcelJS|17+|发票汇总可用 ExcelJS。敏感字段自动检测有漏识别风险|候选待审|未测|样本验证与断网回归
 43|图片转可编辑 Word|部分|多图合成 + 本机逐页 OCR + WordDocument|可本地|—|17+|工作流导出正文，不复刻原版式|SDK|模拟器用例见专项记录|弱光拍摄及段落还原
-44 ★|图片表格转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限。可选转换前置货币符号和两位小数的金额|SDK|TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、TableReviewIntegrationTests、Calc 求和与 DOCX 复读|真实票据与混合语言验证
+44 ★|图片表格转 Excel|扩展|Vision + TableReader + ExcelWorkbook / WordDocument|可本地|—|17+ / 26 结构|原图校正、低置信提示、跨度与同表头拼接、30 页上限。Excel 按列宽设置 A4 方向，保留有效数字分组。可选转换前置货币符号和两位小数的金额|SDK|TableCSVTests、ExtractedTableTests、ExcelWorkbookTests、TableReviewIntegrationTests、Calc 求和与实际分页、DOCX 复读|真实票据与混合语言验证
 45 ★|多图片批量识别文字|已有|Vision + 笔记编辑|可本地|—|17+|长图小字与中英混排|SDK|原批量识字测试|分块与去重
 46|手写文字识别|规划|可先用样本验证系统 OCR 对目标语种的手写识别效果，不能承诺通用准确率|待验证|—|17+|中文连笔误识别。按语言和字迹分别测试|SDK|未测|原型验证
 47|数学公式识别转 LaTeX|规划|需要专用笔迹分离或公式识别模型|待验证|—|17+|分数、上下标、矩阵需结构识别和公式回显校对|SDK|未测|原型验证

@@ -71,6 +71,10 @@ struct WordProof {
         var page = Page()
         var y: CGFloat = 0
         private var cell: CGFloat = 0, row: CGFloat = 0, column: CGFloat = 0
+        private var cellStart = 0
+        private var verticalMerge: String?
+        private var centered = false
+        private var centeredAmount: (index: Int, column: CGFloat, top: CGFloat)?
         private var line = Line(), run = Run(), drawing = Drawing()
         private var insideRow = false, inRun = false, inDrawing = false, outline = false
         private var paragraph = false, horizontal = false
@@ -156,7 +160,13 @@ struct WordProof {
                 else { drawing.fill = Int(a["val"] ?? "", radix: 16) }
             case "w:tr": insideRow = true; column = 0; row = 0
             case "w:trHeight": row = value()
+            case "w:tc":
+                cellStart = page.lines.count
+                verticalMerge = nil
+                centered = false
             case "w:tcW": cell = value("w:w")
+            case "w:vMerge": verticalMerge = a["w:val"] ?? "continue"
+            case "w:vAlign": centered = a["w:val"] == "center"
             case "w:p":
                 paragraph = true
                 line = Line(y: y, column: column, width: insideRow ? cell : nil)
@@ -222,7 +232,19 @@ struct WordProof {
                 finishLine()
                 if !insideRow && paragraph { y = line.y + line.height }
                 paragraph = false
-            case "w:tc": column += cell
+            case "w:tc":
+                // appendStacked writes one amount across two fixed rows. Only
+                // the continuation tells us the bottom of the merged cell.
+                if centered, verticalMerge == "restart", page.lines.count == cellStart + 1 {
+                    centeredAmount = (cellStart, column, y)
+                } else if verticalMerge == "continue", let amount = centeredAmount,
+                          amount.column == column, page.lines.indices.contains(amount.index) {
+                    let spare = y + row - amount.top - page.lines[amount.index].height
+                    page.lines[amount.index].y = amount.top + max(0, spare / 2)
+                    centeredAmount = nil
+                }
+                column += cell
+            case "w:tbl": centeredAmount = nil
             case "w:tr": y += row; column = 0; insideRow = false
             case "w:sectPr":
                 guard (1...1584).contains(page.size.width), (1...1584).contains(page.size.height),

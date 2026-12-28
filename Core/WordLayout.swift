@@ -33,6 +33,20 @@ struct WordLayout {
             return min(1638, max(natural * 3 / 4, min(natural, fit)))
         }
 
+        /// A raised single-line cell should not inherit all the extra leading
+        /// from its lower neighbour. Only use the available whitespace. The
+        /// whole font and row height remain unchanged, including on editing.
+        func paragraphHeight(in row: Row, scale: CGFloat) -> Int {
+            guard breaks.isEmpty, let anchor = runs.max(by: { $0.fontSize < $1.fontSize }),
+                  anchor.rect.height >= anchor.fontSize * 0.5,
+                  anchor.rect.height <= anchor.fontSize * 1.25 else { return row.height }
+            let center = Int((anchor.rect.midY * scale * 20).rounded())
+            let rise = row.top + row.height / 2 - center
+            guard rise > 10 else { return row.height }  // Ignore sub-half-point jitter.
+            let minimum = halfPoints(anchor, height: row.height, scale: scale) * 10
+            return min(row.height, max(minimum, row.height - rise))
+        }
+
         /// Arial can be wider than the original PDF font. Estimate advances
         /// in ems, then condense just the horizontal dimension so a long
         /// description won't wrap into the next row. Allow room for rounding.
@@ -91,6 +105,7 @@ struct WordLayout {
     let height: Int
     let scale: CGFloat
     let rows: [Row]
+    private var stackedValues = [Int: StackedValue]()
     let footerRows: [[WordLine]]
     let bottomMargin: Int
     let footerDistance: Int
@@ -177,14 +192,24 @@ struct WordLayout {
             return cells
         }
 
-        // Separate fragments on one baseline (e.g. a label and page number)
-        // share a single footer line. Keep repeated text at distinct positions.
-        func overlapsColumn(_ line: WordLine, in row: [WordLine]) -> Bool {
+        func overlapsColumn(_ line: WordLine, in row: some Collection<WordLine>) -> Bool {
             row.contains {
                 min($0.rect.maxX, line.rect.maxX) - max($0.rect.minX, line.rect.minX)
                     > 0.35 * min($0.rect.width, line.rect.width)
             }
         }
+        // Allow a quarter em for descenders when different type sizes make
+        // midpoint comparisons unreliable. Require full vertical containment.
+        func baseline(_ line: WordLine) -> CGFloat {
+            line.rect.maxY - min(line.rect.height, line.fontSize) / 4
+        }
+        func aligned(_ larger: WordLine, _ smaller: WordLine) -> Bool {
+            larger.rect.minY <= smaller.rect.minY && larger.rect.maxY >= smaller.rect.maxY
+                && abs(baseline(smaller) - baseline(larger)) <= min(2, smaller.fontSize / 4)
+        }
+
+        // Separate fragments on one baseline (e.g. a label and page number)
+        // share a single footer line. Keep repeated text at distinct positions.
         var groups = [[WordLine]]()
         for line in footer.sorted(by: { $0.rect.midY < $1.rect.midY }) {
             try Task.checkCancellation()
@@ -201,12 +226,6 @@ struct WordLayout {
         // shares a baseline with its caption. Match against the original
         // footer anchors only, never displacing an occupied column.
         if !groups.isEmpty {
-            // For very different type sizes, matching midpoints fails.
-            // Allow a quarter em for descenders, and require the smaller
-            // text box to fit vertically inside the larger one.
-            func baseline(_ line: WordLine) -> CGFloat {
-                line.rect.maxY - min(line.rect.height, line.fontSize) / 4
-            }
             let anchors = groups.map { $0[0] }
             lines = try lines.filter { line in
                 try Task.checkCancellation()
@@ -215,9 +234,8 @@ struct WordLayout {
                       let i = anchors.indices.min(by: { abs(baseline(anchors[$0]) - y) < abs(baseline(anchors[$1]) - y) })
                 else { return true }
                 let anchor = anchors[i]
-                let aligned = line.rect.minY <= anchor.rect.minY && line.rect.maxY >= anchor.rect.maxY
-                    && abs(baseline(anchor) - y) <= min(2, anchor.fontSize / 4)
-                guard (aligned || anchor.sharesBand(with: line)), !overlapsColumn(line, in: groups[i]) else { return true }
+                guard (aligned(line, anchor) || anchor.sharesBand(with: line)),
+                      !overlapsColumn(line, in: groups[i]) else { return true }
                 groups[i].append(line)
                 return false
             }
@@ -258,15 +276,27 @@ struct WordLayout {
         while start < lines.count {
             try Task.checkCancellation()
             let first = lines[start]
+            var useTallAnchor = false
             var end = start + 1
             while end < lines.count {
-                if !first.sharesBand(with: lines[end]) { break }
+                let next = lines[end]
+                if !first.sharesBand(with: next) {
+                    // Restrict the baseline fallback to distinct columns. A short
+                    // decimal fragment or a second caption cannot bridge rows.
+                    let (left, right) = first.rect.minX < next.rect.minX ? (first, next) : (next, first)
+                    guard first.fontSize > next.fontSize, next.rect.height >= next.fontSize * 0.45,
+                          aligned(first, next),
+                          right.rect.minX - left.rect.maxX >= WordAmount.columnGap(left, right),
+                          !overlapsColumn(next, in: lines[start..<end]) else { break }
+                    useTallAnchor = true
+                }
                 end += 1
             }
             let fragments = Array(lines[start..<end])
             let cells = columns(fragments)
             let font = fragments.map { min($0.fontSize, $0.rect.height * 1.15) }.max() ?? 0
-            let center = Int((lines[(start + end) / 2].rect.midY * unit).rounded())
+            let anchor = useTallAnchor ? first : lines[(start + end) / 2]
+            let center = Int((anchor.rect.midY * unit).rounded())
             bands.append((center, max(20, Int((font * unit * 1.22).rounded())), cells))
             start = end
         }
@@ -284,11 +314,27 @@ struct WordLayout {
             if i + 1 < bands.count {
                 leading = min(leading, max(20, bands[i + 1].center - band.center))
             }
-            let top = min(limit - leading, max(cursor, band.center - leading / 2))
+            var top = min(limit - leading, max(cursor, band.center - leading / 2))
+            // A nearby line can squeeze a table row below its font size.
+            // Reuse only the empty space above, keeping the bottom fixed so
+            // later rows and the page boundary stay in their original places.
+            if band.cells.count > 1, leading < band.leading, top > cursor {
+                let extra = min(top - cursor, band.leading - leading)
+                top -= extra
+                leading += extra
+            }
             result.append(Row(top: top, height: leading, cells: band.cells))
             cursor = top + leading
         }
         rows = Self.mergeWrappedParagraphs(result, artwork: artwork, unit: unit)
+        // A following pair can begin above its first band. Resolve from the
+        // bottom up so two neighbours never claim the same white space.
+        for index in rows.indices.reversed() {
+            try Task.checkCancellation()
+            if let pair = makeStackedValue(at: index, bottom: bottom, artwork: artwork) {
+                stackedValues[index] = pair
+            }
+        }
     }
 
     /// Join naturally wrapped single-column lines into one editable paragraph.
@@ -357,6 +403,10 @@ struct WordLayout {
     }
 
     func stackedValue(at start: Int) -> StackedValue? {
+        stackedValues[start]
+    }
+
+    private func makeStackedValue(at start: Int, bottom: Int, artwork: [CGRect]) -> StackedValue? {
         guard start + 1 < rows.count, rows[start].cells.count <= 2 else { return nil }
         // A value within baseline tolerance can already be in a caption's row.
         var end = start + 2
@@ -396,9 +446,26 @@ struct WordLayout {
         let natural = max(40, Int(max(distance + size * 1.15, 2 * size) * scale * 20))
         let center = Int((a.rect.midY + b.rect.midY) * scale * 10)
         let top = max(minimum, min(rows[start].top, center - natural / 2))
-        let height = min(natural, last.top + last.height - top)
+        let bandEnd = last.top + last.height
+        var height = min(natural, bandEnd - top)
+        let required = Int(max(2 * size, value.fontSize) * scale * 20)
+        if height < required {
+            // Use only trailing white space within the original centered block.
+            // Both exact rows must accommodate Word's rounded half-point sizes.
+            let limit = end == rows.count ? bottom : (stackedValues[end]?.top ?? rows[end].top)
+            let newEnd = min(limit, center + (natural + 1) / 2, top + natural)
+            let labelHeight = Int((size * scale * 2).rounded()) * 10
+            let valueHeight = Int((value.fontSize * scale * 2).rounded()) * 10
+            guard newEnd - top >= max(required, 2 * labelHeight, valueHeight) else { return nil }
+            let unit = scale * 20
+            let left = min(upper.left, lower.left)
+            let extra = CGRect(x: CGFloat(left) / unit, y: CGFloat(bandEnd) / unit,
+                               width: CGFloat(amount.right - left) / unit, height: CGFloat(newEnd - bandEnd) / unit)
+            guard !artwork.contains(where: { $0.intersects(extra) }) else { return nil }
+            height = newEnd - top
+        }
         let split = (max(upper.right, lower.right) + amount.left) / 2
-        guard height >= Int(max(2 * size, value.fontSize) * scale * 20), split > 0, split < width else { return nil }
+        guard split > 0, split < width else { return nil }
         return StackedValue(upper: upper, lower: lower, amount: amount, end: end, top: top, height: height, split: split)
     }
 
@@ -413,7 +480,10 @@ struct WordLayout {
         var end = start + 1
         while end < rows.count, rows[end].cells.count > 1 {
             let previous = rows[end - 1]
-            guard rows[end].top - previous.top <= previous.height * 3 else { break }
+            // An amount can already share its upper caption's band. Keep both
+            // captions together even when the preceding grid has the same columns.
+            guard rows[end].top - previous.top <= previous.height * 3,
+                  stackedValue(at: end) == nil else { break }
             // An empty cell leaves one wide gap covering *both* boundaries.
             // Intersect it with each separator, in either row order. Keep an
             // unmatched separator for a genuinely spanning heading.
