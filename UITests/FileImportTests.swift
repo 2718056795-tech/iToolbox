@@ -302,6 +302,15 @@ final class FileImportTests: XCTestCase {
                 top.press(forDuration: 0.1, thenDragTo: bottom)
             }
             guard ready(importer, timeout: 15), !file.exists, !error.exists, !result.exists else { return false }
+            if notesSelection && reason == "cancel" {
+                let hint = element("notes-confirm-open")
+                guard hint.waitForExistence(timeout: 8), hint.label.contains("打开"),
+                      importer.label.contains("重新选择文档") else {
+                    fail("取消后未显示下一次选取的打开步骤")
+                    return false
+                }
+                capture("OpenHint")
+            }
             importer.tap()
             return showFile()
         }
@@ -315,27 +324,36 @@ final class FileImportTests: XCTestCase {
             // Keep one tap, on the same thumbnail, once the cell stops moving.
             // Files cells can report an invalid activation point, so hittable
             // is not required.
-            let deadline = Date().addingTimeInterval(3)
+            let deadline = Date().addingTimeInterval(12)
             var previous = CGRect.null
             var stableSamples = 0
+            func unchanged(_ a: CGRect, _ b: CGRect) -> Bool {
+                !a.isNull && !b.isNull && abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1
+                    && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
+            }
             while Date() < deadline, stableSamples < 2 {
                 let current = item.frame
-                let stable = abs(current.minX - previous.minX) < 1 && abs(current.minY - previous.minY) < 1
-                    && abs(current.width - previous.width) < 1 && abs(current.height - previous.height) < 1
-                stableSamples = item.exists && stable && current.width > 1 ? stableSamples + 1 : 0
+                let stable = unchanged(current, previous) && current.width > 1 && current.height > 1
+                stableSamples = stable && item.exists && item.isEnabled ? stableSamples + 1 : 0
                 previous = current
                 if stableSamples < 2 { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2)) }
             }
-            let frame = item.frame
-            guard app.frame.intersects(frame), frame.width > 0, frame.height > 0,
+            guard stableSamples == 2, currentFolder.exists, item.exists, item.isEnabled,
                   !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }
+            let frame = item.frame
+            let viewport = app.frame
+            guard unchanged(frame, previous), viewport.intersects(frame) else { return false }
             let listRow = frame.width > 2 * frame.height
             let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
                                 : CGVector(dx: 0.50, dy: filenameOnly ? 0.70 : 0.28)
-            let coordinate = item.coordinate(withNormalizedOffset: point)
-            guard frame.contains(coordinate.screenPoint), app.frame.contains(coordinate.screenPoint) else { return false }
-            print("Files \(listRow ? "list" : "grid") tap \(coordinate.screenPoint)")
-            coordinate.tap()
+            // Freeze the visible point. Do not ask the remote Files cell to
+            // resolve its activation point again while synthesizing the touch.
+            let target = CGPoint(x: frame.minX + frame.width * point.dx, y: frame.minY + frame.height * point.dy)
+            guard frame.contains(target), viewport.contains(target) else { return false }
+            let coordinate = app.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: target.x - viewport.minX, dy: target.y - viewport.minY))
+            print("Files \(listRow ? "list" : "grid") tap \(target)")
+            coordinate.press(forDuration: 0.1)
             return true
         }
 
@@ -493,7 +511,10 @@ final class FileImportTests: XCTestCase {
                             return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
                                         : "点选 \(filename) 后未收到系统直选的导入结果")
                         }
-                        if ready(open, timeout: 15), currentFolder.exists, file.exists { open.tap() }
+                        if ready(open, timeout: 15), currentFolder.exists, file.exists {
+                            extraConfirmations += 1
+                            open.tap()
+                        }
                     }
                 }
                 guard ready(result, timeout: 20) else {
@@ -537,11 +558,9 @@ final class FileImportTests: XCTestCase {
         print("Synthetic Files result: selections=\(selections) extraConfirmations=\(extraConfirmations)")
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         if notesSelection {
-            if !cancelBeforeSelection {
-                XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
-            }
             XCTAssertFalse(file.exists, "正文出现后系统文件选择器应已关闭")
             XCTAssertFalse(currentFolder.exists)
+            XCTAssertFalse(element("notes-confirm-open").exists)
         }
         capture("Imported")
         if destination == .drive {
@@ -559,6 +578,12 @@ final class FileImportTests: XCTestCase {
             XCTAssertTrue(importer.isEnabled)
         } else {
             verifyDocument()
+        }
+        // Always verify the recovered document first. Recovery is useful
+        // diagnostic evidence but cannot make a first-selection test pass.
+        XCTAssertEqual(selections, 1, "首次选取没有交付文件，重选不算首次成功")
+        if notesSelection && !cancelBeforeSelection {
+            XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
         }
     }
 }

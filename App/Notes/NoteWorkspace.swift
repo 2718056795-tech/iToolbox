@@ -233,7 +233,9 @@ struct NoteWorkspace: View {
             if request == session.importID { session.picking = $0 }
         }), format: format, multiple: false, issue: Binding(get: { session.importIssue }, set: {
             if session.acceptsImport(request) { session.importIssue = $0 }
-        }), receive: { receive($0, request: request) })
+        }), onCancel: { confirmOnReopen in
+            session.pickerCancelled(request, confirmOnReopen: mode == .documents && confirmOnReopen)
+        }, receive: { receive($0, request: request) })
     }
 
     private func receive(_ items: [ImportItem], request: UUID) {
@@ -337,8 +339,14 @@ struct NoteWorkspace: View {
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                primary("选择文档", "doc") { session.picking = .files }
-                    .accessibilityIdentifier("notes-import")
+                primary(session.retryNeedsOpen ? "重新选择文档" : "选择文档", "doc") {
+                    session.picking = .files
+                }
+                .accessibilityIdentifier("notes-import")
+                if session.retryNeedsOpen {
+                    hint("选中一份文档后点「打开」。也可按文件夹筛选。")
+                        .accessibilityIdentifier("notes-confirm-open")
+                }
                 Button {
                     session.startTextNote()
                     editing = true

@@ -80,6 +80,12 @@ final class ImportItemTests: XCTestCase {
     func testNotesSingleCopyThenConfirmedReadOnlyOnExplicitReopen() {
         var transfer = PickerTransfer()
         func choose(expectCopy: Bool, line: UInt = #line) {
+            for _ in 0..<2 {
+                XCTAssertEqual(transfer.willShowOpenButton(.documents, folder: false, multiple: false,
+                                                            singleTap: false), !expectCopy, line: line)
+                XCTAssertFalse(transfer.willShowOpenButton(.documents, folder: true, multiple: false,
+                                                          singleTap: false), line: line)
+            }
             let copy = transfer.begin(.documents, folder: false)
             XCTAssertEqual(copy, expectCopy, line: line)
             let confirm = ImportFormat.documents.showsOpenButton(

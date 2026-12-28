@@ -265,14 +265,14 @@ struct WhisperOptions: View {
                     .accessibilityIdentifier("whisper-issue")
             }
         }
-        .modifier(DocumentImport(route: $route, format: .whisperModel, multiple: false, issue: $importIssue) { items in
+        .modifier(DocumentImport(route: $route, format: .whisperModel, multiple: false, issue: $importIssue, receive: { items in
             guard let file = items.first, items.count == 1 else {
                 importIssue = "请只选一份模型文件。"
                 return
             }
             importIssue = nil
             assets.install(from: file)
-        })
+        }))
         .onChange(of: assets.working) { _, active in if active { importIssue = nil } }
         .alert("删除本机的 Whisper 模型文件？不会删除笔记或系统语音包。", isPresented: $deleting) {
             Button("删除 Whisper 模型", role: .destructive) { assets.remove() }

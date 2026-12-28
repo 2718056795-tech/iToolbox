@@ -44,7 +44,7 @@ enum ImportTrace {
 }
 
 fileprivate enum PickerChoice {
-    case cancelled, files([ImportItem]), folder(FilteredFolder), invalid(String)
+    case cancelled(confirmOnReopen: Bool), files([ImportItem]), folder(FilteredFolder), invalid(String)
 }
 
 /// This host stays in the tool's view tree. In particular, the picker's weak
@@ -232,10 +232,12 @@ struct ImportPicker: UIViewControllerRepresentable {
         }
 
         func cancel(_ id: UUID) {
-            guard configuration?.route?.id == id else { return }
+            guard let configuration, let route = configuration.route, route.id == id else { return }
             transfer.finish(receivedURL: false)
+            let confirm = transfer.willShowOpenButton(configuration.format, folder: route.isFolder,
+                                                      multiple: configuration.multiple, singleTap: route.singleTap)
             ImportTrace.mark("cancel")
-            finish(.cancelled)
+            finish(.cancelled(confirmOnReopen: confirm))
         }
 
         func clearPendingRequest() {
@@ -290,6 +292,7 @@ struct DocumentImport: ViewModifier {
     let format: ImportFormat
     let multiple: Bool
     @Binding var issue: String?
+    var onCancel: ((Bool) -> Void)? = nil
     let receive: ([ImportItem]) -> Void
     private struct Listing: Identifiable {
         let folder: FilteredFolder
@@ -316,7 +319,7 @@ struct DocumentImport: ViewModifier {
                 ImportTrace.mark("receive")
                 receive(files)
             case .invalid(let reason): issue = reason
-            case .cancelled: break
+            case .cancelled(let confirmOnReopen): onCancel?(confirmOnReopen)
             }
         }
     }

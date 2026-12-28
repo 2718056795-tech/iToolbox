@@ -198,6 +198,14 @@ struct PickerTransfer {
     private var primary: ImportFormat?
     private var read: ReadStatus?
 
+    /// Explain the next explicit selection without consuming the alternate
+    /// read mode or granting access. A preview must never start a picker.
+    func willShowOpenButton(_ format: ImportFormat, folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
+        var preview = self
+        return format.showsOpenButton(folder: folder, multiple: multiple, singleTap: singleTap,
+                                      copying: preview.begin(format, folder: folder))
+    }
+
     mutating func begin(_ format: ImportFormat, folder: Bool) -> Bool {
         // No response, or a URL that failed on the worker. Detach the old
         // status before presenting so late failures cannot affect this pick.

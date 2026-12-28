@@ -72,10 +72,16 @@ final class NotesSession: ObservableObject {
     @Published var title = ""
     @Published var message: String?
     @Published var importIssue: String?
+    @Published private(set) var retryNeedsOpen = false
     // DocumentImport clears the route before delivery, including when it
     // hands off to the folder browser. Keep the request valid until consumed.
     @Published var picking: ImportRoute? {
-        didSet { if let picking { importID = picking.id } }
+        didSet {
+            if let picking {
+                importID = picking.id
+                retryNeedsOpen = false
+            }
+        }
     }
     private(set) var importID = UUID()
     @Published var share: NoteExport?
@@ -89,6 +95,15 @@ final class NotesSession: ObservableObject {
     func invalidateImport() {
         importID = UUID()
         picking = nil
+        retryNeedsOpen = false
+    }
+
+    /// Clearing a route is also used for successful file and folder handoff.
+    /// Only an explicit cancellation retires this particular callback.
+    func pickerCancelled(_ request: UUID, confirmOnReopen: Bool) {
+        guard acceptsImport(request) else { return }
+        invalidateImport()
+        retryNeedsOpen = confirmOnReopen
     }
 
     func acceptsImport(_ id: UUID) -> Bool {

@@ -163,6 +163,27 @@ final class NoteImportCallbackTests: XCTestCase {
         session.cancel()
         XCTAssertTrue(session.acceptsImport(next))
         XCTAssertEqual(session.picking?.id, next)
+        session.pickerCancelled(old, confirmOnReopen: true)
+        XCTAssertFalse(session.retryNeedsOpen)
+        XCTAssertEqual(session.picking?.id, next)
+        // The modifier clears its route before calling the cancellation handler.
+        session.picking = nil
+        session.pickerCancelled(next, confirmOnReopen: true)
+        XCTAssertFalse(session.acceptsImport(next))
+        XCTAssertTrue(session.retryNeedsOpen)
+        XCTAssertNil(session.importIssue)
+        session.picking = .files
+        XCTAssertFalse(session.retryNeedsOpen)
+        let reopened = session.importID
+        session.pickerCancelled(next, confirmOnReopen: true)
+        XCTAssertTrue(session.acceptsImport(reopened))
+        XCTAssertFalse(session.retryNeedsOpen)
+        session.pickerCancelled(reopened, confirmOnReopen: false)
+        XCTAssertFalse(session.retryNeedsOpen)
+        session.picking = .files
+        session.pickerCancelled(session.importID, confirmOnReopen: true)
+        session.startTextNote()
+        XCTAssertFalse(session.retryNeedsOpen)
     }
 }
 #endif

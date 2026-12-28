@@ -7,6 +7,7 @@
 | 路径 | 操作与验收标准 | 对应证据 |
 | --- | --- | --- |
 | 笔记与转写 → 文件 | 单击 PDF、Word、文本，首次就应读到正文。单独验证取消再选、首次临时副本被同名文件替换、空文件和地址失效。系统未交付地址也要记一次失败，禁止用重选计入首次成功。 | FileImportTests、NoteImportCallbackTests、InPlaceImportVersionTests、check-note-handoff.py 57 |
+| 笔记 → 取消后再选 | 首次取消后应显示「重新选择文档」和「打开」提示。点开、选择一份 TXT、确认并核对正文。正文出现后不应残留提示。取消后到达的旧回调不能覆盖新请求。 | Files-Notes-Reopen-04-Windows-OpenHint、NoteImportCallbackTests |
 | 光学文件 | 核对 Zemax、CODE V 切换后按钮分别指明 ZMX、SEQ。选择匹配文件，核对实际读出的光学数据。 | FileImportTests |
 | PDF → Word → 图文混排 | 透明图标、分数页宽、中文及裁剪装饰应共存。表内八笔金额、负号、小数点和前导零可编辑。改值后图像资源字节不变。重印后仍为一页，清空金额不残留旧数字。 | WordClippedLedgerTests、check-rendered-word.py |
 | PDF → Word → 异常字符 | 两份合成 PDF 分别让 48.27 的小数点、-63.80 的首个数字映射为私用字符。不能变成 4827、-3.80 或 3.80。无法确认时保留整笔金额原图。逐字复核其重印笔画，其余七笔必须保留在对应编号的可编辑表格中。 | WordLayoutTests、WordClippedLedgerTests、check-rendered-word.py |
@@ -17,6 +18,10 @@
 | 无线 U 盘、媒体 | 未另存接收件、活动会话和临时结果须确认清除，取消应保留。已保存的文件可重新选择或继续操作。 | FilteredImportTests、MediaOperationTests |
 
 ## 交互复核
+
+候选 `2beccce` 的 [iOS 26.2 导入检查](https://github.com/2718056795-tech/iToolbox/actions/runs/52227859460/job/161522399121)中，12 项系统文件直选有 11 项一次成功。TXT 在点选后仍停在系统「文件」，直到取消重选才收到文件地址并读到正文。文件夹和粘贴 3 项通过。保留该次失败。日志无法判定系统未回传的原因。
+
+复测时，等目标单元格可用且连续两次位置和尺寸稳定，在可视区域点一次。不调整系统选择器或自动补点。记录选取次数、额外确认次数和正文，重选或普通笔记单选要求再次确认均判定失败。主动取消再选另测，要求能看到下一步的提示，不能把这个用例当成首次打开。
 
 早期候选 `72efd3f` 的 [PR 首次运行](https://github.com/2718056795-tech/iToolbox/actions/runs/52214871913/attempts/1) 中，笔记分段拖动、收藏直达 Word 的断言在 iOS 26.5 失败。[独立复测](https://github.com/2718056795-tech/iToolbox/actions/runs/52221319985/attempts/1) 在同一系统版本通过了两项，但文件夹内条码图片未勾选，JPG 命名前缀只读到前两位。这两项在 PR 首次运行通过。仅凭日志无法确认是系统输入、测试设备负载还是应用响应造成的差异。不得丢弃首次失败，也不要把无执行步骤的调度取消记作应用故障。
 
