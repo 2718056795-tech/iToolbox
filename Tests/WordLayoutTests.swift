@@ -67,6 +67,19 @@ final class WordLayoutTests: XCTestCase {
         XCTAssertNil(marked[2].preservedInk)
     }
 
+    func testUnmappedLeadingDigitBridgesSignButLeavesTheNextColumnEditable() throws {
+        let missing = CGRect(x: 16.25, y: 40, width: 8.875, height: 14)
+        for prefix in ["-", "−", "+", "￥", "("] {
+            let runs = [line(prefix, 11, 40, 5.25), line("3.80", 25.125, 40, 32),
+                        line("000201", 63.125, 40, 36)]
+            let marked = try WordAmount.protectingNumbers(runs, near: [missing])
+            let protected = runs[0].rect.union(runs[1].rect)
+            XCTAssertEqual(marked[0].preservedInk, protected, prefix)
+            XCTAssertEqual(marked[1].preservedInk, protected, prefix)
+            XCTAssertNil(marked[2].preservedInk, prefix)
+        }
+    }
+
     func testUnmappedArtworkBesideLabelsLeavesReadableColumnsIntact() throws {
         let lines = [line("E", 10, 40, 10), line("AMOUNT", 32, 40, 88), line("0021", 155, 40)]
         XCTAssertEqual(try WordAmount.protectingNumbers(lines, near: []), lines)

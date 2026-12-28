@@ -7,6 +7,7 @@ from zipfile import ZipFile
 from xml.etree import ElementTree
 from io import BytesIO
 import csv
+import posixpath
 import re
 import subprocess
 import sys
@@ -773,6 +774,78 @@ def word_table():
     stream = BytesIO()
     doc.save(stream)
     assert Document(stream).tables[0].cell(3, 2).text == "001.75"
+
+
+@check
+def open_every_pdf_page():
+    """An intact first page is insufficient for exported and reordered PDFs."""
+    files = sorted(root.glob("*.pdf"))
+    assert files
+    pages = 0
+    for path in files:
+        with fitz.open(path) as document:
+            assert document.is_pdf and not document.needs_pass and not document.is_repaired, path.name
+            assert len(document) > 0
+            for page in document:
+                assert not page.rect.is_empty and not page.rect.is_infinite, path.name
+                scale = 128 / max(page.rect.width, page.rect.height)
+                bitmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                assert bitmap.width and bitmap.height and bitmap.samples, (path.name, page.number)
+                pages += 1
+    print("PDFs rendered:", len(files), "pages:", pages)
+
+
+def check_office_parts(path):
+    """Validate the local OOXML links used by these generated files, including drawings."""
+    rel = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    with ZipFile(path) as archive:
+        assert archive.testzip() is None, path.name
+        parts = set(archive.namelist())
+        assert len(parts) == len(archive.namelist()), (path.name, "duplicate part")
+        assert {"[Content_Types].xml", "_rels/.rels"} <= parts
+        parsed = {name: ElementTree.fromstring(archive.read(name)) for name in parts
+                  if name.endswith((".xml", ".rels"))}
+        for name, part in parsed.items():
+            parent, leaf = posixpath.split(name)
+            if name.endswith(".rels"):
+                ids = set()
+                for item in part:
+                    key = item.attrib["Id"]
+                    assert key and key not in ids and item.get("TargetMode", "Internal") == "Internal"
+                    ids.add(key)
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(parent), item.attrib["Target"]))
+                    assert target.lstrip("/") in parts, (path.name, name, target)
+            else:
+                refs = posixpath.join(parent, "_rels", leaf + ".rels")
+                available = {item.attrib["Id"] for item in parsed.get(refs, [])}
+                for element in part.iter():
+                    for key, value in element.attrib.items():
+                        if key.startswith(rel):
+                            assert value in available, (path.name, name, value)
+        for name in parts:
+            if name.lower().endswith((".jpg", ".jpeg", ".png")):
+                with Image.open(BytesIO(archive.read(name))) as picture:
+                    picture.load()
+                    assert picture.width and picture.height
+
+
+@check
+def open_every_office_copy():
+    docs = sorted(root.glob("*.docx"))
+    books = sorted(root.glob("*.xlsx"))
+    assert (docs or "--before-word" in sys.argv) and books
+    for path in docs + books:
+        check_office_parts(path)
+        if path.suffix == ".docx":
+            doc = Document(path)
+            assert doc.sections and (doc.paragraphs or doc.tables), path.name
+        else:
+            book = openpyxl.load_workbook(path, read_only=True)
+            try:
+                assert book.worksheets and all(any(sheet.values) for sheet in book.worksheets)
+            finally:
+                book.close()
+    print("Office packages opened:", len(docs), "DOCX,", len(books), "XLSX")
 
 
 failed = []

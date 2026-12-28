@@ -214,30 +214,43 @@ def verify_clipped_ledger(folder, proof):
     print("PASS fractional A4, clipped decoration, CID glyph, logo, eight edited and eight cleared amounts")
 
 
-def verify_unmapped_ledger(folder, proof):
-    """Printed ink must still say 48.27. Do not accept 4827 or an empty image."""
-    with fitz.open(proof / "unmapped-ledger.pdf") as source:
+def verify_unmapped_ledger(folder, proof, *, negative=False):
+    """Refuse a rewritten value, a lost minus, or a full-page image."""
+    name = "unmapped-negative" if negative else "unmapped-ledger"
+    index = 1 if negative else 0
+    expected = CLIPPED_VALUES[index]
+    original_text = "-\ue0003.80" if negative else "48\ue00027"
+    unsafe = {"-", "3.80", "-3.80"} if negative else {"48", "27", "4827"}
+    offset = 38 * index
+    with fitz.open(proof / (name + ".pdf")) as source:
         original = source[0]
-        assert "48\ue00027" in original.get_text()
+        assert original_text in original.get_text()
         reference = rgb(original)
         chars = [c for b in original.get_text("rawdict", flags=0)["blocks"]
                  for line in b.get("lines", []) for span in line["spans"] for c in span["chars"]
-                 if c["origin"][0] >= 390 and 190 < c["origin"][1] < 205]
-        assert "".join(c["c"] for c in chars) == "48\ue00027"
-    with ZipFile(proof / "unmapped-ledger.docx") as z:
+                 if c["origin"][0] >= 390 and 190 + offset < c["origin"][1] < 205 + offset]
+        assert "".join(c["c"] for c in chars) == original_text
+    with ZipFile(proof / (name + ".docx")) as z:
         doc = ElementTree.fromstring(z.read("word/document.xml"))
         runs = [t.text for t in doc.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t") if t.text]
-        assert not set(runs).intersection({"48", "27", "4827", "48\ue00027"})
+        assert not set(runs).intersection(unsafe | {original_text})
         assert "4827" not in "".join(runs)
-        assert all(runs.count(v) == 1 for v in CLIPPED_VALUES[1:]), "Other amounts must remain editable"
-    with fitz.open(folder / "unmapped-ledger.pdf") as printed:
+        assert all(runs.count(v) == 1 for v in CLIPPED_VALUES if v != expected), "Other amounts must remain editable"
+    tables = Document(proof / (name + ".docx")).tables
+    rows = [[c.text for c in row.cells] for table in tables for row in table.rows]
+    for i, value in enumerate(CLIPPED_VALUES):
+        if i != index:
+            assert rows.count([f"{201 + i:06d}", value]) == 1, (name, i, "lost or shifted row")
+    with fitz.open(folder / (name + ".pdf")) as printed:
         assert len(printed) == 1 and not printed.is_repaired
         page = printed[0]
         pixels = rgb(page)
-        cell = "".join(page.get_text(clip=fitz.Rect(300, 174, 570, 211)).split())
-        assert cell in ("", "48.27"), ("partial or rewritten value", cell)
-        assert runs.count("48.27") == int(bool(cell))
-        for i, value in enumerate(CLIPPED_VALUES[1:], 1):
+        cell = "".join(page.get_text(clip=fitz.Rect(300, 174 + offset, 570, 211 + offset)).split())
+        assert cell in ("", expected), ("partial or rewritten value", cell)
+        assert runs.count(expected) == int(bool(cell))
+        for i, value in enumerate(CLIPPED_VALUES):
+            if i == index:
+                continue
             row = fitz.Rect(300, 174 + i * 38, 570, 211 + i * 38)
             assert "".join(page.get_text(clip=row).split()) == value
         if not cell:
@@ -253,7 +266,8 @@ def verify_unmapped_ledger(folder, proof):
                 nearby = np.asarray(Image.fromarray(visible.astype(np.uint8)).filter(ImageFilter.MaxFilter(5)))
                 assert nearby[ink].mean() >= 0.80, ("lost glyph", c["c"])
                 assert 0.4 < visible.sum() / ink.sum() < 2.2, ("changed ink", c["c"])
-    print("PASS unmapped decimal retains printed value and seven independent editable amounts")
+    label = "negative leading digit" if negative else "decimal"
+    print(f"PASS unmapped {label} retains printed value and seven independent editable amounts")
 
 
 def bilingual_inputs(proof, profile):
@@ -484,6 +498,7 @@ def main():
         files.extend(ledger_inputs(proof, profile))
         files.extend(clipped_ledger_inputs(proof, profile))
         files.append(proof / "unmapped-ledger.docx")
+        files.append(proof / "unmapped-negative.docx")
         files.extend(bilingual_inputs(proof, profile))
         files.extend(band_inputs(proof, profile))
         files.extend(sign_inputs(proof, profile))
@@ -497,6 +512,7 @@ def main():
         verify_ledger(folder, proof)
         verify_clipped_ledger(folder, proof)
         verify_unmapped_ledger(folder, proof)
+        verify_unmapped_ledger(folder, proof, negative=True)
         verify_bilingual(folder)
         verify_bands(folder, proof)
         verify_signs(folder, proof)

@@ -8,13 +8,17 @@ import XCTest
 enum ClippedLedgerSample {
     static let amounts = ["48.27", "-63.80", "301.54", "915.08", "-24.97", "76.31", "520.46", "609.13"]
 
-    static func make(unmappedDecimal: Bool = false) -> Data {
+    enum Missing: Int {
+        case decimal = 1, leadingDigit = 2
+    }
+
+    static func make(unmapped: Missing? = nil) -> Data {
         var drawing = """
         q 80 0 0 40 40 760 cm /Symbol Do Q
         BT /F 20 Tf 140 773 Td (SAMPLE) Tj ET
 
         """
-        if !unmappedDecimal {
+        if unmapped == nil {
             drawing += "q 32 230 112 55 re W n 1 0 0 rg 388 244 100 28 re f Q\n"
         }
         for row in 0...amounts.count {
@@ -22,12 +26,17 @@ enum ClippedLedgerSample {
             let amount = row == 0 ? "AMOUNT" : amounts[row - 1]
             let y = 682 - row * 38
             drawing += "BT /F 16 Tf 50 \(y) Td (\(code)) Tj ET\n"
-            let font = unmappedDecimal && row == 1 ? "CID" : "F"
+            let font = unmapped?.rawValue == row ? "CID" : "F"
             drawing += "BT /\(font) 16 Tf 395 \(y) Td (\(amount)) Tj ET\n"
         }
-        if unmappedDecimal {
-            // The Type 1 glyph still paints a period. Only its Unicode map
-            // is uncertain. Do not silently create an amount 100 times larger.
+        if let unmapped {
+            // The printed glyphs don't change. Only the Unicode map for
+            // the period in 48.27 or the leading 6 in -63.80 is uncertain.
+            let target = unmapped == .decimal ? 0x2E : 0x36
+            let mappings = "-.0123456789".utf8.map { byte in
+                let code = Int(byte)
+                return String(format: "<%02X> <%04X>", code, code == target ? 0xE000 : code)
+            }
             let map = """
             /CIDInit /ProcSet findresource begin
             12 dict begin
@@ -38,12 +47,9 @@ enum ClippedLedgerSample {
             1 begincodespacerange
             <00> <FF>
             endcodespacerange
-            1 beginbfchar
-            <2E> <E000>
+            \(mappings.count) beginbfchar
+            \(mappings.joined(separator: "\n"))
             endbfchar
-            1 beginbfrange
-            <30> <39> <0030>
-            endbfrange
             endcmap
             CMapName currentdict /CMap defineresource pop
             end
@@ -64,10 +70,18 @@ enum ClippedLedgerSample {
 
 final class WordClippedLedgerTests: XCTestCase {
     func testUnmappedDecimalPreservesPrintedInkAndOtherEditableAmounts() throws {
+        try verifyMissing(.decimal, name: "unmapped-ledger", invalid: ["4827", "48", "27", "48\u{e000}27"])
+    }
+
+    func testUnmappedLeadingDigitPreservesSignAndOtherEditableAmounts() throws {
+        try verifyMissing(.leadingDigit, name: "unmapped-negative", invalid: ["-", "3.80", "-3.80", "-\u{e000}3.80"])
+    }
+
+    private func verifyMissing(_ missing: ClippedLedgerSample.Missing, name: String, invalid: [String]) throws {
         let root = try DocumentDisk.job()
         defer { DocumentDisk.clean(root) }
-        let input = root.appending(path: "unmapped-ledger.pdf")
-        let bytes = ClippedLedgerSample.make(unmappedDecimal: true)
+        let input = root.appending(path: name + ".pdf")
+        let bytes = ClippedLedgerSample.make(unmapped: missing)
         try bytes.write(to: input)
         let original = try XCTUnwrap(PDFDocument(data: bytes))
         let page = try XCTUnwrap(original.page(at: 0))
@@ -84,18 +98,20 @@ final class WordClippedLedgerTests: XCTestCase {
         let xml = String(decoding: try OfficeText.archiveMember(word, name: "word/document.xml"), as: UTF8.self)
         XCTAssertTrue(xml.contains("<w:tbl>"))
         XCTAssertTrue(xml.contains("<pic:pic>"))
-        for token in ["SAMPLE", "000201", "000208"] + Array(ClippedLedgerSample.amounts.dropFirst()) {
+        var amounts = ClippedLedgerSample.amounts
+        let originalAmount = amounts.remove(at: missing.rawValue - 1)
+        for token in ["SAMPLE", "000201", "000208"] + amounts {
             XCTAssertEqual(xml.components(separatedBy: token).count, 2, token)
         }
-        for unsafe in ["4827", "48", "27", "48\u{e000}27"] {
+        for unsafe in invalid {
             XCTAssertFalse(xml.contains(">\(unsafe)</w:t>"), unsafe)
         }
         // Some readers ignore ToUnicode and decode standard Helvetica on
         // their own. In that case only the original complete value is safe.
-        if text.contains("48.27") {
-            XCTAssertTrue(xml.contains(">48.27</w:t>"))
+        if text.contains(originalAmount) {
+            XCTAssertTrue(xml.contains(">\(originalAmount)</w:t>"))
         } else {
-            XCTAssertFalse(xml.contains("48.27</w:t>"))
+            XCTAssertFalse(xml.contains(">\(originalAmount)</w:t>"))
             if text.contains("\u{e000}") {
                 let notice = try XCTUnwrap(result.notice)
                 XCTAssertTrue(notice.contains(tr("无法解码", "could not be decoded")))

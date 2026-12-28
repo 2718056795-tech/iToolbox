@@ -67,19 +67,26 @@ enum WordAmount {
                 start = i + 1
                 continue
             }
+            var occupied = line.rect
+            var uncertain = false
+            let neighborhood = line.rect.insetBy(dx: -line.fontSize * 0.6, dy: -line.fontSize * 0.10)
+            for glyph in missing where neighborhood.intersects(glyph) {
+                uncertain = true
+                occupied = occupied.union(glyph)
+            }
             if i > start {
                 let prior = lines[i - 1]
-                if !prior.sharesBand(with: line) || line.rect.minX - prior.rect.maxX >= columnGap(prior, line) {
+                // A missing digit can be wider than the column threshold.
+                // Only the space *outside* that glyph is a gap. Otherwise
+                // a detached minus may overlap the protected ink by a pixel
+                // and force every remaining cell on the page into an image.
+                if !prior.sharesBand(with: line) || occupied.minX - area.maxX >= columnGap(prior, line) {
                     finish(before: i)
                 }
             }
             hasDigit = hasDigit || numeric
-            area = area.union(line.rect)
-            let neighborhood = line.rect.insetBy(dx: -line.fontSize * 0.6, dy: -line.fontSize * 0.10)
-            for glyph in missing where neighborhood.intersects(glyph) {
-                touchesMissingGlyph = true
-                area = area.union(glyph)
-            }
+            touchesMissingGlyph = touchesMissingGlyph || uncertain
+            area = area.union(occupied)
         }
         finish(before: lines.count)
         return marked
