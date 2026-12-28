@@ -85,4 +85,39 @@ final class PDFClipOperatorTests: XCTestCase {
         XCTAssertEqual(explicit.unclipped, usual.unclipped)
         XCTAssertEqual(explicit.withoutText, usual.withoutText)
     }
+
+    func testSuppressGlyphOutlinesMatchesSameColorContoursOnly() throws {
+        // Synthetic faux-bold CJK pattern: curved glyph contour stroked in the
+        // same colour right on top of a text run, alongside a cell clip.
+        let contour = "0 0 m 1 0 2 1 3 2 c 4 3 5 4 6 5 c 6 2 5 0 0 0 c h S"
+        let stream = """
+        q 0 0 320 180 re W n /Cs1 cs 0 0 0 sc
+        q 1 0 0 1 0 0 cm BT 8.1 0 0 8.1 32 54 Tm /C1 1 Tf <03ef> Tj ET Q
+        0.206 w /Cs2 CS 0 SC q 1 0 0 1 33 55 cm \(contour) Q Q
+        """
+        let data = Data(stream.utf8)
+        let plain = try XCTUnwrap(PDFClipOperators.variants(data, allowUnclippedText: true))
+        XCTAssertTrue(String(decoding: plain.withoutText, as: UTF8.self).contains("h S Q"))
+        let suppressed = try XCTUnwrap(PDFClipOperators.variants(data, allowUnclippedText: true,
+                                                                 suppressGlyphOutlines: true))
+        XCTAssertEqual(suppressed.unclipped, plain.unclipped)
+        let text = String(decoding: suppressed.withoutText, as: UTF8.self)
+        XCTAssertTrue(text.contains("h n Q"))
+        XCTAssertFalse(text.contains("h S Q"))
+
+        // White contour over black text, straight-line rule, thick stroke (>0.5pt),
+        // or distant vector art must never be suppressed.
+        let rejected = [
+            "0 g BT 8.1 0 0 8.1 32 54 Tm /F1 1 Tf (A) Tj ET 0.206 w 1 G q 1 0 0 1 33 55 cm \(contour) Q",
+            "0 g BT 8.1 0 0 8.1 32 54 Tm /F1 1 Tf (A) Tj ET 0.206 w 0 G 32 54 m 44 54 l S",
+            "0 g BT 8.1 0 0 8.1 32 54 Tm /F1 1 Tf (A) Tj ET 0.8 w 0 G q 1 0 0 1 33 55 cm \(contour) Q",
+            "0 g BT 8.1 0 0 8.1 32 54 Tm /F1 1 Tf (A) Tj ET 0.206 w 0 G q 1 0 0 1 220 140 cm \(contour) Q"
+        ]
+        for sample in rejected {
+            let result = try XCTUnwrap(PDFClipOperators.variants(Data(sample.utf8), allowUnclippedText: true,
+                                                                 suppressGlyphOutlines: true))
+            let output = String(decoding: result.withoutText, as: UTF8.self)
+            XCTAssertTrue(output.contains(" S"), sample)
+        }
+    }
 }

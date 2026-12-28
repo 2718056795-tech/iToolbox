@@ -65,7 +65,8 @@ final class PDFWordClipProof {
               let index = try index(),
               let raw = index.encodedStream(length: input.length, flate: input.flate),
               let decoded = try PDFClipPayload.decode(raw, flate: input.flate),
-              let views = try PDFClipOperators.variants(decoded, allowUnclippedText: true),
+              let views = try PDFClipOperators.variants(decoded, allowUnclippedText: true,
+                                                        suppressGlyphOutlines: true),
               views.withoutText != decoded else { return false }
 
         let position = original.index(for: page)

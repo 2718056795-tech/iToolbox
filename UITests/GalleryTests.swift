@@ -19,11 +19,11 @@ final class GalleryTests: XCTestCase {
             return item
         }
 
-        let filesTab = app.tabBars.buttons["文件"].firstMatch
-        guard filesTab.waitForExistence(timeout: 12), filesTab.isEnabled, filesTab.isHittable else {
-            return failInteraction(in: app, name: "iToolbox-Gallery-FilesTab", reason: "文件标签不可点按")
+        let toolsTab = app.tabBars.buttons["工具"].firstMatch
+        guard toolsTab.waitForExistence(timeout: 12), toolsTab.isEnabled, toolsTab.isHittable else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-ToolsTab", reason: "工具标签不可点按")
         }
-        filesTab.tap()
+        toolsTab.tap()
         let download = find("tool-链接下载")
         guard download.isEnabled, download.isHittable, !download.frame.isEmpty,
               app.frame.contains(download.frame) else {
@@ -56,9 +56,9 @@ final class GalleryTests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         let position = second.frame.minY
-        app.tabBars.buttons["工具"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["工具"].firstMatch.waitForExistence(timeout: 6))
-        filesTab.tap()
+        app.tabBars.buttons["文件"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["文件"].firstMatch.waitForExistence(timeout: 6))
+        toolsTab.tap()
         XCTAssertTrue(app.navigationBars["链接下载"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         XCTAssertTrue(input.exists && save.isEnabled)
@@ -105,11 +105,11 @@ final class GalleryTests: XCTestCase {
             return item
         }
 
-        let files = app.tabBars.buttons["文件"].firstMatch
-        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        let tools = app.tabBars.buttons["工具"].firstMatch
+        XCTAssertTrue(tools.waitForExistence(timeout: 15))
         let ready = NSPredicate(format: "isHittable == true")
-        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: files)], timeout: 12)
-        files.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: tools)], timeout: 12)
+        tools.tap()
         find("tool-链接下载").tap()
         find("link-resolve").tap()
 

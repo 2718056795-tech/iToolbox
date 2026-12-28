@@ -93,7 +93,7 @@ private struct ToolboxTabs: View {
             page(.files, icon: "folder.fill") {
                 FileToolsView()
             }
-            page(.tools, icon: "briefcase.fill") {
+            page(.tools, icon: "wrench.and.screwdriver.fill") {
                 ToolsView()
             }
         }
@@ -110,7 +110,7 @@ private struct ToolboxTabs: View {
                                      @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16, content: content)
+                VStack(spacing: 20, content: content)
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                     #if DEBUG && targetEnvironment(simulator)
                     // Exercise compact content on the same deterministic test phone.

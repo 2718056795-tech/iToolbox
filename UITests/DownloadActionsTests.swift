@@ -8,7 +8,7 @@ final class DownloadActionsTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-download-failure-fixture"]
         app.launch()
-        let files = app.tabBars.buttons["文件"].firstMatch
+        let files = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 20))
         files.tap()
         let controls = app.descendants(matching: .any)
@@ -43,7 +43,7 @@ final class DownloadActionsTests: XCTestCase {
             item.tap()
         }
 
-        let files = app.tabBars.buttons["文件"].firstMatch
+        let files = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 20))
         files.tap()
         tap("tool-链接下载")
@@ -160,7 +160,7 @@ final class DownloadActionsTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-itb-gallery-fixture", "-itb-notes-fixture"]
         app.launch()
-        let files = app.tabBars.buttons["文件"].firstMatch
+        let files = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 20))
         files.tap()
         let controls = app.descendants(matching: .any)

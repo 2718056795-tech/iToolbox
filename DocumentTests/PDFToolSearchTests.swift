@@ -98,10 +98,24 @@ final class PDFToolSearchTests: XCTestCase {
         XCTAssertEqual(results("PDF 转"), [.pdfWord, .pdfImages, .pdfText, .table])
         XCTAssertEqual(results("PDF 工具"), [.pdf])
         XCTAssertEqual(results(" \n "), Tool.files)
-        XCTAssertEqual(results("文档处理"), [.pdf, .notes])
+        XCTAssertEqual(results("文档处理"), [.pdf, .notes, .table])
         XCTAssertEqual(results("文档识字"), [.notes])
         XCTAssertEqual(results("图片识字"), [.imageText])
         XCTAssertTrue(results("no such tool").isEmpty)
+
+        func toolResults(_ text: String) -> [Tool] {
+            Tool.toolRows(matching: text).flatMap(\.tools)
+        }
+        XCTAssertEqual(toolResults(" \n "), Tool.utilities)
+        XCTAssertEqual(toolResults("链接下载"), [.download])
+        XCTAssertEqual(toolResults("抠图"), [.conversion])
+        XCTAssertEqual(toolResults("STEP"), [.cad])
+        XCTAssertEqual(toolResults("Zemax"), [.optics])
+        XCTAssertEqual(toolResults("PDF 转 Word"), [.pdfWord])
+        for item in Tool.utilities {
+            XCTAssertTrue(item.canPin, item.rawValue)
+            XCTAssertEqual(Tool.favorites(item.rawValue), [item])
+        }
     }
 }
 #endif

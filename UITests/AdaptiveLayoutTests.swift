@@ -120,7 +120,7 @@ final class AdaptiveLayoutTests: XCTestCase {
         XCTAssertTrue(summary.isHittable)
         capture("Charge-Synthetic")
 
-        for (tab, first, second) in [("工具", "按大小压缩", "媒体转换"), ("文件", "链接下载", "无线 U 盘")] {
+        for (tab, first, second) in [("工具", "按大小压缩", "媒体转换"), ("文件", "本地副本", "无线 U 盘")] {
             let bar = app.tabBars.buttons[tab].firstMatch
             XCTAssertTrue(bar.waitForExistence(timeout: 15))
             bar.tap()
@@ -141,7 +141,10 @@ final class AdaptiveLayoutTests: XCTestCase {
         capture("Docs")
 
         app.navigationBars["笔记与转写"].buttons.firstMatch.tap()
-        for (tool, primary) in [("批量识字", "ocr-photos"), ("提取表格", "table-import")] {
+        for (tab, tool, primary) in [("文件", "提取表格", "table-import"), ("工具", "批量识字", "ocr-photos")] {
+            let bar = app.tabBars.buttons[tab].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 15))
+            bar.tap()
             let entry = find("tool-" + tool)
             for _ in 0..<4 where !entry.isHittable { app.swipeUp() }
             XCTAssertTrue(entry.isHittable)
@@ -247,7 +250,7 @@ final class AdaptiveLayoutTests: XCTestCase {
 
         let elements = app.descendants(matching: .any)
         selectTab("文件")
-        capture("Files", title: "文件", control: elements["tool-链接下载"].firstMatch)
+        capture("Files", title: "文件", control: elements["tool-本地副本"].firstMatch)
 
         let pdf = elements["tool-PDF 工具"].firstMatch
         XCTAssertTrue(pdf.waitForExistence(timeout: 8))
@@ -260,7 +263,7 @@ final class AdaptiveLayoutTests: XCTestCase {
         XCTAssertFalse(elements["import-direct"].firstMatch.exists)
         assertReadableButton(app.buttons["pdf-import"].firstMatch)
         selectTab("工具")
-        capture("Tools", title: "工具", control: elements["tool-按大小压缩"].firstMatch)
+        capture("Tools", title: "工具", control: elements["tool-链接下载"].firstMatch)
     }
 }
 #endif

@@ -215,5 +215,39 @@ final class WordClipVisibilityTests: XCTestCase {
         try check(pdf("q 0 0 320 180 re W n \(accented) Q"), true, contains: "CAFÉ")
         try check(pdf("\(rule) q 0 62 320 1 re W n \(accented) Q"), false, contains: "CAFÉ")
     }
+
+    func testClippedFauxBoldCJKExportsEditableWordAndRejectsSpoofedOutline() throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        // Synthetic 8pt CJK glyph with a 0.22pt faux-bold contour stroke painted
+        // directly over it inside a page that also carries a cell clip on a CID font.
+        let glyph = "q 0 g 1 0 0 1 0 0 cm BT 8 0 0 8 36 56 Tm /F2 1 Tf <0001> Tj ET Q"
+        let contour = "q 0.22 w 0 G 1 0 0 1 36 56 cm 0 0 m 7 0 7 7 7 7 c 0 7 0 0 0 0 c 1 3 6 3 6 4 c 3 1 4 6 4 6 c h S Q"
+        let goodData = pdf("q \(cell) \(glyph) Q \(contour) \(label)")
+        let goodFile = root.appending(path: "faux-bold.pdf")
+        try goodData.write(to: goodFile)
+        let goodDoc = try XCTUnwrap(PDFDocument(url: goodFile))
+        defer { withExtendedLifetime(goodDoc) {} }
+        let goodPage = try XCTUnwrap(goodDoc.page(at: 0))
+        XCTAssertTrue(try PDFWordClipProof(source: goodFile).isUnchanged(goodPage))
+        let goodXML = try mixed(goodFile)
+        XCTAssertTrue(goodXML.contains("中"))
+        XCTAssertTrue(goodXML.contains("VISIBLE"))
+
+        // Spoofed white contour over black-on-black text must still be rejected.
+        let spoof = """
+        0 g 24 44 80 32 re f
+        q 0 g 1 0 0 1 0 0 cm BT 8 0 0 8 36 56 Tm /F2 1 Tf <0001> Tj ET Q
+        q 0.22 w 1 G 1 0 0 1 36 56 cm 0 0 m 7 0 7 7 7 7 c 0 7 0 0 0 0 c 1 3 6 3 6 4 c 3 1 4 6 4 6 c h S Q
+        """
+        let badData = pdf("q \(cell) \(spoof) Q \(label)")
+        let badFile = root.appending(path: "spoof-outline.pdf")
+        try badData.write(to: badFile)
+        let badDoc = try XCTUnwrap(PDFDocument(url: badFile))
+        defer { withExtendedLifetime(badDoc) {} }
+        let badPage = try XCTUnwrap(badDoc.page(at: 0))
+        XCTAssertFalse(try PDFWordClipProof(source: badFile).isUnchanged(badPage))
+        XCTAssertFalse(try mixed(badFile).contains("中"))
+    }
 }
 #endif

@@ -427,7 +427,7 @@
             if codes { app.launchArguments.append("-itb-codes-fixture") }
             if delayed { app.launchArguments.append("-itb-delayed-folder-fixture") }
             app.launch()
-            tap(app.tabBars.buttons["文件"].firstMatch, in: app)
+            tap(app.tabBars.buttons[codes ? "工具" : "文件"].firstMatch, in: app)
         }
 
         @MainActor private func pick(_ name: String, in app: XCUIApplication, delayed: Bool = false) {

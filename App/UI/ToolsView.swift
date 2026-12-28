@@ -12,25 +12,19 @@ struct FileToolsView: View {
 
     var body: some View {
         let rows = Tool.fileRows(matching: query)
-        VStack(spacing: 16) {
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(spacing: 20) {
             if rows.isEmpty { ContentUnavailableView.search(text: query) }
             ForEach(rows) { row in
-                ToolGroup(row, featured: row.tools.first == .download, launch: $launch)
+                ToolGroup(row, featured: !searching && row.tools.first == .copies, launch: $launch)
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索文件工具")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索文件与文档")
         .toolbar {
             if !favorites.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        ForEach(favorites, id: \.self) { tool in
-                            Button(tool.info.name, systemImage: tool.info.symbol) {
-                                if let request = tool.request { launch = request } else { shortcut = tool }
-                            }
-                            .accessibilityIdentifier("favorite-" + tool.rawValue)
-                        }
-                    } label: { Label("常用工具", systemImage: "star.fill") }
-                    .accessibilityIdentifier("file-favorites")
+                    FavoritesMenu(favorites: favorites, identifier: "file-favorites",
+                                  shortcut: $shortcut, launch: $launch)
                 }
             }
         }
@@ -40,22 +34,54 @@ struct FileToolsView: View {
 }
 
 struct ToolsView: View {
-    private var availableRadios: [Tool] {
-        var tools: [Tool] = []
-        if BluetoothView.canScan { tools.append(.bluetooth) }
-        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
-        if NFCView.canRead { tools.append(.nfc) }
-        #endif
-        return tools
+    @State private var query = ""
+    @State private var shortcut: Tool?
+    @State private var launch: DocumentLaunch?
+    @AppStorage("document.pinned") private var pins = ""
+
+    private var favorites: [Tool] {
+        Tool.favorites(pins).filter { $0.canPin }
     }
 
     var body: some View {
-        ToolGroup("图片与视频", .compression, .conversion, featured: true)
-        let radios = availableRadios
-        if let first = radios.first {
-            ToolGroup("附近设备", first, radios.dropFirst().first)
+        let rows = Tool.toolRows(matching: query)
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(spacing: 20) {
+            if rows.isEmpty { ContentUnavailableView.search(text: query) }
+            ForEach(rows) { row in
+                ToolGroup(row, featured: !searching && row.tools.first == .download, launch: $launch)
+            }
         }
-        ToolGroup("3D 与光学", .cad, .optics)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索工具")
+        .toolbar {
+            if !favorites.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    FavoritesMenu(favorites: favorites, identifier: "tool-favorites",
+                                  shortcut: $shortcut, launch: $launch)
+                }
+            }
+        }
+        .navigationDestination(item: $shortcut) { $0.destination }
+        .sheet(item: $launch) { request in Composer(launch: request).environment(DocumentLibrary()) }
+    }
+}
+
+private struct FavoritesMenu: View {
+    let favorites: [Tool]
+    let identifier: String
+    @Binding var shortcut: Tool?
+    @Binding var launch: DocumentLaunch?
+
+    var body: some View {
+        Menu {
+            ForEach(favorites, id: \.self) { tool in
+                Button(tool.info.name, systemImage: tool.info.symbol) {
+                    if let request = tool.request { launch = request } else { shortcut = tool }
+                }
+                .accessibilityIdentifier("favorite-" + tool.rawValue)
+            }
+        } label: { Label("常用工具", systemImage: "star.fill") }
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -210,19 +236,55 @@ extension Tool {
         FileRow("核对与隐私", tools: [.pdfDiff, .pdfPrivacy, .pdfRedact])
     ]
 
+    /// Files tab: local file assets, LAN transfer, document processing, and scanning/archiving.
     @MainActor static var fileRows: [FileRow] {
         [
-            FileRow(DriveView.canTransfer ? "下载与传输" : "下载", .download, DriveView.canTransfer ? .drive : nil),
-            FileRow("文档处理", .pdf, .notes),
-            FileRow("文字与表格", tools: [.imageText, .table, .readCodes]),
-            FileRow("扫描与证件", .scan, .cards),
-            FileRow("文件管理", .copies, .flows)
+            FileRow(DriveView.canTransfer ? "文件与传输" : "本地文件", .copies, DriveView.canTransfer ? .drive : nil),
+            FileRow("文档处理", tools: [.pdf, .notes, .table]),
+            FileRow("扫描与归档", tools: [.scan, .cards, .flows])
         ]
     }
+
+    @MainActor private static var availableRadios: [Tool] {
+        var tools: [Tool] = []
+        if BluetoothView.canScan { tools.append(.bluetooth) }
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+        if NFCView.canRead { tools.append(.nfc) }
+        #endif
+        return tools
+    }
+
+    /// Tools tab: online media download & conversion, image recognition, nearby radios, and 3D/optics.
+    @MainActor static var toolRows: [FileRow] {
+        var rows: [FileRow] = [
+            FileRow("媒体与下载", tools: [.download, .compression, .conversion]),
+            FileRow("图像识别", tools: [.imageText, .readCodes])
+        ]
+        let radios = availableRadios
+        if !radios.isEmpty {
+            rows.append(FileRow("附近设备", tools: radios))
+        }
+        rows.append(FileRow("3D 与光学", .cad, .optics))
+        return rows
+    }
+
     @MainActor static var files: [Self] { fileRows.flatMap(\.tools) }
+    @MainActor static var utilities: [Self] { toolRows.flatMap(\.tools) }
+    @MainActor static var allEntries: [Self] { files + utilities }
 
     @MainActor var canPin: Bool {
-        Tool.files.contains(self) || Tool.copyTools.contains(self) || Tool.pdfGroups.contains { $0.tools.contains(self) }
+        Tool.allEntries.contains(self) || Tool.copyTools.contains(self) || Tool.pdfGroups.contains { $0.tools.contains(self) }
+    }
+
+    @MainActor private static func filter(_ rows: [FileRow], matching key: String, prefix: String? = nil) -> [FileRow] {
+        rows.compactMap { row in
+            let title = prefix.map { "\($0) · \(row.title)" } ?? row.title
+            if row.title.localizedCaseInsensitiveContains(key) {
+                return FileRow(title, tools: row.tools)
+            }
+            let results = row.tools.flatMap { $0.results(for: key) }
+            return results.isEmpty ? nil : FileRow(title, tools: results)
+        }
     }
 
     @MainActor static func fileRows(matching query: String) -> [FileRow] {
@@ -230,11 +292,19 @@ extension Tool {
         guard !key.isEmpty else { return fileRows }
         if key.lowercased() == "pdf" { return [FileRow("文档处理", tools: [.pdf])] }
         if let group = pdfGroups.first(where: { $0.title == key }) { return [group] }
-        return fileRows.compactMap { row in
-            if row.title.localizedCaseInsensitiveContains(key) { return row }
-            let results = row.tools.flatMap { $0.results(for: key) }
-            return results.isEmpty ? nil : FileRow(row.title, tools: results)
-        }
+        let local = filter(fileRows, matching: key)
+        let cross = filter(toolRows, matching: key, prefix: "工具")
+        return local + cross
+    }
+
+    @MainActor static func toolRows(matching query: String) -> [FileRow] {
+        let key = query.filter { !$0.isWhitespace }
+        guard !key.isEmpty else { return toolRows }
+        if key.lowercased() == "pdf" { return [FileRow("文件 · 文档处理", tools: [.pdf])] }
+        if let group = pdfGroups.first(where: { $0.title == key }) { return [group] }
+        let local = filter(toolRows, matching: key)
+        let cross = filter(fileRows, matching: key, prefix: "文件")
+        return local + cross
     }
 
     var request: DocumentLaunch? {
@@ -266,7 +336,7 @@ extension Tool {
         }
         if self == .pdf {
             if key.lowercased() == "pdf" { return [.pdf] }
-            // Actions shared with the recognition group have one canonical search result.
+            // Actions shared with standalone entries keep one canonical search result.
             let children = Tool.pdfGroups.flatMap(\.tools).filter {
                 $0 != .table && $0 != .readCodes && $0.matchesTerm(key)
             }
@@ -320,7 +390,16 @@ extension Tool {
         case .copyRecent: aliases = ["最近打开", "最近使用的文件"]
         case .copyRename: aliases = ["文件重命名", "批量改名"]
         case .copyUnzip: aliases = ["解压缩"]
+        case .download: aliases = ["视频下载", "图集下载", "M3U8", "解析链接"]
+        case .drive: aliases = ["局域网传输", "Wi-Fi 传文件", "电脑互传", "文件传输"]
         case .compression: aliases = ["图片压缩", "视频压缩", "按大小压缩"]
+        case .conversion: aliases = ["抠图", "转码", "GIF", "提取音频", "实况照片", "Live Photo"]
+        case .bluetooth: aliases = ["BLE", "信号强度", "附近设备"]
+        case .cad: aliases = ["STEP", "IGES", "STL", "OBJ", "模型查看"]
+        case .optics: aliases = ["Zemax", "CODE V", "光路", "镜头截面"]
+        #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
+        case .nfc: aliases = ["近场通信", "写标签", "读标签"]
+        #endif
         default: aliases = []
         }
         let info = self.info
@@ -348,7 +427,9 @@ extension Tool {
     }
 }
 
-/// Featured pairs can use tiles. Search results and large text use the full-width list.
+/// Featured groups use colorful Apple-style cards (2-column pair, or 1+2 bento
+/// for 3-item hero groups). Narrow widths, search results and large text fall
+/// back cleanly to a single-column inset grouped list.
 private struct ToolGroup: View {
     let row: Tool.FileRow
     let featured: Bool
@@ -356,17 +437,8 @@ private struct ToolGroup: View {
     @State private var hasRoomForTiles = true
     @Binding private var launch: DocumentLaunch?
 
-    private var usesTiles: Bool { featured && row.tools.count == 2 && typeSize < .xxLarge && hasRoomForTiles }
-
-    private var layout: AnyLayout {
-        usesTiles
-            ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-            : AnyLayout(VStackLayout(spacing: 0))
-    }
-
-    init(_ title: String, _ first: Tool, _ second: Tool?, featured: Bool = false) {
-        self.init(Tool.FileRow(title, first, second), featured: featured, launch: .constant(nil))
-    }
+    private var usesFeaturedPair: Bool { featured && row.tools.count == 2 && typeSize < .xxLarge && hasRoomForTiles }
+    private var usesFeaturedBento: Bool { featured && row.tools.count == 3 && typeSize < .xxLarge && hasRoomForTiles }
 
     init(_ row: Tool.FileRow, featured: Bool, launch: Binding<DocumentLaunch?>) {
         self.row = row
@@ -376,26 +448,44 @@ private struct ToolGroup: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(row.title).font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxDetail)
-                .padding(.leading, 16).accessibilityAddTraits(.isHeader)
-            layout {
-                ForEach(row.tools, id: \.self) { tool in
-                    link(tool, tile: usesTiles)
-                        .overlay(alignment: .bottom) {
-                            if !usesTiles && tool != row.tools.last {
-                                Divider().padding(.leading, 48)
-                                    .allowsHitTesting(false).accessibilityHidden(true)
-                            }
+            Text(row.title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.toolboxDetail)
+                .padding(.leading, 16)
+                .accessibilityAddTraits(.isHeader)
+            if usesFeaturedPair {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(row.tools, id: \.self) { tool in
+                        link(tool, style: .tile)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else if usesFeaturedBento, let hero = row.tools.first {
+                VStack(spacing: 12) {
+                    link(hero, style: .hero)
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(Array(row.tools.dropFirst()), id: \.self) { tool in
+                            link(tool, style: .tile)
                         }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, usesTiles ? 0 : 16)
-            .padding(.vertical, usesTiles ? 0 : 4)
-            .background {
-                if !usesTiles {
-                    Color.clear.panelSurface()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(row.tools, id: \.self) { tool in
+                        link(tool, style: .row)
+                            .overlay(alignment: .bottom) {
+                                if tool != row.tools.last {
+                                    Divider().padding(.leading, 46)
+                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                }
+                            }
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .panelSurface()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -405,34 +495,52 @@ private struct ToolGroup: View {
         } action: { hasRoomForTiles = $0 }
     }
 
-    private func link(_ tool: Tool, tile: Bool) -> some View {
+    private enum CardStyle { case tile, hero, row }
+
+    private func link(_ tool: Tool, style: CardStyle) -> some View {
         let info = tool.info
-        let icon = ToolIcon(tool: tool, tile: tile)
-        let arrow = Image(systemName: "chevron.right").font(.footnote.bold())
+        let isSolid = style != .row
+        let icon = ToolIcon(tool: tool, tile: isSolid)
+        let arrow = Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
             .foregroundStyle(.tertiary).accessibilityHidden(true)
-        let labels = VStack(alignment: .leading, spacing: 5) {
-            Text(info.name).font(tile ? .headline : .body.weight(.semibold)).foregroundStyle(.primary)
-            Text(info.detail).font(.subheadline).foregroundStyle(Color.toolboxDetail)
+        let labels = VStack(alignment: .leading, spacing: 4) {
+            Text(info.name)
+                .font(style == .row ? .body.weight(.semibold) : .headline)
+                .foregroundStyle(.primary)
+            Text(info.detail)
+                .font(.subheadline)
+                .foregroundStyle(Color.toolboxDetail)
         }
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
 
         @ViewBuilder func content() -> some View {
-            if tile {
+            switch style {
+            case .tile:
                 VStack(alignment: .leading, spacing: 12) {
                     HStack { icon; Spacer(); arrow }
                     labels
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(16).panelSurface()
-            } else {
-                HStack(spacing: 12) {
+                .padding(16)
+                .panelSurface(radius: 22, accent: tool.category)
+            case .hero:
+                HStack(spacing: 14) {
                     icon
                     labels
                     arrow
                 }
-                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .panelSurface(radius: 22, accent: tool.category)
+            case .row:
+                HStack(spacing: 14) {
+                    icon
+                    labels
+                    arrow
+                }
+                .padding(.vertical, 11)
                 .contentShape(Rectangle())
             }
         }
@@ -441,45 +549,64 @@ private struct ToolGroup: View {
     }
 }
 
-/// Settings-style tinted symbol. Color follows the tool category and stays
-/// readable on both light and dark grouped backgrounds.
+/// Semantic category SF Symbol badge. Featured cards use a saturated solid tile
+/// with a crisp white symbol; grouped list rows use a soft tinted badge with a
+/// contrast-calibrated symbol foreground.
 struct ToolIcon: View {
     let tool: Tool
     var tile = false
+    @ScaledMetric(relativeTo: .body) private var rowEdge: CGFloat = 32
+    @ScaledMetric(relativeTo: .body) private var tileEdge: CGFloat = 36
+
+    private var edge: CGFloat {
+        min(tile ? 48 : 42, tile ? tileEdge : rowEdge)
+    }
 
     var body: some View {
+        let category = tool.category
+        let corner: CGFloat = tile ? 10 : 9
         Image(systemName: tool.info.symbol)
-            .font(.system(size: tile ? 18 : 16, weight: .semibold))
+            .font(.system(size: tile ? 17 : 15.5, weight: .semibold))
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(tool.tint)
-            .frame(width: tile ? 32 : 30, height: tile ? 32 : 30)
-            .background(tool.tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .foregroundStyle(tile ? Color.white : category.foregroundColor)
+            .frame(width: edge, height: edge)
+            .background(
+                tile ? category.fillColor : category.backgroundColor,
+                in: RoundedRectangle(cornerRadius: corner, style: .continuous)
+            )
             .accessibilityHidden(true)
     }
 }
 
 extension Tool {
-    var tint: Color {
+    var category: ToolboxCategory {
         switch self {
-        case .scan, .cards, .imageText, .readCodes, .pdfSearchable:
-            return .orange
-        case .download, .drive, .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites,
-             .copyRecent, .copyRename, .copyZip, .copyUnzip, .flows:
+        case .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites,
+             .copyRecent, .copyRename, .copyZip, .copyUnzip, .drive,
+             .pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity:
             return .teal
-        case .compression, .conversion, .notes:
-            return .purple
-        case .cad, .optics:
-            return .cyan
-        case .bluetooth:
+        case .pdf, .pdfPages, .pdfSplit, .pdfCrop, .pdfCompress, .download:
+            return .cobalt
+        case .table:
+            return .emerald
+        case .notes, .scan, .cards, .imageText, .readCodes, .pdfSearchable:
+            return .amber
+        case .flows, .bluetooth, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
             return .indigo
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
         case .nfc:
             return .indigo
         #endif
-        default:
-            return .blue
+        case .compression, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
+            return .purple
+        case .conversion, .pdfDiff, .pdfPrivacy, .pdfRedact:
+            return .rose
+        case .cad, .optics:
+            return .cyan
         }
     }
+
+    var tint: Color { category.foregroundColor }
 }
 
 struct ToolLink<Label: View>: View {

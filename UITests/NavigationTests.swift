@@ -110,7 +110,7 @@ final class NavigationTests: XCTestCase {
                 XCTAssertTrue(adapter.waitForExistence(timeout: 5))
                 XCTAssertEqual(adapter.frame.minY, start, accuracy: 1.0, "切换标签后页面发生纵向偏移")
             } else {
-                let id = title == "文件" ? "tool-链接下载" : "tool-按大小压缩"
+                let id = title == "文件" ? "tool-本地副本" : "tool-链接下载"
                 let top = app.descendants(matching: .any)[id].firstMatch
                 XCTAssertTrue(top.waitForExistence(timeout: 6))
                 if let previous = positions[title] {
@@ -120,16 +120,21 @@ final class NavigationTests: XCTestCase {
             }
         }
         capture("FileTools")
+        XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tool-按大小压缩"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tool-媒体转换"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tool-批量识字"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tool-识别二维码与条码"].firstMatch.exists)
         var parent = "文件"
-        for title in ["链接下载", "PDF 工具", "笔记与转写", "无线 U 盘", "多图转 PDF", "PDF 转图片",
-                      "按大小压缩", "媒体转换", "3D 文件", "光学文件"] {
-            if title == "按大小压缩" {
+        for title in ["PDF 工具", "笔记与转写", "无线 U 盘", "多图转 PDF", "PDF 转图片",
+                      "链接下载", "按大小压缩", "媒体转换", "3D 文件", "光学文件"] {
+            if title == "链接下载" {
                 parent = "工具"
                 tabs[parent].firstMatch.tap()
                 checkPage(parent)
-                XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-本地副本"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-无线 U 盘"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-PDF 工具"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-PDF 转图片"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-多图转 PDF"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-NFC 标签"].firstMatch.exists)

@@ -49,6 +49,19 @@ final class PaletteTests: XCTestCase {
                     }
                     check("button", .white, ToolboxPalette.action, 4.5)
                     check("plot", ToolboxPalette.power, ToolboxPalette.surface, 3)
+                    for category in ToolboxCategory.allCases {
+                        check("category-solid-\(category)", .white, category.solidFill, 4.5)
+                        // Composite translucent badge background over surface, then verify foreground symbol contrast.
+                        let surface = RGB(ToolboxPalette.surface, traits)
+                        let tint = RGB(category.badgeBackground, traits)
+                        let badge = UIColor(
+                            red: tint.r * tint.a + surface.r * (1 - tint.a),
+                            green: tint.g * tint.a + surface.g * (1 - tint.a),
+                            blue: tint.b * tint.a + surface.b * (1 - tint.a),
+                            alpha: 1
+                        )
+                        check("category-badge-\(category)", category.badgeForeground, badge, 4.5)
+                    }
                 }
             }
         }
@@ -57,8 +70,11 @@ final class PaletteTests: XCTestCase {
 
     @MainActor
     func testToolSymbolsAreAvailable() {
-        for tool in Tool.files + [.compression, .conversion, .bluetooth, .cad, .optics] {
+        for tool in Tool.allEntries + Tool.copyTools + Tool.pdfGroups.flatMap(\.tools) {
             XCTAssertNotNil(UIImage(systemName: tool.info.symbol), tool.info.name)
+        }
+        for tabSymbol in ["bolt.fill", "folder.fill", "wrench.and.screwdriver.fill"] {
+            XCTAssertNotNil(UIImage(systemName: tabSymbol), tabSymbol)
         }
     }
 }

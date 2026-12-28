@@ -243,13 +243,36 @@ enum PDFWordVectors {
     private static func tokenize(_ text: String) -> [String] {
         var tokens = [String]()
         var current = ""
-        var literal = false
+        var depth = 0
+        var escaped = false
+        var comment = false
         for character in text {
-            if literal {
-                if character == ")" { literal = false }
+            if comment {
+                if character == "\n" || character == "\r" { comment = false }
                 continue
             }
-            if character == "(" { literal = true; continue }
+            if depth > 0 {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "(" {
+                    depth += 1
+                } else if character == ")" {
+                    depth -= 1
+                }
+                continue
+            }
+            if character == "%" {
+                if !current.isEmpty { tokens.append(current); current = "" }
+                comment = true
+                continue
+            }
+            if character == "(" {
+                if !current.isEmpty { tokens.append(current); current = "" }
+                depth = 1
+                continue
+            }
             if character.isWhitespace || "[]{}<>".contains(character) {
                 if !current.isEmpty { tokens.append(current); current = "" }
                 continue
