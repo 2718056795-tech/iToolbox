@@ -5,9 +5,16 @@ import OSLog
 #endif
 
 struct ImportRoute: Identifiable {
+    // The owning tool can share read state across presentations. This stores
+    // only the transfer mode and read outcome, never the picked URL or access.
+    @MainActor final class History {
+        var transfer = PickerTransfer()
+    }
+
     let id = UUID()
     let isFolder: Bool
     var singleTap = false
+    var history: History?
     static var singleFile: Self { Self(isFolder: false, singleTap: true) }
     static var files: Self { Self(isFolder: false) }
     static var folder: Self { Self(isFolder: true) }
@@ -44,7 +51,7 @@ enum ImportTrace {
 }
 
 fileprivate enum PickerChoice {
-    case cancelled(confirmOnReopen: Bool), files([ImportItem]), folder(FilteredFolder), invalid(String)
+    case cancelled, files([ImportItem]), folder(FilteredFolder), invalid(String)
 }
 
 /// This host stays in the tool's view tree. In particular, the picker's weak
@@ -110,7 +117,8 @@ struct ImportPicker: UIViewControllerRepresentable {
         private var callback: RequestDelegate?
         private var active: UIDocumentPickerViewController?
         private var handingOffFolder: UUID?
-        private var transfer = PickerTransfer()
+        private let localHistory = ImportRoute.History()
+        private var history: ImportRoute.History { configuration?.route?.history ?? localHistory }
         private var presentAttempts = 0
 
         override func loadView() {
@@ -180,7 +188,7 @@ struct ImportPicker: UIViewControllerRepresentable {
                     : "系统没有识别此文件类型，请按文件夹筛选。"))
                 return
             }
-            let copy = transfer.begin(configuration.format, folder: folder)
+            let copy = history.transfer.begin(configuration.format, folder: folder)
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = configuration.format.showsOpenButton(
                 folder: folder, multiple: configuration.multiple, singleTap: route.singleTap, copying: copy)
@@ -213,31 +221,29 @@ struct ImportPicker: UIViewControllerRepresentable {
                 return
             }
             if configuration.route?.isFolder == true {
-                transfer.finish(receivedURL: true)
+                history.transfer.finish(receivedURL: true)
                 guard urls.count == 1, let first = urls.first, first.isFileURL else {
                     finish(.invalid("请一次选择一个文件夹。"))
                     return
                 }
                 finish(.folder(FilteredFolder(url: first)))
             } else if !configuration.multiple && urls.count > 1 {
-                transfer.finish(receivedURL: true)
+                history.transfer.finish(receivedURL: true)
                 finish(.invalid("这里一次只能导入一份文件，请重新选择。"))
             } else {
                 // Capture transient files before the provider releases them.
                 // Always validate the *returned* path: a host can override
                 // the requested transfer mode in either direction.
-                let items = transfer.capture(urls, format: configuration.format)
+                let items = history.transfer.capture(urls, format: configuration.format)
                 finish(.files(items))
             }
         }
 
         func cancel(_ id: UUID) {
-            guard let configuration, let route = configuration.route, route.id == id else { return }
-            transfer.finish(receivedURL: false)
-            let confirm = transfer.willShowOpenButton(configuration.format, folder: route.isFolder,
-                                                      multiple: configuration.multiple, singleTap: route.singleTap)
+            guard configuration?.route?.id == id else { return }
+            history.transfer.finish(receivedURL: false)
             ImportTrace.mark("cancel")
-            finish(.cancelled(confirmOnReopen: confirm))
+            finish(.cancelled)
         }
 
         func clearPendingRequest() {
@@ -292,7 +298,7 @@ struct DocumentImport: ViewModifier {
     let format: ImportFormat
     let multiple: Bool
     @Binding var issue: String?
-    var onCancel: ((Bool) -> Void)? = nil
+    var onCancel: (() -> Void)? = nil
     let receive: ([ImportItem]) -> Void
     private struct Listing: Identifiable {
         let folder: FilteredFolder
@@ -319,7 +325,7 @@ struct DocumentImport: ViewModifier {
                 ImportTrace.mark("receive")
                 receive(files)
             case .invalid(let reason): issue = reason
-            case .cancelled(let confirmOnReopen): onCancel?(confirmOnReopen)
+            case .cancelled: onCancel?()
             }
         }
     }

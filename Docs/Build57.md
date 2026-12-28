@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 笔记与转写 → 文件 | 单击 PDF、Word、文本，首次就应读到正文。单独验证取消再选、首次临时副本被同名文件替换、空文件和地址失效。系统未交付地址也要记一次失败，禁止用重选计入首次成功。 | FileImportTests、NoteImportCallbackTests、InPlaceImportVersionTests、check-note-handoff.py 57 |
 | 笔记 → 取消后再选 | 首次取消后应显示「重新选择文档」和「打开」提示。点开、选择一份 TXT、确认并核对正文。正文出现后不应残留提示。取消后到达的旧回调不能覆盖新请求。 | Files-Notes-Reopen-04-Windows-OpenHint、NoteImportCallbackTests |
+| 笔记 → 更换来源与读取失败 | 取消文档选取，再切换到字幕并返回文档，下一次应恢复单击选取。新建及清空同样复位。如果地址在复制时失效，应提示下一次点「打开」。旧来源的延迟读取失败不得影响当前请求。 | NoteImportCallbackTests、ImportItemTests |
 | 光学文件 | 核对 Zemax、CODE V 切换后按钮分别指明 ZMX、SEQ。选择匹配文件，核对实际读出的光学数据。 | FileImportTests |
 | PDF → Word → 图文混排 | 透明图标、分数页宽、中文及裁剪装饰应共存。表内八笔金额、负号、小数点和前导零可编辑。改值后图像资源字节不变。重印后仍为一页，清空金额不残留旧数字。 | WordClippedLedgerTests、check-rendered-word.py |
 | PDF → Word → 异常字符 | 两份合成 PDF 分别让 48.27 的小数点、-63.80 的首个数字映射为私用字符。不能变成 4827、-3.80 或 3.80。无法确认时保留整笔金额原图。逐字复核其重印笔画，其余七笔必须保留在对应编号的可编辑表格中。 | WordLayoutTests、WordClippedLedgerTests、check-rendered-word.py |

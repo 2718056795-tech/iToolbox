@@ -113,18 +113,20 @@ final class NoteImportCallbackTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let session = NotesSession()
-        var picker = PickerTransfer()
         let url = root.appendingPathComponent("Same.txt")
         try Data("old body".utf8).write(to: url)
 
         for reopening in [false, true] {
+            XCTAssertEqual(session.retryNeedsOpen, reopening)
             session.picking = .files
             let request = session.importID
-            let copying = picker.begin(.documents, folder: false)
+            let history = try XCTUnwrap(session.documentRoute?.history)
+            XCTAssertIdentical(history, session.documentPicks)
+            let copying = history.transfer.begin(.documents, folder: false)
             XCTAssertEqual(copying, !reopening)
             XCTAssertEqual(ImportFormat.documents.showsOpenButton(
                 folder: false, multiple: false, singleTap: false, copying: copying), reopening)
-            let selected = try XCTUnwrap(picker.capture([url], format: .documents).first)
+            let selected = try XCTUnwrap(history.transfer.capture([url], format: .documents).first)
             session.picking = nil
             if !reopening { try FileManager.default.removeItem(at: url) }
             let finished = expectation(description: "Notes completed the selected request")
@@ -146,44 +148,70 @@ final class NoteImportCallbackTests: XCTestCase {
         XCTAssertNil(session.importIssue)
         XCTAssertEqual(session.title, "Same")
         XCTAssertEqual(session.draft, "# Same\n\nnew body")
-        XCTAssertTrue(picker.begin(.documents, folder: false))
+        XCTAssertFalse(session.retryNeedsOpen)
+        XCTAssertTrue(session.documentPicks.transfer.begin(.documents, folder: false))
     }
 
     @MainActor
-    func testSourceChangeRetiresRequestButFullScreenPresentationDoesNot() async {
+    func testSourceChangeRetiresRequestButFullScreenPresentationDoesNot() async throws {
         let session = NotesSession()
         session.picking = .files
         let old = session.importID
+        let oldHistory = try XCTUnwrap(session.documentRoute?.history)
+        XCTAssertTrue(oldHistory.transfer.begin(.documents, folder: false))
+        let delayed = try XCTUnwrap(oldHistory.transfer.finish(receivedURL: true))
         session.invalidateImport()
+        delayed.markFailed()
+        XCTAssertNotIdentical(oldHistory, session.documentPicks)
+        XCTAssertFalse(session.retryNeedsOpen)
         XCTAssertFalse(session.acceptsImport(old))
         XCTAssertNil(session.picking)
         session.picking = .files
         let next = session.importID
+        let history = try XCTUnwrap(session.documentRoute?.history)
+        XCTAssertTrue(history.transfer.begin(.documents, folder: false))
         // onExitTool also runs when a full-screen picker covers the workspace.
         session.cancel()
         XCTAssertTrue(session.acceptsImport(next))
         XCTAssertEqual(session.picking?.id, next)
-        session.pickerCancelled(old, confirmOnReopen: true)
+        session.pickerCancelled(old)
         XCTAssertFalse(session.retryNeedsOpen)
         XCTAssertEqual(session.picking?.id, next)
         // The modifier clears its route before calling the cancellation handler.
+        history.transfer.finish(receivedURL: false)
         session.picking = nil
-        session.pickerCancelled(next, confirmOnReopen: true)
+        session.pickerCancelled(next)
         XCTAssertFalse(session.acceptsImport(next))
         XCTAssertTrue(session.retryNeedsOpen)
         XCTAssertNil(session.importIssue)
         session.picking = .files
         XCTAssertFalse(session.retryNeedsOpen)
         let reopened = session.importID
-        session.pickerCancelled(next, confirmOnReopen: true)
+        XCTAssertIdentical(session.documentRoute?.history, history)
+        XCTAssertFalse(history.transfer.begin(.documents, folder: false))
+        session.pickerCancelled(next)
         XCTAssertTrue(session.acceptsImport(reopened))
         XCTAssertFalse(session.retryNeedsOpen)
-        session.pickerCancelled(reopened, confirmOnReopen: false)
+        history.transfer.finish(receivedURL: false)
+        session.pickerCancelled(reopened)
         XCTAssertFalse(session.retryNeedsOpen)
-        session.picking = .files
-        session.pickerCancelled(session.importID, confirmOnReopen: true)
-        session.startTextNote()
-        XCTAssertFalse(session.retryNeedsOpen)
+        for createNote in [false, true] {
+            session.picking = .files
+            let active = try XCTUnwrap(session.documentRoute?.history)
+            XCTAssertTrue(active.transfer.begin(.documents, folder: false))
+            active.transfer.finish(receivedURL: false)
+            session.pickerCancelled(session.importID)
+            XCTAssertTrue(session.retryNeedsOpen)
+            if createNote {
+                session.startTextNote()
+                XCTAssertFalse(session.retryNeedsOpen)
+                session.clear()
+            } else {
+                session.invalidateImport()
+            }
+            XCTAssertNotIdentical(active, session.documentPicks)
+            XCTAssertFalse(session.retryNeedsOpen)
+        }
     }
 }
 #endif

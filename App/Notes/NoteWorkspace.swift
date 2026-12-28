@@ -226,16 +226,14 @@ struct NoteWorkspace: View {
 
     private var documentImport: DocumentImport {
         let request = session.importID
-        let route = session.picking
+        let route = mode == .documents ? session.documentRoute : session.picking
         // An older delegate must not clear a replacement picker or report
         // its error in the editor, even before SwiftUI updates the host.
         return DocumentImport(route: Binding(get: { route }, set: {
             if request == session.importID { session.picking = $0 }
         }), format: format, multiple: false, issue: Binding(get: { session.importIssue }, set: {
             if session.acceptsImport(request) { session.importIssue = $0 }
-        }), onCancel: { confirmOnReopen in
-            session.pickerCancelled(request, confirmOnReopen: mode == .documents && confirmOnReopen)
-        }, receive: { receive($0, request: request) })
+        }), onCancel: { session.pickerCancelled(request) }, receive: { receive($0, request: request) })
     }
 
     private func receive(_ items: [ImportItem], request: UUID) {

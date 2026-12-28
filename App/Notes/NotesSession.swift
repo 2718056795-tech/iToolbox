@@ -72,16 +72,24 @@ final class NotesSession: ObservableObject {
     @Published var title = ""
     @Published var message: String?
     @Published var importIssue: String?
-    @Published private(set) var retryNeedsOpen = false
+    private(set) var documentPicks = ImportRoute.History()
+    var documentRoute: ImportRoute? {
+        var route = picking
+        route?.history = documentPicks
+        return route
+    }
+
+    // The provider can lose a read on the worker after returning its URL.
+    // Derive the hint from the exact state the next picker will consume.
+    var retryNeedsOpen: Bool {
+        picking == nil && !busy && documentPicks.transfer.willShowOpenButton(
+            .documents, folder: false, multiple: false, singleTap: false)
+    }
+
     // DocumentImport clears the route before delivery, including when it
     // hands off to the folder browser. Keep the request valid until consumed.
     @Published var picking: ImportRoute? {
-        didSet {
-            if let picking {
-                importID = picking.id
-                retryNeedsOpen = false
-            }
-        }
+        didSet { if let picking { importID = picking.id } }
     }
     private(set) var importID = UUID()
     @Published var share: NoteExport?
@@ -93,17 +101,21 @@ final class NotesSession: ObservableObject {
     var busy: Bool { !status.isEmpty }
 
     func invalidateImport() {
+        // A new source or note must not inherit a retry from the old one.
+        documentPicks = ImportRoute.History()
+        retireRequest()
+    }
+
+    private func retireRequest() {
         importID = UUID()
         picking = nil
-        retryNeedsOpen = false
     }
 
     /// Clearing a route is also used for successful file and folder handoff.
     /// Only an explicit cancellation retires this particular callback.
-    func pickerCancelled(_ request: UUID, confirmOnReopen: Bool) {
+    func pickerCancelled(_ request: UUID) {
         guard acceptsImport(request) else { return }
-        invalidateImport()
-        retryNeedsOpen = confirmOnReopen
+        retireRequest()
     }
 
     func acceptsImport(_ id: UUID) -> Bool {
@@ -143,7 +155,7 @@ final class NotesSession: ObservableObject {
 
     func run(_ label: String, action: @escaping @MainActor (Progress) async throws -> Void) {
         guard !busy else { return }
-        invalidateImport()
+        retireRequest()
         let tracker = Progress(totalUnitCount: -1)
         status = label
         progress = tracker
