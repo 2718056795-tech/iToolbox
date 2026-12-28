@@ -16,6 +16,8 @@
 
 ## 复现
 
+编译及模拟器检查需要 iOS SDK 26 或更新版本，应用最低运行系统仍为 iOS 17。托管的 Intel 和 Apple 芯片机器都先检测目标 SDK。优先使用 Xcode 26.3，缺失时检查系统默认与其他已安装的稳定版。可运行 `python3 -B scripts/test_ci_xcode.py` 复现默认 Xcode 16.4、目标 SDK 缺失和候选版本回退等情形。
+
 1. 本地运行 `swift test`、`python3 -B scripts/test_check_note_handoff.py`、`bash scripts/check-word.sh`、`CHECK_WORKBOOK_CALC=1 bash scripts/check-workbook.sh` 和 `bash scripts/check-media.sh`。后两项办公文档复读需要 LibreOffice 等测试依赖，参见工作流。
 2. 在同一源提交核对编译、document tests、dev UI 的五个组。用 `python3 scripts/check-note-handoff.py navigation.log 57` 复核 imports 组原始日志。区分 GitHub 等待机器被取消、模拟器断言失败和二次选择成功。
 3. 解开 workshop-results。执行 `python3 scripts/verify-workshop-output.py screens/proof` 及 `python3 scripts/check-rendered-word.py screens/proof printed`。核对模拟器实际导出的文件，单独检查退出或清除之后保留的原件。

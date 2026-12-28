@@ -441,10 +441,13 @@ PDF、笔记与转写、文档转换、媒体处理和无线 U 盘共用文件�
 
 ## 复现构建
 
-开发工作在 dev 分支进行，Actions 只在 dev 推送或该分支手动运行时构建，不创建 Release。当前 CI 选择 Xcode 26.3、iOS 26.2 SDK，Swift 5 语言模式。早期开发构建也使用过 Xcode 26.6、iOS 26.5 SDK。工程由 XcodeGen 生成（CI 校验并使用 2.49.1 版），本机语音引擎静态链接 [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990)。首次构建从 GitHub 获取固定版本源码，核对 SHA-256 再用 CMake 编译。IPA 不包含模型。
+发往 dev 的 PR 会编译两种 IPA 并检查内容。若需下载候选版，请在同一源分支手动运行 iToolbox dev，在运行页下载测试附件。只有推送到 dev 并通过同一提交的编译、文档、导出复读和界面检查后，才会发布开发版预发布包。
+
+构建机优先选择 Xcode 26.3。编译前按目标检查 iPhone 或模拟器 SDK，要求 SDK 26 及以上。工具链使用 Swift 5 语言模式，最低运行系统仍为 iOS 17。工程由 XcodeGen 生成（CI 校验并使用 2.49.1 版），本机语音引擎静态链接 [whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990)。首次构建从 GitHub 获取固定版本源码，核对 SHA-256 再用 CMake 编译。IPA 不包含模型。
 
 ```bash
-git clone --branch dev --single-branch https://github.com/2718056795-tech/iToolbox.git
+# 复现第 57 版候选请选 PR #1 的源分支。已合入的版本可改用 dev。
+git clone --branch cursor/v51-layout-import-audit-4a78 --single-branch https://github.com/2718056795-tech/iToolbox.git
 cd iToolbox
 # macOS，先选好 Xcode 26.3 或兼容的新版本
 brew install xcodegen cmake node

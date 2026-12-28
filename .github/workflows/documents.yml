@@ -22,10 +22,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: |
-          if [[ "$(uname -m)" == x86_64 && -d /Applications/Xcode_26.3.app ]]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
-          fi
+      - name: Select simulator SDK and install XcodeGen
+        run: |
+          python3 -B scripts/ci_xcode.py iphonesimulator
           bash scripts/install-xcodegen.sh
       - run: bash scripts/test-workshop.sh
       - if: always()

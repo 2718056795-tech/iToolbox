@@ -77,9 +77,7 @@ jobs:
           persist-credentials: false
       - name: Select Xcode and install XcodeGen
         run: |
-          if [[ -d /Applications/Xcode_26.3.app ]]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
-          fi
+          python3 -B scripts/ci_xcode.py iphonesimulator
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
         # Includes cold boot, the Files picker and both document workspaces.
