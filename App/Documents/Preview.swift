@@ -146,10 +146,12 @@ struct DocumentNameField: View {
     let files: [URL]
     var sequenceStart = 1
     var identifier = "outputName"
+    var surface: Color = .toolboxWell
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let preview = try? DocumentOutputName.plan(name, files: files, start: sequenceStart)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 TextField(tr("保留原名", "Keep names"), text: $name)
@@ -163,7 +165,8 @@ struct DocumentNameField: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(surface, in: shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5).allowsHitTesting(false) }
             // Keep the row height steady as the first character arrives.
             // The unedited batch already has real output names to preview.
             if files.count > 1, let first = preview?.first {
@@ -379,7 +382,7 @@ struct ResultPreview: View {
             }
             if let commit, published == nil {
                 VStack(spacing: 10) {
-                    DocumentNameField(name: $name, files: files, sequenceStart: sequenceStart)
+                    DocumentNameField(name: $name, files: files, sequenceStart: sequenceStart, surface: .toolboxSurface)
                     Button {
                         guard !saving, !original else { return }
                         let snapshot = name

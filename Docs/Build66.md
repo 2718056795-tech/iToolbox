@@ -8,9 +8,9 @@
   - 统一接入 `ToolboxBackdrop()` 分组背景；
   - 顶部转换摘要升级为圆角卡片状态条（正常绿勾 `Color.toolboxSuccess` / 警示橙标 `Color.toolboxWarning` + `.primary` 正文 + 灰色 `结构 >`）；
   - 「文档结构」弹窗改用 2×2 紧凑数据指标格（可编辑段落 / 表格 / 图像块 / 矢量图形）+ 统一分组底色；
-  - `DocumentNameField` 去除旧式 `.roundedBorder` 细框，统一为柔和圆角填充框（`Color.toolboxWell`），底部「保存副本」「分享或存储到文件」统一为胶囊主按钮。
+  - `DocumentNameField` 去除旧式 `.roundedBorder` 细框，统一为带细描边的柔和圆角卡片输入框（预览页底色上使用 `Color.toolboxSurface`、列表内使用 `Color.toolboxWell`），底部「保存副本」「分享或存储到文件」统一为胶囊主按钮。
 - **文档处理弹窗（[`Composer.swift`](../App/Documents/Composer.swift)）**：
-  - 底部操作栏与处理进度条改用全站统一的 `.toolboxBottomBar`（iOS 26 自动采用原生 Liquid Glass 底栏），主按钮统一 `.buttonBorderShape(.capsule)`；
+  - 底部主按钮统一 `.buttonBorderShape(.capsule)` 与半粗字重，保留原生 `.safeAreaInset(edge: .bottom)` 避免 iOS 26 滚动边缘玻璃遮挡末行排序按钮，处理进度条取消按钮扩大至 44pt 触控热区；
   - 弹窗显式设置 `.tint(Color.toolboxTint)`。
 
 ## 2. 二级页面全面对齐方案 A

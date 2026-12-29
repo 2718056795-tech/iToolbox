@@ -211,6 +211,7 @@ struct LocalCopiesView: View {
                             shortcutRow(tool.name, detail: shortcutDetail(for: tool),
                                         symbol: tool.symbol, category: shortcutCategory(for: tool))
                         }
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("document-" + tool.rawValue)
                     }
                     Button { comparing = true } label: {
@@ -218,6 +219,7 @@ struct LocalCopiesView: View {
                                     detail: tr("逐份校验内容", "Verify contents"),
                                     symbol: "doc.on.doc", category: .green)
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("library-duplicates")
                 }
             }
