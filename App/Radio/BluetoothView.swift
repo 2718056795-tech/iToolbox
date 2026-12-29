@@ -45,9 +45,12 @@ struct BluetoothView: View {
                     } label: {
                         Label(scanner.requested ? "停止扫描" : "开始扫描",
                               systemImage: scanner.requested ? "stop.circle.fill" : "antenna.radiowaves.left.and.right")
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 24)
                     }
                     .toolboxProminent()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                 case .restricted:
                     EmptyView()
                 @unknown default:

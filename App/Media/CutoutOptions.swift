@@ -93,7 +93,7 @@ struct CutoutIssues: View {
             Text(verbatim: message).font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true).privacySensitive()
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.toolboxWarning)
         }
         .accessibilityIdentifier("cutout-error")
     }

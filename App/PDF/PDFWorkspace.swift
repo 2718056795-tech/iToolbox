@@ -524,7 +524,7 @@ private struct PDFOutputView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(Color.toolboxSuccess)
                     Text("已生成 \(export.files.count) 个文件").font(.title3.bold())
                     Text(export.files.count == 1 ? export.files[0].url.lastPathComponent
                          : (export.mode == .images ? "每页一张 PNG 图片" : "每页一个 PDF"))

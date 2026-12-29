@@ -161,7 +161,7 @@ struct PDFPageNumberView: View {
                     Text(verbatim: PDFPageNumber.label(format: options.format, number: options.start, total: last))
                         .font(.callout.monospacedDigit()).frame(maxWidth: .infinity)
                 } else if let previewIssue {
-                    Text(previewIssue).foregroundStyle(.red)
+                    Text(previewIssue).foregroundStyle(Color.toolboxDanger)
                 }
             }
             Section {
@@ -169,12 +169,14 @@ struct PDFPageNumberView: View {
                     export()
                 }
                 .toolboxProminent()
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .disabled(job.first == nil || job.busy || checked != request || sample == nil)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityIdentifier("pdf-number-export")
             }
             if let issue = job.issue {
-                Text(issue).foregroundStyle(.red)
+                Text(issue).foregroundStyle(Color.toolboxDanger)
             }
         }
         .navigationTitle(tr("PDF 专业页码", "PDF page numbers"))

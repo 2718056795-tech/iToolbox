@@ -254,7 +254,9 @@ struct WorkflowShelf: View {
             }
             Section { DocumentIntentsHelp() }
         }
+        .toolboxList()
         .navigationTitle("工作流")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $library.selection) { request in
             Composer(launch: request).environment(library)
         }
@@ -282,24 +284,39 @@ struct WorkflowShelf: View {
         .problem($error)
     }
     private func entry(_ item: Recipe) -> some View {
-        HStack {
+        let lead = item.steps.first?.tool
+        let owner = lead.map { Tool.owner(of: $0) }
+        return HStack(spacing: 14) {
             Button {
                 var copy = item
                 if !store.recipes.contains(where: { $0.id == item.id }) { copy.id = UUID() }
                 draft = copy
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(item.name).font(.headline)
-                    Text(item.summary).font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 14) {
+                    CategoryIcon(symbol: lead?.symbol ?? "square.stack.3d.up",
+                                 category: owner?.category ?? .slate)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(item.summary)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.toolboxDetail)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(!store.canWrite)
             Button {
                 if let tool = item.steps.first?.tool { library.selection = DocumentLaunch(tool: tool, recipe: item) }
             } label: {
-                Image(systemName: "play.circle.fill").font(.title).frame(width: 44, height: 44)
+                Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Color.toolboxTint)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.borderless).accessibilityLabel("运行" + item.name)
         }
+        .padding(.vertical, 2)
     }
 }
 struct RecipeEditor: View {

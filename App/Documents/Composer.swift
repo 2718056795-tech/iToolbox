@@ -428,7 +428,7 @@ struct Composer: View {
                         }
                     }
                 }
-                .safeAreaInset(edge: .bottom) { bottom }
+                .toolboxBottomBar(visible: session.work != nil || !session.files.isEmpty) { bottom }
                 .modifier(DocumentImport(route: $route, format: tool.importFormat, multiple: true,
                                          issue: $session.failure, receive: session.receive))
                 .fullScreenCover(isPresented: $scanning) {
@@ -505,6 +505,7 @@ struct Composer: View {
                 }
                 .problem(review && session.preview?.tables.isEmpty == false ? .constant(nil) : $session.failure)
         }
+        .tint(Color.toolboxTint)
         .interactiveDismissDisabled(session.busy || !session.pendingCaptures.isEmpty)
         .alert(tr("放弃未保存的扫描页？", "Discard unsaved scans?"),
                isPresented: $confirmDiscard) {
@@ -606,17 +607,20 @@ struct Composer: View {
 
     @ViewBuilder var bottom: some View {
         if session.work != nil {
-            HStack {
+            HStack(spacing: 12) {
                 ProgressView(session.progress)
                 Button(tr("取消", "Cancel")) { session.cancel() }
-            }.padding().background(.regularMaterial)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
         } else if !session.files.isEmpty {
             Button { run() } label: {
                 Text(
                     launch.recipe != nil
                         ? "运行工作流" : (tool == .compose ? tr("生成 PDF", "Create PDF") : tr("处理并预览", "Process and preview"))
-                ).frame(maxWidth: .infinity)
-            }.prominent().padding().disabled(missingSignature || target < 0 || !(1...999_999).contains(sequenceStart))
+                )
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 22)
+            }.prominent().disabled(missingSignature || target < 0 || !(1...999_999).contains(sequenceStart))
                 .accessibilityIdentifier("process")
         }
     }
@@ -717,7 +721,7 @@ struct Composer: View {
 }
 extension View {
     func prominent() -> some View {
-        toolboxProminent(glass: true).controlSize(.large)
+        toolboxProminent(glass: true).buttonBorderShape(.capsule).controlSize(.large)
     }
 }
 struct Camera: UIViewControllerRepresentable {

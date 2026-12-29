@@ -48,32 +48,48 @@ struct HistorySection: View {
                 NavigationLink {
                     SessionDetail(history: history, id: entry.id)
                 } label: {
-                    HStack {
-                        Label("备注、事件与报告", systemImage: "doc.text").font(.subheadline.weight(.medium))
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text")
+                            .foregroundStyle(Color.toolboxTint)
+                            .accessibilityHidden(true)
+                        Text("备注、事件与报告")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
                         Spacer()
-                        Image(systemName: "chevron.right").font(.caption)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(PanelButtonStyle())
             }
         }
         VStack(alignment: .leading, spacing: 12) {
             NavigationLink {
                 ChargeArchive(history: history)
             } label: {
-                HStack {
-                    Label("充电历史与对比", systemImage: "clock.arrow.circlepath").font(.headline)
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.toolboxTint)
+                        .accessibilityHidden(true)
+                    Text("充电历史与对比")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
                     Spacer()
-                    Text("\(history.entries.count)").monospacedDigit().fixedSize()
+                    Text("\(history.entries.count)").font(.subheadline.weight(.medium)).monospacedDigit().fixedSize()
+                        .foregroundStyle(Color.toolboxDetail)
                         .accessibilityLabel("\(history.entries.count) 条记录")
-                    Image(systemName: "chevron.right").font(.caption)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(PanelButtonStyle())
             if let warning = history.storageWarning {
                 Text(warning).foregroundStyle(Color.toolboxWarning).font(.footnote)
             }

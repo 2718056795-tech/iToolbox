@@ -679,10 +679,10 @@ private struct TableGrid: View {
                 }
             }
             .padding(.horizontal, 8)
-            .background(flagged ? Color.orange.opacity(0.06) : Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8))
+            .background(flagged ? Color.toolboxWarning.opacity(0.08) : Color.toolboxWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if flagged {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Color.toolboxWarning)
                         .accessibilityHidden(true)
                 }
             }

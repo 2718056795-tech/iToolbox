@@ -22,7 +22,7 @@ struct RedactionOptions: View {
             Text(tr("每行一条，最多 \(PDFRedaction.phrasesLimit) 条，每条最多 \(PDFRedaction.lengthLimit) 个字符。每份文件须全部命中，合计不超过 \(PDFRedaction.matchLimit) 处。",
                     "One phrase per line, up to \(PDFRedaction.phrasesLimit) phrases of \(PDFRedaction.lengthLimit) characters each. Each file must match every phrase, with at most \(PDFRedaction.matchLimit) hits."))
                 .font(.footnote).foregroundStyle(.secondary)
-            if files.isEmpty, let inputIssue { Text(inputIssue).foregroundStyle(.red) }
+            if files.isEmpty, let inputIssue { Text(inputIssue).foregroundStyle(Color.toolboxDanger) }
             Toggle(tr("手动框选一块区域", "Cover one manual area"), isOn: $step.redactManual)
             if files.count > 1 {
                 Picker(tr("核对文件", "Review file"), selection: $fileIndex) {
@@ -82,7 +82,7 @@ private struct RedactionPreview: View {
                 ForEach(plan.hits.indices, id: \.self) { i in
                     let hit = plan.hits[i]
                     LabeledContent(hit.phrase, value: "\(hit.count)")
-                        .foregroundStyle(hit.count == 0 ? Color.red : Color.primary)
+                        .foregroundStyle(hit.count == 0 ? Color.toolboxDanger : Color.primary)
                 }
                 if !plan.unsearchable.isEmpty && plan.hits.isEmpty {
                     Text(tr("无文字层，请手动核对页码", "No text layer. Review pages manually")
@@ -107,7 +107,7 @@ private struct RedactionPreview: View {
             } else if failure == nil {
                 ProgressView()
             }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(Color.toolboxDanger) }
         }
         .task(id: step.text) {
             plan = nil
@@ -170,7 +170,7 @@ private struct RedactionCanvas: View {
                     }
                     .accessibilityIdentifier("pdf-redact-preview")
             } else if let failure {
-                Text(failure).foregroundStyle(.red)
+                Text(failure).foregroundStyle(Color.toolboxDanger)
             } else { ProgressView() }
         }
         .task {

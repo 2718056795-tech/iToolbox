@@ -201,7 +201,7 @@ struct DisplaySection: View {
                     Text("此安装包没有声明实时活动支持。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let issue = bridge.activityIssue { Text(issue).foregroundStyle(.orange) }
+                if let issue = bridge.activityIssue { Text(issue).foregroundStyle(Color.toolboxWarning) }
                 if bridge.widgetAvailable {
                     Toggle("更新桌面小组件", isOn: Binding(
                         get: { bridge.widgetEnabled }, set: { bridge.setWidget($0) }
@@ -215,7 +215,7 @@ struct DisplaySection: View {
                     Text("无法使用桌面小组件。请为应用和扩展配置同一个 App Group 后重新签名。")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let issue = bridge.widgetIssue { Text(issue).foregroundStyle(.orange) }
+                if let issue = bridge.widgetIssue { Text(issue).foregroundStyle(Color.toolboxWarning) }
             } else {
                 Label("此运行环境未加载系统显示扩展。独立安装时请保留并签名扩展。", systemImage: "info.circle")
             }

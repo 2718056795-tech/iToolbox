@@ -208,14 +208,17 @@ struct LocalCopiesView: View {
                 Section {
                     ForEach([DocumentTool.rename, .zip, .unzip]) { tool in
                         Button { library.selection = DocumentLaunch(tool: tool) } label: {
-                            Label(tool.name, systemImage: tool.symbol)
-                                .foregroundStyle(ToolboxCategory.green.foregroundColor)
-                        }.accessibilityIdentifier("document-" + tool.rawValue)
+                            shortcutRow(tool.name, detail: shortcutDetail(for: tool),
+                                        symbol: tool.symbol, category: shortcutCategory(for: tool))
+                        }
+                        .accessibilityIdentifier("document-" + tool.rawValue)
                     }
                     Button { comparing = true } label: {
-                        Label(tr("查找重复文件", "Find Duplicates"), systemImage: "doc.on.doc")
-                            .foregroundStyle(ToolboxCategory.green.foregroundColor)
-                    }.accessibilityIdentifier("library-duplicates")
+                        shortcutRow(tr("查找重复文件", "Find Duplicates"),
+                                    detail: tr("逐份校验内容", "Verify contents"),
+                                    symbol: "doc.on.doc", category: .green)
+                    }
+                    .accessibilityIdentifier("library-duplicates")
                 }
             }
             if library.files.isEmpty {
@@ -368,6 +371,44 @@ struct LocalCopiesView: View {
             .navigationTitle(tr("搜索历史", "Search History"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("完成", "Done")) { showingHistory = false } }
+        }
+    }
+
+    private func shortcutRow(_ title: String, detail: String, symbol: String, category: ToolboxCategory) -> some View {
+        HStack(spacing: 14) {
+            CategoryIcon(symbol: symbol, category: category)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.toolboxDetail)
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary).accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+
+    private func shortcutDetail(for tool: DocumentTool) -> String {
+        switch tool {
+        case .rename: return tr("前缀与起始序号", "Prefix and start number")
+        case .zip: return tr("创建压缩包", "Create ZIP archive")
+        case .unzip: return tr("解压为本地副本", "Extract to local copies")
+        default: return ""
+        }
+    }
+
+    private func shortcutCategory(for tool: DocumentTool) -> ToolboxCategory {
+        switch tool {
+        case .rename: return .orange
+        case .zip: return .blue
+        case .unzip: return .indigo
+        default: return .green
         }
     }
 }

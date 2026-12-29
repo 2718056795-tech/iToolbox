@@ -1,6 +1,15 @@
-# iToolbox 第 65 版验收交接
+# iToolbox 第 66 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.45 (65)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.46 (66)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 66 版变更摘要（[复核说明](Docs/Build66.md)）
+
+1. **高频文档流程页与二级页全面对齐方案 A**：
+   - [`Preview.swift`](App/Documents/Preview.swift) 与 [`Composer.swift`](App/Documents/Composer.swift) 统一分组背景、圆角状态卡片、2×2 文档结构指标格、现代圆角输入框、`.toolboxBottomBar` 与胶囊主按钮。
+   - [`LocalCopiesView.swift`](App/Documents/LocalCopiesView.swift) 快捷操作与 [`Workflows.swift`](App/Documents/Workflows.swift) 工作流列表接入 [`CategoryIcon`](App/UI/ToolsView.swift) 实心圆角方标与 `.toolboxList()`。
+2. **首屏与全站视觉一致性收口**：
+   - [`HistorySection.swift`](App/History/HistorySection.swift) 统一首屏卡片链接排版与箭头；[`LinkDownloadView.swift`](App/Downloads/LinkDownloadView.swift) 与 [`DriveView.swift`](App/Drive/DriveView.swift) 优化主次按钮层级与访问码信息卡。
+   - [`ToolboxStyle.swift`](App/UI/ToolboxStyle.swift) 新增 `Color.toolboxDanger`，全站清零残余未校准 `.orange / .red / .green` 前景色，全部全宽主按钮统一胶囊形状。
 
 ## 第 65 版变更摘要（[复核说明](Docs/Build65.md)）
 

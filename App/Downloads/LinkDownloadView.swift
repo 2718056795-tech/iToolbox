@@ -128,7 +128,7 @@ struct LinkDownloadView: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
-                .controlSize(.large)
+                .controlSize(.regular)
                 .accessibilityIdentifier("link-paste")
             }
             HStack(alignment: .top, spacing: 0) {
@@ -161,7 +161,7 @@ struct LinkDownloadView: View {
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 22)
             }
-            .buttonStyle(.bordered)
+            .toolboxProminent(active: enabled)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .disabled(!enabled)

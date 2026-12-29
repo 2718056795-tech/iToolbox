@@ -108,7 +108,7 @@ struct GIFEditor: View {
             }
             if start && invalidTime {
                 Text("请输入有效的起点，最晚为 \(GIFTrim.timestamp(trim.startLimit))。")
-                    .font(.footnote).foregroundStyle(.orange)
+                    .font(.footnote).foregroundStyle(Color.toolboxWarning)
             }
         }
     }

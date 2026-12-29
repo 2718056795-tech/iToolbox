@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.3.46 (66) · PR #1 候选
+
+- 全站 Apple 原生 UI 最终收口（详见[第 66 版复核说明](Docs/Build66.md)）：
+  - **高频文档流程页**：`Preview.swift` 补齐 `ToolboxBackdrop()` 分组背景、顶部圆角状态卡片、2×2 紧凑「文档结构」指标格与圆角填充文件名输入框；`Composer.swift` 接入 `.toolboxBottomBar`、胶囊主按钮与显式 `toolboxTint`。
+  - **二级列表全面对齐方案 A**：`LocalCopiesView.swift` 快捷工具栏与 `Workflows.swift` 工作流列表接入 `CategoryIcon` 实心圆角方标 + `.primary` 标题 + `.toolboxList()`。
+  - **首屏与工具层级**：`HistorySection.swift` 对齐充电首屏卡片链接与箭头风格；`LinkDownloadView.swift` 拉开次级「粘贴」与主胶囊「解析链接」按钮层级；`DriveView.swift` 优化局域网地址/访问码卡片与胶囊主按钮。
+  - **全站胶囊主按钮与零未校准前景色**：新增经 8 外观对比度校验的 `Color.toolboxDanger`，全站替换全部残余 `.orange / .red / .green` 前景色，统一全部全宽主 CTA 为胶囊形状。
+
 ## 0.3.45 (65) · PR #1 候选
 
 - 全应用 Apple 原生 UI 细节收口：

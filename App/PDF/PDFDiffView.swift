@@ -24,6 +24,8 @@ struct PDFDiffView: View {
                     .frame(minHeight: 44)
                 Button(job.busy ? "正在对比…" : "开始对比") { compare() }
                     .toolboxProminent()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(job.first == nil || job.second == nil || job.busy)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-diff-run")
@@ -34,7 +36,7 @@ struct PDFDiffView: View {
                 Section {
                     HStack(spacing: 8) {
                         stat("新增", report.addedCount, .toolboxSuccess)
-                        stat("删除", report.removedCount, .red)
+                        stat("删除", report.removedCount, .toolboxDanger)
                         stat("修改", report.modifiedCount, .toolboxWarning)
                     }
                     .accessibilityIdentifier("pdf-diff-summary")
@@ -71,7 +73,7 @@ struct PDFDiffView: View {
                 }
             }
             if let issue = job.issue {
-                Text(issue).foregroundStyle(.red)
+                Text(issue).foregroundStyle(Color.toolboxDanger)
             }
         }
         .navigationTitle("PDF 差异对比")
@@ -94,9 +96,9 @@ struct PDFDiffView: View {
             case .added:
                 Text(hunk.after).foregroundStyle(Color.toolboxSuccess)
             case .removed:
-                Text(hunk.before).strikethrough().foregroundStyle(.red)
+                Text(hunk.before).strikethrough().foregroundStyle(Color.toolboxDanger)
             case .modified:
-                Text(hunk.before).strikethrough().foregroundStyle(.red)
+                Text(hunk.before).strikethrough().foregroundStyle(Color.toolboxDanger)
                 Text(hunk.after).foregroundStyle(Color.toolboxSuccess)
             case .unchanged:
                 Text(hunk.before).foregroundStyle(.secondary)

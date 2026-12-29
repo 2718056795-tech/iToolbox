@@ -175,35 +175,54 @@ struct DriveView: View {
                     if let address = drive.address {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("在同一 Wi-Fi 的浏览器打开", systemImage: "wifi")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Color.toolboxDetail)
                             Text(verbatim: address).font(.headline.monospaced()).textSelection(.enabled)
                                 .privacySensitive()
-                            Text("访问码").font(.subheadline).foregroundStyle(.secondary)
-                            Text(verbatim: server.pin).font(.title.bold().monospacedDigit()).foregroundStyle(.tint)
-                                .privacySensitive()
+                            Divider()
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("访问码").font(.subheadline).foregroundStyle(Color.toolboxDetail)
+                                Spacer()
+                                Text(verbatim: server.pin)
+                                    .font(.title2.bold().monospacedDigit())
+                                    .tracking(2)
+                                    .foregroundStyle(Color.toolboxTint)
+                                    .privacySensitive()
+                            }
                             ResponsiveRow {
                                 Text("自动停止倒计时")
                                 Text(server.deadline, style: .timer).monospacedDigit()
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.toolboxDetail)
                         }
+                        .padding(14)
+                        .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .listRowSeparator(.hidden)
                     } else {
                         ProgressView("正在打开临时会话…")
                     }
                     Button(role: .destructive) { drive.stop("会话已停止。") } label: {
                         Label("停止传输", systemImage: "stop.circle.fill")
+                            .frame(maxWidth: .infinity, minHeight: 32)
                     }
                 } else {
                     Text(drive.sending.isEmpty ? "本次只接收。选中文件后，电脑也可下载。" :
                             "开启后，电脑可下载所选的 \(drive.sending.count) 个文件。")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Color.toolboxDetail)
                         .listRowSeparator(.hidden)
                     Button {
                         importing = nil
                         drive.start()
                     } label: {
                         Label("开启临时会话", systemImage: "personalhotspot")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 24)
                     }
+                    .toolboxProminent()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(drive.importing)
+                    .listRowSeparator(.hidden)
                 }
                 if let message = drive.message {
                     Text(message).font(.subheadline).foregroundStyle(.secondary)

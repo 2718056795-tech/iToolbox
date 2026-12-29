@@ -219,7 +219,7 @@ private struct PrintLayoutDiagram: View {
             .accessibilityIdentifier("layout-preview")
         } else {
             Text(tr("可用空间不足，请减小边距或间距。", "Reduce the margins or gap to make room."))
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.toolboxDanger)
         }
     }
 }

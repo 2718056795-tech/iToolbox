@@ -151,17 +151,19 @@ struct DocumentNameField: View {
     var body: some View {
         let preview = try? DocumentOutputName.plan(name, files: files, start: sequenceStart)
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 6) {
                 TextField(tr("保留原名", "Keep names"), text: $name)
-                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    .textFieldStyle(.plain).autocorrectionDisabled()
                     .textInputAutocapitalization(.never).submitLabel(.done)
                     .accessibilityLabel(files.count > 1 ? tr("文件名前缀", "Filename prefix") : tr("文件名", "Filename"))
                     .accessibilityIdentifier(identifier)
                 if files.count == 1, let ext = files.first?.pathExtension, !ext.isEmpty,
                    !name.lowercased().hasSuffix("." + ext.lowercased()) {
-                    Text("." + ext).foregroundStyle(.secondary)
+                    Text("." + ext).foregroundStyle(Color.toolboxDetail)
                 }
             }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             // Keep the row height steady as the first character arrives.
             // The unedited batch already has real output names to preview.
             if files.count > 1, let first = preview?.first {
@@ -243,7 +245,7 @@ struct ResultPreview: View {
                     let over = item.exceeds(product.target)
                     let status = over ? tr("未达标", "Over target") : tr("已达标", "Within target")
                     Label(bytes + " · " + status, systemImage: over ? "exclamationmark.triangle" : "checkmark.circle")
-                        .font(.caption).monospacedDigit().foregroundStyle(over ? Color.orange : Color.secondary)
+                        .font(.caption).monospacedDigit().foregroundStyle(over ? Color.toolboxWarning : Color.secondary)
                         .accessibilityIdentifier("result-file-size-\(index)")
                 } else {
                     Text(bytes).font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -259,31 +261,51 @@ struct ResultPreview: View {
     var body: some View {
         VStack(spacing: 10) {
             if let quality = product.quality {
+                let clean = quality.overflowWarnings.isEmpty && quality.scannedPages == 0
                 Button { inspectingQuality = true } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: quality.overflowWarnings.isEmpty && quality.scannedPages == 0
-                              ? "info.circle" : "exclamationmark.triangle")
+                        Image(systemName: clean ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(clean ? Color.toolboxSuccess : Color.toolboxWarning)
+                            .accessibilityHidden(true)
                         Text(tr("\(quality.pages) 页 · \(quality.editableParagraphs) 段可编辑文字",
                                 "\(quality.pages) pages · \(quality.editableParagraphs) editable paragraphs"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
                         Spacer()
                         Text(tr("结构", "Details"))
-                        Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
-                    }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                            .font(.subheadline)
+                            .foregroundStyle(Color.toolboxDetail)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .frame(minHeight: 44)
+                    .panelSurface(radius: 14)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(PanelButtonStyle())
                 .padding(.horizontal)
+                .padding(.top, 4)
                 .accessibilityIdentifier("word-quality")
                 .sheet(isPresented: $inspectingQuality) {
                     NavigationStack {
                         ScrollView {
-                            WordQualityCard(report: quality)
-                            if let notice = product.notice {
-                                Text(verbatim: notice).font(.footnote).foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding()
+                            VStack(spacing: 12) {
+                                WordQualityCard(report: quality)
+                                if let notice = product.notice {
+                                    Text(verbatim: notice).font(.footnote).foregroundStyle(Color.toolboxDetail)
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                                }
                             }
+                            .padding(.top, 12).padding(.bottom, 20)
                         }
+                        .background(ToolboxBackdrop())
                         .navigationTitle(tr("文档结构", "Document structure")).navigationBarTitleDisplayMode(.inline)
                         .toolbar { Button(tr("完成", "Done")) { inspectingQuality = false } }
-                    }.presentationDetents([.medium, .large])
+                    }
+                    .tint(Color.toolboxTint)
+                    .presentationDetents([.medium, .large])
                 }
             } else if let notice = product.notice {
                 Text(notice).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
@@ -356,7 +378,7 @@ struct ResultPreview: View {
                 }
             }
             if let commit, published == nil {
-                VStack {
+                VStack(spacing: 10) {
                     DocumentNameField(name: $name, files: files, sequenceStart: sequenceStart)
                     Button {
                         guard !saving, !original else { return }
@@ -379,19 +401,29 @@ struct ResultPreview: View {
                         } else {
                             Label(product.archiveFolder == nil ? tr("保存副本", "Save copy")
                                   : tr("逐个保存到本地副本", "Save Individual Copies"),
-                                  systemImage: "folder.badge.plus").frame(maxWidth: .infinity)
+                                  systemImage: "folder.badge.plus")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 22)
                         }
-                    }.toolboxProminent().controlSize(.large).disabled(saving || original)
-                        .accessibilityIdentifier("save")
+                    }
+                    .toolboxProminent().buttonBorderShape(.capsule).controlSize(.large)
+                    .disabled(saving || original)
+                    .accessibilityIdentifier("save")
                 }.padding(.horizontal)
             } else {
                 ShareLink(items: files) {
-                    Label(tr("分享或存储到文件", "Share or Save to Files"), systemImage: "square.and.arrow.up").frame(
-                        maxWidth: .infinity)
-                }.toolboxProminent().controlSize(.large).padding(.horizontal).disabled(original)
-                    .accessibilityIdentifier("share")
+                    Label(tr("分享或存储到文件", "Share or Save to Files"), systemImage: "square.and.arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 22)
+                }
+                .toolboxProminent().buttonBorderShape(.capsule).controlSize(.large)
+                .padding(.horizontal).disabled(original)
+                .accessibilityIdentifier("share")
             }
-        }.padding(.bottom, 8).navigationTitle(
+        }
+        .padding(.bottom, 8)
+        .background(ToolboxBackdrop())
+        .navigationTitle(
             published != nil ? tr("已保存", "Saved") : saved?.names.first ?? tr("预览", "Preview")
         )
         .navigationBarTitleDisplayMode(.inline)
@@ -413,14 +445,26 @@ struct ResultPreview: View {
 /// with the original PDF before saving the Word copy.
 private struct WordQualityCard: View {
     let report: WordQualityReport
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            qualityRow(tr("页数", "Pages"), "\(report.pages)")
-            qualityRow(tr("图像块", "Image regions"), "\(report.nativeImages)")
-            qualityRow(tr("矢量图形", "Vector shapes"), "\(report.vectorShapes)")
-            qualityRow(tr("可编辑段落", "Editable paragraphs"), "\(report.editableParagraphs)")
-            qualityRow(tr("表格", "Tables"), "\(report.tables)")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(tr("转换概览", "Summary"), systemImage: "doc.text.magnifyingglass")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(tr("共 \(report.pages) 页", "\(report.pages) pages"))
+                    .font(.footnote.weight(.medium)).monospacedDigit()
+                    .foregroundStyle(Color.toolboxDetail)
+            }
+            LazyVGrid(columns: columns, spacing: 10) {
+                metricTile(tr("可编辑段落", "Editable paragraphs"), "\(report.editableParagraphs)",
+                           accent: report.editableParagraphs > 0 ? Color.toolboxSuccess : Color.toolboxDetail)
+                metricTile(tr("表格", "Tables"), "\(report.tables)", accent: .primary)
+                metricTile(tr("图像块", "Image regions"), "\(report.nativeImages)", accent: .primary)
+                metricTile(tr("矢量图形", "Vector shapes"), "\(report.vectorShapes)", accent: .primary)
+            }
             if report.scannedPages > 0 {
                 Label(tr("有 \(report.scannedPages) 页按图片保留。需要编辑时请改用整页识字。",
                          "\(report.scannedPages) pages are images. Use OCR to edit them."),
@@ -435,21 +479,26 @@ private struct WordQualityCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(16)
+        .panelSurface(radius: 18)
         .padding(.horizontal)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("word-quality-details")
     }
 
-    private func qualityRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).monospacedDigit()
+    private func metricTile(_ title: String, _ value: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value)
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(accent)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Color.toolboxDetail)
         }
-        .font(.subheadline)
-        .frame(minHeight: 28)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

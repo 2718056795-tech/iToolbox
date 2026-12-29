@@ -272,12 +272,12 @@ struct GridReview: View {
             // Correcting a reading clears its warning on the first keystroke.
             // Let the field grow at its trailing edge without moving the text.
             if flagged {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.toolboxWarning)
                     .accessibilityHidden(true)
             }
         }
         .frame(width: 126, height: 44).padding(.horizontal, 6)
-        .background(flagged ? Color.orange.opacity(0.06) : .clear)
+        .background(flagged ? Color.toolboxWarning.opacity(0.08) : .clear)
         .border(.quaternary)
     }
 }

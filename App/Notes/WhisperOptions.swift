@@ -261,7 +261,7 @@ struct WhisperOptions: View {
             }
             if let error = importIssue ?? assets.issue {
                 Label(error, systemImage: "exclamationmark.circle")
-                    .font(.subheadline).foregroundStyle(.orange)
+                    .font(.subheadline).foregroundStyle(Color.toolboxWarning)
                     .accessibilityIdentifier("whisper-issue")
             }
         }

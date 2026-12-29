@@ -39,6 +39,8 @@ struct PDFPrivacyView: View {
                     .frame(minHeight: 44)
                 Button(job.busy ? "正在处理…" : "开始体检") { inspect() }
                     .toolboxProminent()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .disabled(original == nil || job.busy)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("pdf-privacy-run")
@@ -115,7 +117,7 @@ struct PDFPrivacyView: View {
                 }
             }
             if let issue = job.issue {
-                Text(issue).foregroundStyle(.red)
+                Text(issue).foregroundStyle(Color.toolboxDanger)
             }
         }
         .navigationTitle("PDF 隐私体检")
@@ -126,9 +128,9 @@ struct PDFPrivacyView: View {
 
     private func color(_ risk: PDFPrivacyAudit.Risk) -> Color {
         switch risk {
-        case .low: return .green
-        case .medium: return .orange
-        case .high: return .red
+        case .low: return .toolboxSuccess
+        case .medium: return .toolboxWarning
+        case .high: return .toolboxDanger
         }
     }
 

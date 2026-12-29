@@ -125,12 +125,14 @@ struct PDFStampView: View {
                     export()
                 }
                 .toolboxProminent()
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .disabled(job.first == nil || job.busy)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityIdentifier("pdf-stamp-export")
             }
             if let issue = job.issue {
-                Text(issue).foregroundStyle(.red)
+                Text(issue).foregroundStyle(Color.toolboxDanger)
             }
         }
         .navigationTitle(tr("PDF 矢量印章", "PDF stamp"))

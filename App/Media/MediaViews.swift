@@ -833,7 +833,7 @@ struct MediaWorkbench: View {
                 }
                 if let failure = session.operationFailure {
                     Label(failure, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.toolboxDanger)
                         .privacySensitive(mode == .fromPDF)
                 }
             } footer: {
@@ -1071,7 +1071,7 @@ struct MediaWorkbench: View {
             } footer: {
                 if !session.size.isEmpty, bytes == nil {
                     Text("请输入有效的大小，上限为 20000 MB。")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.toolboxDanger)
                 } else {
                     Text("目标是文件大小上限。1 MB = 1000 KB，最多 20000 MB。未超过上限时保留原格式和元数据。")
                 }

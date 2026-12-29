@@ -463,7 +463,7 @@ struct ImportNotice: View {
         if let message {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange).accessibilityHidden(true)
+                    .foregroundStyle(Color.toolboxWarning).accessibilityHidden(true)
                 Text(verbatim: message).font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -477,7 +477,7 @@ struct ImportNotice: View {
                 }
             }
             .padding(14)
-            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 18))
+            .background(Color.toolboxWarning.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 }
