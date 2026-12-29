@@ -493,11 +493,20 @@ struct ExtraOptions: View {
                                                                set: { step.wordMode = $0 })) {
                     ForEach(WordMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
                 }.accessibilityIdentifier("word-mode")
+                if (step.wordMode ?? .text) == .mixed {
+                    Toggle(tr("严格防隐字校验", "Strict visibility check"), isOn: $step.strictWordVisibility)
+                        .accessibilityIdentifier("word-strict-visibility")
+                }
             } footer: {
                 switch step.wordMode ?? .text {
                 case .mixed:
-                    Text(tr("保留图形和可编辑文字。扫描页和复杂区域按图片保留。表格列和字体可能变化。",
-                            "Keep artwork and editable text. Scans and complex areas remain images. Columns and fonts may shift."))
+                    if step.strictWordVisibility {
+                        Text(tr("启用逐像素防隐字校验，仅在完全确认无遮挡、无裁切异常时导出可编辑文字，否则整页按图片保留。",
+                                "Verify every glyph pixel against clips and paint before keeping text; uncertain pages stay images."))
+                    } else {
+                        Text(tr("直接重建可编辑文字、表格与图形，兼容绝大多数中/日/英 PDF；扫描页按图片保留，可改用「整页识字」。",
+                                "Rebuild editable text, tables and artwork directly for CJK and multilingual PDFs; use OCR all pages for scans."))
+                    }
                 case .layout:
                     Text(tr("按页嵌入图片，文字不可单独编辑。遇到遮挡批注或表单时停止。",
                             "Embed page images without editable text. Covering annotations or forms stop conversion."))

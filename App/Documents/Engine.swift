@@ -82,6 +82,7 @@ struct DocumentStep: Codable, Identifiable {
     var correctPerspective = false
     var range = ""
     var wordMode: WordMode?
+    var strictWordVisibility = false
     var layout = PrintLayoutSettings()
     var sequenceStart = 1
 
@@ -89,7 +90,8 @@ struct DocumentStep: Codable, Identifiable {
          mark: Mark = Mark(), margin: Double = 0.05, crop: DocumentCrop? = nil, redactManual: Bool = false,
          redactX: Double = 0.12, redactY: Double = 0.18, redactW: Double = 0.42, redactH: Double = 0.06,
          page: Int = 1, ink: Data? = nil, style: ScanStyle = .original, range: String = "", wordMode: WordMode? = nil,
-         layout: PrintLayoutSettings = .init(), sequenceStart: Int = 1, correctPerspective: Bool = false) {
+         strictWordVisibility: Bool = false, layout: PrintLayoutSettings = .init(), sequenceStart: Int = 1,
+         correctPerspective: Bool = false) {
         self.tool = tool
         self.paper = paper
         self.horizontal = horizontal
@@ -109,6 +111,7 @@ struct DocumentStep: Codable, Identifiable {
         self.correctPerspective = correctPerspective
         self.range = range
         self.wordMode = wordMode
+        self.strictWordVisibility = strictWordVisibility
         self.layout = layout
         self.sequenceStart = sequenceStart
     }
@@ -135,6 +138,7 @@ struct DocumentStep: Codable, Identifiable {
         correctPerspective = try box.decodeIfPresent(Bool.self, forKey: .correctPerspective) ?? false
         range = try box.decodeIfPresent(String.self, forKey: .range) ?? ""
         wordMode = try box.decodeIfPresent(WordMode.self, forKey: .wordMode)
+        strictWordVisibility = try box.decodeIfPresent(Bool.self, forKey: .strictWordVisibility) ?? false
         layout = try box.decodeIfPresent(PrintLayoutSettings.self, forKey: .layout) ?? .init()
         sequenceStart = try box.decodeIfPresent(Int.self, forKey: .sequenceStart) ?? 1
     }
@@ -191,7 +195,8 @@ extension DocumentStep: ProcessingNode {
         case .compress:
             return try PageEngine.compress(files, target: target, in: folder, progress: progress)
         case .word:
-            var product = try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress)
+            var product = try WordExport.convert(files, mode: wordMode ?? .text, into: folder, progress: progress,
+                                                 strictVisibility: strictWordVisibility)
             product.baseline = files.count == 1 ? files[0] : nil
             return product
         case .cards:

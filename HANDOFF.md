@@ -1,6 +1,13 @@
-# iToolbox 第 63 版验收交接
+# iToolbox 第 64 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.43 (63)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.44 (64)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 64 版变更摘要（[复核说明](Docs/Build64.md)）
+
+1. **高兼容度纯 Swift 直出式 PDF 转 Word 引擎（方案 1）**：
+   - 新增 [`PDFWordDirect`](App/Documents/PDFWordDirect.swift)：直接重建中/日/英可编辑文字、表格、DrawingML 矢量分隔线与独立裁剪图标；继续拦截纯 `3 Tr` / `ca < 0.05` 不可见 OCR 层，采用墨迹选择性擦除保护表格线与彩色图标，不再因细笔画 CJK 字体、双语行框重叠、圆角卡片或图标遮罩而整页回退为「0 段可编辑文字」。
+   - [`DocumentStep`](App/Documents/Engine.swift) 与 [`Review.ExtraOptions`](App/Documents/Review.swift) 新增「严格防隐字校验」开关（默认关闭）；[`WordExport.convert`](App/Documents/WordExport.swift) 输出明确回退诊断原因，并保持底层 API 默认 `strictVisibility: true` 兼容既有全部安全单测。
+   - 新增 [`WordDirectExportTests`](DocumentTests/WordDirectExportTests.swift) 6 组合成回归用例。
 
 ## 第 63 版变更摘要（[复核说明](Docs/Build63.md)）
 

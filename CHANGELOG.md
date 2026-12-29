@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.3.44 (64) · PR #1 候选
+
+- 落实用户确认的「方案 1」纯 Swift 离线直出式 PDF 转 Word 引擎（`App/Documents/PDFWordDirect.swift`），默认用于「PDF 转 Word → 图文混排」：
+  - 直接通过 `PDFKit` + 轻量 `CGPDFOperatorTable` 隐字扫描重建可编辑文字、表格（`<w:tbl>`）、DrawingML 矢量线条与独立裁剪图标，兼容细笔画 CJK（KozGoPr6N / PingFangSC-Light）、伪粗体描边、紧裁剪单元格、圆角卡片（`f*`）与圆角图标遮罩（`W* n`），同时继续过滤纯 `3 Tr` / 零透明度 OCR 隐藏层。
+  - 采用墨迹选择性擦除（仅移除纸色到墨色过渡像素，保护表格线与相邻彩色图形）并输出明确回退诊断原因（无文字层 / 仅不可见文字层 / 严格校验未通过）。
+  - 在图文混排选项页新增「严格防隐字校验」开关（默认关闭，按需开启）；`WordExport.convert` 底层默认参数保持严格模式不变，既有防隐字安全单测全部保留。
+- 新增 `DocumentTests/WordDirectExportTests.swift` 6 组全合成回归用例与[第 64 版复核说明](Docs/Build64.md)。
+
 ## 0.3.43 (63) · PR #1 候选
 
 - 采用用户确认的苹果原生「方案 A」视觉配色并保留全部既有 SF Symbols：去除卡片背景渐变光晕与彩色边框，恢复纯净 Apple 分组表面；统一全应用工具入口为 iOS 设置风实心圆角方标（白色符号）并精简为 6 组明快苹果色（`blue`、`green`、`orange`、`indigo`、`red`、`slate`），常规实心图标 ≥ 3.0∶1、增强对比度 ≥ 4.5∶1，全部文本前景色在 8 种外观下 ≥ 4.5∶1。
