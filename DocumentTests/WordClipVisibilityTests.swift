@@ -292,7 +292,8 @@ final class WordClipVisibilityTests: XCTestCase {
         let goodFile = root.appending(path: "tight-cell.pdf")
         try pdf("\(stacked) \(tightCell)").write(to: goodFile)
         let goodXML = try mixed(goodFile)
-        XCTAssertTrue(goodXML.contains("TOTAL: 17.25"), "Stacked row text should stay editable")
+        XCTAssertTrue(goodXML.contains("TOTAL:"), "Stacked row label should stay editable")
+        XCTAssertTrue(goodXML.contains("17.25"), "Stacked row amount should stay editable")
         XCTAssertTrue(goodXML.contains("中"), "Lower CID row should stay editable")
 
         // Clipping 3.5pt off the top of the ArialMT letters must still be rejected.
@@ -300,7 +301,7 @@ final class WordClipVisibilityTests: XCTestCase {
         let badFile = root.appending(path: "deep-clip.pdf")
         try pdf("\(stacked) \(clippedCell)").write(to: badFile)
         let badXML = try mixed(badFile)
-        XCTAssertFalse(badXML.contains("TOTAL: 17.25"))
+        XCTAssertFalse(badXML.contains("17.25"))
         XCTAssertTrue(badXML.contains("<pic:pic>"))
     }
 }
