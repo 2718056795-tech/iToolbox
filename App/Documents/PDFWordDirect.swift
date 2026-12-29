@@ -106,6 +106,8 @@ enum PDFWordDirect {
         var effective = NSRange(location: 0, length: 0)
         var offset = 0
         var glyphOffset = 0
+        var recentGlyphs = [(character: Character, rect: CGRect)]()
+        recentGlyphs.reserveCapacity(64)
 
         func finish() {
             let trimmed = run.trimmingCharacters(in: .whitespaces)
@@ -168,17 +170,23 @@ enum PDFWordDirect {
                 continue
             }
 
+            // Skip overlapping duplicate glyphs from double-struck faux-bold streams,
+            // regardless of whether PDFKit emits them consecutively, interleaved or split.
+            let dupX = max(1.0, fontSize * 0.12)
+            let dupY = max(1.0, fontSize * 0.15)
+            if recentGlyphs.contains(where: { prior in
+                prior.character == character
+                    && abs(box.minX - prior.rect.minX) <= dupX
+                    && abs(box.midY - prior.rect.midY) <= dupY
+            }) {
+                spaces = ""
+                continue
+            }
+            if recentGlyphs.count >= 64 { recentGlyphs.removeFirst() }
+            recentGlyphs.append((character, box))
+
             var insertSpaces = spaces
             if !previous.isNull {
-                // Skip exact duplicate glyphs from double-struck faux-bold streams,
-                // even when PDFKit synthesizes a space between separate BT/ET blocks.
-                if run.last == character,
-                   abs(box.minX - previous.minX) <= max(0.8, fontSize * 0.08),
-                   abs(box.midY - previous.midY) <= max(0.8, fontSize * 0.08),
-                   abs(box.width - previous.width) <= max(0.8, fontSize * 0.1) {
-                    spaces = ""
-                    continue
-                }
                 let rowHeight = max(min(previous.height, box.height), fontSize * 0.75)
                 let newRow = abs(box.midY - bounds.midY) > rowHeight * 0.55
                 let forwardGap = box.minX - previous.maxX

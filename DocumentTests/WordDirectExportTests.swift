@@ -72,13 +72,18 @@ final class WordDirectExportTests: XCTestCase {
         BT /F1 12 Tf 236 68 Td (5.25) Tj ET
         """
         let (product, xml) = try convertDirect("bilingual-direct", data: buildPDF(body))
-        let plain = xml.replacingOccurrences(of: "<[^>]+>", with: "|", options: .regularExpression)
-        XCTAssertTrue(xml.contains("STATEMENT"),
-                      "Missing header text; notice=\(product.notice ?? "nil") text=\(plain.prefix(300))")
-        XCTAssertTrue(xml.contains("中"), "Missing clipped CID glyph; text=\(plain.prefix(300))")
-        XCTAssertTrue(xml.contains("TOTAL:"), "Missing label text; text=\(plain.prefix(300))")
-        XCTAssertTrue(xml.contains("17.25"), "Missing amount text; text=\(plain.prefix(300))")
-        XCTAssertTrue(xml.contains("ITEM-A") && xml.contains("ITEM-B"))
+        let regex = try NSRegularExpression(pattern: "<w:t[^>]*>([^<]*)</w:t>")
+        let nsXML = xml as NSString
+        let runs = regex.matches(in: xml, range: NSRange(location: 0, length: nsXML.length))
+            .map { nsXML.substring(with: $0.range(at: 1)) }
+        let joined = runs.joined(separator: " ")
+        let compact = runs.joined()
+        XCTAssertTrue(compact.contains("STATEMENT"),
+                      "Missing header text; notice=\(product.notice ?? "nil") runs=\(runs)")
+        XCTAssertTrue(joined.contains("中"), "Missing clipped CID glyph; runs=\(runs)")
+        XCTAssertTrue(joined.contains("TOTAL:"), "Missing label text; runs=\(runs)")
+        XCTAssertTrue(joined.contains("17.25"), "Missing amount text; runs=\(runs)")
+        XCTAssertTrue(joined.contains("ITEM-A") && joined.contains("ITEM-B"), "runs=\(runs)")
         XCTAssertTrue(xml.contains("<pic:pic>"), "Non-rectangular colored logo should survive as PNG")
         XCTAssertTrue(xml.contains("wps:wsp") || xml.contains("a:prstGeom"),
                       "Blue horizontal rule should be preserved as DrawingML vector")

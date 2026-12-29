@@ -56,8 +56,19 @@ struct MediaConversionView: View {
             NavigationLink {
                 job.destination
             } label: {
-                Label(job.rawValue, systemImage: job.icon)
-                    .foregroundStyle(ToolboxCategory.indigo.foregroundColor)
+                HStack(spacing: 14) {
+                    CategoryIcon(symbol: job.icon, category: job.category)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(job.rawValue)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(job.shortDetail)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.toolboxDetail)
+                    }
+                    .multilineTextAlignment(.leading)
+                }
+                .padding(.vertical, 2)
             }
             .accessibilityIdentifier("media-" + job.rawValue)
         }
@@ -90,6 +101,33 @@ enum MediaJob: String {
         case .liveMovie, .liveGIF: return "livephoto"
         case .videoGIF: return "play.rectangle.on.rectangle"
         case .audio: return "waveform"
+        }
+    }
+
+    var category: ToolboxCategory {
+        switch self {
+        case .cutout, .audio: return .indigo
+        case .jpg, .imageSize: return .blue
+        case .png, .liveGIF: return .green
+        case .rename, .liveMovie, .movieSize: return .orange
+        case .videoGIF, .toPDF, .fromPDF: return .red
+        }
+    }
+
+    var shortDetail: String {
+        switch self {
+        case .imageSize: return "按目标大小压缩 JPG"
+        case .movieSize: return "按目标大小压缩 MP4"
+        case .cutout: return "离线识别主体，导出透明 PNG"
+        case .jpg: return "支持 HEIC，透明底自动填白"
+        case .png: return "支持 HEIC，保留透明通道"
+        case .toPDF: return "多图按序合并为 PDF"
+        case .fromPDF: return "逐页导出 PNG、JPG 或长图"
+        case .rename: return "按序批量编号，保留原格式"
+        case .videoGIF: return "截取最多 12 秒无声循环动图"
+        case .audio: return "提取视频音轨为 M4A"
+        case .liveMovie: return "提取配对视频片段"
+        case .liveGIF: return "转为无声循环 GIF"
         }
     }
 

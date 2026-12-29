@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.3.45 (65) · PR #1 候选
+
+- 全应用 Apple 原生 UI 细节收口：
+  - 抽离可复用实心圆角方标 [`CategoryIcon`](App/UI/ToolsView.swift)，将「媒体转换」二级页（`App/Media/MediaViews.swift`）从整行紫色文字统一升级为方案 A 实心圆角方标 + `.primary` 标题 + 简明副标题。
+  - 新增 [`ListRowButtonStyle`](App/UI/Components.swift) 供静态分组列表行使用原生轻底色高亮按压反馈（仅浮空焦点卡片保留轻缩放）；主页与 PDF 工具页统一分组标题/右箭头字重，并将列表分割线缩进改为随 `@ScaledMetric` 动态对齐。
+  - 「PDF 工具」页（`App/PDF/PDFWorkspace.swift`）新增 `.searchable` 页内工具搜索并收紧顶部导入卡片间距；「充电」页（`App/Power/HardwareView.swift`）「温度与功率对比」改为橙色图标 + `.primary` 标题，电池温度曲线改用经对比度校准的 `Color.toolboxWarning`。
+- [`PDFWordDirect`](App/Documents/PDFWordDirect.swift) 改用 64 字符滑窗去重双打重叠伪粗体字形，确保无论 `PDFKit` 如何交错排序都能稳定输出完整标题；同步完善 `DocumentTests/WordDirectExportTests.swift` 与[第 65 版复核说明](Docs/Build65.md)。
+
 ## 0.3.44 (64) · PR #1 候选
 
 - 落实用户确认的「方案 1」纯 Swift 离线直出式 PDF 转 Word 引擎（`App/Documents/PDFWordDirect.swift`），默认用于「PDF 转 Word → 图文混排」：

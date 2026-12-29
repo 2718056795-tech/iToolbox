@@ -24,8 +24,14 @@ struct HardwareView: View {
             } label: {
                 HStack(spacing: 8) {
                     ResponsiveRow {
-                        Label("温度与功率对比", systemImage: "chart.xyaxis.line").foregroundStyle(Color.toolboxWarning)
-                            .font(.subheadline.weight(.medium))
+                        HStack(spacing: 8) {
+                            Image(systemName: "chart.xyaxis.line")
+                                .foregroundStyle(Color.toolboxWarning)
+                                .accessibilityHidden(true)
+                            Text("温度与功率对比")
+                                .foregroundStyle(.primary)
+                        }
+                        .font(.subheadline.weight(.medium))
                         Spacer(minLength: 0)
                         if let chip = PhoneChip.name {
                             Text("\(chip) · \(PhoneChip.cores) 核")
@@ -41,7 +47,6 @@ struct HardwareView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PanelButtonStyle())
-            .foregroundStyle(Color.toolboxTint)
             .accessibilityIdentifier("hardware-comparison")
             .accessibilityValue(expanded ? "已展开" : "已收起")
             if expanded { HardwareTimeline(monitor: monitor) }
@@ -140,7 +145,7 @@ private struct HardwareTimeline: View {
                      ? "拖动滑块同时查看温度和功率。两图纵轴各自缩放。"
                      : "上下两图时间同步，纵轴各自缩放。")
                     .font(.footnote).foregroundStyle(.secondary)
-                track("电池温度", "°C", window.temperature, .orange, value: cursor?.temperature)
+                track("电池温度", "°C", window.temperature, .toolboxWarning, value: cursor?.temperature)
                 track("输入功率", "W", window.power, .toolboxPower,
                       value: atEnd && monitor.connected == false ? nil : cursor?.watts,
                       showCurrent: monitor.connected == true)

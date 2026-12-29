@@ -434,11 +434,13 @@ private struct ToolGroup: View {
     let row: Tool.FileRow
     let featured: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var rowIconEdge: CGFloat = 29
     @State private var hasRoomForTiles = true
     @Binding private var launch: DocumentLaunch?
 
     private var usesFeaturedPair: Bool { featured && row.tools.count == 2 && typeSize < .xxLarge && hasRoomForTiles }
     private var usesFeaturedBento: Bool { featured && row.tools.count == 3 && typeSize < .xxLarge && hasRoomForTiles }
+    private var dividerInset: CGFloat { min(40, rowIconEdge) + 14 }
 
     init(_ row: Tool.FileRow, featured: Bool, launch: Binding<DocumentLaunch?>) {
         self.row = row
@@ -476,7 +478,7 @@ private struct ToolGroup: View {
                         link(tool, style: .row)
                             .overlay(alignment: .bottom) {
                                 if tool != row.tools.last {
-                                    Divider().padding(.leading, 43)
+                                    Divider().padding(.leading, dividerInset)
                                         .allowsHitTesting(false).accessibilityHidden(true)
                                 }
                             }
@@ -544,15 +546,16 @@ private struct ToolGroup: View {
                 .contentShape(Rectangle())
             }
         }
-        return ToolLink(tool: tool, launch: $launch) { content() }
+        return ToolLink(tool: tool, launch: $launch, rowStyle: style == .row) { content() }
             .accessibilityIdentifier("tool-" + info.name)
     }
 }
 
-/// iOS Settings-style solid squircle badge carrying the tool's existing SF Symbol
-/// in crisp white, sized for featured tiles or grouped list rows.
-struct ToolIcon: View {
-    let tool: Tool
+/// Reusable iOS Settings-style solid squircle badge carrying an SF Symbol in
+/// crisp white, sized for featured tiles or grouped list rows.
+struct CategoryIcon: View {
+    let symbol: String
+    let category: ToolboxCategory
     var tile = false
     @ScaledMetric(relativeTo: .body) private var rowEdge: CGFloat = 29
     @ScaledMetric(relativeTo: .body) private var tileEdge: CGFloat = 34
@@ -569,16 +572,26 @@ struct ToolIcon: View {
 
     var body: some View {
         let corner: CGFloat = tile ? 9 : 7.5
-        Image(systemName: tool.info.symbol)
+        Image(systemName: symbol)
             .font(.system(size: symbolSize, weight: .semibold))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(Color.white)
             .frame(width: edge, height: edge)
             .background(
-                tool.category.fillColor,
+                category.fillColor,
                 in: RoundedRectangle(cornerRadius: corner, style: .continuous)
             )
             .accessibilityHidden(true)
+    }
+}
+
+/// iOS Settings-style solid squircle badge carrying the tool's existing SF Symbol.
+struct ToolIcon: View {
+    let tool: Tool
+    var tile = false
+
+    var body: some View {
+        CategoryIcon(symbol: tool.info.symbol, category: tool.category, tile: tile)
     }
 }
 
@@ -613,27 +626,36 @@ extension Tool {
 struct ToolLink<Label: View>: View {
     let tool: Tool
     @Binding var launch: DocumentLaunch?
+    var rowStyle = false
     @ViewBuilder let label: () -> Label
     @AppStorage("document.pinned") private var pins = ""
 
     var body: some View {
-        Group {
+        styledButton
+            .contextMenu {
+                if tool.canPin {
+                    let current = Tool.favorites(pins)
+                    let active = current.contains(tool)
+                    Button(active ? "移出常用" : "添加到常用", systemImage: active ? "star.slash" : "star") {
+                        pins = (active ? current.filter { $0 != tool } : current + [tool])
+                            .map(\.rawValue).joined(separator: ",")
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder private var styledButton: some View {
+        let base = Group {
             if let request = tool.request {
                 Button { launch = request } label: { label() }
             } else {
                 NavigationLink { tool.destination } label: { label() }
             }
         }
-        .buttonStyle(PanelButtonStyle())
-        .contextMenu {
-            if tool.canPin {
-                let current = Tool.favorites(pins)
-                let active = current.contains(tool)
-                Button(active ? "移出常用" : "添加到常用", systemImage: active ? "star.slash" : "star") {
-                    pins = (active ? current.filter { $0 != tool } : current + [tool])
-                        .map(\.rawValue).joined(separator: ",")
-                }
-            }
+        if rowStyle {
+            base.buttonStyle(ListRowButtonStyle())
+        } else {
+            base.buttonStyle(PanelButtonStyle())
         }
     }
 }

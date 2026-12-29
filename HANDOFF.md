@@ -1,6 +1,14 @@
-# iToolbox 第 64 版验收交接
+# iToolbox 第 65 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.44 (64)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.45 (65)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 65 版变更摘要（[复核说明](Docs/Build65.md)）
+
+1. **全应用 Apple 原生 UI 细节统一**：
+   - [`MediaConversionView`](App/Media/MediaViews.swift) 接入 [`CategoryIcon`](App/UI/ToolsView.swift) 实心圆角方标 + `.primary` 主标题 + 副标题，消除二级页视觉断层。
+   - 新增 [`ListRowButtonStyle`](App/UI/Components.swift) 区分分组列表行按压高亮与焦点卡片轻缩放；主页与 [`PDFWorkspace`](App/PDF/PDFWorkspace.swift) 统一分组标题、右箭头与 `@ScaledMetric` 动态分割线缩进；PDF 工具页新增 `.searchable` 页内搜索。
+   - [`HardwareView`](App/Power/HardwareView.swift) 温度与功率对比标题改回 `.primary`（保留橙色图标），电池温度曲线统一走校准色 `Color.toolboxWarning`。
+2. **双打伪粗体滑窗去重**：[`PDFWordDirect.extractLines`](App/Documents/PDFWordDirect.swift) 改用 64 字符滑窗按坐标去重重叠字形，完善 [`WordDirectExportTests`](DocumentTests/WordDirectExportTests.swift) `<w:t>` 文本断言。
 
 ## 第 64 版变更摘要（[复核说明](Docs/Build64.md)）
 

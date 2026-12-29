@@ -18,6 +18,8 @@ struct PDFWorkspace: View {
     @State private var dropTarget: UUID?
     @State private var appendBelowViewport = false
     @State private var appendStart: Int?
+    @State private var toolQuery = ""
+    @ScaledMetric(relativeTo: .body) private var rowIconEdge: CGFloat = 29
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -27,6 +29,17 @@ struct PDFWorkspace: View {
     private var selected: Bool { !book.selected.isEmpty }
     private var pageToPreview: PDFLeaf? { book.selected.count == 1 ? book.selectedPages.first : nil }
     private var inlineNotice: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
+    private var dividerInset: CGFloat { min(40, rowIconEdge) + 12 }
+
+    private var visibleGroups: [Tool.FileRow] {
+        let key = toolQuery.filter { !$0.isWhitespace }
+        guard !key.isEmpty else { return Tool.pdfGroups }
+        return Tool.pdfGroups.compactMap { section in
+            if section.title.localizedCaseInsensitiveContains(key) { return section }
+            let matched = section.tools.filter { $0.matches(key) }
+            return matched.isEmpty ? nil : Tool.FileRow(section.title, tools: matched)
+        }
+    }
 
     private func receive(_ items: [ImportItem]) {
         guard !session.busy else { return }
@@ -42,8 +55,10 @@ struct PDFWorkspace: View {
                     if empty {
                         if pagesOnly {
                             welcome
+                        } else if visibleGroups.isEmpty {
+                            ContentUnavailableView.search(text: toolQuery)
                         } else {
-                            ForEach(Tool.pdfGroups) { section in
+                            ForEach(visibleGroups) { section in
                                 group(section.title) { actions(in: section) }
                             }
                         }
@@ -109,6 +124,7 @@ struct PDFWorkspace: View {
         .background(ToolboxBackdrop())
         .navigationTitle(pagesOnly ? Tool.pdfPages.info.name : Tool.pdf.info.name)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PDFToolSearch(enabled: !pagesOnly, query: $toolQuery))
         .tint(Color.toolboxTint)
         .loadedWorkspace(active: !empty, trashTitle: selected ? "删除所选页面" : "清空工作区",
                          trashIdentifier: "pdf-trash",
@@ -184,7 +200,7 @@ struct PDFWorkspace: View {
 
     private var welcome: some View {
         Panel {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 if !pagesOnly {
                     Text(Tool.pdfPages.info.name).font(.headline)
                 }
@@ -202,7 +218,7 @@ struct PDFWorkspace: View {
                     .font(.footnote).foregroundStyle(Color.toolboxDetail)
                     .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -210,22 +226,27 @@ struct PDFWorkspace: View {
         // The organizer already has the import controls here. Search opens that same panel directly.
         if section.tools.contains(.pdfPages) { welcome }
         let links = section.tools.filter { $0 != .pdfPages }
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(links, id: \.self) { tool in
-                if tool != links.first { Divider().padding(.leading, 41) }
-                ToolLink(tool: tool, launch: $session.action) {
-                    actionLabel(tool)
+        if !links.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(links, id: \.self) { tool in
+                    if tool != links.first {
+                        Divider().padding(.leading, dividerInset)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    ToolLink(tool: tool, launch: $session.action, rowStyle: true) {
+                        actionLabel(tool)
+                    }
+                    .accessibilityIdentifier(tool.pdfIdentifier)
                 }
-                .accessibilityIdentifier(tool.pdfIdentifier)
             }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .panelSurface()
         }
-        .padding(.horizontal, 16).padding(.vertical, 4)
-        .panelSurface()
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxDetail)
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.toolboxDetail)
                 .padding(.leading, 16).accessibilityAddTraits(.isHeader)
             content()
         }
@@ -237,19 +258,19 @@ struct PDFWorkspace: View {
             ToolIcon(tool: tool)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Text(info.name).fixedSize()
+                    Text(info.name).font(.body.weight(.medium)).fixedSize()
                     Spacer(minLength: 0)
                     Text(info.detail).font(.subheadline).foregroundStyle(Color.toolboxDetail).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(info.name)
+                    Text(info.name).font(.body.weight(.medium))
                     Text(info.detail).font(.subheadline).foregroundStyle(Color.toolboxDetail)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .multilineTextAlignment(.leading).foregroundStyle(.primary)
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }.frame(minHeight: 50).padding(.vertical, 2).contentShape(Rectangle())
     }
@@ -575,6 +596,20 @@ private struct PDFContinuation: View {
             }
         } else {
             Composer(launch: request).environment(DocumentLibrary())
+        }
+    }
+}
+
+private struct PDFToolSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                               prompt: tr("搜索 PDF 工具", "Search PDF tools"))
+        } else {
+            content
         }
     }
 }

@@ -18,9 +18,24 @@ struct PanelButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .scaleEffect(motion && configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.82 : 1)
+            .scaleEffect(motion && configuration.isPressed ? 0.985 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
             .animation(motion ? .spring(duration: 0.28, bounce: 0.18) : nil, value: configuration.isPressed)
+    }
+}
+
+/// Native iOS grouped-list press highlight without card-shrinking motion.
+struct ListRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .padding(.horizontal, -8)
+                }
+            }
+            .contentShape(Rectangle())
     }
 }
 
