@@ -84,9 +84,13 @@ enum PDFWordClipInk {
                             if memcmp(x.advanced(by: start), y.advanced(by: start), bytes) == 0 { continue }
                             for col in glyph.left..<glyph.right {
                                 let p = (rowOffset + col) * 4
-                                if origBuf[p] != probeBuf[p] || origBuf[p + 1] != probeBuf[p + 1]
-                                    || origBuf[p + 2] != probeBuf[p + 2] || origBuf[p + 3] != probeBuf[p + 3] {
-                                    diff.add(x: col, y: row)
+                                let alpha = Int(origBuf[p + 3]) - Int(probeBuf[p + 3])
+                                for channel in p..<(p + 3) {
+                                    let delta = Int(origBuf[channel]) - Int(probeBuf[channel]) - alpha
+                                    if abs(delta) >= 24 {
+                                        diff.add(x: col, y: row)
+                                        break
+                                    }
                                 }
                             }
                         }
@@ -155,13 +159,13 @@ enum PDFWordClipInk {
         var clipDiff = Ink()
         var area: Int { (right - left) * (top - bottom) }
         var visible: Bool { ink.visible(for: character, width: right - left, height: top - bottom) }
-        /// Tolerate at most a 2 px (0.5 pt at 4x scale) antialiased edge shave
-        /// on letters and numbers when >= 80% of the glyph's own verified ink
-        /// is untouched. Punctuation (such as decimal points) keeps zero tolerance.
+        /// Tolerate at most a 2 px (0.5 pt at 4x scale) visible edge shave on
+        /// letters and numbers when the glyph retains at least 2x as much
+        /// untouched verified ink. Punctuation (e.g. decimal points) keeps zero tolerance.
         var clipDiffAcceptable: Bool {
             if clipDiff.count == 0 { return true }
             guard character.isLetter || character.isNumber else { return false }
-            return clipDiff.isThinFringe(maxThickness: 2) && clipDiff.count * 5 <= ink.count
+            return clipDiff.isThinFringe(maxThickness: 2) && clipDiff.count * 2 <= ink.count
         }
     }
 

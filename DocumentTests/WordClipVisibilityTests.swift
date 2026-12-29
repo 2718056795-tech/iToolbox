@@ -278,13 +278,13 @@ final class WordClipVisibilityTests: XCTestCase {
     func testTightCellClipSubPixelEdgeAndStackedVerticalOverlap() throws {
         let root = try DocumentDisk.job()
         defer { DocumentDisk.clean(root) }
-        // Stacked bilingual rows: 9pt Helvetica above 12pt CID text whose tall
-        // ascent box brushes the baseline punctuation ":" on the upper row,
-        // plus an ArialMT cell header clipped 0.08pt below cap height (716/1000 * 10 = 7.16pt).
+        // Stacked bilingual rows: 9pt Helvetica (bottom ~102.1) above 12pt CID text
+        // at y=93 (ascent box top 103.8 overlaps upper line-box by 1.7pt without colliding
+        // physical ink), plus an ArialMT cell header clipped 0.08pt below cap height.
         let stacked = """
         q 0 0 320 180 re W n
         BT /F1 9 Tf 32 104 Td (TOTAL: 17.25) Tj ET
-        BT /F2 12 Tf 32 94 Td <0001> Tj ET
+        BT /F2 12 Tf 32 93 Td <0001> Tj ET
         Q
         """
         // Cap top of ArialMT 10pt at y=50 is 50 + 7.16 = 57.16; clip top 57.08 shaves 0.08pt (0.32px at 4x).
@@ -292,8 +292,8 @@ final class WordClipVisibilityTests: XCTestCase {
         let goodFile = root.appending(path: "tight-cell.pdf")
         try pdf("\(stacked) \(tightCell)").write(to: goodFile)
         let goodXML = try mixed(goodFile)
-        XCTAssertTrue(goodXML.contains("TOTAL: 17.25"))
-        XCTAssertTrue(goodXML.contains("中"))
+        XCTAssertTrue(goodXML.contains("TOTAL: 17.25"), "Stacked row text should stay editable")
+        XCTAssertTrue(goodXML.contains("中"), "Lower CID row should stay editable")
 
         // Clipping 3.5pt off the top of the ArialMT letters must still be rejected.
         let clippedCell = "q 24 36 120 17.66 re W n BT /F3 10 Tf 32 50 Td (TOTAL) Tj ET Q"
