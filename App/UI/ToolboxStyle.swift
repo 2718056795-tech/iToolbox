@@ -41,80 +41,77 @@ enum ToolboxPalette {
     }
 }
 
-/// Semantic category hues for tool groups and badges. Keeping distinct,
-/// task-mapped colors avoids a monochrome wall while preserving WCAG contrast
-/// across Light, Dark, Elevated and Increased Contrast appearances.
+/// Semantic category hues modelled on iOS Settings solid icon tiles.
+/// Six crisp Apple-native hues provide clear functional grouping on neutral
+/// grouped surfaces while preserving WCAG contrast across Light, Dark,
+/// Elevated and Increased Contrast appearances.
 enum ToolboxCategory: CaseIterable {
-    case cobalt, teal, emerald, amber, indigo, purple, rose, cyan
+    case blue, green, orange, indigo, red, slate
 
-    private var base: UIColor {
-        switch self {
-        case .cobalt: return .systemBlue
-        case .teal: return .systemTeal
-        case .emerald: return .systemGreen
-        case .amber: return .systemOrange
-        case .indigo: return .systemIndigo
-        case .purple: return .systemPurple
-        case .rose: return .systemPink
-        case .cyan: return .systemCyan
-        }
+    private static func hex(_ value: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat((value >> 16) & 0xff) / 255,
+            green: CGFloat((value >> 8) & 0xff) / 255,
+            blue: CGFloat(value & 0xff) / 255,
+            alpha: 1
+        )
     }
 
-    private var isBrightHue: Bool {
-        switch self {
-        case .teal, .emerald, .amber, .cyan: return true
-        case .cobalt, .indigo, .purple, .rose: return false
-        }
-    }
-
-    /// Solid badge background behind a white SF Symbol on featured cards.
+    /// Solid iOS Settings-style squircle fill behind a pure white SF Symbol.
+    /// Meets WCAG 2.1 non-text graphic contrast (>= 3.0:1) in normal mode and
+    /// >= 4.5:1 when Increased Contrast is enabled.
     var solidFill: UIColor {
-        let base = self.base
-        let bright = self.isBrightHue
-        return UIColor { traits in
-            let strong = traits.accessibilityContrast == .high
-            let amount: CGFloat = bright ? (strong ? 0.50 : 0.42) : (strong ? 0.34 : 0.24)
-            return ToolboxPalette.tone(base, traits, towards: 0, amount: amount)
+        let palette: (light: UInt32, dark: UInt32, highContrast: UInt32)
+        switch self {
+        case .blue: palette = (0x007AFF, 0x0A84FF, 0x005BBF)
+        case .green: palette = (0x248A3D, 0x28A745, 0x1E7A34)
+        case .orange: palette = (0xD96B00, 0xE07000, 0xB35300)
+        case .indigo: palette = (0x5856D6, 0x5E5CE6, 0x4240B8)
+        case .red: palette = (0xD93829, 0xE5483F, 0xB8251C)
+        case .slate: palette = (0x636366, 0x636366, 0x48484A)
         }
-    }
-
-    /// Symbol foreground inside a tinted row badge.
-    var badgeForeground: UIColor {
-        let base = self.base
-        let bright = self.isBrightHue
         return UIColor { traits in
-            let dark = traits.userInterfaceStyle == .dark
-            let strong = traits.accessibilityContrast == .high
-            if dark {
-                let amount: CGFloat = bright ? (strong ? 0.36 : 0.22) : (strong ? 0.54 : 0.40)
-                return ToolboxPalette.tone(base, traits, towards: 1, amount: amount)
-            } else {
-                let amount: CGFloat = bright ? (strong ? 0.50 : 0.40) : (strong ? 0.36 : 0.24)
-                return ToolboxPalette.tone(base, traits, towards: 0, amount: amount)
+            if traits.accessibilityContrast == .high {
+                return Self.hex(palette.highContrast)
             }
+            return Self.hex(traits.userInterfaceStyle == .dark ? palette.dark : palette.light)
         }
     }
 
-    /// Soft tinted backdrop behind the row symbol.
-    var badgeBackground: UIColor {
-        let base = self.base
+    /// Text and inline symbol foreground calibrated for >= 4.5:1 contrast over
+    /// canvas, surface and well backgrounds across all appearances.
+    var badgeForeground: UIColor {
+        let palette: (light: UInt32, lightHigh: UInt32, dark: UInt32, darkHigh: UInt32)
+        switch self {
+        case .blue: palette = (0x005EC4, 0x004999, 0x64B5FF, 0x80C4FF)
+        case .green: palette = (0x1C6E31, 0x145524, 0x4ADE80, 0x6EE79E)
+        case .orange: palette = (0x9C4D00, 0x7D3D00, 0xFFA348, 0xFFB870)
+        case .indigo: palette = (0x4644B8, 0x353399, 0xA4A2FF, 0xB8B6FF)
+        case .red: palette = (0xBD281B, 0x991E13, 0xFF837A, 0xFFA099)
+        case .slate: palette = (0x4E4E52, 0x3A3A3D, 0xAEAEB2, 0xC7C7CC)
+        }
         return UIColor { traits in
             let dark = traits.userInterfaceStyle == .dark
-            return base.resolvedColor(with: traits).withAlphaComponent(dark ? 0.22 : 0.13)
+            let strong = traits.accessibilityContrast == .high
+            switch (dark, strong) {
+            case (false, false): return Self.hex(palette.light)
+            case (false, true): return Self.hex(palette.lightHigh)
+            case (true, false): return Self.hex(palette.dark)
+            case (true, true): return Self.hex(palette.darkHigh)
+            }
         }
     }
 
     var fillColor: Color { Color(uiColor: solidFill) }
     var foregroundColor: Color { Color(uiColor: badgeForeground) }
-    var backgroundColor: Color { Color(uiColor: badgeBackground) }
 }
 
 extension Color {
     static let toolboxTint = Color(uiColor: ToolboxPalette.tint)
     static let toolboxAction = Color(uiColor: ToolboxPalette.action)
     static let toolboxPower = Color(uiColor: ToolboxPalette.power)
-    static let toolboxWarning = ToolboxCategory.amber.foregroundColor
-    static let toolboxSuccess = ToolboxCategory.emerald.foregroundColor
+    static let toolboxWarning = ToolboxCategory.orange.foregroundColor
+    static let toolboxSuccess = ToolboxCategory.green.foregroundColor
     static let toolboxDetail = Color(uiColor: ToolboxPalette.detail)
     static let toolboxSurface = Color(uiColor: ToolboxPalette.surface)
     static let toolboxWell = Color(uiColor: ToolboxPalette.well)
@@ -132,36 +129,15 @@ struct ToolboxBackdrop: View {
 
 private struct PanelSurface: ViewModifier {
     let radius: CGFloat
-    let accent: ToolboxCategory?
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background {
-                ZStack {
-                    shape.fill(Color.toolboxSurface)
-                    if let accent {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    accent.fillColor.opacity(scheme == .dark ? 0.14 : 0.065),
-                                    Color.clear
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    }
-                }
-            }
+            .background(Color.toolboxSurface, in: shape)
             .overlay {
                 if contrast == .increased {
                     shape.strokeBorder(.primary.opacity(0.6), lineWidth: 1)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                } else if let accent {
-                    shape.strokeBorder(accent.fillColor.opacity(scheme == .dark ? 0.22 : 0.12), lineWidth: 0.75)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
@@ -183,8 +159,8 @@ extension View {
         }
     }
 
-    func panelSurface(radius: CGFloat = 22, accent: ToolboxCategory? = nil) -> some View {
-        modifier(PanelSurface(radius: radius, accent: accent))
+    func panelSurface(radius: CGFloat = 22) -> some View {
+        modifier(PanelSurface(radius: radius))
     }
 
     /// Keep the controls reachable above the tab bar, without overlaying the

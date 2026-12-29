@@ -70,15 +70,31 @@ enum PDFWordClipInk {
                 if comparison == .page {
                     guard memcmp(x, y, size) == 0 else { return false }
                 } else {
-                    for glyph in glyphs where glyph.bottom < top && glyph.top > bottom {
+                    let origBuf = UnsafeRawBufferPointer(start: x, count: size)
+                    let probeBuf = UnsafeRawBufferPointer(start: y, count: size)
+                    for index in glyphs.indices {
+                        let glyph = glyphs[index]
+                        if glyph.bottom >= top || glyph.top <= bottom { continue }
                         try Task.checkCancellation()
                         let bytes = (glyph.right - glyph.left) * 4
+                        var diff = glyph.clipDiff
                         for row in max(bottom, glyph.bottom)..<min(top, glyph.top) {
-                            let start = ((top - 1 - row) * width + glyph.left) * 4
-                            guard memcmp(x.advanced(by: start), y.advanced(by: start), bytes) == 0 else {
-                                return false
+                            let rowOffset = (top - 1 - row) * width
+                            let start = (rowOffset + glyph.left) * 4
+                            if memcmp(x.advanced(by: start), y.advanced(by: start), bytes) == 0 { continue }
+                            for col in glyph.left..<glyph.right {
+                                let p = (rowOffset + col) * 4
+                                if origBuf[p] != probeBuf[p] || origBuf[p + 1] != probeBuf[p + 1]
+                                    || origBuf[p + 2] != probeBuf[p + 2] || origBuf[p + 3] != probeBuf[p + 3] {
+                                    diff.add(x: col, y: row)
+                                }
                             }
                         }
+                        if diff.count > 0 && !((glyph.character.isLetter || glyph.character.isNumber)
+                                               && diff.isThinFringe(maxThickness: 2)) {
+                            return false
+                        }
+                        glyphs[index].clipDiff = diff
                     }
                 }
                 guard glyphs.contains(where: { $0.bottom < top && $0.top > bottom }) else { return true }
@@ -136,8 +152,17 @@ enum PDFWordClipInk {
         let left, right, bottom, top: Int
         let character: Character
         var ink = Ink()
+        var clipDiff = Ink()
         var area: Int { (right - left) * (top - bottom) }
         var visible: Bool { ink.visible(for: character, width: right - left, height: top - bottom) }
+        /// Tolerate at most a 2 px (0.5 pt at 4x scale) antialiased edge shave
+        /// on letters and numbers when >= 80% of the glyph's own verified ink
+        /// is untouched. Punctuation (such as decimal points) keeps zero tolerance.
+        var clipDiffAcceptable: Bool {
+            if clipDiff.count == 0 { return true }
+            guard character.isLetter || character.isNumber else { return false }
+            return clipDiff.isThinFringe(maxThickness: 2) && clipDiff.count * 5 <= ink.count
+        }
     }
 
     // Accumulate unique, unshared pixels across all bands of one glyph.
@@ -145,12 +170,18 @@ enum PDFWordClipInk {
         private var hits = 0
         private var minX = Int.max, maxX = -1, minY = Int.max, maxY = -1
 
+        var count: Int { hits }
+
         mutating func add(x: Int, y: Int) {
             hits += 1
             minX = min(minX, x)
             maxX = max(maxX, x)
             minY = min(minY, y)
             maxY = max(maxY, y)
+        }
+
+        func isThinFringe(maxThickness: Int) -> Bool {
+            hits == 0 || (maxY - minY + 1) <= maxThickness || (maxX - minX + 1) <= maxThickness
         }
 
         func visible(for character: Character, width: Int, height: Int) -> Bool {
@@ -171,17 +202,48 @@ enum PDFWordClipInk {
         }
     }
 
+    /// Distinguish stacked lines with tall CJK ascenders (< 50% vertical box
+    /// overlap) from same-line or duplicate overlays (>= 50% vertical overlap).
+    /// Returns true if `first` should uniquely own row `y`, false if `second`
+    /// should uniquely own it, or nil if the overlap must remain contested.
+    private static func resolveVerticalOwner(first a: Glyph, second b: Glyph, y: Int) -> Bool? {
+        let overlap = min(a.top, b.top) - max(a.bottom, b.bottom)
+        let minHeight = min(a.top - a.bottom, b.top - b.bottom)
+        guard overlap > 0, overlap * 2 < minHeight else { return nil }
+        let ha = a.top - a.bottom
+        let hb = b.top - b.bottom
+        // Compare normalized distance from visual ink center (bottom + 0.40 * height).
+        let da = abs((y - a.bottom) * 10 - ha * 4) * hb
+        let db = abs((y - b.bottom) * 10 - hb * 4) * ha
+        if da == db { return nil }
+        return da < db
+    }
+
     private static func measure(_ glyphs: inout [Glyph], width: Int, bottom: Int, top: Int,
                                 original: UnsafeRawBufferPointer, paper: UnsafeRawBufferPointer) throws -> Bool {
-        // Two overlapping boxes may not both claim the same ink, including
-        // at a fractional boundary shared by a digit and its decimal point.
-        var owners = [UInt8](repeating: 0, count: width * (top - bottom))
-        for glyph in glyphs where glyph.bottom < top && glyph.top > bottom {
+        // Every pixel may belong to at most one glyph (-1 unclaimed, -2 contested).
+        // Same-line overlaps stay strictly contested; slight vertical line-box
+        // headroom overlaps between stacked rows are resolved uniquely by row center.
+        var owner = [Int32](repeating: -1, count: width * (top - bottom))
+        for index in glyphs.indices {
+            let glyph = glyphs[index]
+            if glyph.bottom >= top || glyph.top <= bottom { continue }
             try Task.checkCancellation()
+            let id = Int32(index)
             for y in max(glyph.bottom, bottom)..<min(glyph.top, top) {
                 let row = (top - 1 - y) * width
                 for i in (row + glyph.left)..<(row + glyph.right) {
-                    owners[i] = owners[i] == 0 ? 1 : 2
+                    let current = owner[i]
+                    if current == -1 {
+                        owner[i] = id
+                    } else if current >= 0 {
+                        if let keepCurrent = resolveVerticalOwner(first: glyphs[Int(current)],
+                                                                  second: glyph, y: y) {
+                            if !keepCurrent { owner[i] = id }
+                        } else {
+                            owner[i] = -2
+                        }
+                    }
                 }
             }
         }
@@ -189,9 +251,10 @@ enum PDFWordClipInk {
             var glyph = glyphs[index]
             if glyph.bottom >= top || glyph.top <= bottom { continue }
             try Task.checkCancellation()
+            let id = Int32(index)
             for y in max(glyph.bottom, bottom)..<min(glyph.top, top) {
                 let row = (top - 1 - y) * width
-                for x in glyph.left..<glyph.right where owners[row + x] == 1 {
+                for x in glyph.left..<glyph.right where owner[row + x] == id {
                     let pixel = (row + x) * 4
                     // Premultiplied RGBA over white = channel + 255 - alpha.
                     // White on transparency therefore contributes nothing.
@@ -205,7 +268,7 @@ enum PDFWordClipInk {
                     }
                 }
             }
-            if glyph.top <= top && !glyph.visible { return false }
+            if glyph.top <= top && (!glyph.visible || !glyph.clipDiffAcceptable) { return false }
             glyphs[index] = glyph
         }
         return true

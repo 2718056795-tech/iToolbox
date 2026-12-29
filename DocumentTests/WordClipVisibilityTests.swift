@@ -249,5 +249,59 @@ final class WordClipVisibilityTests: XCTestCase {
         XCTAssertFalse(try PDFWordClipProof(source: badFile).isUnchanged(badPage))
         XCTAssertFalse(try mixed(badFile).contains("中"))
     }
+
+    func testRoundedCardAfterCJKTextAndRoundedIconClipExportsEditableWord() throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        let heading = "BT /F2 18 Tf 32 140 Td <0001> Tj ET"
+        // Rounded icon mask (W* n) with no text inside, plus a clipped header divider.
+        let headerRule = "q 24 162 272 10 re W n 0.6 g 16 164 280 2 re f Q"
+        let iconMask = "q 240 120 m 276 120 l 280 120 280 156 276 156 c 240 156 l 236 156 236 120 240 120 c h W* n 0.2 0.5 0.9 rg 236 120 44 36 re f Q"
+        // Rounded card drawn AFTER the CJK heading, enclosing later body text.
+        let card = "0.95 g 20 24 m 292 24 l 300 24 300 84 292 84 c 20 84 l 12 84 12 24 20 24 c h f*"
+        let cardText = "0.2 g BT /F2 16 Tf 32 54 Td <0001> Tj ET BT /F1 16 Tf 80 54 Td (17.25) Tj ET"
+
+        let goodFile = root.appending(path: "receipt-card.pdf")
+        try pdf("\(headerRule) q 12 12 296 156 re W n \(heading) \(iconMask) \(card) \(cardText) Q").write(to: goodFile)
+        let goodXML = try mixed(goodFile)
+        XCTAssertTrue(goodXML.contains("中"))
+        XCTAssertTrue(goodXML.contains("17.25"))
+
+        // Negative control: same rounded card painted OVER the body text must still fail.
+        let coveredFile = root.appending(path: "receipt-covered.pdf")
+        try pdf("\(headerRule) q 12 12 296 156 re W n \(heading) \(iconMask) \(cardText) \(card) Q").write(to: coveredFile)
+        let coveredXML = try mixed(coveredFile)
+        XCTAssertFalse(coveredXML.contains("17.25"))
+        XCTAssertTrue(coveredXML.contains("<pic:pic>"))
+    }
+
+    func testTightCellClipSubPixelEdgeAndStackedVerticalOverlap() throws {
+        let root = try DocumentDisk.job()
+        defer { DocumentDisk.clean(root) }
+        // Stacked bilingual rows: 9pt Helvetica above 12pt CID text whose tall
+        // ascent box brushes the baseline punctuation ":" on the upper row,
+        // plus an ArialMT cell header clipped 0.08pt below cap height (716/1000 * 10 = 7.16pt).
+        let stacked = """
+        q 0 0 320 180 re W n
+        BT /F1 9 Tf 32 104 Td (TOTAL: 17.25) Tj ET
+        BT /F2 12 Tf 32 94 Td <0001> Tj ET
+        Q
+        """
+        // Cap top of ArialMT 10pt at y=50 is 50 + 7.16 = 57.16; clip top 57.08 shaves 0.08pt (0.32px at 4x).
+        let tightCell = "q 24 36 120 21.08 re W n BT /F3 10 Tf 32 50 Td (TOTAL) Tj ET Q"
+        let goodFile = root.appending(path: "tight-cell.pdf")
+        try pdf("\(stacked) \(tightCell)").write(to: goodFile)
+        let goodXML = try mixed(goodFile)
+        XCTAssertTrue(goodXML.contains("TOTAL: 17.25"))
+        XCTAssertTrue(goodXML.contains("中"))
+
+        // Clipping 3.5pt off the top of the ArialMT letters must still be rejected.
+        let clippedCell = "q 24 36 120 17.66 re W n BT /F3 10 Tf 32 50 Td (TOTAL) Tj ET Q"
+        let badFile = root.appending(path: "deep-clip.pdf")
+        try pdf("\(stacked) \(clippedCell)").write(to: badFile)
+        let badXML = try mixed(badFile)
+        XCTAssertFalse(badXML.contains("TOTAL: 17.25"))
+        XCTAssertTrue(badXML.contains("<pic:pic>"))
+    }
 }
 #endif

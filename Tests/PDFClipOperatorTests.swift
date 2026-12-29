@@ -120,4 +120,26 @@ final class PDFClipOperatorTests: XCTestCase {
             XCTAssertTrue(output.contains(" S"), sample)
         }
     }
+
+    func testNonTextComplexClipInsideBalancedFrameIsPreserved() throws {
+        let iconMask = "q 10 10 m 30 10 l 34 10 34 30 30 30 c 10 30 l h W* n 0.5 g 10 10 24 20 re f Q"
+        let curvedMask = "q 10 10 m 30 10 l 34 10 34 30 30 30 c 10 30 l h W n 0.5 g 10 10 24 20 re f Q"
+        let body = " q 0 0 320 180 re W n BT /F1 12 Tf 40 60 Td (OK) Tj ET Q"
+        for mask in [iconMask, curvedMask] {
+            let pair = try XCTUnwrap(PDFClipOperators.variants(Data((mask + body).utf8), allowUnclippedText: true))
+            let unclipped = String(decoding: pair.unclipped, as: UTF8.self)
+            let withoutText = String(decoding: pair.withoutText, as: UTF8.self)
+            XCTAssertTrue(unclipped.contains("h W"), mask)
+            XCTAssertTrue(withoutText.contains("h W"), mask)
+            XCTAssertTrue(withoutText.contains("BT 3 Tr "), mask)
+        }
+        // Any text inside a complex clip frame or a non-n complex clip must fail closed.
+        for bad in [
+            "q 10 10 m 30 10 l 34 10 34 30 30 30 c h W* n BT /F1 12 Tf 12 14 Td (NO) Tj ET Q",
+            "q 10 10 m 30 10 l 34 10 34 30 30 30 c h W n BT /F1 12 Tf 12 14 Td (NO) Tj ET Q",
+            "q 10 10 m 30 10 l 34 10 34 30 30 30 c h W* f Q BT /F1 12 Tf 40 60 Td (NO) Tj ET"
+        ] {
+            XCTAssertNil(try PDFClipOperators.variants(Data(bad.utf8), allowUnclippedText: true), bad)
+        }
+    }
 }

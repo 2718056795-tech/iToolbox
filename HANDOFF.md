@@ -1,6 +1,16 @@
-# iToolbox 第 62 版验收交接
+# iToolbox 第 63 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.42 (62)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.43 (63)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 63 版变更摘要（[复核说明](Docs/Build63.md)）
+
+1. **苹果原生「方案 A」配色（保留全部既有 SF Symbols）**：
+   - [`PanelSurface`](App/UI/ToolboxStyle.swift) 去除所有卡片渐变光晕与彩色细边框，恢复纯净 Apple 分组表面（浅色 `#FFFFFF` / 深色 `#1C1C1E`）。
+   - [`ToolIcon`](App/UI/ToolsView.swift) 统一为 iOS 设置风纯色实心圆角方标 + 白色 SF Symbol（焦点卡 `34pt`/圆角 `9pt`，列表行 `29pt`/圆角 `7.5pt`），[`ToolboxCategory`](App/UI/ToolboxStyle.swift) 精简为 6 组明快苹果色（`blue`、`green`、`orange`、`indigo`、`red`、`slate`），由 [`PaletteTests`](DocumentTests/PaletteTests.swift) 校验实心方标与文本前景色对比度。
+2. **修复中/日/英 PDF 图文混排转 Word 退化为「0 段可编辑文字」的四类根因**：
+   - [`PDFWordClipInk`](App/Documents/PDFWordClipInk.swift)：高行高字体堆叠行框重叠（< 50%）改用单像素唯一归属，不再误弃基线标点；`.glyphs` 模式容忍字母/数字 ≤ 2 px（0.5 pt）紧裁剪抗锯齿边缘微差（标点零容忍）。
+   - [`PDFPaintCoverage`](Core/PDFPaintCoverage.swift)：非 ASCII 正文后的圆角/实心卡片底色与 ASCII 升部微超改交像素级墨迹对照，真实遮挡仍严格拦截。
+   - [`PDFClipOperators`](Core/PDFClipOperators.swift)：在 `allowUnclippedText` 模式下允许平衡 `q ... Q` 帧内且零正文的 `W* n` / 曲线 `W n` 圆角图像遮罩原样保留，含正文复杂裁剪仍拒绝。
 
 ## 第 62 版变更摘要（[复核说明](Docs/Build62.md) · [GitHub 125 项参考总目](Docs/GitHubReferences.md)）
 

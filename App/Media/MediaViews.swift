@@ -57,7 +57,7 @@ struct MediaConversionView: View {
                 job.destination
             } label: {
                 Label(job.rawValue, systemImage: job.icon)
-                    .foregroundStyle(ToolboxCategory.purple.foregroundColor)
+                    .foregroundStyle(ToolboxCategory.indigo.foregroundColor)
             }
             .accessibilityIdentifier("media-" + job.rawValue)
         }

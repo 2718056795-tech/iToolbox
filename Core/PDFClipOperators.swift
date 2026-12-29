@@ -124,6 +124,9 @@ enum PDFClipOperators {
         var argument: Argument?
         var wasRectangle = false
         var pending: Int?
+        var pendingComplexClip = false
+        var complexClipActive = false
+        var complexClipStack = [Bool]()
 
         // Lightweight graphics/text state for faux-bold glyph contour detection.
         var gState = GraphicsState()
@@ -158,6 +161,12 @@ enum PDFClipOperators {
                 bytes[location] = 32
                 changes += 1
                 pending = nil
+                if suppressGlyphOutlines { path.reset(); numbers.removeAll(keepingCapacity: true) }
+                continue
+            }
+            if pendingComplexClip {
+                guard c == 110, i == bytes.count || endsToken(bytes[i]) else { return nil }
+                pendingComplexClip = false
                 if suppressGlyphOutlines { path.reset(); numbers.removeAll(keepingCapacity: true) }
                 continue
             }
@@ -240,8 +249,17 @@ enum PDFClipOperators {
                     hide.append(i)
                 }
                 if allowUnclippedText {
-                    if begin {
-                        guard !inText else { return nil }
+                    if token.elementsEqual("q".utf8) {
+                        guard complexClipStack.count < 256 else { return nil }
+                        complexClipStack.append(complexClipActive)
+                    } else if token.elementsEqual("Q".utf8) {
+                        if let prev = complexClipStack.popLast() {
+                            complexClipActive = prev
+                        } else if complexClipActive {
+                            return nil
+                        }
+                    } else if begin {
+                        guard !inText, !complexClipActive else { return nil }
                         inText = true
                     } else if token.elementsEqual("ET".utf8) {
                         guard inText else { return nil }
@@ -254,12 +272,22 @@ enum PDFClipOperators {
                     }
                 }
                 if token.elementsEqual("BI".utf8) || token.elementsEqual("ID".utf8)
-                    || token.elementsEqual("EI".utf8) || token.elementsEqual("W*".utf8) {
+                    || token.elementsEqual("EI".utf8) {
                     return nil
                 }
-                if token.elementsEqual("W".utf8) {
-                    guard followsRectangle else { return nil }
-                    pending = start
+                if token.elementsEqual("W*".utf8) {
+                    guard allowUnclippedText, !complexClipStack.isEmpty else { return nil }
+                    pendingComplexClip = true
+                    complexClipActive = true
+                } else if token.elementsEqual("W".utf8) {
+                    if followsRectangle {
+                        pending = start
+                    } else if allowUnclippedText && !complexClipStack.isEmpty {
+                        pendingComplexClip = true
+                        complexClipActive = true
+                    } else {
+                        return nil
+                    }
                 } else { wasRectangle = token.elementsEqual("re".utf8) }
 
                 if suppressGlyphOutlines {
@@ -402,7 +430,7 @@ enum PDFClipOperators {
             guard stack.count <= 64 else { return nil }
         }
         try Task.checkCancellation()
-        guard pending == nil, stack.isEmpty, !inText,
+        guard pending == nil, !pendingComplexClip, !complexClipActive, stack.isEmpty, !inText,
               changes > 0 || (allowUnclippedText && showsText) else { return nil }
         var baseNoText = [UInt8](stream)
         for loc in suppressStrokes { baseNoText[loc] = 110 } // 'n' (end path without painting)

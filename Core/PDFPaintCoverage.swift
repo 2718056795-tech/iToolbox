@@ -129,6 +129,7 @@ final class PDFPaintCoverage {
         let rect: CGRect
         // Only an ordinary solid rectangle can be a cell background.
         let precedingText: Int?
+        let solidFill: Bool
     }
 
     private struct TextClip {
@@ -385,8 +386,9 @@ final class PDFPaintCoverage {
             for edge in edges { record(edge.insetBy(dx: -radius, dy: -radius)) }
         } else {
             if fill { closePath() }
-            let background = fill && !stroke && style.solidFill && (rectangle || enclosesRectangle(path))
-            record(path.insetBy(dx: -radius, dy: -radius), background: background)
+            let solid = fill && !stroke && style.solidFill
+            let background = solid && (rectangle || enclosesRectangle(path))
+            record(path.insetBy(dx: -radius, dy: -radius), background: background, solidFill: solid)
         }
     }
 
@@ -401,7 +403,7 @@ final class PDFPaintCoverage {
         else { backdrop.add(style.clip) }
     }
 
-    private func record(_ rect: CGRect, background: Bool = false) {
+    private func record(_ rect: CGRect, background: Bool = false, solidFill: Bool = false) {
         guard valid else { return }
         guard !rect.isInfinite, rect.midX.isFinite, rect.midY.isFinite,
               patches.count < 2048 else { valid = false; return }
@@ -411,7 +413,9 @@ final class PDFPaintCoverage {
                 backdrop.add(target, solid: background && !style.complexClip)
                 return
             }
-            patches.append(Patch(rect: target, precedingText: background && canMatchOrder ? textBytes.count : nil))
+            patches.append(Patch(rect: target,
+                                 precedingText: background && canMatchOrder ? textBytes.count : nil,
+                                 solidFill: solidFill))
         }
     }
 
@@ -458,10 +462,19 @@ final class PDFPaintCoverage {
                 }
                 // A later full-cell background is benign only for text drawn
                 // on top of it. Require pixel evidence for every such page.
-                guard ordered, let prior = patch.precedingText, boxes.count >= prior,
-                      patch.rect.contains(glyph) else { return false }
+                if ordered, let prior = patch.precedingText, boxes.count >= prior,
+                   patch.rect.contains(glyph) {
+                    shaded = true
+                    if !patch.rect.contains(sample) { needsInk = true }
+                    continue
+                }
+                // Non-ASCII fonts or rounded card fills prevent static order
+                // proof. Defer enclosing solid fills to pixel-level ink proof,
+                // which rejects any patch painted over text (zero glyph delta).
+                guard patch.solidFill, patch.rect.contains(glyph) else { return false }
                 shaded = true
-                if !patch.rect.contains(sample) { needsInk = true }
+                needsContrast = true
+                needsInk = true
             }
             switch backdrop.evidence(for: sample, shaded: shaded) {
             case .paper: break
@@ -508,7 +521,11 @@ final class PDFPaintCoverage {
                 budget -= range.count
                 guard budget >= 0 else { return false }
                 guard symbols[start..<end].elementsEqual(textBytes[range]) else { continue }
-                guard boxes[start..<end].allSatisfy({ contains(run.rect, $0) }) else { return false }
+                if !boxes[start..<end].allSatisfy({ contains(run.rect, $0) }) {
+                    unresolved = true
+                    matched = true
+                    break
+                }
                 matched = true
             }
             if !matched { return false }

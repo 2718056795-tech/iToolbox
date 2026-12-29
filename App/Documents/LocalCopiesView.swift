@@ -209,12 +209,12 @@ struct LocalCopiesView: View {
                     ForEach([DocumentTool.rename, .zip, .unzip]) { tool in
                         Button { library.selection = DocumentLaunch(tool: tool) } label: {
                             Label(tool.name, systemImage: tool.symbol)
-                                .foregroundStyle(ToolboxCategory.teal.foregroundColor)
+                                .foregroundStyle(ToolboxCategory.green.foregroundColor)
                         }.accessibilityIdentifier("document-" + tool.rawValue)
                     }
                     Button { comparing = true } label: {
                         Label(tr("查找重复文件", "Find Duplicates"), systemImage: "doc.on.doc")
-                            .foregroundStyle(ToolboxCategory.teal.foregroundColor)
+                            .foregroundStyle(ToolboxCategory.green.foregroundColor)
                     }.accessibilityIdentifier("library-duplicates")
                 }
             }

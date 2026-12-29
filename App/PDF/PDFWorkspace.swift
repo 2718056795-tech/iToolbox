@@ -212,7 +212,7 @@ struct PDFWorkspace: View {
         let links = section.tools.filter { $0 != .pdfPages }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(links, id: \.self) { tool in
-                if tool != links.first { Divider().padding(.leading, 44) }
+                if tool != links.first { Divider().padding(.leading, 41) }
                 ToolLink(tool: tool, launch: $session.action) {
                     actionLabel(tool)
                 }

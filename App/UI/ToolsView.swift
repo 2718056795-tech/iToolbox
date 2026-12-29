@@ -476,7 +476,7 @@ private struct ToolGroup: View {
                         link(tool, style: .row)
                             .overlay(alignment: .bottom) {
                                 if tool != row.tools.last {
-                                    Divider().padding(.leading, 46)
+                                    Divider().padding(.leading, 43)
                                         .allowsHitTesting(false).accessibilityHidden(true)
                                 }
                             }
@@ -499,8 +499,8 @@ private struct ToolGroup: View {
 
     private func link(_ tool: Tool, style: CardStyle) -> some View {
         let info = tool.info
-        let isSolid = style != .row
-        let icon = ToolIcon(tool: tool, tile: isSolid)
+        let isFeatured = style != .row
+        let icon = ToolIcon(tool: tool, tile: isFeatured)
         let arrow = Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
             .foregroundStyle(.tertiary).accessibilityHidden(true)
         let labels = VStack(alignment: .leading, spacing: 4) {
@@ -524,7 +524,7 @@ private struct ToolGroup: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(16)
-                .panelSurface(radius: 22, accent: tool.category)
+                .panelSurface(radius: 22)
             case .hero:
                 HStack(spacing: 14) {
                     icon
@@ -533,7 +533,7 @@ private struct ToolGroup: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .panelSurface(radius: 22, accent: tool.category)
+                .panelSurface(radius: 22)
             case .row:
                 HStack(spacing: 14) {
                     icon
@@ -549,35 +549,33 @@ private struct ToolGroup: View {
     }
 }
 
-/// Semantic category SF Symbol badge. Featured cards use a saturated solid tile
-/// with a crisp white symbol; grouped list rows use a soft tinted badge with a
-/// contrast-calibrated symbol foreground.
+/// iOS Settings-style solid squircle badge carrying the tool's existing SF Symbol
+/// in crisp white, sized for featured tiles or grouped list rows.
 struct ToolIcon: View {
     let tool: Tool
     var tile = false
-    @ScaledMetric(relativeTo: .body) private var rowEdge: CGFloat = 32
-    @ScaledMetric(relativeTo: .body) private var tileEdge: CGFloat = 36
-    @ScaledMetric(relativeTo: .body) private var rowSymbol: CGFloat = 15.5
-    @ScaledMetric(relativeTo: .body) private var tileSymbol: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var rowEdge: CGFloat = 29
+    @ScaledMetric(relativeTo: .body) private var tileEdge: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var rowSymbol: CGFloat = 14.5
+    @ScaledMetric(relativeTo: .body) private var tileSymbol: CGFloat = 16.5
 
     private var edge: CGFloat {
-        min(tile ? 48 : 42, tile ? tileEdge : rowEdge)
+        min(tile ? 46 : 40, tile ? tileEdge : rowEdge)
     }
 
     private var symbolSize: CGFloat {
-        min(tile ? 23 : 20, tile ? tileSymbol : rowSymbol)
+        min(tile ? 22 : 19, tile ? tileSymbol : rowSymbol)
     }
 
     var body: some View {
-        let category = tool.category
-        let corner: CGFloat = tile ? 10 : 9
+        let corner: CGFloat = tile ? 9 : 7.5
         Image(systemName: tool.info.symbol)
             .font(.system(size: symbolSize, weight: .semibold))
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(tile ? Color.white : category.foregroundColor)
+            .foregroundStyle(Color.white)
             .frame(width: edge, height: edge)
             .background(
-                tile ? category.fillColor : category.backgroundColor,
+                tool.category.fillColor,
                 in: RoundedRectangle(cornerRadius: corner, style: .continuous)
             )
             .accessibilityHidden(true)
@@ -587,28 +585,25 @@ struct ToolIcon: View {
 extension Tool {
     var category: ToolboxCategory {
         switch self {
+        case .drive, .scan, .download, .bluetooth, .optics,
+             .pdfPages, .pdfSplit, .pdfCrop, .pdfCompress:
+            return .blue
         case .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites,
              .copyRecent, .copyRename, .copyZip, .copyUnzip,
-             .pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity:
-            return .teal
-        case .drive, .cad:
-            return .cyan
-        case .pdf, .pdfPages, .pdfSplit, .pdfCrop, .pdfCompress, .download:
-            return .cobalt
-        case .table, .readCodes:
-            return .emerald
-        case .notes, .scan, .imageText, .pdfSearchable:
-            return .amber
-        case .flows, .bluetooth, .optics, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
-            return .indigo
+             .table, .imageText, .pdfSearchable:
+            return .green
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
         case .nfc:
-            return .teal
+            return .green
         #endif
-        case .compression, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
-            return .purple
-        case .conversion, .cards, .pdfDiff, .pdfPrivacy, .pdfRedact:
-            return .rose
+        case .notes, .compression, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
+            return .orange
+        case .cards, .readCodes, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
+            return .indigo
+        case .pdf, .conversion, .pdfDiff, .pdfPrivacy, .pdfRedact:
+            return .red
+        case .flows, .cad, .pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity:
+            return .slate
         }
     }
 
