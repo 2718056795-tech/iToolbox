@@ -143,8 +143,10 @@ enum PDFWordDirect {
             }
             if let styles, offset >= NSMaxRange(effective) {
                 let next = Style(styles.attributes(at: offset, effectiveRange: &effective))
-                if !style.compatible(with: next) {
-                    if !run.isEmpty, WordAmount.continues(run, character) {
+                if run.isEmpty {
+                    style = next
+                } else if !style.compatible(with: next) {
+                    if WordAmount.continues(run, character) {
                         // Keep amount punctuation with its digits' style.
                     } else {
                         finish()
@@ -166,11 +168,15 @@ enum PDFWordDirect {
                 continue
             }
 
+            var insertSpaces = spaces
             if !previous.isNull {
-                // Skip exact duplicate glyphs from double-struck faux-bold streams.
-                if spaces.isEmpty, run.last == character,
-                   abs(box.minX - previous.minX) <= 0.6, abs(box.midY - previous.midY) <= 0.6,
-                   abs(box.width - previous.width) <= 0.6 {
+                // Skip exact duplicate glyphs from double-struck faux-bold streams,
+                // even when PDFKit synthesizes a space between separate BT/ET blocks.
+                if run.last == character,
+                   abs(box.minX - previous.minX) <= max(0.8, fontSize * 0.08),
+                   abs(box.midY - previous.midY) <= max(0.8, fontSize * 0.08),
+                   abs(box.width - previous.width) <= max(0.8, fontSize * 0.1) {
+                    spaces = ""
                     continue
                 }
                 let rowHeight = max(min(previous.height, box.height), fontSize * 0.75)
@@ -180,10 +186,14 @@ enum PDFWordDirect {
                 let columnThreshold = max(rowHeight * 0.85, fontSize * 0.9, 5)
                 if newRow || backwardJump || forwardGap > columnThreshold {
                     finish()
+                    insertSpaces = ""
+                } else if !insertSpaces.isEmpty, forwardGap < fontSize * 0.08 {
+                    // Suppress synthetic spaces inserted by PDFKit between touching glyphs.
+                    insertSpaces = ""
                 }
             }
             if lines.count >= 2_048 { break }
-            run += spaces
+            run += insertSpaces
             spaces = ""
             run.append(character)
             bounds = bounds.union(box)
@@ -291,21 +301,45 @@ enum PDFWordDirect {
             result[first..<end].sort { $0.rect.minX < $1.rect.minX }
             first = end
         }
-        // Remove exact duplicate runs (e.g. faux-bold double-printed text streams).
+        // Remove duplicate overlapping runs (e.g. faux-bold double-printed text streams).
         var deduped = [WordLine]()
         deduped.reserveCapacity(result.count)
         for line in result {
-            let duplicate = deduped.suffix(6).contains { prior in
-                prior.text == line.text && {
-                    let inter = prior.rect.intersection(line.rect)
-                    guard !inter.isNull, !inter.isEmpty else { return false }
-                    let minArea = min(prior.rect.width * prior.rect.height, line.rect.width * line.rect.height)
-                    return minArea > 0 && inter.width * inter.height >= minArea * 0.75
-                }()
+            let duplicate = deduped.suffix(8).contains { prior in
+                guard prior.text == line.text else { return false }
+                let inter = prior.rect.intersection(line.rect)
+                guard !inter.isNull, !inter.isEmpty else { return false }
+                let minArea = min(prior.rect.width * prior.rect.height, line.rect.width * line.rect.height)
+                return minArea > 0 && inter.width * inter.height >= minArea * 0.6
             }
             if !duplicate { deduped.append(line) }
         }
-        return deduped
+        // Coalesce adjacent touching same-style fragments on the same visual row
+        // (e.g. when PDFKit inserts synthetic line breaks between BT/ET chunks).
+        var merged = [WordLine]()
+        merged.reserveCapacity(deduped.count)
+        for line in deduped {
+            if let prior = merged.last,
+               prior.sharesBand(with: line),
+               prior.bold == line.bold, prior.italic == line.italic,
+               prior.color == line.color, abs(prior.fontSize - line.fontSize) <= 1.2 {
+                let unit = min(prior.fontSize, line.fontSize)
+                let gap = line.rect.minX - prior.rect.maxX
+                if gap >= -min(prior.rect.width, line.rect.width) * 0.25, gap <= unit * 0.14 {
+                    merged[merged.count - 1] = WordLine(
+                        text: prior.text + line.text,
+                        rect: prior.rect.union(line.rect),
+                        fontSize: max(prior.fontSize, line.fontSize),
+                        bold: prior.bold,
+                        italic: prior.italic,
+                        color: prior.color
+                    )
+                    continue
+                }
+            }
+            merged.append(line)
+        }
+        return merged
     }
 
     private struct Style {

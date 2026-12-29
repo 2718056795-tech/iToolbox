@@ -72,10 +72,12 @@ final class WordDirectExportTests: XCTestCase {
         BT /F1 12 Tf 236 68 Td (5.25) Tj ET
         """
         let (product, xml) = try convertDirect("bilingual-direct", data: buildPDF(body))
-        XCTAssertTrue(xml.contains("STATEMENT"), "Missing header text")
-        XCTAssertTrue(xml.contains("中"), "Missing clipped CID glyph")
-        XCTAssertTrue(xml.contains("TOTAL:"), "Missing label text")
-        XCTAssertTrue(xml.contains("17.25"), "Missing amount text")
+        let plain = xml.replacingOccurrences(of: "<[^>]+>", with: "|", options: .regularExpression)
+        XCTAssertTrue(xml.contains("STATEMENT"),
+                      "Missing header text; notice=\(product.notice ?? "nil") text=\(plain.prefix(300))")
+        XCTAssertTrue(xml.contains("中"), "Missing clipped CID glyph; text=\(plain.prefix(300))")
+        XCTAssertTrue(xml.contains("TOTAL:"), "Missing label text; text=\(plain.prefix(300))")
+        XCTAssertTrue(xml.contains("17.25"), "Missing amount text; text=\(plain.prefix(300))")
         XCTAssertTrue(xml.contains("ITEM-A") && xml.contains("ITEM-B"))
         XCTAssertTrue(xml.contains("<pic:pic>"), "Non-rectangular colored logo should survive as PNG")
         XCTAssertTrue(xml.contains("wps:wsp") || xml.contains("a:prstGeom"),
