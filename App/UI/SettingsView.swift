@@ -88,7 +88,7 @@ struct SettingsView: View {
             }
         }
         .tint(Color.toolboxTint)
-        .preferredColorScheme(appearance == .light ? .light : appearance == .dark ? .dark : nil)
+        .toolboxAppearance(appearance.rawValue)
     }
 
     private struct License: Identifiable {

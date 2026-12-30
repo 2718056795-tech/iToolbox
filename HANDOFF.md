@@ -1,6 +1,11 @@
-# iToolbox 第 67 版验收交接
+# iToolbox 第 68 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.47 (67)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.48 (68)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 68 版变更摘要（[复核说明](Docs/Build68.md)）
+
+1. **修复「跟随系统」外观切换不立即生效**：
+   - [`ToolboxStyle.swift`](App/UI/ToolboxStyle.swift) 新增 `AppAppearance` 与 `toolboxAppearance(_:)` 直接同步 `UIWindow.overrideUserInterfaceStyle`（`.unspecified` / `.light` / `.dark`），取代 [`iToolboxApp.swift`](App/iToolboxApp.swift) 与 [`SettingsView.swift`](App/UI/SettingsView.swift) 中粘滞的 `.preferredColorScheme(nil)`；在 [`PaletteTests.swift`](DocumentTests/PaletteTests.swift) 新增回归测试。
 
 ## 第 67 版变更摘要（[复核说明](Docs/Build67.md)）
 

@@ -18,7 +18,7 @@ struct ToolboxApp: App {
     var body: some Scene {
         WindowGroup {
             ToolboxTabs(monitor: monitor)
-                .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+                .toolboxAppearance(appearance)
                 .task(id: phase == .background) {
                     if phase == .background { monitor.pause() }
                     else { await monitor.run() }

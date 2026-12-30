@@ -186,4 +186,104 @@ extension View {
         scrollContentBackground(.hidden)
             .background(ToolboxBackdrop())
     }
+
+    /// Apply Light, Dark, or Follow System directly on UIWindow so returning to
+    /// Follow System clears any previous override immediately instead of sticking
+    /// on SwiftUI's .preferredColorScheme(nil) no-op behavior.
+    func toolboxAppearance(_ rawValue: Int) -> some View {
+        background(
+            WindowAppearanceBridge(appearance: rawValue)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        )
+        .onAppear {
+            AppAppearance.apply(rawValue)
+        }
+        .onChange(of: rawValue) { _, newValue in
+            AppAppearance.apply(newValue)
+        }
+    }
+}
+
+enum AppAppearance {
+    static func interfaceStyle(for rawValue: Int) -> UIUserInterfaceStyle {
+        switch rawValue {
+        case 1: return .light
+        case 2: return .dark
+        default: return .unspecified
+        }
+    }
+
+    @MainActor
+    static func apply(_ rawValue: Int, to window: UIWindow? = nil) {
+        let style = interfaceStyle(for: rawValue)
+        var targets = [UIWindow]()
+        if let window {
+            targets.append(window)
+            if let sceneWindows = window.windowScene?.windows {
+                for candidate in sceneWindows where !targets.contains(where: { $0 === candidate }) {
+                    targets.append(candidate)
+                }
+            }
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for candidate in windowScene.windows where !targets.contains(where: { $0 === candidate }) {
+                targets.append(candidate)
+            }
+        }
+        var visited = Set<ObjectIdentifier>()
+        for target in targets {
+            if target.overrideUserInterfaceStyle != style {
+                target.overrideUserInterfaceStyle = style
+            }
+            if let root = target.rootViewController {
+                resetControllerOverrides(from: root, visited: &visited)
+            }
+        }
+    }
+
+    @MainActor
+    private static func resetControllerOverrides(
+        from controller: UIViewController,
+        visited: inout Set<ObjectIdentifier>
+    ) {
+        guard visited.insert(ObjectIdentifier(controller)).inserted else { return }
+        if controller.overrideUserInterfaceStyle != .unspecified {
+            controller.overrideUserInterfaceStyle = .unspecified
+        }
+        for child in controller.children {
+            resetControllerOverrides(from: child, visited: &visited)
+        }
+        if let presented = controller.presentedViewController {
+            resetControllerOverrides(from: presented, visited: &visited)
+        }
+    }
+}
+
+private struct WindowAppearanceBridge: UIViewRepresentable {
+    let appearance: Int
+
+    func makeUIView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.appearance = appearance
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: ObserverView, context: Context) {
+        uiView.appearance = appearance
+        AppAppearance.apply(appearance, to: uiView.window)
+    }
+
+    final class ObserverView: UIView {
+        var appearance = 0
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window else { return }
+            AppAppearance.apply(appearance, to: window)
+        }
+    }
 }

@@ -70,4 +70,36 @@ final class PaletteTests: XCTestCase {
             XCTAssertNotNil(UIImage(systemName: tabSymbol), tabSymbol)
         }
     }
+
+    @MainActor
+    func testAppearanceApplyResetsWindowAndControllerBackToSystem() {
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 0), .unspecified)
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 1), .light)
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 2), .dark)
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 99), .unspecified)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        let child = UIViewController()
+        root.addChild(child)
+        root.overrideUserInterfaceStyle = .light
+        child.overrideUserInterfaceStyle = .dark
+        window.rootViewController = root
+
+        AppAppearance.apply(1, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(root.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(child.overrideUserInterfaceStyle, .unspecified)
+
+        AppAppearance.apply(0, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(root.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(child.overrideUserInterfaceStyle, .unspecified)
+
+        AppAppearance.apply(2, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+
+        AppAppearance.apply(0, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+    }
 }

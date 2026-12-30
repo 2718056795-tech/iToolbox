@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.3.48 (68) · PR #1 候选
+
+- 修复外观设置切换回「跟随系统」不立即生效的问题（详见[第 68 版复核说明](Docs/Build68.md)）：
+  - 在 `App/UI/ToolboxStyle.swift` 新增 `AppAppearance` 与 `toolboxAppearance(_:)`，直接同步 `UIWindow.overrideUserInterfaceStyle`（`.unspecified` / `.light` / `.dark`）并清除弹窗控制器陈旧覆写，取代 SwiftUI `.preferredColorScheme(nil)` 不清除旧外观的粘滞行为；同步更新 `iToolboxApp.swift`、`SettingsView.swift` 及 `PaletteTests.swift` 回归测试。
+
 ## 0.3.47 (67) · PR #1 候选
 
 - 首页一级页面与搜索栏全面回归苹果原生体验（详见[第 67 版复核说明](Docs/Build67.md)）：
