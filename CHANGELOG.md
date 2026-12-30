@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.3.49 (69) · PR #1 候选
+
+- 应用显示名称更新为 **`Bench`** 并更换纯矢量博朗极简图标（详见[第 69 版复核说明](Docs/Build69.md)）：
+  - 在 `Resources/Assets.xcassets/AppIcon.appiconset` 替换为 3 套 `1024×1024` 无损矢量 PNG（`Bench.png`、`Bench-Dark.png`、`Bench-Tinted.png`），完整适配 iOS 18/26 默认、深色与着色主屏幕图标。
+  - 更新 `Config/App.plist`、`Standalone.plist`、`Receive.plist`、`Widget.plist` 的 `CFBundleDisplayName` 以及设置页、无线 U 盘、充电报告、小组件、分享扩展与快捷指令文案为 `Bench`（保留原 Bundle ID 无损覆盖升级）。
+
 ## 0.3.48 (68) · PR #1 候选
 
 - 修复外观设置切换回「跟随系统」不立即生效的问题（详见[第 68 版复核说明](Docs/Build68.md)）：

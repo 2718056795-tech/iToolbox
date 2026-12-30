@@ -174,7 +174,7 @@ private struct ReportCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
-                Label("iToolbox", systemImage: "bolt.circle.fill").font(.headline)
+                Label("Bench", systemImage: "bolt.circle.fill").font(.headline)
                 Spacer()
                 Text("充电报告").fontWeight(.semibold)
             }

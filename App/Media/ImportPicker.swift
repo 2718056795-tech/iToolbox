@@ -442,7 +442,7 @@ struct ImportAlternatives: View {
         .alert("导入帮助", isPresented: $help) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("先在「文件」中下载云端原件。选择后没有返回，请取消并重选一次。\(format.supportsDocumentCopy ? "重选时会尝试另一种读取方式，原件保持不变。" : "")仍未成功时，可从原目录筛选，或在「文件」拷贝后粘贴。\n\n容器可能放宽格式限制。\(folderHelp)旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 iToolbox 单独设置中开启「修复文件导入」后重启。")
+            Text("先在「文件」中下载云端原件。选择后没有返回，请取消并重选一次。\(format.supportsDocumentCopy ? "重选时会尝试另一种读取方式，原件保持不变。" : "")仍未成功时，可从原目录筛选，或在「文件」拷贝后粘贴。\n\n容器可能放宽格式限制。\(folderHelp)旧版 LiveContainer 可能复制整个文件夹。可用单文件或粘贴，也可在 Bench 单独设置中开启「修复文件导入」后重启。")
         }
         .onDrop(of: format.contentTypes, isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }

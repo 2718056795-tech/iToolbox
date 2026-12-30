@@ -224,7 +224,7 @@ struct DisplaySection: View {
         } footer: {
             if bridge.extensionInstalled && (bridge.activityAllowed || bridge.widgetAvailable) {
                 Text("开启后显示输入功率和采样时间。进入后台后暂停采样，系统决定刷新时间。")
-                if bridge.widgetAvailable { Text("长按主屏幕可添加 iToolbox 小组件。") }
+                if bridge.widgetAvailable { Text("长按主屏幕可添加 Bench 小组件。") }
                 if bridge.activityAllowed { Text("灵动岛仅限支持的设备。") }
             }
         }

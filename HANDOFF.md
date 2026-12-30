@@ -1,6 +1,11 @@
-# iToolbox 第 68 版验收交接
+# iToolbox（Bench）第 69 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.48 (68)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.49 (69)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 69 版变更摘要（[复核说明](Docs/Build69.md)）
+
+1. **应用更名为 `Bench` 并更换纯矢量博朗极简图标（V4）**：
+   - [`AppIcon.appiconset`](Resources/Assets.xcassets/AppIcon.appiconset/Contents.json) 替换为 `1024×1024` 默认/深色/着色三套纯矢量无损 PNG；四个 Plist 的 `CFBundleDisplayName` 及设置页、无线 U 盘、报告、小组件与分享扩展文案统一为 `Bench`（保留 `tech.itoolbox.dev` Bundle ID 支持覆盖升级）。
 
 ## 第 68 版变更摘要（[复核说明](Docs/Build68.md)）
 

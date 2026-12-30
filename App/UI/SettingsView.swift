@@ -40,7 +40,7 @@ struct SettingsView: View {
                 #if STANDALONE
                 DisplaySection(bridge: bridge)
                 #endif
-                Section("关于 iToolbox") {
+                Section("关于 Bench") {
                     if let version = Self.versionLabel {
                         LabeledContent("版本", value: version)
                             .monospacedDigit()

@@ -65,8 +65,8 @@ struct DocumentIntentsHelp: View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 8) {
                 #if STANDALONE || targetEnvironment(simulator)
-                Text(tr("在「快捷指令」中搜索 iToolbox，把「选择文件」或「选择照片」的结果传给以下操作，再接「快速查看」或「存储文件」。",
-                        "In Shortcuts, search for iToolbox. Pass Select File or Select Photos to one of these actions, then add Quick Look or Save File."))
+                Text(tr("在「快捷指令」中搜索 Bench，把「选择文件」或「选择照片」的结果传给以下操作，再接「快速查看」或「存储文件」。",
+                        "In Shortcuts, search for Bench. Pass Select File or Select Photos to one of these actions, then add Quick Look or Save File."))
                 Label(tr("合并 PDF，按传入顺序处理 2–10 个文件，合计最多 100 页。",
                          "Merge PDFs in input order. Choose 2–10 files, up to 100 pages total."), systemImage: "doc.on.doc")
                 Label(tr("提取 PDF 文字，单个文件最多 10 页，返回 UTF-8 文本。扫描页使用本机识别，请核对结果。",
@@ -76,7 +76,7 @@ struct DocumentIntentsHelp: View {
                 Text(tr("运行前请解锁并下载原件。输入合计及返回文件各限 32 MiB，文本输出限 2 MiB。仅在本机处理，不自动保存。大文件或超时请改用应用内工具。",
                         "Unlock and download originals first. The input batch and output are each limited to 32 MiB, or 2 MiB for text output. Files are processed locally without autosaving. Use the app for large jobs or timeouts."))
                 #else
-                Text(tr("系统快捷指令需要单独安装的 iToolbox。兼容版在 LiveContainer 中无法注册操作，可在应用内合并 PDF、提取文字或把图片转成 PDF，再分享或存储结果。",
+                Text(tr("系统快捷指令需要单独安装的 Bench。兼容版在 LiveContainer 中无法注册操作，可在应用内合并 PDF、提取文字或把图片转成 PDF，再分享或存储结果。",
                         "Shortcuts requires the standalone installation. LiveContainer cannot register these actions. Use the app to merge PDFs, extract text or convert images to PDF, then share or save the result."))
                 #endif
             }.font(.footnote).foregroundStyle(.secondary).padding(.vertical, 6)

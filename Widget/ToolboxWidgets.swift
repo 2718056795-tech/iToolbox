@@ -61,7 +61,7 @@ private struct PowerWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: DisplaySnapshot.widgetKind, provider: SnapshotProvider()) { entry in
             VStack(alignment: .leading, spacing: 4) {
-                Label("iToolbox", systemImage: "bolt.fill")
+                Label("Bench", systemImage: "bolt.fill")
                     .font(.headline)
                     .foregroundStyle(.green)
                 Spacer(minLength: 1)
@@ -92,7 +92,7 @@ private struct PowerWidget: Widget {
 private struct PowerActivity: Widget {
     private func power(_ reading: DisplaySnapshot, paused: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label("iToolbox", systemImage: paused ? "pause.circle.fill" : "bolt.fill")
+            Label("Bench", systemImage: paused ? "pause.circle.fill" : "bolt.fill")
                 .font(.caption)
             Text("\(reading.powerText) W")
                 .font(.title3.bold()).foregroundStyle(.green).monospacedDigit()

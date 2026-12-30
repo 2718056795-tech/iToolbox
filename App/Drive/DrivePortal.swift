@@ -4,7 +4,7 @@ let drivePortal = #"""
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>无线 U 盘 · iToolbox</title>
+<title>无线 U 盘 · Bench</title>
 <style>
 :root { color-scheme: light dark; font: 100% -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
  --base:#f2f2f7; --text:#1c1c1e; --surface:#fff; --line:#d1d1d6; --secondary:#5a5a60;
@@ -36,7 +36,7 @@ button:active:enabled { filter:brightness(.93) }
 }
 </style>
 <main>
-<small>iToolbox</small>
+<small>Bench</small>
 <h1>无线 U 盘</h1>
 <p>请保持 iPhone 的传输页面打开。HTTP 传输未加密，仅在可信的局域网内使用。</p>
 <form id="login" autocomplete="off">

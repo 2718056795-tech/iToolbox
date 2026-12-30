@@ -9,8 +9,8 @@ final class Receiver: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        status.text = zh ? "存储图片、PDF 或 ZIP 的副本。打开 iToolbox 的「本地副本」接收并核对。"
-            : "Save copies of images, PDFs or ZIPs. Open Local Copies in iToolbox to receive and review them."
+        status.text = zh ? "存储图片、PDF 或 ZIP 的副本。打开 Bench 的「本地副本」接收并核对。"
+            : "Save copies of images, PDFs or ZIPs. Open Local Copies in Bench to receive and review them."
         status.numberOfLines = 0
         status.textAlignment = .center
         save.configuration = .filled()
