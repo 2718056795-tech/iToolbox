@@ -82,13 +82,15 @@ private struct ToolboxTabs: View {
     var body: some View {
         TabView(selection: $selection) {
             page(.charge, icon: "bolt.fill") {
-                Panel {
-                    PowerPanel(monitor: monitor)
-                    Divider()
-                    AdapterPanel(monitor: monitor, history: monitor.history)
+                ToolboxScrollPage {
+                    Panel {
+                        PowerPanel(monitor: monitor)
+                        Divider()
+                        AdapterPanel(monitor: monitor, history: monitor.history)
+                    }
+                    HardwareView(monitor: monitor)
+                    HistorySection(history: monitor.history)
                 }
-                HardwareView(monitor: monitor)
-                HistorySection(history: monitor.history)
             }
             page(.files, icon: "folder.fill") {
                 FileToolsView()
@@ -105,32 +107,42 @@ private struct ToolboxTabs: View {
         }
     }
 
-    // Each tab owns a persistent stack. A fixed-height bar keeps its top inset stable on return.
+    // Each tab owns a persistent stack with an Apple-native large title.
+    // Keeping ScrollView inside each tab view lets .searchable attach outside
+    // the scroll view so UIKit drives smooth collapse and pull-down bounce.
     private func page<Content: View>(_ tab: ToolboxTab, icon: String,
                                      @ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 20, content: content)
-                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
-                    #if DEBUG && targetEnvironment(simulator)
-                    // Exercise compact content on the same deterministic test phone.
-                    .frame(maxWidth: ProcessInfo.processInfo.arguments.contains("-itb-narrow-fixture") ? 320 : .infinity)
-                    #endif
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-            .background(ToolboxBackdrop())
-            .navigationTitle(tab.rawValue)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { settings = true } label: {
-                        Label("设置", systemImage: "gearshape")
-                    }.accessibilityIdentifier("open-settings")
+            content()
+                .navigationTitle(tab.rawValue)
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { settings = true } label: {
+                            Label("设置", systemImage: "gearshape")
+                        }.accessibilityIdentifier("open-settings")
+                    }
                 }
-            }
         }
         .environment(\.tabIsActive, { selection == tab })
         .tabItem { Label(tab.rawValue, systemImage: icon) }
         .tag(tab)
+    }
+}
+
+struct ToolboxScrollPage<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20, content: content)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
+                #if DEBUG && targetEnvironment(simulator)
+                // Exercise compact content on the same deterministic test phone.
+                .frame(maxWidth: ProcessInfo.processInfo.arguments.contains("-itb-narrow-fixture") ? 320 : .infinity)
+                #endif
+        }
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .background(ToolboxBackdrop())
     }
 }

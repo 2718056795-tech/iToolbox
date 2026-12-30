@@ -13,13 +13,13 @@ struct FileToolsView: View {
     var body: some View {
         let rows = Tool.fileRows(matching: query)
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(spacing: 20) {
+        ToolboxScrollPage {
             if rows.isEmpty { ContentUnavailableView.search(text: query) }
             ForEach(rows) { row in
                 ToolGroup(row, featured: !searching && row.tools.first == .copies, launch: $launch)
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索文件与文档")
+        .searchable(text: $query, prompt: "搜索文件与文档")
         .toolbar {
             if !favorites.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
@@ -46,13 +46,13 @@ struct ToolsView: View {
     var body: some View {
         let rows = Tool.toolRows(matching: query)
         let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(spacing: 20) {
+        ToolboxScrollPage {
             if rows.isEmpty { ContentUnavailableView.search(text: query) }
             ForEach(rows) { row in
                 ToolGroup(row, featured: !searching && row.tools.first == .download, launch: $launch)
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索工具")
+        .searchable(text: $query, prompt: "搜索工具")
         .toolbar {
             if !favorites.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {

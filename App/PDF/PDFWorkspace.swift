@@ -84,6 +84,7 @@ struct PDFWorkspace: View {
                 .id("pdf-workspace-start")
                 .disabled(session.busy)
             }
+            .scrollBounceBehavior(.always, axes: .vertical)
             .onChange(of: empty) { proxy.scrollTo("pdf-workspace-start", anchor: .top) }
             .onChange(of: session.busy) { _, busy in
                 guard !busy, let index = appendStart else { return }
@@ -606,8 +607,7 @@ private struct PDFToolSearch: ViewModifier {
 
     func body(content: Content) -> some View {
         if enabled {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
-                               prompt: tr("搜索 PDF 工具", "Search PDF tools"))
+            content.searchable(text: $query, prompt: tr("搜索 PDF 工具", "Search PDF tools"))
         } else {
             content
         }

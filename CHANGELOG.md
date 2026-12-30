@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.3.47 (67) · PR #1 候选
+
+- 首页一级页面与搜索栏全面回归苹果原生体验（详见[第 67 版复核说明](Docs/Build67.md)）：
+  - `iToolboxApp.swift` 抽离 `ToolboxScrollPage`，三个一级标签页（充电 / 文件 / 工具）改用苹果原生 `.large` 大标题并将竖向回弹设为 `.scrollBounceBehavior(.always, axes: .vertical)`，彻底解决搜索栏隐藏后内容一屏放得下导致下拉锁死、拉不回来的问题。
+  - `ToolsView.swift`（文件 / 工具页）与 `PDFWorkspace.swift` 将 `.searchable` 正确挂在 `ScrollView` 外层并采用系统默认 `placement`（去除强制旧式 `.navigationBarDrawer`），消除滑动过程中搜索栏图标文字消失变空灰条的生硬断层，完美适配 iOS 17–26 原生交互。
+
 ## 0.3.46 (66) · PR #1 候选
 
 - 全站 Apple 原生 UI 最终收口（详见[第 66 版复核说明](Docs/Build66.md)）：

@@ -1,6 +1,12 @@
-# iToolbox 第 66 版验收交接
+# iToolbox 第 67 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.46 (66)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.47 (67)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 67 版变更摘要（[复核说明](Docs/Build67.md)）
+
+1. **苹果原生大标题与搜索栏层级修复**：
+   - [`iToolboxApp.swift`](App/iToolboxApp.swift) 一级标签页（充电 / 文件 / 工具）改用 `.large` 大标题，抽离 `ToolboxScrollPage` 并改为 `.scrollBounceBehavior(.always, axes: .vertical)`，彻底解决大屏机型搜索栏收起后下拉回弹锁死。
+   - [`ToolsView.swift`](App/UI/ToolsView.swift) 与 [`PDFWorkspace.swift`](App/PDF/PDFWorkspace.swift) 将 `.searchable` 正确挂在 `ScrollView` 外层并使用系统默认 `placement`，消除滑动变空灰条断层。
 
 ## 第 66 版变更摘要（[复核说明](Docs/Build66.md)）
 
