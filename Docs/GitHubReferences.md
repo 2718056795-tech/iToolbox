@@ -4,6 +4,12 @@
 
 > 本文档作为仓库内的长期记忆，集中记录 iToolbox 历次迭代中**实际集成的组件与移植代码、设计规范参考、构建验证工具以及调研比较过的开源候选项目**（共 125 个去重 GitHub 仓库），便于后续维护、许可复核与避免重复调研。
 
+## 第 70 版新增集成（解压专家多格式引擎）
+
+- [`mtgto/SevenZip.swift`](https://github.com/mtgto/SevenZip.swift)（`0.5.0` / `0cd5222`，MIT + 7-Zip LZMA SDK Public Domain）：本机离线解压 `.7z`（LZMA / LZMA2 / BCJ2 / PPMd）。
+- [`mtgto/Unrar.swift`](https://github.com/mtgto/Unrar.swift)（`0.6.0` / `ad29106`，MIT + RARLAB UnRAR 免费许可）：本机离线解压 `.rar`（RAR4 / RAR5 及带密码加密包）。
+- [`tsolomko/SWCompression`](https://github.com/tsolomko/SWCompression)（`4.9.1` / `4896ffa`，MIT，依赖 [`tsolomko/BitByteData`](https://github.com/tsolomko/BitByteData)）：纯 Swift 离线解压 `.tar`、`.tar.gz`/`.tgz`、`.tar.bz2`/`.tbz2`、`.tar.xz`/`.txz`、`.gz`、`.bz2`、`.xz`、`.lzma`、`.lz4`。
+
 ## 第 62 版补充说明
 
 - **运行库与许可边界无变化**：第 62 版未新增任何第三方运行依赖或原生静态库，仍维持第 01 节的 11 项组件/移植代码边界。

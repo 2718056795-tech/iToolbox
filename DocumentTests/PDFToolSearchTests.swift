@@ -83,12 +83,14 @@ final class PDFToolSearchTests: XCTestCase {
             ("奇数页", .pdfParity), ("灰度", .pdfMono), ("二维码", .readCodes), ("条形码", .readCodes),
             ("全文搜索", .copySearch), ("重复文件", .copyDuplicates), ("文件收藏", .copyFavorites),
             ("文件标签", .copyTags), ("最近打开", .copyRecent), ("文件重命名", .copyRename),
-            ("解压缩", .copyUnzip), ("PDF", .pdf), ("快捷指令", .flows)
+            ("解压缩", .copyUnzip), ("7z", .copyUnzip), ("RAR", .copyUnzip), ("TAR", .copyUnzip),
+            ("PDF", .pdf), ("快捷指令", .flows)
         ]
         for (text, tool) in cases {
             XCTAssertEqual(results(text), [tool], text)
         }
-        XCTAssertEqual(results("ZIP"), [.copyZip, .copyUnzip])
+        XCTAssertEqual(results("ZIP"), [.copyUnzip, .copyZip])
+        XCTAssertEqual(results("解压专家"), [.copyUnzip, .copyZip])
         for item in Tool.copyTools {
             XCTAssertEqual(Tool.favorites(item.rawValue), [item])
             XCTAssertTrue(item.canPin)

@@ -92,10 +92,19 @@ struct InboxProblem: Identifiable, Sendable {
 extension Repository {
     #if STANDALONE
     func receive(discarding problem: InboxProblem? = nil) throws -> [InboxProblem] {
-        guard let id = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String,
-              let group = DocumentDisk.fm.containerURL(forSecurityApplicationGroupIdentifier: id) else {
-            throw DocumentIssue("无法访问分享收件箱。请检查独立版的 App Group 签名和权限。",
-                                "Cannot access the shared inbox. Check the standalone App Group signing and permissions.")
+        var candidates = [String]()
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String,
+           !configured.isEmpty {
+            candidates.append(configured)
+        }
+        if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
+            let derived = "group." + bundleID
+            if !candidates.contains(derived) { candidates.append(derived) }
+        }
+        guard let group = candidates.compactMap({
+            DocumentDisk.fm.containerURL(forSecurityApplicationGroupIdentifier: $0)
+        }).first else {
+            return []
         }
         return try receive(in: group, discarding: problem)
     }

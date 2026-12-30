@@ -1,6 +1,13 @@
-# iToolbox（Bench）第 69 版验收交接
+# iToolbox（Bench）第 70 版验收交接
 
-当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.49 (69)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+当前分支为 PR #1 的 `cursor/v51-layout-import-audit-4a78`，目标分支为 `dev`。版本号已更新至 `0.3.50 (70)`。未合入 dev，勿改 main。不要将私人样本、截图、识别结果、密钥或带签名的下载 URL 写入仓库、日志、构建附件或外部服务。
+
+## 第 70 版变更摘要（[复核说明](Docs/Build70.md)）
+
+1. **「解压专家」多格式离线解压 + 「文件 / 本地副本」重分类**：
+   - [`project.yml`](project.yml) 集成 `SevenZip.swift`、`Unrar.swift` 与 `SWCompression`，新增 [`UniversalArchive.swift`](App/Documents/UniversalArchive.swift) 支持 `ZIP / 7Z / RAR / RAR5（含密码）/ TAR / GZ / BZ2 / XZ / LZMA / LZ4` 及 Windows GBK 中文文件名解码；[`ToolsView.swift`](App/UI/ToolsView.swift) 新增「解压专家」一级分组，[`LocalCopiesView.swift`](App/Documents/LocalCopiesView.swift) 精简为「副本整理」与「处理记录」。
+2. **静默忽略无 App Group 时的分享收件箱提示**：
+   - [`Inbox.swift`](App/Documents/Inbox.swift) 在当前签名环境无 App Group 容器权限时静默返回空列表，不再弹出「无法访问分享收件箱」报错框。
 
 ## 第 69 版变更摘要（[复核说明](Docs/Build69.md)）
 

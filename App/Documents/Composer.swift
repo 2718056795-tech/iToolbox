@@ -602,6 +602,19 @@ struct Composer: View {
                 }
             }
         }
+        if tool == .unzip && launch.recipe == nil {
+            Section {
+                SecureField(tr("解压密码（未加密请留空）", "Password (optional)"), text: $step.text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("archive-password")
+            } header: {
+                Text(tr("解压设置", "Extraction Options"))
+            } footer: {
+                Text(tr("支持 ZIP、7Z、RAR（含密码）、TAR、TAR.GZ / TGZ、TAR.BZ2、TAR.XZ、GZ、BZ2、XZ、LZMA、LZ4；自动保留目录并兼容中文文件名。",
+                        "Supports ZIP, 7Z, RAR (including encrypted), TAR, TAR.GZ / TGZ, TAR.BZ2, TAR.XZ, GZ, BZ2, XZ, LZMA, and LZ4."))
+            }
+        }
     }
     private var missingSignature: Bool { tool == .sign && launch.recipe == nil && step.ink == nil }
 

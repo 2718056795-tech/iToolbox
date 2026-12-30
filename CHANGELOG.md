@@ -1,5 +1,12 @@
 # 变更记录
 
+## 0.3.50 (70) · PR #1 候选
+
+- 新增「解压专家」离线万能解压、重整本地副本分类并移除无 App Group 弹窗（详见[第 70 版复核说明](Docs/Build70.md)）：
+  - 集成 `mtgto/SevenZip.swift`（`0.5.0`）、`mtgto/Unrar.swift`（`0.6.0`）与 `tsolomko/SWCompression`（`4.9.1`），新增 `UniversalArchive.swift` 支持离线解压 `ZIP / 7Z / RAR / RAR5（含密码）/ TAR / TAR.GZ / TGZ / TAR.BZ2 / TAR.XZ / GZ / BZ2 / XZ / LZMA / LZ4` 及 Windows GBK 中文文件名防乱码。
+  - 在「文件」页新增与「文档处理」「扫描与归档」并列的「解压专家」分组（「万能解压」「压缩为 ZIP」）；「本地副本」精简为「副本整理」（批量重命名 + 查找重复文件）与「处理记录」。
+  - `Inbox.swift` 自动兼容重签后的 `group.<BundleID>`，无 App Group 权限时静默跳过，不再弹出报错框。
+
 ## 0.3.49 (69) · PR #1 候选
 
 - 应用显示名称更新为 **`Bench`** 并更换纯矢量博朗极简图标（详见[第 69 版复核说明](Docs/Build69.md)）：

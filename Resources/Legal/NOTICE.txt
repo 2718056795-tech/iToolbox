@@ -49,3 +49,15 @@ https://github.com/sindresorhus/file-type/tree/5c400da13d4c03aefa9604f6fccefbd1d
 
 Document archive support uses ZIPFoundation 0.9.21 (e7048f0569f0ba37df26f8357f560b9d25e9a284)
 https://github.com/weichsel/ZIPFoundation — MIT, see ZIPFoundation-LICENSE.txt.
+
+SevenZip.swift 0.5.0 (0cd5222205c685f300d817bcedfc879e4083deaa) • MIT & 7-Zip LZMA SDK (Public Domain)
+https://github.com/mtgto/SevenZip.swift
+用于本机离线解压 7Z 压缩包（LZMA / LZMA2 / BCJ2 / PPMd）。见 SevenZip-LICENSE.txt。
+
+Unrar.swift 0.6.0 (ad291067a05079da4f15aa223fc7bb21e883d40c) • MIT & RARLAB UnRAR Freeware License
+https://github.com/mtgto/Unrar.swift
+用于本机离线解压 RAR / RAR5 压缩包（含加密密码解压）。见 Unrar-LICENSE.txt 与 UnRAR-C-LICENSE.txt。
+
+SWCompression 4.9.1 (4896ffae1c1803cd89869b1c9f8b68bfa18a2119) & BitByteData • MIT
+https://github.com/tsolomko/SWCompression
+用于本机离线解压 TAR、TAR.GZ / TGZ、TAR.BZ2、TAR.XZ、GZ、BZ2、XZ、LZMA 与 LZ4。见 SWCompression-LICENSE.txt。

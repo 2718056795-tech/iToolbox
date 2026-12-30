@@ -262,5 +262,72 @@ final class ArchiveEngineTests: XCTestCase {
         XCTAssertThrowsError(try ArchiveEngine.run([zip], into: target, extract: false, progress: Progress(totalUnitCount: 1)))
         XCTAssertEqual(try Data(contentsOf: existing), Data([77]))
     }
+
+    func testTarTarGzAndSingleGzipExtractWithDirectoryTreeAndSafetyChecks() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+
+        // 1. Plain .tar with nested folders and leading ./ prefix
+        let tarData = UniversalArchive.makeTar([
+            ("./docs/", true, Data()),
+            ("./docs/说明.txt", false, Data("你好 TAR".utf8)),
+            ("root.txt", false, Data("top".utf8))
+        ])
+        let tarURL = job.appending(path: "pack.tar")
+        try tarData.write(to: tarURL)
+        XCTAssertEqual(try UniversalArchive.detect(tarURL), .tar)
+
+        let tarOut = try DocumentDisk.directory(job.appending(path: "out-tar"))
+        let tarResult = try unpack([tarURL], tarOut)
+        let tarRoot = try XCTUnwrap(tarResult.archiveFolder)
+        XCTAssertEqual(tarRoot.lastPathComponent, "pack")
+        XCTAssertEqual(try tarResult.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["你好 TAR", "top"])
+
+        // 2. Compound .tar.gz strips .tar.gz for root folder name
+        let tgzData = try UniversalArchive.makeGzip(tarData, fileName: "pack.tar")
+        let tgzURL = job.appending(path: "release.tar.gz")
+        try tgzData.write(to: tgzURL)
+        XCTAssertEqual(try UniversalArchive.detect(tgzURL), .gzip)
+        XCTAssertEqual(UniversalArchive.archiveStem(for: tgzURL), "release")
+
+        let tgzOut = try DocumentDisk.directory(job.appending(path: "out-tgz"))
+        let tgzResult = try unpack([tgzURL], tgzOut)
+        XCTAssertEqual(tgzResult.archiveFolder?.lastPathComponent, "release")
+        XCTAssertEqual(try tgzResult.files.map { try String(contentsOf: $0, encoding: .utf8) }, ["你好 TAR", "top"])
+
+        // 3. Single-file .gz restores inner filename from GZIP header
+        let gzData = try UniversalArchive.makeGzip(Data("single-gz-body".utf8), fileName: "report.csv")
+        let gzURL = job.appending(path: "report.csv.gz")
+        try gzData.write(to: gzURL)
+        let gzOut = try DocumentDisk.directory(job.appending(path: "out-gz"))
+        let gzResult = try unpack([gzURL], gzOut)
+        XCTAssertEqual(gzResult.files.map(\.lastPathComponent), ["report.csv"])
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(gzResult.files.first), encoding: .utf8), "single-gz-body")
+
+        // 4. Reject TAR path traversal and symbolic links
+        let badTar = UniversalArchive.makeTar([("../escape.txt", false, Data("nope".utf8))])
+        let badURL = job.appending(path: "bad.tar")
+        try badTar.write(to: badURL)
+        let badOut = try DocumentDisk.directory(job.appending(path: "out-bad"))
+        XCTAssertThrowsError(try unpack([badURL], badOut))
+        XCTAssertEqual(try names(badOut), [])
+
+        let linkTar = UniversalArchive.makeTarSymlink(name: "link.txt", target: "/etc/passwd")
+        let linkURL = job.appending(path: "link.tar")
+        try linkTar.write(to: linkURL)
+        XCTAssertThrowsError(try unpack([linkURL], badOut))
+        XCTAssertEqual(try names(badOut), [])
+
+        // 5. Magic byte detection for 7z and RAR signatures & ImportFormat support
+        let sevenZ = job.appending(path: "sample.7z")
+        try Data([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04]).write(to: sevenZ)
+        XCTAssertEqual(try UniversalArchive.detect(sevenZ), .sevenZip)
+        XCTAssertTrue(ImportFormat.zipArchive.accepts(sevenZ))
+
+        let rar = job.appending(path: "sample.rar")
+        try Data([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00]).write(to: rar)
+        XCTAssertEqual(try UniversalArchive.detect(rar), .rar)
+        XCTAssertTrue(ImportFormat.zipArchive.accepts(rar))
+    }
 }
 #endif

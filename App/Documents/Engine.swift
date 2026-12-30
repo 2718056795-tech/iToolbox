@@ -43,7 +43,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
         case .ocr: return ("图片识字", "Image to text", "text.viewfinder")
         case .rename: return ("批量重命名", "Batch rename", "character.cursor.ibeam")
         case .zip: return ("压缩为 ZIP", "Create ZIP", "archivebox")
-        case .unzip: return ("解压 ZIP", "Extract ZIP", "doc.zipper")
+        case .unzip: return ("万能解压", "Extract archives", "doc.zipper")
         case .store: return ("导入文件", "Import files", "folder.badge.plus")
         }
     }
@@ -235,7 +235,8 @@ extension DocumentStep: ProcessingNode {
             completed = true
             return DocumentProduct(files: results)
         case .unzip:
-            return try ArchiveEngine.unpack(files, into: folder, progress: progress)
+            return try ArchiveEngine.unpack(files, into: folder, progress: progress,
+                                            password: text.isEmpty ? nil : text)
         case .zip:
             return DocumentProduct(
                 files: try ArchiveEngine.run(files, into: folder, extract: false, progress: progress))

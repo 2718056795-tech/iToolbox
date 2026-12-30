@@ -205,15 +205,13 @@ struct LocalCopiesView: View {
             #endif
             filters
             if term.isEmpty && !searching && filter == .all && tag == nil {
-                Section {
-                    ForEach([DocumentTool.rename, .zip, .unzip]) { tool in
-                        Button { library.selection = DocumentLaunch(tool: tool) } label: {
-                            shortcutRow(tool.name, detail: shortcutDetail(for: tool),
-                                        symbol: tool.symbol, category: shortcutCategory(for: tool))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("document-" + tool.rawValue)
+                Section(tr("副本整理", "Organize Copies")) {
+                    Button { library.selection = DocumentLaunch(tool: .rename) } label: {
+                        shortcutRow(DocumentTool.rename.name, detail: shortcutDetail(for: .rename),
+                                    symbol: DocumentTool.rename.symbol, category: shortcutCategory(for: .rename))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("document-" + DocumentTool.rename.rawValue)
                     Button { comparing = true } label: {
                         shortcutRow(tr("查找重复文件", "Find Duplicates"),
                                     detail: tr("逐份校验内容", "Verify contents"),

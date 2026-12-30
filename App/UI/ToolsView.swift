@@ -125,9 +125,9 @@ enum Tool: String {
         case .copyFavorites: return .init(tr("文件收藏", "Favorite files"), "查看收藏的副本", "star")
         case .copyRecent: return .init(tr("最近打开", "Recently opened"), "按打开时间查看副本", "clock")
         case .copyRename: return .init(.rename, "前缀与起始序号")
-        case .copyZip: return .init(.zip, "创建压缩包")
-        case .copyUnzip: return .init(.unzip, "解压为本地副本")
-        case .copies: return .init("本地副本", "全文搜索、查重、标签、重命名与 ZIP", "folder")
+        case .copyZip: return .init(.zip, "将多份文件打包为通用 ZIP")
+        case .copyUnzip: return .init(.unzip, "ZIP、7Z、RAR、TAR、GZ、XZ、BZ2 等")
+        case .copies: return .init("本地副本", "全文搜索、查重、标签与批量重命名", "folder")
         case .download: return .init("链接下载", "公开视频、图集与 M3U8 点播", "arrow.down.circle")
         case .drive: return .init("无线 U 盘", "同一 Wi-Fi 下与电脑互传文件", "externaldrive.connected.to.line.below")
         case .pdf: return .init("PDF 工具", "图片互转、转 Word、整理、压缩与签名", "doc.on.doc")
@@ -224,7 +224,7 @@ extension Tool {
     }
 
     static let copyTools: [Tool] = [
-        .copySearch, .copyDuplicates, .copyTags, .copyFavorites, .copyRecent, .copyRename, .copyZip, .copyUnzip
+        .copySearch, .copyDuplicates, .copyTags, .copyFavorites, .copyRecent, .copyRename
     ]
 
     static let pdfGroups = [
@@ -236,11 +236,12 @@ extension Tool {
         FileRow("核对与隐私", tools: [.pdfDiff, .pdfPrivacy, .pdfRedact])
     ]
 
-    /// Files tab: local file assets, LAN transfer, document processing, and scanning/archiving.
+    /// Files tab: local file assets, LAN transfer, document processing, archive expert, and scanning/archiving.
     @MainActor static var fileRows: [FileRow] {
         [
             FileRow(DriveView.canTransfer ? "文件与传输" : "本地文件", .copies, DriveView.canTransfer ? .drive : nil),
             FileRow("文档处理", tools: [.pdf, .notes, .table]),
+            FileRow("解压专家", tools: [.copyUnzip, .copyZip]),
             FileRow("扫描与归档", tools: [.scan, .cards, .flows])
         ]
     }
@@ -319,7 +320,9 @@ extension Tool {
         case .table: return .table
         case .filter: return .scan
         case .cards: return .cards
-        case .rename, .zip, .unzip, .store: return .copies
+        case .rename, .store: return .copies
+        case .zip: return .copyZip
+        case .unzip: return .copyUnzip
         case .compose, .jpg, .png, .long, .compress, .merge, .split, .extractText, .word, .searchable, .pages, .crop, .watermark, .sign, .redact, .ink: return .pdf
         }
     }
@@ -389,7 +392,9 @@ extension Tool {
         case .copyFavorites: aliases = ["文件收藏", "收藏文件", "星标"]
         case .copyRecent: aliases = ["最近打开", "最近使用的文件"]
         case .copyRename: aliases = ["文件重命名", "批量改名"]
-        case .copyUnzip: aliases = ["解压缩"]
+        case .copyZip: aliases = ["创建压缩包", "压缩包", "打包", "ZIP 压缩"]
+        case .copyUnzip: aliases = ["解压缩", "解压 ZIP", "解压专家", "7z", "7-Zip", "RAR", "RAR5",
+                                    "TAR", "TGZ", "GZ", "GZIP", "BZ2", "XZ", "LZMA", "LZ4"]
         case .download: aliases = ["视频下载", "图集下载", "M3U8", "解析链接"]
         case .drive: aliases = ["局域网传输", "Wi-Fi 传文件", "电脑互传", "文件传输"]
         case .compression: aliases = ["图片压缩", "视频压缩", "按大小压缩"]
@@ -598,20 +603,19 @@ struct ToolIcon: View {
 extension Tool {
     var category: ToolboxCategory {
         switch self {
-        case .drive, .scan, .download, .bluetooth, .optics,
+        case .drive, .scan, .download, .bluetooth, .optics, .copyZip,
              .pdfPages, .pdfSplit, .pdfCrop, .pdfCompress:
             return .blue
-        case .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites,
-             .copyRecent, .copyRename, .copyZip, .copyUnzip,
+        case .copies, .copySearch, .copyDuplicates, .copyTags, .copyFavorites, .copyRecent,
              .table, .imageText, .pdfSearchable:
             return .green
         #if STANDALONE && canImport(CoreNFC) && !targetEnvironment(simulator)
         case .nfc:
             return .green
         #endif
-        case .notes, .compression, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
+        case .notes, .compression, .copyRename, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
             return .orange
-        case .cards, .readCodes, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
+        case .cards, .readCodes, .copyUnzip, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
             return .indigo
         case .pdf, .conversion, .pdfDiff, .pdfPrivacy, .pdfRedact:
             return .red

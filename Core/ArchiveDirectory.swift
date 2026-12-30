@@ -17,6 +17,15 @@ struct ArchiveDirectory {
         let checksum: UInt32
     }
 
+    mutating func reserve(entries: Int, bytes: Int) throws {
+        guard entries >= 0, bytes >= 0,
+              entries <= remainingEntries, bytes <= remainingBytes else {
+            throw Failure.limit
+        }
+        remainingEntries -= entries
+        remainingBytes -= bytes
+    }
+
     /// Read bounded headers only. ZIPFoundation handles names, DEFLATE and
     /// streaming CRC computation. Budgets cover every archive in the batch.
     mutating func inspect(_ url: URL, check: () throws -> Void) throws -> [Member] {

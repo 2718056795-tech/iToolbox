@@ -39,7 +39,7 @@ enum ImportFormat: Sendable, Equatable {
     var label: String {
         switch self {
         case .localFiles: return "文件"
-        case .zipArchive: return "ZIP"
+        case .zipArchive: return "压缩包"
         case .tableSources: return "PDF 或图片"
         case .pdf: return "PDF"
         case .documents: return "文档"
@@ -57,7 +57,7 @@ enum ImportFormat: Sendable, Equatable {
 
     private var extensions: [String] {
         switch self {
-        case .zipArchive: return ["zip"]
+        case .zipArchive: return ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "lz4"]
         case .pdf: return ["pdf"]
         case .documents: return ["pdf", "docx", "txt", "md", "markdown", "csv", "tsv", "json"]
         case .subtitles: return ["srt", "vtt"]
@@ -73,7 +73,22 @@ enum ImportFormat: Sendable, Equatable {
     var contentTypes: [UTType] {
         switch self {
         case .tableSources: return [.pdf, .image]
-        case .zipArchive: return [.zip]
+        case .zipArchive:
+            var seen = Set<String>()
+            var matches: [UTType] = []
+            for base in [UTType.archive, .zip, .gzip, .bz2] {
+                if seen.insert(base.identifier).inserted { matches.append(base) }
+            }
+            for ext in extensions {
+                var candidates = UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: nil)
+                if let preferred = UTType(filenameExtension: ext) { candidates.append(preferred) }
+                for type in candidates {
+                    guard ![UTType.item, .data, .content, .text, .directory, .folder].contains(type),
+                          seen.insert(type.identifier).inserted else { continue }
+                    matches.append(type)
+                }
+            }
+            return matches
         case .localFiles: return [.data]
         case .pdf: return [.pdf]
         case .documents, .subtitles, .whisperModel, .cad, .zemax, .codeV:

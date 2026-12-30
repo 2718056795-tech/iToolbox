@@ -145,13 +145,15 @@ enum ArchiveEngine {
     }
 
     /// Files retain archive order for previews and workflows. The export
-    /// folder contains only the extracted tree, never the source ZIPs.
-    static func unpack(_ urls: [URL], into folder: URL, progress: Progress) throws -> DocumentProduct {
-        try extractBatch(urls, into: folder, progress: progress).product
+    /// folder contains only the extracted tree, never the source archives.
+    static func unpack(_ urls: [URL], into folder: URL, progress: Progress,
+                       password: String? = nil) throws -> DocumentProduct {
+        try extractBatch(urls, into: folder, progress: progress, password: password).product
     }
 
     static func extractBatch(_ urls: [URL], into folder: URL, progress: Progress,
-                             preserveFolders: Bool = true) throws -> (product: DocumentProduct, tree: Tree) {
+                             preserveFolders: Bool = true,
+                             password: String? = nil) throws -> (product: DocumentProduct, tree: Tree) {
         try PDFProcessor.check(progress)
         guard folder.isFileURL, !urls.isEmpty, urls.count <= ArchiveDirectory.entryLimit else { throw rejected }
         let info = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -167,7 +169,7 @@ enum ArchiveEngine {
         _ = try DocumentDisk.directory(stage.url)
         let grouped = preserveFolders && urls.count > 1
         let fallback = tr("解压文件", "Extracted")
-        let title = grouped ? fallback : ((try? DocumentDisk.safe(urls[0].stem)) ?? fallback)
+        let title = grouped ? fallback : ((try? DocumentDisk.safe(UniversalArchive.archiveStem(for: urls[0]))) ?? fallback)
         let root = try stage.child(title)
         var tree = Tree(root: root.url, resolvedRoot: root.url.resolvingSymlinksInPath().pathComponents)
         var explicitDirectories = Set<URL>()
@@ -180,49 +182,90 @@ enum ArchiveEngine {
                 try PDFProcessor.check(progress)
                 guard url.isFileURL else { throw rejected }
                 _ = try url.bytes()
-                let members = try directory.inspect(url) { try PDFProcessor.check(progress) }
+                let format = try UniversalArchive.detect(url)
                 let target: Folder
                 if grouped {
-                    let name = (try? DocumentDisk.safe(url.stem)) ?? fallback
+                    let name = (try? DocumentDisk.safe(UniversalArchive.archiveStem(for: url))) ?? fallback
                     target = try root.child(entryName(name, directory: true, nextSuffix: &names))
                 } else {
                     target = root
                 }
-                let archive = try Archive(url: url, accessMode: .read)
                 let start = output.count
-                var seen = 0
-                for entry in archive {
-                    try PDFProcessor.check(progress)
-                    guard seen < members.count else { throw rejected }
-                    let member = members[seen]
-                    seen += 1
-                    guard entry.type != .symlink, entry.checksum == member.checksum,
-                          entry.uncompressedSize == UInt64(member.size),
-                          entry.compressedSize == UInt64(member.compressed) else { throw rejected }
-                    // Some writers store UTF-8 without setting the language flag.
-                    // Leave non-UTF-8 legacy names to ZIPFoundation's decoder.
-                    let utf8 = entry.path(using: .utf8)
-                    var path = try components(utf8.isEmpty ? entry.path : utf8, directory: entry.type == .directory)
-                    let leaf = entry.type == .file ? path.removeLast() : nil
-                    var parent = target
-                    if preserveFolders && !path.isEmpty {
-                        hasTree = true
-                        for part in path { parent = try parent.child(part) }
+                if format == .zip {
+                    let members = try directory.inspect(url) { try PDFProcessor.check(progress) }
+                    let archive = try Archive(url: url, accessMode: .read)
+                    var seen = 0
+                    for entry in archive {
+                        try PDFProcessor.check(progress)
+                        guard seen < members.count else { throw rejected }
+                        let member = members[seen]
+                        seen += 1
+                        guard entry.type != .symlink, entry.checksum == member.checksum,
+                              entry.uncompressedSize == UInt64(member.size),
+                              entry.compressedSize == UInt64(member.compressed) else { throw rejected }
+                        // Some writers store UTF-8 or Windows GBK/Shift-JIS without setting the language flag.
+                        let decoded = UniversalArchive.decodeLegacyPath(
+                            utf8: entry.path(using: .utf8),
+                            fallback: { entry.path },
+                            gb18030: { entry.path(using: UniversalArchive.gb18030Encoding) },
+                            shiftJIS: { entry.path(using: .shiftJIS) }
+                        )
+                        var path = try components(decoded, directory: entry.type == .directory)
+                        let leaf = entry.type == .file ? path.removeLast() : nil
+                        var parent = target
+                        if preserveFolders && !path.isEmpty {
+                            hasTree = true
+                            for part in path { parent = try parent.child(part) }
+                        }
+                        if let leaf {
+                            guard member.size > 0, member.compressed > 0 else { throw rejected }
+                            let file = try parent.newFile(leaf)
+                            try write(entry, from: archive, to: file, size: member.size, progress: progress)
+                            output.append(file)
+                            tree.items.append((file, member))
+                        } else {
+                            guard member.size == 0, member.checksum == 0 else { throw rejected }
+                            if preserveFolders, explicitDirectories.insert(parent.url).inserted {
+                                tree.items.append((parent.url, member))
+                            }
+                        }
                     }
-                    if let leaf {
-                        guard member.size > 0, member.compressed > 0 else { throw rejected }
-                        let file = try parent.newFile(leaf)
-                        try write(entry, from: archive, to: file, size: member.size, progress: progress)
-                        output.append(file)
-                        tree.items.append((file, member))
-                    } else {
-                        guard member.size == 0, member.checksum == 0 else { throw rejected }
-                        if preserveFolders, explicitDirectories.insert(parent.url).inserted {
+                    guard seen == members.count, output.count > start else { throw rejected }
+                } else {
+                    let items = try UniversalArchive.readEntries(
+                        from: url, format: format, password: password, progress: progress
+                    ) { count, bytes in
+                        try directory.reserve(entries: count, bytes: bytes)
+                    }
+                    for item in items {
+                        try PDFProcessor.check(progress)
+                        var path = try components(item.path, directory: item.isDirectory)
+                        let leaf = item.isDirectory ? nil : path.removeLast()
+                        var parent = target
+                        if preserveFolders && !path.isEmpty {
+                            hasTree = true
+                            for part in path { parent = try parent.child(part) }
+                        }
+                        if let leaf {
+                            let file = try parent.newFile(leaf)
+                            if !item.data.isEmpty {
+                                let writer = try FileHandle(forWritingTo: file)
+                                defer { try? writer.close() }
+                                try writer.write(contentsOf: item.data)
+                                try writer.close()
+                            }
+                            output.append(file)
+                            let member = ArchiveDirectory.Member(
+                                size: item.data.count, compressed: item.data.count, checksum: item.checksum
+                            )
+                            tree.items.append((file, member))
+                        } else if preserveFolders, explicitDirectories.insert(parent.url).inserted {
+                            let member = ArchiveDirectory.Member(size: 0, compressed: 0, checksum: 0)
                             tree.items.append((parent.url, member))
                         }
                     }
+                    guard output.count > start else { throw rejected }
                 }
-                guard seen == members.count, output.count > start else { throw rejected }
                 progress.completedUnitCount += 1
             }
         } catch is CancellationError {

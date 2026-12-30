@@ -12,7 +12,7 @@
 
 Excel 导出时，每张表分别设置 A4 打印方向。普通宽表尽量把最右侧金额列和同一行的其他列一起打印。长表可以向下分页，极宽表可以横向分多页。含小数点且分组正确的金额会按本机区域显示千位分隔符。
 
-**[第 69 版更名为 Bench 并更换纯矢量三态图标](Docs/Build69.md)** · [第 68 版修复跟随系统外观实时切换](Docs/Build68.md) · [第 67 版苹果原生大标题与搜索栏修复](Docs/Build67.md) · [第 66 版全站原生 UI 收口与对比度统一](Docs/Build66.md) · [第 65 版原生 UI 细节打磨与 PDF 工具检索](Docs/Build65.md) · [第 64 版高兼容度直出式 PDF 转 Word 引擎](Docs/Build64.md) · [第 63 版苹果原生实心方标配色](Docs/Build63.md) · [第 62 版分类重构与复核](Docs/Build62.md) · [GitHub 125 项参考总目](Docs/GitHubReferences.md) · [第 61 版 Word 与 Excel](Docs/Build61.md) · [第 60 版文档选取](Docs/Build60.md) · [第 59 版文件夹读取](Docs/Build59.md) · [接手清单](HANDOFF.md) · [开发记录](Docs/AI_REVIEW_LOG.md) · PR #1 中的改动尚未合入 dev。下方旧下载链接对应各自标出的版本。
+**[第 70 版解压专家多格式解压与本地副本重构](Docs/Build70.md)** · [第 69 版更名为 Bench 并更换纯矢量三态图标](Docs/Build69.md) · [第 68 版修复跟随系统外观实时切换](Docs/Build68.md) · [第 67 版苹果原生大标题与搜索栏修复](Docs/Build67.md) · [第 66 版全站原生 UI 收口与对比度统一](Docs/Build66.md) · [第 65 版原生 UI 细节打磨与 PDF 工具检索](Docs/Build65.md) · [第 64 版高兼容度直出式 PDF 转 Word 引擎](Docs/Build64.md) · [第 63 版苹果原生实心方标配色](Docs/Build63.md) · [第 62 版分类重构与复核](Docs/Build62.md) · [GitHub 125 项参考总目](Docs/GitHubReferences.md) · [第 61 版 Word 与 Excel](Docs/Build61.md) · [第 60 版文档选取](Docs/Build60.md) · [第 59 版文件夹读取](Docs/Build59.md) · [接手清单](HANDOFF.md) · [开发记录](Docs/AI_REVIEW_LOG.md) · PR #1 中的改动尚未合入 dev。下方旧下载链接对应各自标出的版本。
 
 **PDF 转 Word**　在「文件 → PDF 工具 → 格式转换」选择「图文混排」。默认使用高兼容度离线直出引擎直接重建中/日/英可编辑文字、表格、矢量线条与图标；如需启用逐像素防隐字校验，可在转换前打开「严格防隐字校验」。导出后可切回原 PDF 对照标题、图案、金额与页脚。纯扫描件或仅含不可见 OCR 文字层时会自动提示，可改用「整页识字」。
 
