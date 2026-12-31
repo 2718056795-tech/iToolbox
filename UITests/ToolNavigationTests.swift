@@ -77,9 +77,11 @@ final class ToolNavigationTests: XCTestCase {
             "identifier == %@ OR (label == %@ AND identifier != %@)",
             "favorite-pdfWord", "PDF 转 Word", "tool-PDF 转 Word")).firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
-        guard let wordPoint = settledPoint(editor, in: app) else { return }
+        guard settledPoint(editor, in: app) != nil else { return }
         keep("Favorites")
-        wordPoint.tap()
+        // Use the menu button's own activation point, not a coordinate
+        // resolved before the screenshot. Keep exactly one tap per entry.
+        editor.tap()
         checkEditor(app)
         keep("WordFromFavorite")
         let close = app.navigationBars["PDF 转 Word"].buttons["关闭"].firstMatch
@@ -96,8 +98,8 @@ final class ToolNavigationTests: XCTestCase {
             "identifier == %@ OR (label == %@ AND identifier != %@)",
             "favorite-pdf", "PDF 工具", "tool-PDF 工具")).firstMatch
         XCTAssertTrue(legacy.waitForExistence(timeout: 8))
-        guard let legacyPoint = settledPoint(legacy, in: app) else { return }
-        legacyPoint.tap()
+        guard settledPoint(legacy, in: app) != nil else { return }
+        legacy.tap()
         XCTAssertTrue(app.navigationBars["PDF 工具"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["pdf-action-word"].firstMatch.waitForExistence(timeout: 10))
         keep("Legacy")

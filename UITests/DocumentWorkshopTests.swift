@@ -585,7 +585,7 @@
             tap(all["pdf-action-nUp"].firstMatch, in: app)
             pick("ITBPickerPages.pdf", in: app)
             tap(all["process"].firstMatch, in: app)
-            let share = all["result-share"].firstMatch
+            let share = app.buttons["result-share"].firstMatch
             XCTAssertTrue(share.waitForExistence(timeout: 20))
             XCTAssertTrue(share.isEnabled)
             XCTAssertTrue(all["save"].firstMatch.exists)
@@ -598,11 +598,32 @@
             XCTAssertTrue(all["process"].firstMatch.waitForExistence(timeout: 16))
             snapshot("ContinueCompression")
             tap(all["process"].firstMatch, in: app)
-            XCTAssertTrue(all["result-target"].firstMatch.waitForExistence(timeout: 24))
-            tap(all["done"].firstMatch, in: app)
-            XCTAssertTrue(share.waitForExistence(timeout: 15))
+            let target = all["result-target"].firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 24))
+            snapshot("CompressionResult")
+            // SwiftUI can expose the toolbar group as an Other with the same
+            // identifier as its button. Only tap a visible button on the sheet.
+            let buttons = app.navigationBars.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "done", "完成"))
+            let deadline = Date().addingTimeInterval(12)
+            var done: XCUIElement?
+            repeat {
+                done = buttons.allElementsBoundByIndex.first { $0.isEnabled && $0.isHittable }
+                if done == nil { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2)) }
+            } while done == nil && Date() < deadline
+            guard let done else {
+                return failInteraction(in: app, name: "iToolbox-Compression-Done",
+                                       reason: "压缩结果页没有可点按的完成按钮")
+            }
+            done.tap()
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                   object: target)
+            XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 15), .completed)
+            XCTAssertTrue(share.waitForExistence(timeout: 10))
+            XCTAssertTrue(share.isEnabled && share.isHittable)
             XCTAssertTrue(all["save"].firstMatch.exists)
-            XCTAssertFalse(all["result-target"].firstMatch.exists)
+            XCTAssertFalse(target.exists)
+            snapshot("ReturnedPDF")
         }
 
         @MainActor func testCurrentPDFOffersPrintBeforeAnyPaperResize() {
