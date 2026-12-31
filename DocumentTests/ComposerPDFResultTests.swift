@@ -10,15 +10,20 @@ final class ComposerPDFResultTests: XCTestCase {
         addTeardownBlock { DocumentDisk.clean(folder) }
         let original = folder.appending(path: "Original.pdf")
         let result = folder.appending(path: "Output.PDF")
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
         for (url, pages) in [(original, 1), (result, 2)] {
-            try renderer.writePDF(to: url) { context in
+            // Render each fixture independently. A reused PDF context can leave
+            // the second destination absent even when writePDF returns normally.
+            let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+            let bytes = renderer.pdfData { context in
                 for _ in 0..<pages {
                     context.beginPage()
                     context.cgContext.fill(CGRect(x: 15, y: 20, width: 90, height: 60))
                 }
             }
+            try bytes.write(to: url, options: [.withoutOverwriting, .completeFileProtection])
+            try DocumentDisk.verify(url, pages: pages)
         }
+        XCTAssertNotEqual(try Data(contentsOf: original), try Data(contentsOf: result))
         return DocumentProduct(files: [result], baseline: original)
     }
 
