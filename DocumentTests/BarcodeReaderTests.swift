@@ -25,6 +25,39 @@ final class BarcodeReaderTests: XCTestCase {
         }
     }
 
+    func testCameraOutputUsesProtectedTextWorkflowAndPreservesPayload() async throws {
+        let qr = try XCTUnwrap(BarcodeReport.Code(format: BarcodeReader.name(.qr),
+                                                 text: "https://example.invalid/a?item=0012", data: nil))
+        let label = try XCTUnwrap(BarcodeReport.Code(format: BarcodeReader.name(.code128),
+                                                    text: "000025631", data: nil))
+        let binary = try XCTUnwrap(BarcodeReport.Code(format: BarcodeReader.name(.dataMatrix),
+                                                     text: nil, data: Data([0, 255, 1])))
+        var urls = Set<URL>()
+        for code in [qr, label, binary] {
+            let progress = Progress(totalUnitCount: 1)
+            let result = try await BarcodeReader.cameraResult(code, in: root, progress: progress)
+            let report = try XCTUnwrap(result.barcodes)
+            XCTAssertEqual(report.count, 1)
+            XCTAssertEqual(report.sheets.first?.codes, [code])
+            XCTAssertTrue(progress.isFinished)
+            XCTAssertEqual(result.files.count, 1)
+            let output = try XCTUnwrap(result.files.first)
+            XCTAssertTrue(urls.insert(output).inserted)
+            XCTAssertEqual(output.pathExtension, "txt")
+            XCTAssertEqual(try String(contentsOf: output, encoding: .utf8),
+                           "[1] " + tr("相机", "Camera") + "\n" + code.label + "\n" + code.payload + "\n")
+        }
+        XCTAssertEqual(label.format, "Code 128")
+        XCTAssertEqual(binary.payload, "AP8B")
+        let cancelled = Progress(totalUnitCount: 1)
+        cancelled.cancel()
+        do {
+            _ = try await BarcodeReader.cameraResult(qr, in: root, progress: cancelled)
+            XCTFail("A cancelled scan produced a document")
+        } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 3)
+    }
+
     func testFailedVisionUsesRealQRAndCode128PixelsInReadingOrder() throws {
         let qr = try mark("QR-local-917", qr: true)
         let line = try mark("BOX-001234567890", qr: false)

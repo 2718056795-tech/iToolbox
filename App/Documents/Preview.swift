@@ -199,6 +199,9 @@ struct ResultPreview: View {
     @State private var quick: URL?
     @State private var wordSheet: WordSheet?
     @State private var published: DocumentRecord?
+    @State private var shareTask: Task<Void, Never>?
+    @State private var pdfShare: PDFResultShare?
+    @State private var compression: DocumentLaunch?
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
     var sizeSummary: String {
@@ -261,6 +264,61 @@ struct ResultPreview: View {
         guard let folder = product.archiveFolder, published == nil, saved == nil else { return url.lastPathComponent }
         return url.pathComponents.dropFirst(folder.pathComponents.count).joined(separator: "/")
     }
+
+    private func sharePDF(_ result: ComposerPDFResult) {
+        guard !saving, !original, shareTask == nil, pdfShare == nil, compression == nil else { return }
+        shareTask = Task { @MainActor in
+            defer { shareTask = nil }
+            do {
+                let item = try await result.prepareShare()
+                guard !Task.isCancelled, !original else { return }
+                pdfShare = item
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    @ViewBuilder private var pdfActions: some View {
+        if commit != nil, saved == nil,
+           let result = ComposerPDFResult(product, published: published, name: name, start: sequenceStart) {
+            HStack(spacing: 12) {
+                if published == nil {
+                    Button { sharePDF(result) } label: {
+                        if shareTask != nil {
+                            ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                        } else {
+                            Label(tr("直接分享", "Share"), systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                    }
+                    .accessibilityIdentifier("result-share")
+                }
+                Menu {
+                    let tool = DocumentTool.compress
+                    Button(tool.name, systemImage: tool.symbol) {
+                        guard !saving, !original, shareTask == nil, pdfShare == nil, compression == nil else { return }
+                        do { compression = try result.compression() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                    .accessibilityIdentifier("result-compress")
+                } label: {
+                    Label(tr("继续处理", "Continue"), systemImage: "wand.and.stars")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityIdentifier("result-continue")
+            }
+            .padding(.horizontal)
+            .disabled(original)
+            .onDisappear { shareTask?.cancel() }
+            .sheet(item: $pdfShare) { PDFResultShareSheet(item: $0) }
+            .sheet(item: $compression) { launch in
+                // Break the recursive Composer → ResultPreview → Composer view type.
+                AnyView(Composer(launch: launch))
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             if let quality = product.quality {
@@ -423,6 +481,7 @@ struct ResultPreview: View {
                 .padding(.horizontal).disabled(original)
                 .accessibilityIdentifier("share")
             }
+            pdfActions
         }
         .padding(.bottom, 8)
         .background(ToolboxBackdrop())
@@ -430,12 +489,12 @@ struct ResultPreview: View {
             published != nil ? tr("已保存", "Saved") : saved?.names.first ?? tr("预览", "Preview")
         )
         .navigationBarTitleDisplayMode(.inline)
-        .disabled(saving)
+        .disabled(saving || shareTask != nil)
         .navigationBarBackButtonHidden(saving)
         .toolbar {
             if files.count == 1, let file = files.first, file.isPDF, !original {
                 ToolbarItem(placement: .topBarTrailing) {
-                    PrintAction(url: file, compact: true).disabled(saving)
+                    PrintAction(url: file, compact: true).disabled(saving || shareTask != nil)
                 }
             }
         }

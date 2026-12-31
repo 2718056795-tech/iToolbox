@@ -345,14 +345,15 @@ final class FileImportTests: XCTestCase {
                 top.press(forDuration: 0.1, thenDragTo: bottom)
             }
             guard ready(importer, timeout: 15), !file.exists, !error.exists, !result.exists else { return false }
-            if notesSelection && reason == "cancel" {
+            if notesSelection && (reason == "cancel" || (reason == "retry" && !cancelBeforeSelection)) {
                 let hint = element("notes-confirm-open")
                 guard hint.waitForExistence(timeout: 8), hint.label.contains("打开"),
+                      !tapNote || hint.label.contains("选中后确认"),
                       importer.label.contains("重新选择文档") else {
                     fail("取消后未显示下一次选取的打开步骤")
                     return false
                 }
-                capture("OpenHint")
+                capture(reason == "cancel" ? "OpenHint" : "RetryHint")
             }
             importer.tap()
             return showFile()
@@ -361,7 +362,7 @@ final class FileImportTests: XCTestCase {
         // An icon cell includes its filename, size, time and empty margins.
         // Tap the visible thumbnail itself, not the system cell's default
         // activation point. A list row has its label beside the icon.
-        func tapDocument(_ item: XCUIElement, filenameOnly: Bool = false) -> Bool {
+        func tapDocument(_ item: XCUIElement, filenameOnly: Bool = false, directNoteTap: Bool = false) -> Bool {
             guard visible(item, timeout: 8), currentFolder.exists else { return false }
             // The thumbnail can appear before Files will accept the tap.
             // Keep one tap, on the same thumbnail, once the cell stops moving.
@@ -389,12 +390,25 @@ final class FileImportTests: XCTestCase {
             let listRow = frame.width > 2 * frame.height
             let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
                                 : CGVector(dx: 0.50, dy: filenameOnly ? 0.70 : 0.28)
-            // Freeze the visible point. Do not ask the remote Files cell to
-            // resolve its activation point again while synthesizing the touch.
             let target = CGPoint(x: frame.minX + frame.width * point.dx, y: frame.minY + frame.height * point.dy)
             guard frame.contains(target), viewport.contains(target) else { return false }
             let coordinate = app.coordinate(withNormalizedOffset: .zero).withOffset(
                 CGVector(dx: target.x - viewport.minX, dy: target.y - viewport.minY))
+            if directNoteTap {
+                // Resolve one tap against the actual Files cell when possible.
+                // An invalid remote activation point needs the stable screen
+                // coordinate instead. Choose before touching, never tap twice.
+                let hittable = item.isHittable
+                let touch = hittable ? item.coordinate(withNormalizedOffset: point) : coordinate
+                let resolved = touch.screenPoint
+                print("Files direct target: hittable=\(hittable), resolved=\(resolved), expected=\(target)")
+                guard abs(resolved.x - target.x) < 1, abs(resolved.y - target.y) < 1,
+                      currentFolder.exists, item.exists, item.isEnabled, !item.isSelected,
+                      unchanged(item.frame, frame) else { return false }
+                print("Files \(listRow ? "list" : "grid") tap \(resolved)")
+                touch.tap()
+                return true
+            }
             print("Files \(listRow ? "list" : "grid") tap \(target)")
             coordinate.press(forDuration: 0.1)
             return true
@@ -467,6 +481,8 @@ final class FileImportTests: XCTestCase {
         } else if tapNote {
             XCTAssertTrue(importer.waitForExistence(timeout: 8))
             XCTAssertFalse(element("notes-confirm-open").exists, "轻点即打开不应提示首次确认")
+            let help = element("notes-tap-help")
+            XCTAssertTrue(help.exists && help.label.contains("取消后重新选择") && help.label.contains("打开"))
         }
         tap(importer)
         if optics || hosted {
@@ -542,7 +558,9 @@ final class FileImportTests: XCTestCase {
         }
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         if !optics {
-            guard tapDocument(file) else { return fail("未在系统样本目录定位可点按的文档") }
+            guard tapDocument(file, directNoteTap: singleNote) else {
+                return fail("系统样本目录中的目标未就绪或触点偏移，未执行点按")
+            }
             // Record the initial selection. The editor must still show the decoded body.
             if singleNote || confirmedNote { capture("Tapped") }
         } else {
@@ -557,8 +575,8 @@ final class FileImportTests: XCTestCase {
                 capture("Selected")
                 if singleNote { extraConfirmations += 1 }
                 open.tap()
-            } else if confirmedNote {
-                return fail("默认笔记入口必须能在第一次选取时点一次系统「打开」")
+            } else if confirmedNote || (tapNote && cancelBeforeSelection) {
+                return fail("确认模式和取消后重选必须能在第一次选取时点一次系统「打开」")
             } else if !singleSelection {
                 // A thumbnail tap can close Files and finish the import before
                 // Open becomes hittable. The later checks still require the document.
@@ -641,6 +659,7 @@ final class FileImportTests: XCTestCase {
             XCTAssertFalse(file.exists, "正文出现后系统文件选择器应已关闭")
             XCTAssertFalse(currentFolder.exists)
             XCTAssertFalse(element("notes-confirm-open").exists)
+            XCTAssertFalse(element("notes-tap-help").exists)
         }
         capture("Imported")
         if destination == .drive {
@@ -664,7 +683,7 @@ final class FileImportTests: XCTestCase {
         XCTAssertEqual(selections, 1, "首次选取没有交付文件，重选不算首次成功")
         if singleNote {
             XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
-        } else if confirmedNote {
+        } else if confirmedNote || tapNote {
             XCTAssertEqual(extraConfirmations, 0, "笔记打开后不应需要再次确认")
         }
     }

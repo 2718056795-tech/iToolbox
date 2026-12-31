@@ -30,8 +30,26 @@ enum UniversalArchive {
         "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "lz4"
     ]
 
-    static func detect(_ url: URL) throws -> Format {
-        let head = try readHeader(url, limit: 512)
+    /// Only RAR accepts a password. Keep the field available if a file can't be identified.
+    nonisolated static func shouldShowPassword(for urls: [URL]) async -> Bool {
+        for url in urls {
+            guard !Task.isCancelled, url.isFileURL,
+                  let head = try? readHeader(url, limit: 512) else { return true }
+            if let format = headerFormat(head) {
+                if format == .rar { return true }
+                continue
+            }
+            // Legacy TAR and LZMA can lack magic bytes. Require at least a full header.
+            switch url.pathExtension.lowercased() {
+            case "tar" where head.count >= 512: continue
+            case "lzma" where head.count >= 13: continue
+            default: return true
+            }
+        }
+        return false
+    }
+
+    private static func headerFormat(_ head: Data) -> Format? {
         if head.count >= 6, head.starts(with: [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) { return .sevenZip }
         if head.count >= 6, head.starts(with: [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]) { return .rar }
         if head.count >= 4, head.starts(with: [0x50, 0x4B, 0x03, 0x04])
@@ -42,7 +60,12 @@ enum UniversalArchive {
         if head.count >= 6, head.starts(with: [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) { return .xz }
         if head.count >= 4, head.starts(with: [0x04, 0x22, 0x4D, 0x18]) { return .lz4 }
         if isTarData(head) { return .tar }
+        return nil
+    }
 
+    static func detect(_ url: URL) throws -> Format {
+        let head = try readHeader(url, limit: 512)
+        if let format = headerFormat(head) { return format }
         switch url.pathExtension.lowercased() {
         case "7z": return .sevenZip
         case "rar": return .rar

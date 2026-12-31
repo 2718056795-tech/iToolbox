@@ -275,6 +275,11 @@ struct Composer: View {
     @State private var discardCloses = true
     @State private var route: ImportRoute?
     @State var scanning = false
+    @State private var scanningCode = false
+    @State private var liveCode: BarcodeReport.Code?
+    @State private var archiveSelection: [URL]?
+    @State private var acceptsPassword = false
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var didStart = false
     @State var picked = [PhotosPickerItem]()
     @State var custom = "1500"
@@ -343,6 +348,23 @@ struct Composer: View {
         }
         return tr("关闭后将丢失未保存的扫描页。可返回处理并保存副本。",
                   "Unsaved scans will be lost. Go back to process and save a copy.")
+    }
+
+    private var checkingArchive: Bool {
+        tool == .unzip && launch.recipe == nil && !session.files.isEmpty && archiveSelection != session.files
+    }
+
+    private func finishLiveScan() {
+        guard let code = liveCode else { return }
+        liveCode = nil
+        // Wait for dismissal before pushing the normal copy/export preview.
+        session.process { folder, progress in
+            try await BarcodeReader.cameraResult(code, in: folder, progress: progress)
+        } ready: { _ in
+            showOutput = true
+        } interrupted: { failure in
+            session.failure = failure.localizedDescription
+        }
     }
 
     private func beginScan() {
@@ -431,6 +453,20 @@ struct Composer: View {
                 .safeAreaInset(edge: .bottom) { bottom }
                 .modifier(DocumentImport(route: $route, format: tool.importFormat, multiple: true,
                                          issue: $session.failure, receive: session.receive))
+                .task(id: session.files) {
+                    guard tool == .unzip, launch.recipe == nil else { return }
+                    let files = session.files
+                    guard archiveSelection != files else { return }
+                    step.text = ""
+                    acceptsPassword = false
+                    let show = await UniversalArchive.shouldShowPassword(for: files)
+                    guard !Task.isCancelled, session.files == files else { return }
+                    acceptsPassword = show
+                    archiveSelection = files
+                }
+                .fullScreenCover(isPresented: $scanningCode, onDismiss: finishLiveScan) {
+                    LiveBarcodeCamera { code in liveCode = code }
+                }
                 .fullScreenCover(isPresented: $scanning) {
                     Camera { result in
                         scanning = false
@@ -552,6 +588,12 @@ struct Composer: View {
     }
     var input: some View {
         Section {
+            if tool == .barcodes && launch.recipe == nil {
+                Button { scanningCode = true } label: {
+                    Label(tr("相机扫码", "Scan with camera"), systemImage: "qrcode.viewfinder")
+                }
+                .accessibilityIdentifier("barcode-camera")
+            }
             if tool.acceptsPhotos {
                 PhotosPicker(selection: $picked, selectionBehavior: .ordered, matching: .images) {
                     Label(tr("选择照片", "Choose photos"), systemImage: "photo.on.rectangle")
@@ -564,14 +606,44 @@ struct Composer: View {
                     }
                 }
             }
-            Button { route = .files } label: {
-                Label(tr("浏览文件", "Browse files"), systemImage: "folder")
-            }.accessibilityIdentifier("document-files")
-            Button { route = .folder } label: {
-                Label(tr("按文件夹筛选", "Filter a folder"), systemImage: "line.3.horizontal.decrease.circle")
-            }.accessibilityIdentifier("document-folder")
+            if tool.importFormat == .pdf {
+                ViewThatFits(in: .horizontal) {
+                    if !textSize.isAccessibilitySize {
+                        HStack(spacing: 12) {
+                            browseFiles.fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 0)
+                            Divider().frame(height: 24)
+                            filterFolder.fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        browseFiles
+                        filterFolder
+                    }
+                    .buttonStyle(.borderless)
+                }
+            } else {
+                browseFiles
+                filterFolder
+            }
         }
     }
+
+    private var browseFiles: some View {
+        Button { route = .files } label: {
+            Label(tool.importFormat == .pdf ? tr("选择 PDF", "Choose PDF") : tr("浏览文件", "Browse files"),
+                  systemImage: "folder").frame(minHeight: 44)
+        }.accessibilityIdentifier("document-files")
+    }
+
+    private var filterFolder: some View {
+        Button { route = .folder } label: {
+            Label(tr("按文件夹筛选", "Filter a folder"), systemImage: "line.3.horizontal.decrease.circle")
+                .frame(minHeight: 44)
+        }.accessibilityIdentifier("document-folder")
+    }
+
     @ViewBuilder var options: some View {
         if tool == .compose || (launch.scan && scanPDF) {
             Section(tr("页面", "Page")) {
@@ -603,16 +675,28 @@ struct Composer: View {
             }
         }
         if tool == .unzip && launch.recipe == nil {
-            Section {
-                SecureField(tr("解压密码（未加密请留空）", "Password (optional)"), text: $step.text)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("archive-password")
-            } header: {
-                Text(tr("解压设置", "Extraction Options"))
-            } footer: {
-                Text(tr("支持 ZIP、7Z、RAR（含密码）、TAR、TAR.GZ / TGZ、TAR.BZ2、TAR.XZ、GZ、BZ2、XZ、LZMA、LZ4；自动保留目录并兼容中文文件名。",
-                        "Supports ZIP, 7Z, RAR (including encrypted), TAR, TAR.GZ / TGZ, TAR.BZ2, TAR.XZ, GZ, BZ2, XZ, LZMA, and LZ4."))
+            if checkingArchive {
+                ProgressView(tr("正在检查压缩包", "Checking archives"))
+            } else if acceptsPassword && !session.files.isEmpty {
+                Section {
+                    SecureField(tr("解压密码（未加密请留空）", "Password (optional)"), text: $step.text)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .privacySensitive()
+                        .accessibilityIdentifier("archive-password")
+                } header: {
+                    Text(tr("解压设置", "Extraction Options"))
+                } footer: {
+                    Text(tr("密码仅用于 RAR。暂不支持分卷 RAR 或加密的 7Z、ZIP。",
+                            "Passwords apply to RAR only. Split RAR and encrypted 7Z or ZIP are unsupported."))
+                }
+            } else {
+                Text(session.files.isEmpty
+                     ? tr("支持 ZIP、7Z、RAR、TAR、GZ、BZ2、XZ、LZMA、LZ4 等格式。选择 RAR 后可输入密码。",
+                          "Supports ZIP, 7Z, RAR, TAR, GZ, BZ2, XZ, LZMA and LZ4. Select RAR to enter a password.")
+                     : tr("将保留原目录结构。暂不支持加密的 7Z 或 ZIP。",
+                          "Folder structure is preserved. Encrypted 7Z and ZIP are unsupported."))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -636,7 +720,7 @@ struct Composer: View {
                 )
                 .font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity)
-            }.prominent().padding().disabled(missingSignature || target < 0 || !(1...999_999).contains(sequenceStart))
+            }.prominent().padding().disabled(checkingArchive || missingSignature || target < 0 || !(1...999_999).contains(sequenceStart))
                 .accessibilityIdentifier("process")
         }
     }
@@ -713,7 +797,7 @@ struct Composer: View {
     }
 
     private func run(retry: (Recipe.Interruption, DocumentStep)? = nil) {
-        guard !session.busy, !missingSignature else { return }
+        guard !session.busy, !checkingArchive, !missingSignature else { return }
         var action = step
         if launch.scan { action.tool = scanPDF ? .compose : .filter }
         action.target = target

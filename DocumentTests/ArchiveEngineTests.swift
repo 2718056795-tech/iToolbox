@@ -29,6 +29,62 @@ final class ArchiveEngineTests: XCTestCase {
         try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
     }
 
+    func testPasswordVisibilityUsesHeadersAcrossTheSelection() async throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let zip = try archive([("a.txt", "sample")], in: job, name: "renamed.rar")
+        let rar4 = job.appending(path: "renamed.zip")
+        let rar5 = job.appending(path: "no-extension")
+        try Data([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00]).write(to: rar4)
+        try Data([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00]).write(to: rar5)
+        XCTAssertEqual(try UniversalArchive.detect(rar4), .rar)
+        XCTAssertEqual(try UniversalArchive.detect(rar5), .rar)
+        XCTAssertEqual(try UniversalArchive.detect(zip), .zip)
+        let otherHeaders: [(String, [UInt8])] = [
+            ("a.7z", [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]),
+            ("a.tgz", [0x1F, 0x8B]), ("a.tbz2", [0x42, 0x5A, 0x68]),
+            ("a.txz", [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]),
+            ("a.lz4", [0x04, 0x22, 0x4D, 0x18]),
+            ("legacy.tar", Array(repeating: 0, count: 512)),
+            ("a.LZMA", [0x5D, 0x00, 0x00, 0x80, 0x00] + Array(repeating: 0xFF, count: 8))
+        ]
+        var others = [zip]
+        for (name, header) in otherHeaders {
+            let file = job.appending(path: name)
+            try Data(header).write(to: file)
+            others.append(file)
+        }
+        let tar = job.appending(path: "tar.bin")
+        try (Data(repeating: 0, count: 257) + Data("ustar\0".utf8)).write(to: tar)
+        others.append(tar)
+
+        let empty = await UniversalArchive.shouldShowPassword(for: [])
+        XCTAssertFalse(empty)
+        let unsupported = await UniversalArchive.shouldShowPassword(for: others)
+        XCTAssertFalse(unsupported)
+        for selection in [[rar4], [rar5], others + [rar4], [rar5] + others] {
+            let visible = await UniversalArchive.shouldShowPassword(for: selection)
+            XCTAssertTrue(visible)
+        }
+    }
+
+    func testPasswordVisibilityKeepsUnknownAndUnreadableInputsAvailable() async throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let zip = try archive([("a.txt", "sample")], in: job)
+        let unknown = job.appending(path: "unknown.bin")
+        let empty = job.appending(path: "empty.zip")
+        let truncated = job.appending(path: "short.tar")
+        try Data("unknown".utf8).write(to: unknown)
+        try Data().write(to: empty)
+        try Data([0x52, 0x61, 0x72]).write(to: truncated)
+        XCTAssertEqual(try UniversalArchive.detect(unknown), .zip)
+        for file in [unknown, empty, truncated, job.appending(path: "missing.7z")] {
+            let visible = await UniversalArchive.shouldShowPassword(for: [zip, file])
+            XCTAssertTrue(visible, file.lastPathComponent)
+        }
+    }
+
     func testTreeContainsOnlyExtractedItemsAndLegacyCallStillFlattens() throws {
         let job = try DocumentDisk.job()
         defer { DocumentDisk.clean(job) }

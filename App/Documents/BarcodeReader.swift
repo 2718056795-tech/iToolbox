@@ -246,6 +246,19 @@ enum BarcodeReader {
             throw DocumentIssue("未读到二维码或条码。请裁出清晰、完整的码并保留周围白边。",
                                 "No readable codes. Crop around a clear, complete code and keep the white border.")
         }
+        return try write(report, in: folder, progress: progress)
+    }
+
+    nonisolated static func cameraResult(_ code: BarcodeReport.Code, in folder: URL,
+                                         progress: Progress) async throws -> DocumentProduct {
+        try PDFProcessor.check(progress)
+        var report = BarcodeReport()
+        do { try report.append(source: tr("相机", "Camera"), page: nil, codes: [code]) }
+        catch { throw limit }
+        return try write(report, in: folder, progress: progress)
+    }
+
+    private static func write(_ report: BarcodeReport, in folder: URL, progress: Progress) throws -> DocumentProduct {
         let output = try DocumentDisk.available(folder, "Codes", "txt")
         let content = report.text(empty: tr("未检测到码", "No code detected"),
                                   unreadable: tr("无法解码", "Unreadable"),
@@ -263,7 +276,7 @@ enum BarcodeReader {
         return DocumentProduct(files: [output], barcodes: report)
     }
 
-    private static func name(_ symbology: VNBarcodeSymbology) -> String {
+    static func name(_ symbology: VNBarcodeSymbology) -> String {
         switch symbology {
         case .qr: return "QR"
         case .microQR: return "Micro QR"

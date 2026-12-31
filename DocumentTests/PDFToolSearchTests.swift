@@ -53,6 +53,29 @@ final class PDFToolSearchTests: XCTestCase {
     }
 
     @MainActor
+    func testCompressionListTitlesKeepSearchAliasesAndRoutes() {
+        let pdf = Tool.pdfCompress
+        let media = Tool.compression
+        XCTAssertEqual(pdf.info.name, tr("PDF 指定大小压缩", "Compress PDF"))
+        XCTAssertEqual(media.info.name, "图片与视频压缩")
+        XCTAssertEqual(pdf.info.listIdentifier, "tool-" + DocumentTool.compress.name)
+        XCTAssertEqual(media.info.listIdentifier, "tool-按大小压缩")
+        XCTAssertEqual(pdf.request?.tool, .compress)
+        XCTAssertNil(media.request)
+        XCTAssertEqual(Tool.toolRows.first { $0.title == "媒体与下载" }?.tools, [.download, .compression, .conversion])
+
+        for (tool, queries) in [
+            (pdf, ["PDF 指定大小压缩", "指定大小压缩", "压缩 PDF", "PDF 压缩", "Compress PDF"]),
+            (media, ["图片与视频压缩", "按大小压缩", "图片压缩", "视频压缩"])
+        ] {
+            for query in queries {
+                XCTAssertEqual(results(query), [tool], query)
+                XCTAssertEqual(Tool.toolRows(matching: query).flatMap(\.tools), [tool], query)
+            }
+        }
+    }
+
+    @MainActor
     func testSearchAndFavoritesUseTheSameEditor() {
         let editors: [(Tool, DocumentTool)] = [
             (.pdfSplit, .split), (.pdfCrop, .crop), (.pdfCompress, .compress), (.pdfWord, .word),

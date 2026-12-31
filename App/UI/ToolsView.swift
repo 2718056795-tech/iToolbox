@@ -98,19 +98,22 @@ enum Tool: String {
 
     struct Info {
         let name: String
+        let listIdentifier: String
         let detail: String
         let symbol: String
         let editor: DocumentTool?
 
-        init(_ name: String, _ detail: String, _ symbol: String, editor: DocumentTool? = nil) {
-            self.name = name
+        init(_ name: String, _ detail: String, _ symbol: String, editor: DocumentTool? = nil, listTitle: String? = nil) {
+            self.name = listTitle ?? name
+            // Keep existing automation identifiers when only the list title changes.
+            self.listIdentifier = "tool-" + name
             self.detail = detail
             self.symbol = symbol
             self.editor = editor
         }
 
-        init(_ editor: DocumentTool, _ detail: String) {
-            self.init(editor.name, detail, editor.symbol, editor: editor)
+        init(_ editor: DocumentTool, _ detail: String, listTitle: String? = nil) {
+            self.init(editor.name, detail, editor.symbol, editor: editor, listTitle: listTitle)
         }
     }
 
@@ -138,7 +141,7 @@ enum Tool: String {
         case .pdfPaper: return .init(.uniformPaper, tr("纸张与打印预览", "Paper and print preview"))
         case .pdfMono: return .init(.monochrome, tr("生成黑白副本", "Make a grayscale copy"))
         case .pdfParity: return .init(.oddEven, tr("分开保存", "Save separately"))
-        case .readCodes: return .init(.barcodes, tr("从图片或 PDF 读取，批量导出文字", "Read images and PDFs, export text"))
+        case .readCodes: return .init(.barcodes, tr("相机扫码，或从图片与 PDF 批量读取", "Scan with camera or read images and PDFs"))
         case .pdfImages: return .init(MediaJob.fromPDF.rawValue, "PNG、JPG、长图", "photo")
         case .imagesPDF: return .init(MediaJob.toPDF.rawValue, "排序、纸张、大小", "photo.stack")
         case .pdfNumber: return .init(tr("PDF 专业页码", "PDF page numbers"), "格式与位置", "number")
@@ -150,7 +153,7 @@ enum Tool: String {
         case .pdfSearchable: return .init(.searchable, "扫描件识字")
         case .pdfSplit: return .init(.split, "每页一个 PDF")
         case .pdfCrop: return .init(.crop, "调整页面边距")
-        case .pdfCompress: return .init(.compress, "设定文件大小上限")
+        case .pdfCompress: return .init(.compress, "设定文件大小上限", listTitle: tr("PDF 指定大小压缩", "Compress PDF"))
         case .pdfWatermark: return .init(.watermark, "斜向平铺或单行")
         case .pdfSign: return .init(.sign, "在 PDF 上签字")
         case .pdfInk: return .init(.ink, "从图片提取")
@@ -158,7 +161,8 @@ enum Tool: String {
         case .notes: return .init("笔记与转写", "文档摘要、音视频转文字与字幕", "note.text")
         case .imageText: return .init("批量识字", "识别多张图片，合并为一份笔记", "text.viewfinder")
         case .table: return .init("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells")
-        case .compression: return .init("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left")
+        case .compression:
+            return .init("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", listTitle: "图片与视频压缩")
         case .conversion: return .init("媒体转换", "抠图、转码、提取音频与实况照片转换", "photo.stack")
         case .bluetooth: return .init("蓝牙扫描", "查看附近设备的信号强度变化", "antenna.radiowaves.left.and.right")
         case .cad: return .init("3D 文件", "STEP 光线与模型、IGES、STL、OBJ", "cube")
@@ -362,8 +366,8 @@ extension Tool {
         case .pdfPaper: aliases = ["打印 PDF", "打印预览", "Print Preview", "缩放页面", "统一纸张", "A4", "AirPrint"]
         case .pdfMono: aliases = ["灰度", "黑白 PDF", "去色", "Grayscale"]
         case .pdfParity: aliases = ["单数页", "双数页", "奇数页", "偶数页"]
-        case .readCodes: aliases = ["条形码", "扫码", "条码识别", "二维码识别", "QR code", "Code 128"]
-        case .pdfCompress: aliases = ["压缩 PDF", "PDF 压缩"]
+        case .readCodes: aliases = ["条形码", "扫码", "相机扫码", "扫一扫", "条码识别", "二维码识别", "QR code", "Code 128"]
+        case .pdfCompress: aliases = ["压缩 PDF", "PDF 压缩", "PDF 指定大小压缩"]
         case .pdfImages: aliases = ["PDF 转 JPEG", "PDF 转照片", "PDF to JPEG", "PDF to images"]
         case .imagesPDF: aliases = ["图片合成 PDF"]
         case .pdfText: aliases = ["PDF 转 TXT", "PDF to TXT", "提取文字"]
@@ -552,7 +556,7 @@ private struct ToolGroup: View {
             }
         }
         return ToolLink(tool: tool, launch: $launch, rowStyle: style == .row) { content() }
-            .accessibilityIdentifier("tool-" + info.name)
+            .accessibilityIdentifier(info.listIdentifier)
     }
 }
 

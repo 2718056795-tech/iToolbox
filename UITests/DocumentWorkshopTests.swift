@@ -284,6 +284,8 @@
             XCTAssertEqual(counts.first, "2000000")
             guard counts.count == 2, let actual = Int(counts[1]) else { return XCTFail(target.label) }
             XCTAssertTrue((1...2_000_000).contains(actual), target.label)
+            XCTAssertTrue(elements["result-share"].firstMatch.exists)
+            XCTAssertTrue(elements["result-continue"].firstMatch.exists)
             capture("Preview")
             let name = app.textFields["outputName"].firstMatch
             XCTAssertTrue(name.waitForExistence(timeout: 8))
@@ -516,6 +518,21 @@
             XCTAssertTrue(app.staticTexts["ITB-QR-00042"].firstMatch.waitForExistence(timeout: 25))
             XCTAssertTrue(app.buttons["复制"].firstMatch.waitForExistence(timeout: 5))
             snapshot("FolderRetryDecoded")
+        }
+
+        @MainActor func testCameraUnavailableReturnsToImageAndPDFImport() {
+            let app = XCUIApplication()
+            openFiles(app, codes: true)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-识别二维码与条码"].firstMatch, in: app)
+            tap(app.buttons["barcode-camera"].firstMatch, in: app)
+            let fallback = app.buttons["barcode-camera-fallback"].firstMatch
+            XCTAssertTrue(fallback.waitForExistence(timeout: 10))
+            snapshot("CameraUnavailable")
+            tap(fallback, in: app)
+            XCTAssertTrue(app.buttons["document-files"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["document-folder"].firstMatch.exists)
+            XCTAssertFalse(all["codes-results"].firstMatch.exists)
         }
 
         @MainActor func testBarcodeSheetAndCopy() {

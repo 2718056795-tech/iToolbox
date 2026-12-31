@@ -338,13 +338,22 @@ struct NoteWorkspace: View {
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                primary(session.retryNeedsOpen ? "重新选择文档" : "选择文档", "doc") {
-                    session.picking = ImportRoute(isFolder: false, noteOpening: documentOpening)
+                // Files can disappear without picking or cancelling. Keep the delegate
+                // alive until the user explicitly replaces that request.
+                let retry = session.retryNeedsOpen || session.picking?.isFolder == false
+                let opening = retry ? NoteDocumentOpening.confirm : documentOpening
+                primary(retry ? "重新选择文档" : "选择文档", "doc") {
+                    session.picking = ImportRoute(isFolder: false, noteOpening: opening)
                 }
                 .accessibilityIdentifier("notes-import")
-                if documentOpening == .confirm || session.retryNeedsOpen {
-                    hint("选中一份文档，再点「打开」。")
+                if opening == .confirm {
+                    hint(documentOpening == .tap
+                         ? "重新选择一份文档，再点「打开」。也可在设置中切回「选中后确认」。"
+                         : "选中一份文档，再点「打开」。")
                         .accessibilityIdentifier("notes-confirm-open")
+                } else {
+                    hint("轻点文档即可打开。若仍停在「文件」，请取消后重新选择，再点「打开」。")
+                        .accessibilityIdentifier("notes-tap-help")
                 }
                 Button {
                     session.startTextNote()

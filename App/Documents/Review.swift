@@ -471,8 +471,8 @@ struct ExtraOptions: View {
             }
         }
         if tool == .barcodes {
-            Text(tr("从图片或 PDF 读取，结果保存为文字。不会自动打开链接。",
-                    "Reads images and PDFs and saves text. Links never open automatically."))
+            Text(tr("识别结果可复制或保存为文字。不会自动打开链接。",
+                    "Copy results or save them as text. Links never open automatically."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if tool == .compose || tool == .filter {
