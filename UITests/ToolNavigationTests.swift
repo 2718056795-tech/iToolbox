@@ -37,6 +37,15 @@ final class ToolNavigationTests: XCTestCase {
             return failInteraction(in: app, name: "iToolbox-FileTools-WordMissing",
                                    reason: "点按后未直接进入含文件和文件夹入口的 Word 编辑页")
         }
+        let browse = app.buttons["document-files"].firstMatch
+        let filter = app.buttons["document-folder"].firstMatch
+        for (button, title) in [(browse, "选择 PDF"), (filter, "按文件夹筛选")] {
+            XCTAssertTrue(button.label.contains(title), button.label)
+            XCTAssertGreaterThan(button.frame.width, 70, "导入标题不应缩成单独图标")
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertLessThan(button.frame.height, 90, "标准字号下入口应为紧凑单行")
+        }
+        XCTAssertFalse(browse.frame.intersects(filter.frame))
     }
 
     @MainActor

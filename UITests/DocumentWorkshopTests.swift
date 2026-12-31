@@ -525,6 +525,8 @@
             openFiles(app, codes: true)
             let all = app.descendants(matching: .any)
             tap(all["tool-识别二维码与条码"].firstMatch, in: app)
+            XCTAssertTrue(app.buttons["barcode-camera"].firstMatch.waitForExistence(timeout: 10))
+            snapshot("CameraEntry")
             tap(app.buttons["barcode-camera"].firstMatch, in: app)
             let fallback = app.buttons["barcode-camera-fallback"].firstMatch
             XCTAssertTrue(fallback.waitForExistence(timeout: 10))
@@ -573,6 +575,34 @@
             snapshot("Difference")
             tap(app.buttons["pdf-diff-copy"].firstMatch, in: app)
             XCTAssertTrue(app.buttons["pdf-diff-export"].firstMatch.exists)
+        }
+
+        @MainActor func testContinueUnsavedPDFIntoCompressionAndReturn() {
+            let app = XCUIApplication()
+            openFiles(app)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-PDF 工具"].firstMatch, in: app)
+            tap(all["pdf-action-nUp"].firstMatch, in: app)
+            pick("ITBPickerPages.pdf", in: app)
+            tap(all["process"].firstMatch, in: app)
+            let share = all["result-share"].firstMatch
+            XCTAssertTrue(share.waitForExistence(timeout: 20))
+            XCTAssertTrue(share.isEnabled)
+            XCTAssertTrue(all["save"].firstMatch.exists)
+            snapshot("UnsavedPDF")
+            tap(all["result-continue"].firstMatch, in: app)
+            let action = menuItem(in: app, identifier: "result-compress", label: "指定大小压缩")
+            let editor = app.navigationBars["指定大小压缩"].firstMatch
+            chooseMenuAction(in: app, item: action, label: "指定大小压缩", acknowledgement: editor)
+            XCTAssertTrue(all["target"].firstMatch.waitForExistence(timeout: 12))
+            XCTAssertTrue(all["process"].firstMatch.waitForExistence(timeout: 16))
+            snapshot("ContinueCompression")
+            tap(all["process"].firstMatch, in: app)
+            XCTAssertTrue(all["result-target"].firstMatch.waitForExistence(timeout: 24))
+            tap(all["done"].firstMatch, in: app)
+            XCTAssertTrue(share.waitForExistence(timeout: 15))
+            XCTAssertTrue(all["save"].firstMatch.exists)
+            XCTAssertFalse(all["result-target"].firstMatch.exists)
         }
 
         @MainActor func testCurrentPDFOffersPrintBeforeAnyPaperResize() {

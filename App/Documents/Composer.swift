@@ -606,41 +606,52 @@ struct Composer: View {
                     }
                 }
             }
-            if tool.importFormat == .pdf {
+            if tool.importFormat == .pdf && textSize < .xxLarge {
                 ViewThatFits(in: .horizontal) {
-                    if !textSize.isAccessibilitySize {
-                        HStack(spacing: 12) {
-                            browseFiles.fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 0)
-                            Divider().frame(height: 24)
-                            filterFolder.fixedSize(horizontal: true, vertical: false)
-                        }
-                        .buttonStyle(.borderless)
+                    HStack(spacing: 12) {
+                        pdfBrowse.fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        Divider().frame(height: 24)
+                        pdfFilter.fixedSize(horizontal: true, vertical: false)
                     }
                     VStack(alignment: .leading, spacing: 0) {
-                        browseFiles
-                        filterFolder
+                        pdfBrowse
+                        pdfFilter
                     }
-                    .buttonStyle(.borderless)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.toolboxTint)
             } else {
-                browseFiles
-                filterFolder
+                Button { route = .files } label: {
+                    Label(tool.importFormat == .pdf ? tr("选择 PDF", "Choose PDF") : tr("浏览文件", "Browse files"),
+                          systemImage: "folder")
+                }.accessibilityIdentifier("document-files")
+                Button { route = .folder } label: {
+                    Label(tr("按文件夹筛选", "Filter a folder"), systemImage: "line.3.horizontal.decrease.circle")
+                }.accessibilityIdentifier("document-folder")
             }
         }
     }
 
-    private var browseFiles: some View {
+    // Two Labels in one List row can adopt iOS's icon-only style. Keep the
+    // localized titles as explicit text with independent 44-point tap areas.
+    private var pdfBrowse: some View {
         Button { route = .files } label: {
-            Label(tool.importFormat == .pdf ? tr("选择 PDF", "Choose PDF") : tr("浏览文件", "Browse files"),
-                  systemImage: "folder").frame(minHeight: 44)
+            HStack(spacing: 7) {
+                Image(systemName: "folder").accessibilityHidden(true)
+                Text(tr("选择 PDF", "Choose PDF"))
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("document-files")
     }
 
-    private var filterFolder: some View {
+    private var pdfFilter: some View {
         Button { route = .folder } label: {
-            Label(tr("按文件夹筛选", "Filter a folder"), systemImage: "line.3.horizontal.decrease.circle")
-                .frame(minHeight: 44)
+            HStack(spacing: 7) {
+                Image(systemName: "line.3.horizontal.decrease.circle").accessibilityHidden(true)
+                Text(tr("按文件夹筛选", "Filter a folder"))
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
         }.accessibilityIdentifier("document-folder")
     }
 
