@@ -18,65 +18,95 @@ struct FavoriteToolsEditor: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    if selection.isEmpty {
-                        Text(tr("从下方添加工具，两个标签页共用同一份清单。",
-                                "Add tools below. Files and Tools share the same list."))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(selection, id: \.self) { tool in
-                            Label(tool.info.name, systemImage: tool.info.symbol)
-                                .frame(minHeight: 36)
-                                .accessibilityIdentifier("pinned-" + tool.rawValue)
-                        }
-                        .onMove { selection.move(fromOffsets: $0, toOffset: $1) }
-                        .onDelete { selection.remove(atOffsets: $0) }
+            content
+                .navigationTitle(tr("编辑常用工具", "Edit Favorites"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(tr("取消", "Cancel")) { dismiss() }
                     }
-                } header: {
-                    Text(tr("常用工具", "Favorites"))
-                }
-                ForEach(groups) { row in
-                    let available = row.tools.filter { !selection.contains($0) }
-                    if !available.isEmpty {
-                        Section(row.title) {
-                            ForEach(available, id: \.self) { tool in
-                                Button {
-                                    selection.append(tool)
-                                } label: {
-                                    Label {
-                                        Text(tool.info.name).foregroundStyle(.primary)
-                                    } icon: {
-                                        Image(systemName: "plus.circle.fill")
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(tr("添加", "Add") + " " + tool.info.name)
-                                .accessibilityIdentifier("add-pin-" + tool.rawValue)
-                            }
-                        }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(tr("完成", "Done"), action: save)
+                            .accessibilityIdentifier("save-favorites")
                     }
                 }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle(tr("编辑常用工具", "Edit Favorites"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(tr("取消", "Cancel")) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("完成", "Done")) {
-                        stored = Tool.updatedPins(selection, replacing: stored, available: Set(groups.flatMap(\.tools)))
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("save-favorites")
-                }
-            }
         }
         .tint(Color.toolboxTint)
+    }
+
+    private func save() {
+        let supported = Set(groups.flatMap(\.tools))
+        stored = Tool.updatedPins(selection, replacing: stored, available: supported)
+        dismiss()
+    }
+
+    private var content: some View {
+        List {
+            favorites
+            ForEach(groups) { group in
+                suggestions(for: group)
+            }
+        }
+        .environment(\.editMode, .constant(EditMode.active))
+    }
+
+    private var favorites: some View {
+        Section {
+            if selection.isEmpty {
+                Text(tr("从下方添加工具，两个标签页共用同一份清单。",
+                        "Add tools below. Files and Tools share the same list."))
+                    .foregroundStyle(.secondary)
+            } else {
+                pinnedRows
+            }
+        } header: {
+            Text(tr("常用工具", "Favorites"))
+        }
+    }
+
+    private var pinnedRows: some View {
+        ForEach(selection, id: \.self) { tool in
+            Label(tool.info.name, systemImage: tool.info.symbol)
+                .frame(minHeight: 36)
+                .accessibilityIdentifier("pinned-" + tool.rawValue)
+        }
+        .onMove { offsets, destination in
+            selection.move(fromOffsets: offsets, toOffset: destination)
+        }
+        .onDelete { offsets in selection.remove(atOffsets: offsets) }
+    }
+
+    @ViewBuilder
+    private func suggestions(for group: Tool.FileRow) -> some View {
+        let available = group.tools.filter { !selection.contains($0) }
+        if !available.isEmpty {
+            Section {
+                ForEach(available, id: \.self) { tool in
+                    addButton(for: tool)
+                }
+            } header: {
+                Text(group.title)
+            }
+        }
+    }
+
+    private func addButton(for tool: Tool) -> some View {
+        let name = tool.info.name
+        let title = tr("添加", "Add") + " " + name
+        return Button {
+            selection.append(tool)
+        } label: {
+            Label {
+                Text(name).foregroundStyle(.primary)
+            } icon: {
+                Image(systemName: "plus.circle.fill")
+            }
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(title))
+        .accessibilityIdentifier("add-pin-" + tool.rawValue)
     }
 }
 
