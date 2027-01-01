@@ -160,6 +160,7 @@ struct GridReview: View {
                 }
                 .pickerStyle(.menu)
                 GlassTabs("输出格式", selection: $format, options: TableOutput.allCases, title: { $0.shortTitle })
+                    .accessibilityValue(format.shortTitle)
             }.padding(.horizontal)
             if let source, editing == nil {
                 GeometryReader { geo in

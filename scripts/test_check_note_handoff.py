@@ -97,6 +97,28 @@ class HandoffTests(unittest.TestCase):
         self.add_60_cases()
         self.bodies.update(dict.fromkeys(ALTERNATIVES, ""))
 
+    def test_only_the_planned_picker_can_reopen_before_the_first_selection(self):
+        self.add_strict_cases()
+        for name, screen in ((CANCEL, "Notes-Reopen"), (REOPEN, "ConfirmedNotes-Reopen"),
+                             ("PDFThroughFilesAfterCancellingOpen", "PDF-Reopen")):
+            filename = audit["DIRECT_60"][name]
+            reopened = shot("Reopened", filename, screen)
+            base = self.bodies[name]
+            # The real helper captures Reopened after returning to Files,
+            # just before the common Picker screenshot and first selection.
+            before = base.rindex("\n", 0, base.index("-Picker'")) + 1
+            self.assertLess(base.index("reason=cancel"), before)
+            ordinary = base[:before] + reopened + "\n" + base[before:]
+            for version in ("61", "strict"):
+                with self.subTest(name=name, version=version):
+                    self.report(self.log().replace(base, ordinary), True, version)
+                    for invalid in (reopened + "\n" + base, base + "\n" + reopened,
+                                    ordinary.replace(reopened, reopened + "\n" + reopened),
+                                    ordinary.replace(reopened, shot("Reopened", filename, "Other")),
+                                    ordinary.replace("reason=cancel", "reason=cold"),
+                                    ordinary.replace("BeforeCancel", "ColdStart")):
+                        self.report(self.log().replace(base, invalid), False, version)
+
     def test_45_to_47_keep_the_original_confirmed_transfer_modes(self):
         notes = [(name, filename) for name, filename in audit["DIRECT"].items() if name.startswith("Notes")]
         for version, first, alternate in [("45", "open", "copy"), ("46", "copy", "open"), ("47", "copy", "copy")]:

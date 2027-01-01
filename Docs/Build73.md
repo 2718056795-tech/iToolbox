@@ -38,3 +38,26 @@
 运行 `swift test` 和 `python3 -B -m unittest discover -s scripts -p 'test_*.py'`。有 LibreOffice 时运行 `bash scripts/check-word.sh`、`CHECK_WORKBOOK_CALC=1 bash scripts/check-workbook.sh`，用合成样张检验编辑、分页及重印。
 
 macOS 使用现有开发工作流构建两个未签名的 arm64 IPA，并通过 `scripts/verify-ipa.py` 检查版本及扩展。兼容版排除扩展，独立版需要相应签名。模拟器、真机和 LiveContainer 结果分开记录。相机、NFC、蓝牙、真实充电、锁屏和系统文件提供方需要实机复核。
+
+## 第 73 版首次构建与复查
+
+[应用代码 5c1a882](https://github.com/2718056795-tech/iToolbox/tree/5c1a882d31fd5311160ead265f2258de662ac19d) 的[打包任务](https://github.com/2718056795-tech/iToolbox/actions/runs/53064640264)使用 Xcode 26.3，通过 macOS 核心测试 870 项、双包检查与无线 U 盘本机回环验证。两个文件均从 GitHub 直链回读，字节与构建产物相同。
+
+| 未签名测试包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [兼容版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/d067a2f26c5c66ece41c5daf31ebb8caa7a3df2d/Downloads/iToolbox-compatible.ipa) | 11,275,302 | `204752c67924d5d7a4daa121180c33a41f21e36248c7624fa1d65b4520cf6cc1` |
+| [独立版](https://raw.githubusercontent.com/2718056795-tech/iToolbox/d067a2f26c5c66ece41c5daf31ebb8caa7a3df2d/Downloads/iToolbox-standalone.ipa) | 11,513,028 | `7c3517f30a6b845584b92f15e7240137ba39531e8be477329619d3bfa70534fa` |
+
+以下保留首轮模拟器证据，后续复测和真机结果分开看。
+
+- [文件导入](https://github.com/2718056795-tech/iToolbox/actions/runs/53064646272/job/164317620528) 的 23 个文件用例通过 19 个。两次 TXT 均收到文件且已显示中文正文，但缺少明确点按「打开」这一步。轻点模式有一次选 PDF 后系统仍在原目录，未收到文件地址。另一次取消后重开，测试在发出文件触摸前退出。默认确认方式下的 PDF、DOCX 和按文件夹筛选均已成功。若点按后停在系统选择器，可取消后用「按文件夹筛选」。
+- [收藏跳转](https://github.com/2718056795-tech/iToolbox/actions/runs/53064646272/job/164317620061) 已进入 Word 编辑页，但关闭后再选旧版 PDF 收藏未检测到目标栏。复查时应区分系统菜单是否关闭、PDF 标题是否存在和 Word 工具行是否出现。
+- [布局检查](https://github.com/2718056795-tech/iToolbox/actions/runs/53064646272/job/164326116989) 通过 16 项。首轮[文档专项](https://github.com/2718056795-tech/iToolbox/actions/runs/53064646223)遇到测试闭包类型错误，未执行。合成 PDF 替换测试改为显式捕获写入错误，并逐字节检查替换结果。
+- 导入检查会保留失败记录。按用例要求在第一次选择前取消并重开，只在顺序、来源和次数都一致时计作计划内操作。冷启动恢复、再次选取、确认次数不符均单独统计。
+- [文档界面](https://github.com/2718056795-tech/iToolbox/actions/runs/53064646272/job/164317620322) 36 项通过 33 项，其中工坊 14 项和筛选导入 12 项均通过。旋转后导出已生成 PNG 和 JPG，测试在点长图之前超时。大字号下，测试在向上滚动找表格入口前超时。核对表格页截图显示 XLSX，系统无障碍快照只读到重复的标题，当前值为空。
+
+## 第 74 版复核项
+
+应用只为「工作流 → 表格核对与导出 → 核对表格」的格式选择器增加当前值。大字号模式下，检查收起时的 XLSX、切换后的 CSV 和编辑后返回的 CSV。重复的标题或仅凭数值转换开关消失都不能作为格式正确的证据。VoiceOver 朗读需要实机核对。
+
+复查使用相同的合成文件。首次选择、系统「打开」、编辑器正文和取消后重选各自取证。PDF 格式选择从同一份界面快照核对三个选项，要求控件位置稳定后只点一次。保留首次失败，按测试组分别记录结果。

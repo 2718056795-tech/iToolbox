@@ -59,16 +59,41 @@ extension XCTestCase {
                               name: String = "iToolbox-PDF", file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let formats = ["PNG", "JPG", "长图"]
         let segment = picker.buttons[title].firstMatch
-        guard let target = settledPoint(segment, in: app, until: deadline, file: file, line: line) else { return false }
-        let point = target.screenPoint
-        guard previous != title, let before = try? picker.snapshot(), ContinuousClock.now < deadline,
-              before.hasSelectedFormat(previous, among: formats), before.frame.contains(point),
-              let button = before.formatDescendants.first(where: { $0.elementType == .button && $0.formatTitle == title }),
-              button.isEnabled, button.frame.insetBy(dx: 2, dy: 2).contains(point),
-              segment.exists, segment.isEnabled, segment.isHittable, segment.frame.insetBy(dx: 2, dy: 2).contains(point),
-              point.y > app.navigationBars.firstMatch.frame.maxY, ContinuousClock.now < deadline else {
+        // Reading each segment property separately can consume the entire
+        // gesture budget on a busy simulator. Check the three options and
+        // their geometry together in two independent, matching snapshots.
+        var prior = CGRect.null
+        let stable: CGRect? = observeUI(until: deadline) {
+            guard previous != title, let before = try? picker.snapshot(),
+                  before.hasSelectedFormat(previous, among: formats),
+                  let button = before.formatDescendants.first(where: {
+                      $0.elementType == .button && $0.formatTitle == title
+                  }), button.isEnabled, button.frame.width > 4, button.frame.height > 4,
+                  before.frame.contains(CGPoint(x: button.frame.midX, y: button.frame.midY)) else {
+                prior = .null
+                return nil
+            }
+            defer { prior = button.frame }
+            return prior == button.frame && segment.isHittable ? button.frame : nil
+        }
+        let screen = app.frame
+        guard let stable, screen.contains(stable), stable.midY > app.navigationBars.firstMatch.frame.maxY,
+              ContinuousClock.now < deadline else {
             failInteraction(in: app, name: "\(name)-FormatBefore-\(title)",
-                            reason: "时限内应仅选中 \(previous)，且 \(title) 中心可点按。未发送点击，目标 \(point)",
+                            reason: "时限内应仅选中 \(previous)，且 \(title) 中心可点按。未发送点击，末次区域 \(prior)",
+                            file: file, line: line)
+            return false
+        }
+        let target = app.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: stable.midX - screen.minX, dy: stable.midY - screen.minY))
+        let point = target.screenPoint
+        guard stable.insetBy(dx: 2, dy: 2).contains(point), let verified = try? picker.snapshot(),
+              verified.hasSelectedFormat(previous, among: formats),
+              verified.formatDescendants.contains(where: {
+                  $0.elementType == .button && $0.formatTitle == title && $0.isEnabled && $0.frame == stable
+              }), ContinuousClock.now < deadline else {
+            failInteraction(in: app, name: "\(name)-FormatMoved-\(title)",
+                            reason: "点按前 \(title) 的位置或选中状态发生变化，或已超时。未发送点击，目标 \(point)",
                             file: file, line: line)
             return false
         }

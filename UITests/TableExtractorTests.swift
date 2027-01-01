@@ -105,8 +105,10 @@ final class TableExtractorTests: XCTestCase {
             let value = menu.value as? String
             if menu.value != nil && value == nil { return false }
             if let value, !value.isEmpty, value != format { return false }
-            if menu.label == "输出格式" { return value == format }
-            return menu.label == format || ["", " ", ", ", "，", ": ", "："].contains {
+            // iOS can combine the Picker title and its accessibility label.
+            // A repeated generic title alone never proves the active format.
+            if menu.label == "输出格式" || menu.label == "输出格式、输出格式" { return value == format }
+            return menu.label == format || ["", " ", ", ", "，", "、", ": ", "："].contains {
                 menu.label == "输出格式" + $0 + format
             }
         }
@@ -128,9 +130,9 @@ final class TableExtractorTests: XCTestCase {
         func layout(_ sample: ReviewControls?) -> [CGRect]? {
             guard ContinuousClock.now < deadline else { return nil }
             if !tabs {
-                guard csv.exists, csv.isHittable, csv.isEnabled else { return nil }
-                let button = csv.frame
-                return !button.isEmpty && app.frame.contains(button) ? [button] : nil
+                guard let row = try? csv.snapshot(), row.isEnabled, csv.isHittable else { return nil }
+                let button = row.frame
+                return !button.isEmpty && initial.screen.contains(button) ? [button] : nil
             }
             guard let state = sample, state.shows("XLSX"), let picker = state.picker,
                   let navigation = state.bar?.frame, let cell = state.field?.frame,
@@ -245,12 +247,10 @@ final class TableExtractorTests: XCTestCase {
         if !tabs {
             let menus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '输出格式' OR label == 'XLSX'"))
             let menu = menus.firstMatch
-            let alreadyCSV = app.buttons.matching(NSPredicate(
-                format: "label BEGINSWITH '输出格式' AND (value == 'CSV' OR label CONTAINS 'CSV')")).firstMatch
             let openDeadline = deadline - .seconds(8)
             guard let original = initial.menu, !menuItem(in: app, identifier: "CSV", label: "CSV").exists,
-                  !alreadyCSV.exists, menus.count == 1, menu.isEnabled, menu.isHittable,
-                  menu.frame == original.frame, ContinuousClock.now < openDeadline else {
+                  menus.count == 1, let check = ReviewControls(app), check.shows("XLSX"),
+                  check.menu?.frame == original.frame, menu.isHittable, ContinuousClock.now < openDeadline else {
                 return failInteraction(in: app, name: "iToolbox-Table-ReviewMenuUnavailable",
                                        reason: "输出格式菜单无法唯一定位、CSV 已出现或定位预算不足，未发送点击")
             }
@@ -384,6 +384,13 @@ final class TableExtractorTests: XCTestCase {
         XCTAssertTrue(files.waitForExistence(timeout: 15))
         files.tap()
         let tool = controls["tool-提取表格"].firstMatch
+        if largeText {
+            // At accessibility sizes the table row begins under the floating
+            // tab bar. Scroll the real list before looking for a lazy row.
+            let anchor = controls["tool-PDF 工具"].firstMatch
+            XCTAssertTrue(anchor.waitForExistence(timeout: 12) && anchor.isHittable)
+            app.swipeUp(velocity: .slow)
+        }
         revealDocumentItem(tool, in: app)
         tool.tap()
         let outcome = controls.matching(NSPredicate(format:

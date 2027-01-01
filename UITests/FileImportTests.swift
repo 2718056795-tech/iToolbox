@@ -260,11 +260,17 @@ final class FileImportTests: XCTestCase {
             XCTAssertEqual(importer.value as? String, "图片")
         }
         let error = element("import-error")
-        let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH[c] %@", filename)).firstMatch
+        // Files may hide the extension or append a comma and type to the label.
+        let suffixes = ["01-Pages": "pdf", "02-Scan": "pdf", "03-Word": "docx", "04-Windows": "txt",
+                        "05-Zemax": "zmx", "06-CodeV": "seq", "07-Transparent": "png"]
+        guard let suffix = suffixes[filename] else { return fail("未知样本，未选择任何文件") }
+        let stem = NSRegularExpression.escapedPattern(for: filename)
+        let labelPattern = "^" + stem + #"(?:\."# + suffix + #")?(?:,.*)?$"#
+        let file = app.cells.matching(NSPredicate(format: "label MATCHES[c] %@", labelPattern)).firstMatch
         let kit = NSPredicate(format: "label BEGINSWITH[c] %@", "ImportCheck")
         let currentFolder = app.navigationBars.descendants(matching: .any).matching(kit).firstMatch
         // Match only the system picker's navigation control, never an app action.
-        let open = app.navigationBars.buttons.matching(NSPredicate(
+        let open = app.navigationBars.containing(kit).buttons.matching(NSPredicate(
             format: "label MATCHES[c] %@", #"^(打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)(\s*[（(]?[0-9]+.*)?$"#))
             .firstMatch
 
@@ -406,45 +412,55 @@ final class FileImportTests: XCTestCase {
                 !a.isNull && !b.isNull && abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1
                     && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
             }
+            // One AX read per sample. Never combine a stale enabled flag with a newer frame.
+            func candidate() -> CGRect? {
+                guard let cell = try? item.snapshot(), cell.isEnabled, !cell.isSelected,
+                      cell.frame.width > 1, cell.frame.height > 1 else { return nil }
+                return cell.frame
+            }
             let settled: CGRect? = observeUI(until: deadline) {
-                guard item.exists, item.isEnabled else {
+                guard let current = candidate() else {
                     stableSamples = 0
                     previous = .null
                     return nil
                 }
-                let current = item.frame
-                let stable = unchanged(current, previous) && current.width > 1 && current.height > 1
+                let stable = unchanged(current, previous)
                 stableSamples = stable ? stableSamples + 1 : 0
                 previous = current
                 return stableSamples == 2 ? current : nil
             }
-            guard let settled, currentFolder.exists, item.exists, item.isEnabled,
-                  !app.alerts.firstMatch.exists, !error.exists, !result.exists,
-                  ContinuousClock.now < deadline else { return false }
-            let frame = item.frame
+            guard let settled, currentFolder.exists, !app.alerts.firstMatch.exists,
+                  !error.exists, !result.exists, ContinuousClock.now < deadline,
+                  let frame = candidate(), ContinuousClock.now < deadline else { return false }
             let viewport = app.frame
             guard unchanged(frame, settled), viewport.intersects(frame), ContinuousClock.now < deadline else { return false }
             let listRow = frame.width > 2 * frame.height
-            let point = listRow ? CGVector(dx: 0.36, dy: 0.50) : CGVector(dx: 0.50, dy: 0.28)
+            // Aim at the selection circle on the multi-select thumbnail.
+            // The single-tap picker has no circle. Use the thumbnail itself.
+            let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
+                : CGVector(dx: 0.50, dy: directNoteTap ? 0.28 : 0.34)
             let target = CGPoint(x: frame.minX + frame.width * point.dx, y: frame.minY + frame.height * point.dy)
             guard frame.contains(target), viewport.contains(target) else { return false }
             let coordinate = app.coordinate(withNormalizedOffset: .zero).withOffset(
                 CGVector(dx: target.x - viewport.minX, dy: target.y - viewport.minY))
             if directNoteTap {
-                // Resolve one tap against the actual Files cell when possible.
-                // An invalid remote activation point needs the stable screen
-                // coordinate instead. Choose before touching, never tap twice.
+                // Check the actual remote cell when possible, then use its
+                // verified location on the application. Resolving a remote
+                // cell again during touch synthesis can trigger fresh AX
+                // queries between finger-down and finger-up.
                 let hittable = item.isHittable
                 let touch = hittable ? item.coordinate(withNormalizedOffset: point) : coordinate
                 let resolved = touch.screenPoint
+                let screen = coordinate.screenPoint
                 print("Files direct target: hittable=\(hittable), resolved=\(resolved), expected=\(target)")
                 guard abs(resolved.x - target.x) < 1, abs(resolved.y - target.y) < 1,
-                      currentFolder.exists, item.exists, item.isEnabled, !item.isSelected,
-                      unchanged(item.frame, frame) else { return false }
+                      abs(screen.x - target.x) < 1, abs(screen.y - target.y) < 1,
+                      currentFolder.exists, let latest = candidate(),
+                      unchanged(latest, frame) else { return false }
                 guard ContinuousClock.now < deadline else { return false }
-                touch.tap()
+                coordinate.tap()
                 selections += 1
-                print("Files \(listRow ? "list" : "grid") tap \(resolved)")
+                print("Files \(listRow ? "list" : "grid") tap \(screen)")
                 return true
             }
             guard ContinuousClock.now < deadline else { return false }
@@ -657,22 +673,30 @@ final class FileImportTests: XCTestCase {
             selections += 1
         }
         let singleSelection = optics || singleNote
-        var extraConfirmations = 0
+        var confirmations = 0
         do {
             // A one-tap transfer may already have replaced Files with the
             // editor. Do not mistake the editor's Done button for Open.
             let timeout: TimeInterval = singleSelection ? 3 : 20
             let deadline = ContinuousClock.now + .seconds(timeout)
             if ready(open, timeout: timeout), currentFolder.exists, file.exists {
+                if singleNote { return fail("轻点即打开出现了系统确认步骤，未补点") }
                 capture("Selected")
                 guard ContinuousClock.now < deadline, currentFolder.exists, file.exists,
                       open.exists, open.isEnabled, open.isHittable,
                       ContinuousClock.now < deadline else {
                     return fail("确认打开前已超时或系统选择器发生变化，未发送点击")
                 }
-                if singleNote { extraConfirmations += 1 }
                 open.tap()
+                confirmations += 1
             } else if confirmedNote || (tapNote && cancelBeforeSelection) {
+                if result.exists && !currentFolder.exists {
+                    // Separate content delivery from confirmation. An early
+                    // return must not be credited as an explicit Open.
+                    verifyDocument()
+                    capture("ReturnedWithoutOpen")
+                    return fail("点选后已出现编辑器，但未执行系统「打开」，确认流程未通过")
+                }
                 return fail("确认模式和取消后重选必须能在第一次选取时点一次系统「打开」")
             } else if !singleSelection {
                 // A thumbnail tap can close Files and finish the import before
@@ -689,8 +713,9 @@ final class FileImportTests: XCTestCase {
             capture("WaitingForReturn")
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if notesSelection {
-                let shown = file.exists && visible(file, timeout: 1)
-                let selected = file.exists && file.isSelected
+                let cell = try? file.snapshot()
+                let shown = cell.map { app.frame.intersects($0.frame) } ?? false
+                let selected = cell?.isSelected ?? false
                 let confirm = open.exists && open.isEnabled
                 print("Files after single tap: directory=\(currentFolder.exists), file=\(shown), selected=\(selected), confirm=\(confirm), alert=\(app.alerts.firstMatch.exists), importer=\(importer.exists && importer.isHittable)")
                 if importer.exists, importer.isHittable, element("notes-confirm-open").exists { capture("RetryHint") }
@@ -699,6 +724,7 @@ final class FileImportTests: XCTestCase {
             }
             return fail("首次选取 \(filename) 后未在 25 秒内收到导入结果，不重选或再次确认")
         }
+        let extraConfirmations = max(0, confirmations - (singleNote ? 0 : 1))
         print("Synthetic Files result: selections=\(selections) extraConfirmations=\(extraConfirmations)")
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
         if notesSelection {
@@ -729,7 +755,7 @@ final class FileImportTests: XCTestCase {
         if singleNote {
             XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
         } else if confirmedNote || tapNote {
-            XCTAssertEqual(extraConfirmations, 0, "笔记打开后不应需要再次确认")
+            XCTAssertEqual(confirmations, 1, "确认模式和取消后重选应恰好点一次系统「打开」")
         }
         if noteEntry == .confirmOnce {
             tap(app.buttons["新建"].firstMatch)

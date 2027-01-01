@@ -236,11 +236,17 @@ final class PDFSelectionImageTests: XCTestCase {
         XCTAssertThrowsError(try PDFImageExport.run([first, second, third], format: .long, in: output,
                                                    progress: progress, splitLong: true) { index, _, _ in
             guard index == 0 else { return }
-            XCTAssertNoThrow(try double.write(to: second, options: .atomic))
-            XCTAssertNoThrow(try single.write(to: third, options: .atomic))
+            do {
+                try double.write(to: second, options: .atomic)
+                try single.write(to: third, options: .atomic)
+            } catch {
+                XCTFail("Could not swap the two synthetic PDFs: \(error)")
+            }
         }) {
             XCTAssertEqual(($0 as? PDFImageExport.FileFailure)?.index, 1)
         }
+        XCTAssertEqual(try Data(contentsOf: second), double)
+        XCTAssertEqual(try Data(contentsOf: third), single)
         XCTAssertEqual(progress.completedUnitCount, 1)
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
     }

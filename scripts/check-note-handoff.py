@@ -184,7 +184,15 @@ def audit_direct(name, body, flow, version):
                       and any(s[1] == "BeforeCancel" and s.start() < attempts[0].start() for s in stages))
     if planned and not planned_cancel:
         problems.append("planned-cancel")
-    if ("ColdStart" in markers or "Reopened" in markers or len(presents) > 1 + planned or
+    # reopenPicker records a screenshot after *every* presentation. A planned
+    # cancellation has its own named screenshot, between Cancel and the first
+    # selection. Anything else (including a duplicate) is still a recovery.
+    reopened = [s for s in stages if s[1] == "Reopened"]
+    screen = "ConfirmedNotes" if confirmed else "Notes" if name.startswith("Notes") else "PDF"
+    planned_shot = (planned_cancel and len(reopened) == 1 and markers.count("BeforeCancel") == 1
+                    and attempts[0].end() < reopened[0].start() < selections[0].start()
+                    and reopened[0][0] == f"iToolbox-Files-{screen}-Reopen-{direct[name]}-Reopened")
+    if ("ColdStart" in markers or (reopened and not planned_shot) or len(presents) > 1 + planned or
             (attempts and not planned_cancel) or
             sum(e in ("present-copy", "present-open") for e in flow) > 1 + planned or
             flow.count("cancel") > planned):
