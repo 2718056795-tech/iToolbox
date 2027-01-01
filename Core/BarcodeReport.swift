@@ -13,14 +13,16 @@ struct BarcodeReport: Sendable {
             if let text, !text.isEmpty, !text.utf8.contains(0) {
                 payload = text
                 binary = false
-            } else if let data = data ?? text.map({ Data($0.utf8) }), !data.isEmpty {
-                payload = data.base64EncodedString()
-                binary = true
             } else {
-                return nil
+                // An empty data field must not hide nonempty text containing NUL.
+                let bytes = data?.isEmpty == false ? data : text.map { Data($0.utf8) }
+                guard let bytes, !bytes.isEmpty else { return nil }
+                payload = bytes.base64EncodedString()
+                binary = true
             }
         }
         var label: String { binary ? format + " · Base64" : format }
+        var isDigitsOnly: Bool { !binary && payload.utf8.allSatisfy { (48...57).contains($0) } }
     }
 
     struct Sheet: Sendable {

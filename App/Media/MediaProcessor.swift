@@ -4,7 +4,8 @@ import ImageIO
 enum MediaProcessor {
     static func run(_ job: MediaJob, _ inputs: [MediaFile], _ limit: Int64?,
                     _ name: String, _ folder: URL, background: SubjectBackground = .clear,
-                    clip: VideoGIF? = nil, progress: Progress? = nil, pdfFormat: DocumentTool = .png) async throws -> [URL] {
+                    clip: VideoGIF? = nil, progress: Progress? = nil, pdfFormat: DocumentTool = .png,
+                    splitLong: Bool = false) async throws -> [URL] {
         guard let input = inputs.first else { throw MediaFailure("请选择原件。") }
         try Task.checkCancellation()
         let source = input.url
@@ -53,7 +54,7 @@ enum MediaProcessor {
             return [url]
         case .fromPDF:
             return try PDFImageExport.run(inputs.map(\.url), format: pdfFormat, in: folder,
-                                          progress: progress ?? Progress(totalUnitCount: 1))
+                                          progress: progress ?? Progress(totalUnitCount: 1), splitLong: splitLong)
         case .rename:
             guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else {
                 throw MediaFailure("请输入有效的文件名前缀。")

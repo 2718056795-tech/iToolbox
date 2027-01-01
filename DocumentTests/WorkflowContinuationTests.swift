@@ -1,10 +1,22 @@
 import PDFKit
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import iToolbox
 
 final class WorkflowContinuationTests: XCTestCase {
+    // Deterministic cancellation after the first stage has been verified.
+    private final class CancelAtSecondStage: Progress, @unchecked Sendable {
+        private var stages = 0
+        override func addChild(_ child: Progress, withPendingUnitCount units: Int64) {
+            super.addChild(child, withPendingUnitCount: units)
+            stages += 1
+            if stages == 2 { cancel() }
+        }
+    }
+    private var cancelAtSecondStage: Progress { CancelAtSecondStage(parent: nil, userInfo: nil) }
+
     private var root: URL!
     override func setUpWithError() throws { root = try DocumentDisk.job() }
     override func tearDownWithError() throws { if let root { DocumentDisk.clean(root) } }
@@ -127,7 +139,7 @@ final class WorkflowContinuationTests: XCTestCase {
     }
 
     func testInvalidParametersAreExplainedBeforeSavingOrRetrying() {
-        for tool in [DocumentTool.redact, .runningTitle, .watermark, .compress, .rename] {
+        for tool in [DocumentTool.redact, .runningTitle, .watermark, .compress, .rename, .sign] {
             let step = DocumentStep(tool: tool)
             XCTAssertNotNil(step.recipeIssue, tool.rawValue)
             XCTAssertNotNil(Recipe(name: "Test", steps: [step]).failure)
@@ -137,7 +149,121 @@ final class WorkflowContinuationTests: XCTestCase {
         XCTAssertNil(title.recipeIssue)
         title.layout.header = String(repeating: "A", count: PrintLayout.titleLimit + 1)
         XCTAssertNotNil(title.recipeIssue)
+        var redact = DocumentStep(tool: .redact, text: String(repeating: "X", count: PDFRedaction.lengthLimit + 1))
+        XCTAssertNotNil(redact.recipeIssue)
+        redact.text = ""
+        redact.redactManual = true
+        XCTAssertNil(redact.recipeIssue)
+        redact.redactX = 0.95
+        XCTAssertNotNil(redact.recipeIssue)
         for recipe in Recipe.examples { XCTAssertNil(recipe.failure) }
+    }
+
+    func testReorderingPointsToTheProblemStepAndChecksRealOutputFormats() throws {
+        let convert = DocumentStep(tool: .slides)
+        let merge = DocumentStep(tool: .merge)
+        var recipe = Recipe(name: "Deck", steps: [convert, merge])
+        XCTAssertEqual(recipe.stepProblem?.id, merge.id)
+        XCTAssertTrue(try XCTUnwrap(recipe.failure).contains(convert.tool.name))
+        recipe.steps.swapAt(0, 1)
+        XCTAssertNil(recipe.failure)
+        XCTAssertEqual(DocumentTool.stepGroups.flatMap { $0.tools }.filter { $0 == .slides }.count, 1)
+        XCTAssertEqual(convert.tool.output, UTType(filenameExtension: "pptx") ?? .data)
+        XCTAssertTrue(DocumentTool.zip.acceptsOutput(of: .slides))
+        XCTAssertTrue(DocumentTool.rename.acceptsOutput(of: .slides))
+        XCTAssertFalse(DocumentTool.unzip.acceptsOutput(of: .slides))
+        XCTAssertFalse(DocumentTool.unzip.acceptsOutput(of: .word))
+        XCTAssertTrue(DocumentTool.unzip.acceptsOutput(of: .zip))
+        XCTAssertTrue(DocumentTool.zip.acceptsOutput(of: .unzip))
+        XCTAssertFalse(DocumentTool.pages.acceptsOutput(of: .unzip))
+        for terminal in [DocumentTool.pages, .table, .rename, .store, .cards] {
+            XCTAssertFalse(DocumentTool.zip.acceptsOutput(of: terminal))
+        }
+        let pages = DocumentStep(tool: .pages)
+        recipe.steps = [pages, convert]
+        XCTAssertEqual(recipe.stepProblem?.id, pages.id)
+    }
+
+    func testSignatureCannotFallBackToTextOrReplayInk() async throws {
+        XCTAssertNil(DocumentStep(tool: .ink).recipeIssue)
+        let legacy = try JSONDecoder().decode(DocumentStep.self, from: Data(#"{"tool":"sign","text":"fallback"}"#.utf8))
+        var embedded = legacy
+        embedded.ink = Data([1, 2])
+        for step in [legacy, embedded] {
+            let recipe = Recipe(name: "Legacy", steps: [step])
+            do {
+                _ = try await recipe.run([root.appending(path: "input.pdf")], folder: root, progress: progress)
+                XCTFail("Signing must require separate confirmation")
+            } catch let issue as DocumentIssue {
+                XCTAssertEqual(issue.localizedDescription, recipe.failure)
+            }
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    func testSlidesThenRenameKeepsTheVerifiedDeckAndNotice() async throws {
+        let source = root.appending(path: "input.pdf")
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 160, height: 120)).pdfData { context in
+            context.beginPage()
+            context.cgContext.fill(CGRect(x: 8, y: 9, width: 40, height: 60))
+        }
+        try data.write(to: source)
+        let recipe = Recipe(name: "Slides", steps: [.init(tool: .slides), .init(tool: .rename, text: "Deck")])
+        let output = try await recipe.run([source], folder: root, progress: progress)
+        XCTAssertEqual(output.files.map(\.pathExtension), ["pptx"])
+        XCTAssertNotNil(output.notice)
+        try PDFSlideExport.verify(XCTUnwrap(output.files.first), pages: 1, progress: progress)
+        XCTAssertEqual(try Data(contentsOf: source), data)
+    }
+
+    func testStandaloneRenameRejectsAMissingMemberBeforePreview() async throws {
+        let source = root.appending(path: "first.txt")
+        let bytes = Data("keep".utf8)
+        try bytes.write(to: source)
+        let recipe = Recipe(name: "Batch", steps: [.init(tool: .rename, text: "Copy")])
+        do {
+            _ = try await recipe.run([source, root.appending(path: "gone.txt")], folder: root, progress: progress)
+            XCTFail("The entire selection must be readable")
+        } catch let issue as DocumentIssue {
+            XCTAssertTrue(issue.localizedDescription.contains("2"))
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["first.txt"])
+    }
+
+    func testWrongInputFormatReturnsToSelectionWithoutADeadEndRetry() async throws {
+        let step = DocumentStep(tool: .merge)
+        let recipe = Recipe(name: "Merge", steps: [step])
+        let inputs = [root.appending(path: "a.pdf"), root.appending(path: "b.txt")]
+        do {
+            _ = try await recipe.run(inputs, folder: root, progress: progress)
+            XCTFail("Format mismatch cannot be fixed by retrying the same files")
+        } catch let issue as DocumentIssue {
+            XCTAssertTrue(issue.localizedDescription.contains(step.tool.name))
+            XCTAssertTrue(issue.localizedDescription.contains("2"))
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    func testCancelledSecondRunPreservesFirstPreviewAndAllowsAnotherRun() async throws {
+        let source = root.appending(path: "keep.txt")
+        let original = Data("content".utf8)
+        try original.write(to: source)
+        let recipe = Recipe(name: "Round trip", steps: [.init(tool: .zip), .init(tool: .unzip)])
+        let folder = try DocumentDisk.directory(root.appending(path: "runs"))
+        let first = try await recipe.run([source], folder: folder, progress: progress)
+        let file = try XCTUnwrap(first.files.first)
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        let stop = cancelAtSecondStage
+        do {
+            _ = try await recipe.run([source], folder: folder, progress: stop)
+            XCTFail("Cancelled second run produced a preview")
+        } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), before)
+        let next = try await recipe.run([source], folder: folder, progress: progress)
+        let nextFile = try XCTUnwrap(next.files.first)
+        XCTAssertNotEqual(file, nextFile)
+        for url in [source, file, nextFile] { XCTAssertEqual(try Data(contentsOf: url), original) }
     }
 
     func testRetryStartsAtFailedStepKeepsPrefixAndRunsRemainder() async throws {
@@ -165,12 +291,23 @@ final class WorkflowContinuationTests: XCTestCase {
             let checkpoint = try Data(contentsOf: result)
             var corrected = retry.step
             corrected.layout.page = 1
+            do {
+                _ = try await retry.resume(corrected, folder: stage, progress: cancelAtSecondStage)
+                XCTFail("A cancelled retry must discard its new stages")
+            } catch is CancellationError {}
+            let retained = retry.afterCancelledRetry(corrected)
+            XCTAssertEqual(retained.step.layout.page, 1)
+            XCTAssertEqual(retained.inputs, retry.inputs)
+            XCTAssertEqual(retry.step.layout.page, 23)
+            XCTAssertEqual(retry.afterCancelledRetry(.init(tool: .compress)).step.id, blank.id)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stage.path).count, 1)
+            XCTAssertEqual(try Data(contentsOf: result), checkpoint)
             let again = try DocumentDisk.directory(root.appending(path: "retry"))
             // The completed composer must not depend on the original path anymore.
             let moved = root.appending(path: "moved.png")
             try FileManager.default.moveItem(at: source, to: moved)
             let tracker = progress
-            let product = try await retry.resume(corrected, folder: again, progress: tracker)
+            let product = try await retained.resume(retained.step, folder: again, progress: tracker)
             XCTAssertEqual(product.files.count, 2)
             for file in product.files { try DocumentDisk.verify(file, pages: 1) }
             XCTAssertEqual(try Data(contentsOf: moved), saved)
@@ -191,6 +328,25 @@ final class WorkflowContinuationTests: XCTestCase {
             _ = try await Recipe.examples[0].run([root.appending(path: "a.jpg")], folder: root, progress: cancelled)
             XCTFail("Unexpected success")
         } catch is CancellationError {}
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    func testInvalidCheckpointCannotResumeAtAnUnrelatedStep() async throws {
+        let step = DocumentStep(tool: .split)
+        let recipe = Recipe(name: "Retry", steps: [step])
+        let source = root.appending(path: "source.pdf")
+        var wrongTool = step
+        wrongTool.tool = .merge
+        let attempts = [(-1, step), (1, step), (0, wrongTool), (0, DocumentStep(tool: .split))]
+        for (index, replacement) in attempts {
+            let retry = Recipe.Interruption(recipe: recipe, index: index, inputs: [source],
+                                            earlierMiss: false, reason: "Invalid")
+            XCTAssertNotNil(retry.errorDescription)
+            do {
+                _ = try await retry.resume(replacement, folder: root, progress: progress)
+                XCTFail("Index, step ID and tool must all match")
+            } catch is DocumentIssue {}
+        }
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 

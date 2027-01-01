@@ -67,6 +67,8 @@ struct ToolsView: View {
 }
 
 private struct FavoritesMenu: View {
+    @AppStorage("document.pinned") private var pins = ""
+    @State private var editing = false
     let favorites: [Tool]
     let identifier: String
     @Binding var shortcut: Tool?
@@ -80,15 +82,19 @@ private struct FavoritesMenu: View {
                 }
                 .accessibilityIdentifier("favorite-" + tool.rawValue)
             }
+            Divider()
+            Button(tr("编辑常用工具", "Edit Favorites"), systemImage: "list.bullet") { editing = true }
+                .accessibilityIdentifier("edit-favorites")
         } label: { Label("常用工具", systemImage: "star.fill") }
         .accessibilityIdentifier(identifier)
+        .sheet(isPresented: $editing) { FavoriteToolsEditor(stored: pins) }
     }
 }
 
 enum Tool: String {
     case scan, cards, copies, flows
     case copySearch, copyDuplicates, copyTags, copyFavorites, copyRecent, copyRename, copyZip, copyUnzip
-    case pdfPages, pdfSplit, pdfCrop, pdfCompress, pdfWord, pdfImages, pdfText, imagesPDF, pdfSearchable
+    case pdfPages, pdfSplit, pdfCrop, pdfCompress, pdfWord, pdfSlides, pdfImages, pdfText, imagesPDF, pdfSearchable
     case pdfNumber, pdfStamp, pdfWatermark, pdfSign, pdfInk, pdfDiff, pdfPrivacy, pdfRedact
     case pdfBlank, pdfTitle, pdfNUp, pdfPaper, pdfMono, pdfParity, readCodes
     case download, drive, pdf, notes, imageText, table, compression, conversion, bluetooth, cad, optics
@@ -149,6 +155,7 @@ enum Tool: String {
         case .pdfDiff: return .init("PDF 差异对比", "原版与新版", "arrow.left.arrow.right")
         case .pdfPrivacy: return .init("PDF 隐私体检", "元数据与批注", "checkmark.shield")
         case .pdfWord: return .init(.word, "DOCX")
+        case .pdfSlides: return .init(.slides, tr("每页一张幻灯片", "One slide per page"))
         case .pdfText: return .init(.extractText, "TXT")
         case .pdfSearchable: return .init(.searchable, "扫描件识字")
         case .pdfSplit: return .init(.split, "每页一个 PDF")
@@ -160,7 +167,7 @@ enum Tool: String {
         case .pdfRedact: return .init(.redact, "遮盖敏感内容")
         case .notes: return .init("笔记与转写", "文档摘要、音视频转文字与字幕", "note.text")
         case .imageText: return .init("批量识字", "识别多张图片，合并为一份笔记", "text.viewfinder")
-        case .table: return .init("提取表格", "PDF、图片转 Excel、CSV 或 Word 表格", "tablecells")
+        case .table: return .init("提取表格", "PDF、图片提取，CSV 与 Excel 互转", "tablecells")
         case .compression:
             return .init("按大小压缩", "设定图片或视频的大小上限", "arrow.down.right.and.arrow.up.left", listTitle: "图片与视频压缩")
         case .conversion: return .init("媒体转换", "抠图、转码、提取音频与实况照片转换", "photo.stack")
@@ -189,7 +196,7 @@ enum Tool: String {
         case .pdfStamp: PDFStampView()
         case .pdfDiff: PDFDiffView()
         case .pdfPrivacy: PDFPrivacyView()
-        case .scan, .cards, .copyRename, .copyZip, .copyUnzip, .pdfSplit, .pdfCrop, .pdfCompress, .pdfWord, .pdfText, .pdfSearchable,
+        case .scan, .cards, .copyRename, .copyZip, .copyUnzip, .pdfSplit, .pdfCrop, .pdfCompress, .pdfWord, .pdfSlides, .pdfText, .pdfSearchable,
              .pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity, .readCodes,
              .pdfWatermark, .pdfSign, .pdfInk, .pdfRedact:
             if let request { Composer(launch: request).environment(DocumentLibrary()) }
@@ -233,7 +240,7 @@ extension Tool {
 
     static let pdfGroups = [
         FileRow("页面与压缩", tools: [.pdfPages, .pdfSplit, .pdfCrop, .pdfCompress]),
-        FileRow("格式转换", tools: [.pdfWord, .pdfImages, .pdfText, .imagesPDF]),
+        FileRow("格式转换", tools: [.pdfWord, .pdfSlides, .pdfImages, .pdfText, .imagesPDF]),
         FileRow("识别与表格", tools: [.pdfSearchable, .table, .readCodes]),
         FileRow("排版与打印", tools: [.pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity]),
         FileRow("标注与签署", tools: [.pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk]),
@@ -293,9 +300,9 @@ extension Tool {
     }
 
     @MainActor static func fileRows(matching query: String) -> [FileRow] {
-        let key = query.filter { !$0.isWhitespace }
+        let key = ToolSearchQuery.key(query)
         guard !key.isEmpty else { return fileRows }
-        if key.lowercased() == "pdf" { return [FileRow("文档处理", tools: [.pdf])] }
+        if key == "pdf" { return [FileRow("文档处理", tools: [.pdf])] }
         if let group = pdfGroups.first(where: { $0.title == key }) { return [group] }
         let local = filter(fileRows, matching: key)
         let cross = filter(toolRows, matching: key, prefix: "工具")
@@ -303,9 +310,9 @@ extension Tool {
     }
 
     @MainActor static func toolRows(matching query: String) -> [FileRow] {
-        let key = query.filter { !$0.isWhitespace }
+        let key = ToolSearchQuery.key(query)
         guard !key.isEmpty else { return toolRows }
-        if key.lowercased() == "pdf" { return [FileRow("文件 · 文档处理", tools: [.pdf])] }
+        if key == "pdf" { return [FileRow("文件 · 文档处理", tools: [.pdf])] }
         if let group = pdfGroups.first(where: { $0.title == key }) { return [group] }
         let local = filter(toolRows, matching: key)
         let cross = filter(fileRows, matching: key, prefix: "文件")
@@ -318,6 +325,7 @@ extension Tool {
 
     static func owner(of action: DocumentTool) -> Tool {
         switch action {
+        case .slides: return .pdf
         case .ocr: return .imageText
         case .barcodes: return .readCodes
         case .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven: return .pdf
@@ -332,7 +340,7 @@ extension Tool {
     }
 
     func matches(_ query: String) -> Bool {
-        !results(for: query.filter { !$0.isWhitespace }).isEmpty
+        !results(for: ToolSearchQuery.key(query)).isEmpty
     }
 
     private func results(for key: String) -> [Tool] {
@@ -342,7 +350,7 @@ extension Tool {
             if !children.isEmpty { return children }
         }
         if self == .pdf {
-            if key.lowercased() == "pdf" { return [.pdf] }
+            if key == "pdf" { return [.pdf] }
             // Actions shared with standalone entries keep one canonical search result.
             let children = Tool.pdfGroups.flatMap(\.tools).filter {
                 $0 != .table && $0 != .readCodes && $0.matchesTerm(key)
@@ -366,11 +374,24 @@ extension Tool {
         case .pdfPaper: aliases = ["打印 PDF", "打印预览", "Print Preview", "缩放页面", "统一纸张", "A4", "AirPrint"]
         case .pdfMono: aliases = ["灰度", "黑白 PDF", "去色", "Grayscale"]
         case .pdfParity: aliases = ["单数页", "双数页", "奇数页", "偶数页"]
-        case .readCodes: aliases = ["条形码", "扫码", "相机扫码", "扫一扫", "条码识别", "二维码识别", "QR code", "Code 128"]
+        case .readCodes:
+            // Conversion queries should resolve directly without taking over a
+            // generic Excel search, which belongs to the table reader.
+            for source in ["qr", "qrcode", "barcode", "条形码", "扫码", "条码", "二维码"] {
+                for event in ["转", "to"] where key == source + event + "excel" || key == source + event + "xlsx" {
+                    return true
+                }
+            }
+            let exports = ["扫码清单", "扫码转 Excel", "条码转 Excel", "二维码转 Excel", "扫码转 XLSX",
+                           "二维码转 XLSX", "条码转 XLSX", "Barcode to Excel", "QR to Excel"]
+            aliases = ["条形码", "扫码", "相机扫码", "扫一扫", "条码识别", "二维码识别", "QR code",
+                       "Code 128", "条码扫描", "扫描二维码", "扫条码", "扫描条码", "相机识别", "Barcode"] +
+                      (key == "excel" || key == "xlsx" ? [] : exports)
         case .pdfCompress: aliases = ["压缩 PDF", "PDF 压缩", "PDF 指定大小压缩"]
-        case .pdfImages: aliases = ["PDF 转 JPEG", "PDF 转照片", "PDF to JPEG", "PDF to images"]
-        case .imagesPDF: aliases = ["图片合成 PDF"]
+        case .pdfImages: aliases = ["PDF 转 JPEG", "PDF 转照片", "PDF to JPEG", "PDF to images", "PDF 转图像"]
+        case .imagesPDF: aliases = ["图片合成 PDF", "照片转 PDF", "图像转 PDF", "JPG 转 PDF", "JPEG 转 PDF", "PNG 转 PDF"]
         case .pdfText: aliases = ["PDF 转 TXT", "PDF to TXT", "提取文字"]
+        case .pdfSlides: aliases = ["PPTX", "PDF 转 PPT", "PDF 转 PowerPoint", "PDF to PPTX", "PDF to PowerPoint", "演示文稿", "幻灯片"]
         case .pdfWord:
             aliases = ["PDF 转 DOCX", "PDF to DOCX", "图文混排", "仅文字", "整页识字", "整页图片",
                        "转换体检", "质量体检", "原样对照"]
@@ -380,14 +401,20 @@ extension Tool {
         case .pdfWatermark: aliases = ["PDF 水印", "用途水印", "防盗印", "防盗水印"]
         case .pdfSign: aliases = ["PDF 签名"]
         case .pdfInk: aliases = ["提取签名"]
-        case .pdfRedact: aliases = ["遮盖隐私", "PDF 涂黑", "PDF 脱敏"]
+        case .pdfRedact: aliases = ["敏感号码", "手机号打码", "银行卡脱敏", "身份证号脱敏", "Redact numbers", "遮盖隐私", "PDF 涂黑", "PDF 脱敏"]
         case .pdfDiff: aliases = ["比对", "合同对比", "PDF diff", "PDF 对比"]
         case .pdfPrivacy: aliases = ["清除元数据", "PDF metadata", "PDF privacy"]
         case .table:
-            aliases = ["表格转 Word", "表格转 CSV", "PDF 转 Excel", "PDF 转 CSV", "图片转 Excel",
-                       "PDF 转表格", "PDF 转 XLSX", "PDF to Excel", "PDF to CSV"]
+            aliases = ["图片转表格", "识别表格", "表格转 Word", "表格转 CSV", "PDF 转 Excel", "PDF 转 CSV", "图片转 Excel",
+                       "PDF 转表格", "PDF 转 XLSX", "PDF to Excel", "PDF to CSV", "Word 表格", "CSV 转 Excel",
+                       "Excel 转 CSV", "TSV 转 Excel", "TSV 转 XLSX", "CSV 转 XLSX", "XLSX 转 CSV", "CSV to Excel", "Excel to CSV"]
         case .imageText: aliases = ["OCR", "图片转文字", "文字识别"]
-        case .notes: aliases = ["文档识字", "转写", "摘要", "字幕"]
+        case .notes:
+            // Keep bare PDF/TXT queries with their existing canonical tool.
+            let conversions = ["TXT 转 PDF", "Markdown 转 PDF", "MD 转 PDF", "笔记转 PDF",
+                               "Text to PDF", "TXT to PDF", "Markdown to PDF"]
+            aliases = ["文档识字", "转写", "摘要", "字幕", "Markdown"] +
+                (key == "pdf" || key == "txt" ? [] : conversions)
         case .flows: aliases = ["自动化", "快捷指令", "Shortcuts", "批处理步骤"]
         case .copies: aliases = ["文件管理", "历史记录", "处理记录"]
         case .copySearch: aliases = ["全文搜索", "全文检索", "正文搜索", "全文查找", "检索文件"]
@@ -395,7 +422,7 @@ extension Tool {
         case .copyTags: aliases = ["文件标签", "标签筛选"]
         case .copyFavorites: aliases = ["文件收藏", "收藏文件", "星标"]
         case .copyRecent: aliases = ["最近打开", "最近使用的文件"]
-        case .copyRename: aliases = ["文件重命名", "批量改名"]
+        case .copyRename: aliases = ["文件重命名", "批量改名", "批量文件名"]
         case .copyZip: aliases = ["创建压缩包", "压缩包", "打包", "ZIP 压缩"]
         case .copyUnzip: aliases = ["解压缩", "解压 ZIP", "解压专家", "7z", "7-Zip", "RAR", "RAR5",
                                     "TAR", "TGZ", "GZ", "GZIP", "BZ2", "XZ", "LZMA", "LZ4"]
@@ -619,7 +646,7 @@ extension Tool {
         #endif
         case .notes, .compression, .copyRename, .pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk:
             return .orange
-        case .cards, .readCodes, .copyUnzip, .pdfWord, .pdfImages, .pdfText, .imagesPDF:
+        case .cards, .readCodes, .copyUnzip, .pdfWord, .pdfSlides, .pdfImages, .pdfText, .imagesPDF:
             return .indigo
         case .pdf, .conversion, .pdfDiff, .pdfPrivacy, .pdfRedact:
             return .red
@@ -645,8 +672,8 @@ struct ToolLink<Label: View>: View {
                     let current = Tool.favorites(pins)
                     let active = current.contains(tool)
                     Button(active ? "移出常用" : "添加到常用", systemImage: active ? "star.slash" : "star") {
-                        pins = (active ? current.filter { $0 != tool } : current + [tool])
-                            .map(\.rawValue).joined(separator: ",")
+                        let edited = active ? current.filter { $0 != tool } : current + [tool]
+                        pins = Tool.updatedPins(edited, replacing: pins, available: Set(Tool.favoriteGroups.flatMap(\.tools)))
                     }
                 }
             }

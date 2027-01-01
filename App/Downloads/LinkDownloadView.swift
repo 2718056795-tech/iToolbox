@@ -76,7 +76,9 @@ struct LinkDownloadView: View {
         .sheet(item: $preview) { selected in
             DownloadPreview(session: session, initial: selected.id)
         }
-        .sheet(item: $session.export) { MediaShare(files: $0.urls) }
+        .sheet(item: $session.export) { batch in
+            MediaShare(files: batch.urls, retaining: batch.files.map { $0.folder as AnyObject })
+        }
         .navigationDestination(item: $session.destination) { $0.view }
         .alert("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
                isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),

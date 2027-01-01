@@ -9,6 +9,7 @@ struct ImportRoute: Identifiable {
     // only the transfer mode and read outcome, never the picked URL or access.
     @MainActor final class History {
         var transfer = PickerTransfer()
+        var onDocumentStart: (() -> Void)?
     }
 
     let id = UUID()
@@ -61,6 +62,7 @@ struct ImportPicker: UIViewControllerRepresentable {
     let route: ImportRoute?
     let format: ImportFormat
     let multiple: Bool
+    private let isCurrent: () -> Bool
     private let finish: (PickerChoice) -> Void
 
     fileprivate init(route current: Binding<ImportRoute?>, format: ImportFormat, multiple: Bool,
@@ -69,10 +71,12 @@ struct ImportPicker: UIViewControllerRepresentable {
         route = request
         self.format = format
         self.multiple = multiple
+        let isCurrent = { request != nil && current.wrappedValue?.id == request?.id }
+        self.isCurrent = isCurrent
         self.finish = { choice in
             // SwiftUI may not yet have updated Host, or a folder transition
             // may have deferred this completion past a second request.
-            guard let request, current.wrappedValue?.id == request.id else {
+            guard isCurrent() else {
                 ImportTrace.mark("stale-delivery")
                 return
             }
@@ -138,15 +142,19 @@ struct ImportPicker: UIViewControllerRepresentable {
             // Files can be displayed out of process with a nil presentingViewController
             // and no local window. Never expire the delegate based on either.
             // A new user tap can replace a request whose service exited silently.
-            guard let id = request.route?.id, configuration?.route?.id != id, handingOffFolder != id else { return }
-            if active != nil { invalidate() }
+            guard let id = request.route?.id, configuration?.route?.id != id, handingOffFolder != id,
+                  request.isCurrent() else { return }
+            if active != nil || handingOffFolder != nil { invalidate() }
             configuration = request
             presentAttempts = 0
-            DispatchQueue.main.async { [weak self] in self?.presentIfReady() }
+            DispatchQueue.main.async { [weak self] in
+                guard self?.configuration?.route?.id == id else { return }
+                self?.presentIfReady()
+            }
         }
 
         private func retryPresent() {
-            guard configuration != nil, active == nil, presentAttempts < 20 else {
+            guard let id = configuration?.route?.id, active == nil, presentAttempts < 20 else {
                 if configuration != nil, active == nil {
                     finish(.invalid("请等当前窗口关闭后再选择文件。"))
                 }
@@ -154,12 +162,17 @@ struct ImportPicker: UIViewControllerRepresentable {
             }
             presentAttempts += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard self?.configuration?.route?.id == id else { return }
                 self?.presentIfReady()
             }
         }
 
         private func presentIfReady() {
             guard handingOffFolder == nil, let configuration, active == nil, let route = configuration.route else { return }
+            guard configuration.isCurrent() else {
+                invalidate()
+                return
+            }
             guard var presenter = viewIfLoaded?.window?.rootViewController else {
                 retryPresent()
                 return
@@ -190,6 +203,9 @@ struct ImportPicker: UIViewControllerRepresentable {
                 return
             }
             let copy = history.transfer.begin(configuration.format, folder: folder)
+            if configuration.format == .documents && !folder, let notify = history.onDocumentStart {
+                DispatchQueue.main.async { notify() }
+            }
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copy)
             picker.allowsMultipleSelection = configuration.format.showsOpenButton(
                 folder: folder, multiple: configuration.multiple, singleTap: route.singleTap,
@@ -213,6 +229,12 @@ struct ImportPicker: UIViewControllerRepresentable {
         func picked(_ urls: [URL], for id: UUID) {
             guard let configuration, configuration.route?.id == id else {
                 ImportTrace.mark("stale-picked")
+                return
+            }
+            // A newer route can share this history before updateUIViewController
+            // runs. Never open a stale URL or mark the unanswered copy successful.
+            guard configuration.isCurrent() else {
+                finish(.cancelled)
                 return
             }
             ImportTrace.mark("picked")
@@ -242,21 +264,24 @@ struct ImportPicker: UIViewControllerRepresentable {
         }
 
         func cancel(_ id: UUID) {
-            guard configuration?.route?.id == id else { return }
-            history.transfer.finish(receivedURL: false)
-            ImportTrace.mark("cancel")
+            guard let configuration, configuration.route?.id == id else { return }
+            if configuration.isCurrent() {
+                history.transfer.finish(receivedURL: false)
+                ImportTrace.mark("cancel")
+            }
             finish(.cancelled)
         }
 
         func clearPendingRequest() {
-            if configuration != nil { invalidate() }
+            if configuration != nil || handingOffFolder != nil { invalidate() }
         }
 
         func invalidate(dismantling: Bool = false) {
-            if dismantling, active != nil { ImportTrace.mark("host-dismantled") }
+            if dismantling, active != nil || handingOffFolder != nil { ImportTrace.mark("host-dismantled") }
             active?.delegate = nil
             callback = nil
             active = nil
+            handingOffFolder = nil
             configuration = nil
             presentAttempts = 0
         }
@@ -271,10 +296,12 @@ struct ImportPicker: UIViewControllerRepresentable {
             if case .folder = choice, let picker {
                 handingOffFolder = id
                 let show = { [weak self] in
-                    self?.handingOffFolder = nil
+                    guard let self, self.handingOffFolder == id else {
+                        ImportTrace.mark("stale-delivery")
+                        return
+                    }
+                    self.handingOffFolder = nil
                     completion(choice)
-                    // A replacement may already have reached the host during dismissal.
-                    self?.presentIfReady()
                 }
                 if picker.isBeingDismissed, let transition = picker.transitionCoordinator,
                    transition.animate(alongsideTransition: nil, completion: { _ in show() }) {
@@ -305,6 +332,7 @@ struct DocumentImport: ViewModifier {
     private struct Listing: Identifiable {
         let folder: FilteredFolder
         let receive: ([ImportItem]) -> Void
+        let endRequest: (() -> Void)?
         var id: UUID { folder.id }
     }
     @State private var listing: Listing?
@@ -317,12 +345,23 @@ struct DocumentImport: ViewModifier {
         route?.isFolder == true && format.reusesFolder && currentFolder != nil
     }
 
+    // Closing the list (including a swipe) ends an unconsumed Notes
+    // request. Only its own token can be retired, even for a reused grant.
+    private var presentedListing: Binding<Listing?> {
+        guard onCancel != nil else { return $listing }
+        return Binding(get: { listing }, set: { next in
+            let previous = listing
+            listing = next
+            if next == nil { previous?.endRequest?() }
+        })
+    }
+
     var picker: ImportPicker {
         ImportPicker(route: reuseFolder ? .constant(nil) : $route, format: format, multiple: multiple) { choice in
             switch choice {
             case .folder(let folder):
                 if format.reusesFolder { currentFolder = folder }
-                listing = Listing(folder: folder, receive: receive)
+                listing = Listing(folder: folder, receive: receive, endRequest: onCancel)
             case .files(let files):
                 ImportTrace.mark("receive")
                 receive(files)
@@ -339,9 +378,9 @@ struct DocumentImport: ViewModifier {
                 guard let id, id == route?.id, reuseFolder, let currentFolder else { return }
                 route = nil
                 issue = nil
-                listing = Listing(folder: currentFolder, receive: receive)
+                listing = Listing(folder: currentFolder, receive: receive, endRequest: onCancel)
             }
-            .sheet(item: $listing, onDismiss: {
+            .sheet(item: presentedListing, onDismiss: {
                 guard let item = pendingModel else { return }
                 pendingModel = nil
                 receive([item])
@@ -406,6 +445,11 @@ struct ImportAlternatives: View {
     @Binding var route: ImportRoute?
     let receive: ([ImportItem]) -> Void
     @State private var help = false
+
+    static var noteRetryHelp: String {
+        let message = "若仍停在「文件」，请取消或下拉关闭。可在「文件」中拷贝文档，回来点「粘贴」，或点「按文件夹筛选」选择所在目录。"
+        return ImportFormat.hasWidePicker ? message + "旧版容器可能复制整个目录。" : message
+    }
 
     private var folderHelp: String {
         if format == .drive {

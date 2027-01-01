@@ -2,10 +2,12 @@ import SwiftUI
 import UIKit
 
 @MainActor
-private final class DriveModel: ObservableObject {
+final class DriveModel: ObservableObject {
     @Published var sending: [DriveFile] = []
     @Published var received: [DriveFile] = []
     @Published var saved = Set<UUID>()
+    @Published private(set) var pendingClear: DriveClearRequest?
+    @Published var clearNotice: String?
     @Published var message: String?
     @Published private(set) var offersNetworkSettings = false
     @Published private(set) var server: DriveServer?
@@ -83,8 +85,39 @@ private final class DriveModel: ObservableObject {
         sending.removeAll { $0.id == file.id }
     }
 
-    func clearSession() {
-        guard !importing else { return }
+    var hasUnsavedFiles: Bool { received.contains { !saved.contains($0.id) } }
+    var needsClearConfirmation: Bool { server != nil || hasUnsavedFiles }
+
+    func requestClear(_ action: DriveClearRequest.Action) -> DriveClearRequest.Action? {
+        guard !importing else { return nil }
+        clearNotice = nil
+        if needsClearConfirmation {
+            pendingClear = DriveClearRequest(action, received: received.map(\.id), saved: saved)
+            return nil
+        }
+        pendingClear = nil
+        clearSession()
+        return action
+    }
+
+    func cancelClear() {
+        pendingClear = nil
+    }
+
+    func confirmClear(_ request: DriveClearRequest) -> DriveClearRequest.Action? {
+        guard pendingClear?.id == request.id else { return nil }
+        pendingClear = nil
+        guard !importing else { return nil }
+        // Recheck and clear in the same main-actor turn as the button action.
+        guard request.covers(received: received.map(\.id), saved: saved) else {
+            clearNotice = "确认期间收到新文件，已取消清除。请核对后重试。"
+            return nil
+        }
+        clearSession()
+        return request.action
+    }
+
+    private func clearSession() {
         if server != nil { stop() }
         sending = []
         received = []
@@ -131,8 +164,6 @@ private final class DriveModel: ObservableObject {
 }
 
 struct DriveView: View {
-    private enum ClearAction { case reset, leave }
-
     static let canTransfer = PermissionPurpose.has("NSLocalNetworkUsageDescription")
     var downloads: [DownloadedFile] = []
     @State private var loadedDownloads = false
@@ -141,31 +172,22 @@ struct DriveView: View {
     @State private var importing: ImportRoute?
     @State private var exporting: DriveFile?
     @State private var pendingRemoval: DriveFile?
-    @State private var pendingClear: ClearAction?
+    @State private var confirmingClear = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     private let isHosted = FileManager.default.fileExists(atPath: Bundle.main.bundleURL
         .appendingPathComponent("LCAppInfo.plist").path)
 
-    private var needsClearConfirmation: Bool {
-        drive.server != nil || drive.received.contains { !drive.saved.contains($0.id) }
-    }
-
     private var hasFiles: Bool { !drive.sending.isEmpty || !drive.received.isEmpty }
 
     private var showsWorkspaceControls: Bool {
-        drive.importing || needsClearConfirmation || (downloads.isEmpty && hasFiles)
+        drive.importing || drive.needsClearConfirmation || (downloads.isEmpty && hasFiles)
     }
 
-    private func clearSession(_ action: ClearAction, confirmed: Bool = false) {
-        guard !drive.importing else { return }
-        guard confirmed || !needsClearConfirmation else {
-            pendingClear = action
-            return
-        }
-        drive.clearSession()
-        if action == .leave { dismiss() }
+    private func clearSession(_ action: DriveClearRequest.Action) {
+        if drive.requestClear(action) == .leave { dismiss() }
+        confirmingClear = drive.pendingClear != nil
     }
 
     var body: some View {
@@ -342,13 +364,26 @@ struct DriveView: View {
                 }
             }
         }
-        .alert("清除本次传输？", isPresented: Binding(
-            get: { pendingClear != nil }, set: { if !$0 { pendingClear = nil } }
-        ), presenting: pendingClear) { action in
-            Button("清除本次传输", role: .destructive) { clearSession(action, confirmed: true) }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text((drive.server == nil ? "" : "当前会话将停止。") + "未另存的接收文件将无法恢复。原件和已另存的副本会保留。")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if drive.clearNotice != nil {
+                ImportNotice(message: $drive.clearNotice)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.regularMaterial)
+                    .onChange(of: drive.hasUnsavedFiles) { _, hasUnsaved in
+                        if !hasUnsaved { drive.clearNotice = nil }
+                    }
+            }
+        }
+        .alert("清除本次传输？", isPresented: $confirmingClear, presenting: drive.pendingClear) { request in
+            Button("清除本次传输", role: .destructive) {
+                if drive.confirmClear(request) == .leave { dismiss() }
+            }
+            Button("取消", role: .cancel) { drive.cancelClear() }
+        } message: { request in
+            let session = drive.server == nil ? "" : "当前会话将停止。"
+            let warning = request.unsavedCount == 0 ? "没有待另存的接收文件。" :
+                "有 \(request.unsavedCount) 个接收文件尚未另存，清除后无法恢复。"
+            Text(session + warning + "原件和已另存的副本会保留。")
         }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
@@ -369,7 +404,11 @@ struct DriveView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { drive.stop("应用进入后台，传输已停止。") }
         }
-        .onDisappear { drive.stop() }
+        .onDisappear {
+            confirmingClear = false
+            drive.cancelClear()
+            drive.stop()
+        }
     }
 
     @ViewBuilder private var selectionControls: some View {

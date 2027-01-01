@@ -50,14 +50,17 @@ enum PDFImageExport {
         }
     }
 
-    static func run(_ files: [URL], format: DocumentTool, in folder: URL, progress: Progress) throws -> [URL] {
+    static func run(_ files: [URL], format: DocumentTool, in folder: URL, progress: Progress,
+                    splitLong: Bool = false, part: ((Int, Range<Int>, URL) -> Void)? = nil) throws -> [URL] {
         guard [.png, .jpg, .long].contains(format), !files.isEmpty else { throw DocumentIssue.invalid }
         var total = 0
+        var pageCounts = [Int]()
         for (index, url) in files.enumerated() {
             try withFile(files, at: index, progress: progress) {
                 let pages = try PDFProcessor.openForCopying(url).pageCount
                 guard pages <= PDFBook.limit, total <= Int.max - pages else { throw PDFProcessor.Failure.limit }
                 total += pages
+                pageCounts.append(pages)
             }
         }
         let output = folder.appending(path: UUID().uuidString)
@@ -72,15 +75,26 @@ enum PDFImageExport {
         progress.completedUnitCount = 0
         progress.totalUnitCount = Int64(total)
         var results = [URL]()
+        var plannedImages = 0
         for (index, url) in files.enumerated() {
             try withFile(files, at: index, progress: progress) {
                 let document = try PDFProcessor.openForCopying(url)
+                // A matching batch total can still shift page ranges between inputs.
+                guard document.pageCount == pageCounts[index] else { throw DocumentIssue.invalid }
                 let prefix = files.count > 1 ? String(format: "%03d-", index + 1) : ""
                 if format == .long {
-                    let image = output.appendingPathComponent(prefix + tr("长图", "Long image") + ".png")
-                    try PageEngine.longImage(document, to: image, progress: progress)
-                    try DocumentDisk.verify(image)
-                    results.append(image)
+                    let plan = try PageEngine.longPlan(document, split: splitLong, progress: progress)
+                    plannedImages += plan.parts.count
+                    for (n, segment) in plan.parts.enumerated() {
+                        try autoreleasepool {
+                            let suffix = plan.parts.count > 1 ? String(format: "-%03d", n + 1) : ""
+                            let image = output.appendingPathComponent(prefix + tr("长图", "Long image") + suffix + ".png")
+                            try PageEngine.longImage(document, plan: plan, part: segment, to: image, progress: progress)
+                            try DocumentDisk.verify(image)
+                            results.append(image)
+                            part?(index, segment.indices, image)
+                        }
+                    }
                     return
                 }
                 for number in 0..<document.pageCount {
@@ -112,7 +126,8 @@ enum PDFImageExport {
             }
         }
         try PDFProcessor.check(progress)
-        guard results.count == (format == .long ? files.count : total) else { throw DocumentIssue.write }
+        guard results.count == (format == .long ? plannedImages : total),
+              progress.completedUnitCount == Int64(total) else { throw DocumentIssue.write }
         complete = true
         return results
     }

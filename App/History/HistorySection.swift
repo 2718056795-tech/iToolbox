@@ -313,6 +313,31 @@ private struct SessionDetail: View {
     }
 }
 
+struct AnnotationLimitView: View {
+    let input: ChargeAnnotationInput
+
+    private var message: String {
+        let length = input.nearLimit ? "\(input.count)/\(input.limit) 个字符" : "最多 \(input.limit) 个字符"
+        if input.field == .liveNote {
+            return input.exceedsLimit
+                ? "\(length)。只记录前 \(input.limit) 个字符，请缩短以保留尾号。"
+                : "\(length)，超出部分不会记录。"
+        }
+        let name = input.field == .cable ? "线材备注" : "充电头备注"
+        if input.exceedsLimit {
+            return "\(name) \(length)。已超出 \(input.count - input.limit) 个字符，请缩短后再保存。"
+        }
+        return "\(name) \(length)"
+    }
+
+    var body: some View {
+        Text(message)
+            .font(.footnote).monospacedDigit()
+            .foregroundStyle(input.exceedsLimit ? Color.toolboxWarning : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct SessionEditor: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var history: ChargeHistory
@@ -330,20 +355,31 @@ private struct SessionEditor: View {
         _load = State(initialValue: entry.load)
     }
 
+    private var inputs: (note: ChargeAnnotationInput, cable: ChargeAnnotationInput) {
+        (ChargeAnnotationInput(note, for: .note), ChargeAnnotationInput(cable, for: .cable))
+    }
+
     var body: some View {
+        let fields = inputs
         NavigationStack {
             Form {
                 if let warning = history.storageWarning {
                     Text(warning).font(.footnote).foregroundStyle(Color.toolboxWarning)
                 }
                 Section {
-                    TextField("充电头手动备注", text: $note)
-                    TextField("线材备注", text: $cable)
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("充电头手动备注", text: $note)
+                        AnnotationLimitView(input: fields.note)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("线材备注", text: $cable)
+                        AnnotationLimitView(input: fields.cable)
+                    }
                     Picker("使用负载", selection: $load) {
                         ForEach(ChargeEntry.Load.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } footer: {
-                    Text("同一充电头请使用相同的备注。负载由你按当时的使用情况标注。备注仅保存在设备上。")
+                    Text("备注去掉首尾空白后计数和保存。同一充电头请使用相同的备注。负载由你按当时的使用情况标注。备注仅保存在设备上。")
                 }
             }
             .toolboxList()
@@ -356,11 +392,13 @@ private struct SessionEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        let updated = history.annotate(id, note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                       cable: cable.trimmingCharacters(in: .whitespacesAndNewlines), load: load)
+                        let current = inputs
+                        guard !current.note.exceedsLimit, !current.cable.exceedsLimit else { return }
+                        let updated = history.annotate(id, note: current.note.text, cable: current.cable.text, load: load)
                         if updated { dismiss() }
                         else { entryUnavailable = true }
                     }
+                    .disabled(fields.note.exceedsLimit || fields.cable.exceedsLimit)
                 }
             }
         }

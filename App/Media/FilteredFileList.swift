@@ -221,6 +221,7 @@ struct FilteredFileList: View {
         case .whisperModel: return "waveform.circle.fill"
         case .drive, .localFiles: return "doc.fill"
         case .tableSources: return url.isPDF ? "doc.richtext.fill" : "photo.fill"
+        case .spreadsheetFiles: return "tablecells"
         case .zipArchive: return "doc.zipper"
         case .cad: return "cube"
         case .zemax, .codeV: return "camera.aperture"

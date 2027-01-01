@@ -45,18 +45,100 @@ final class TableExtractorTests: XCTestCase {
         checkExport("CSV", largeText: true)
     }
 
+    // A single AX request can take several seconds. Check the sheet, grid,
+    // selection and switch in the same frame, before focusing any text field.
+    @MainActor
+    private struct ReviewControls {
+        let screen: CGRect
+        let bar, field, picker, menu, numeric: (any XCUIElementSnapshot)?
+        let keyboard: Bool
+
+        init?(_ app: XCUIApplication) {
+            guard let root = try? app.snapshot() else { return nil }
+            screen = root.frame
+            let elements = root.formatDescendants
+            bar = elements.first { $0.elementType == .navigationBar && ($0.identifier == "核对表格" || $0.label == "核对表格") }
+            field = elements.first { $0.elementType == .textField && $0.identifier == "table-review-0-1-0" }
+            numeric = elements.first { $0.elementType == .switch && $0.identifier == "table-calculate-rates" }
+            keyboard = elements.contains { $0.elementType == .keyboard }
+            let formats = ["XLSX", "CSV", "Word"]
+            let pickers = elements.filter { element in
+                element.elementType == .segmentedControl && element.formatDescendants.contains {
+                    $0.elementType == .button && formats.contains($0.formatTitle)
+                }
+            }
+            picker = pickers.count == 1 ? pickers.first : nil
+            // GridReview has no table-format identifier. Only a single closed
+            // button in the review header can represent the format picker.
+            let buttons = elements.filter {
+                $0.elementType == .button && ($0.label.hasPrefix("输出格式") || formats.contains($0.label))
+            }
+            if pickers.isEmpty, buttons.count == 1, let button = buttons.first,
+               let bar, let field, !button.frame.isEmpty, screen.contains(button.frame),
+               bar.frame.maxY < button.frame.midY, button.frame.midY < field.frame.minY,
+               elements.contains(where: { $0.elementType == .button && $0.identifier == "table-confirm-export" }),
+               !elements.contains(where: { $0.elementType == .menu || $0.elementType == .menuItem || $0.elementType == .popover }) {
+                menu = button
+            } else {
+                menu = nil
+            }
+        }
+
+        func shows(_ format: String, beforeEditing: Bool = true, originalMenu: (any XCUIElementSnapshot)? = nil) -> Bool {
+            guard bar != nil, field != nil, !beforeEditing || !keyboard else { return false }
+            if format == "XLSX" {
+                guard let numeric, numeric.isEnabled, numeric.value as? String == "0",
+                      !numeric.frame.isEmpty, screen.contains(numeric.frame) else { return false }
+            } else if numeric != nil { return false }
+            let formats = ["XLSX", "CSV", "Word"]
+            if let picker { return picker.hasSelectedFormat(format, among: formats) }
+            guard let menu, menu.isEnabled, formats.contains(format) else { return false }
+            if format != "XLSX" {
+                // The system can replace the initial bare XLSX label with CSV.
+                // Match the original leading edge and row, never a popup option.
+                guard let originalMenu, abs(menu.frame.minX - originalMenu.frame.minX) <= 1,
+                      abs(menu.frame.midY - originalMenu.frame.midY) <= 1,
+                      menu.identifier == originalMenu.identifier
+                        || (originalMenu.identifier == "XLSX" && menu.identifier == format) else { return false }
+            }
+            if formats.contains(menu.identifier), menu.identifier != format { return false }
+            let value = menu.value as? String
+            if menu.value != nil && value == nil { return false }
+            if let value, !value.isEmpty, value != format { return false }
+            if menu.label == "输出格式" { return value == format }
+            return menu.label == format || ["", " ", ", ", "，", ": ", "："].contains {
+                menu.label == "输出格式" + $0 + format
+            }
+        }
+
+        var details: String {
+            let choice = picker.map { String(describing: $0.selectedFormats) }
+                ?? menu.map { "\($0.label) / \(String(describing: $0.value)) \($0.frame)" } ?? "缺失或菜单未收起"
+            let value = numeric?.value as? String ?? (numeric == nil ? "缺失" : "未知")
+            return "导航栏 \(bar != nil)，单元格 \(field != nil)，格式 \(choice)，数值开关 \(value)，键盘 \(keyboard)"
+        }
+    }
+
     // The review sheet animates and its source preview is inserted asynchronously.
     // Observe three matching layouts, with the diagnostic screenshot between samples.
     @MainActor
-    private func reviewCSVPoint(_ csv: XCUIElement, picker: XCUIElement?, bar: XCUIElement,
-                                field: XCUIElement, in app: XCUIApplication) -> XCUICoordinate? {
-        func layout() -> [CGRect]? {
-            guard csv.exists, csv.isHittable, csv.isEnabled else { return nil }
-            let button = csv.frame
-            guard !button.isEmpty, app.frame.contains(button) else { return nil }
-            guard let picker else { return [button] }
-            guard picker.exists, picker.isEnabled, bar.exists, field.exists else { return nil }
-            let bounds = picker.frame, navigation = bar.frame, cell = field.frame
+    private func reviewCSVPoint(_ csv: XCUIElement, initial: ReviewControls, deadline: ContinuousClock.Instant,
+                                in app: XCUIApplication) -> XCUICoordinate? {
+        let tabs = initial.picker != nil
+        func layout(_ sample: ReviewControls?) -> [CGRect]? {
+            guard ContinuousClock.now < deadline else { return nil }
+            if !tabs {
+                guard csv.exists, csv.isHittable, csv.isEnabled else { return nil }
+                let button = csv.frame
+                return !button.isEmpty && app.frame.contains(button) ? [button] : nil
+            }
+            guard let state = sample, state.shows("XLSX"), let picker = state.picker,
+                  let navigation = state.bar?.frame, let cell = state.field?.frame,
+                  let segment = picker.formatDescendants.first(where: {
+                      $0.elementType == .button && $0.formatTitle == "CSV"
+                  }), segment.isEnabled, !segment.frame.isEmpty, state.screen.contains(segment.frame),
+                  csv.isHittable else { return nil }
+            let bounds = picker.frame, button = segment.frame
             // CSV is the middle of XLSX / CSV / Word. Verify the control's center
             // is inside that segment and clear of the navigation bar and grid.
             let center = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -65,17 +147,13 @@ final class TableExtractorTests: XCTestCase {
             return [bounds, button, navigation, cell]
         }
 
-        let deadline = Date().addingTimeInterval(picker == nil ? 8 : 15)
-        var previous: [CGRect]?
+        var previous = tabs ? layout(initial) : nil
         var before: XCUIScreenshot?
-        repeat {
-            let current = layout()
+        let target: XCUICoordinate? = observeUI(until: deadline) {
+            let current = layout(tabs ? ReviewControls(app) : nil)
+            guard ContinuousClock.now < deadline else { return nil }
             if let current, current == previous, let bounds = current.first {
-                if let before {
-                    let shot = XCTAttachment(screenshot: before)
-                    shot.name = "iToolbox-Table-ReviewBeforeCSV"
-                    shot.lifetime = .deleteOnSuccess
-                    add(shot)
+                if before != nil {
                     // Use the checked screen position, independent of the AX activation point.
                     let window = app.frame
                     return app.coordinate(withNormalizedOffset: .zero).withOffset(
@@ -86,18 +164,39 @@ final class TableExtractorTests: XCTestCase {
                 before = nil
             }
             previous = current
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
-        } while Date() < deadline
+            return nil
+        }
+        if let before {
+            let shot = XCTAttachment(screenshot: before)
+            shot.name = "iToolbox-Table-ReviewBeforeCSV"
+            shot.lifetime = .deleteOnSuccess
+            add(shot)
+        }
+        if let target, ContinuousClock.now < deadline { return target }
         failInteraction(in: app, name: "iToolbox-Table-ReviewCSVUnsettled",
-                        reason: "CSV 点击位置未稳定，未发送点击。末次布局 \(String(describing: previous))")
+                        reason: "时限内 CSV 点击位置未稳定，未发送点击。末次布局 \(String(describing: previous))，"
+                            + (ReviewControls(app)?.details ?? "未取得核对页快照"))
         return nil
     }
 
     @MainActor
     func testWorkflowReviewRetainsCorrectionsUntilExplicitDiscard() {
+        checkWorkflowReview(largeText: false)
+    }
+
+    @MainActor
+    func testWorkflowReviewFormatMenuAtAccessibilitySize() {
+        checkWorkflowReview(largeText: true)
+    }
+
+    @MainActor
+    private func checkWorkflowReview(largeText: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-table-review-fixture"]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
+        }
         app.launch()
         let controls = app.descendants(matching: .any)
         func tap(_ control: XCUIElement) {
@@ -119,51 +218,73 @@ final class TableExtractorTests: XCTestCase {
         let bar = app.navigationBars["核对表格"].firstMatch
         let cancel = bar.buttons["table-review-cancel"].firstMatch
         let picker = app.segmentedControls.containing(.button, identifier: "XLSX").firstMatch
-        let excel = picker.buttons["XLSX"].firstMatch
         let numeric = app.switches["table-calculate-rates"].firstMatch
-        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '输出格式' OR label == 'XLSX'")).firstMatch
-        let menuSelection = app.buttons.matching(NSPredicate(
-            format: "label BEGINSWITH '输出格式' AND (value == 'CSV' OR label CONTAINS 'CSV')")).firstMatch
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            bar.exists && numeric.exists && (picker.exists || menu.exists)
-        }, object: app)
-        guard XCTWaiter.wait(for: [ready], timeout: 5) == .completed else {
-            return failInteraction(in: app, name: "iToolbox-Table-ReviewFormatMissing",
-                                   reason: "核对页未显示默认 XLSX 格式和数值转换开关")
+        // Keep readiness within its original five seconds and the entire
+        // pre-tap interaction within fifteen, including point verification.
+        let start = ContinuousClock.now
+        let readyDeadline = start + .seconds(5)
+        let deadline = start + .seconds(15)
+        let ready: ReviewControls? = observeUI(until: readyDeadline) {
+            guard let state = ReviewControls(app), ContinuousClock.now < readyDeadline,
+                  state.shows("XLSX"), numeric.isHittable else { return nil }
+            return state
         }
-        let tabs = picker.exists
-        let csv = tabs ? picker.buttons["CSV"].firstMatch : menuItem(in: app, identifier: "CSV", label: "CSV")
+        guard let initial = ready else {
+            return failInteraction(in: app, name: "iToolbox-Table-ReviewFormatMissing",
+                                   reason: "默认状态未在 5 秒内就绪。编辑前应仅选中 XLSX，数值转换开关可点按且关闭。"
+                                       + (ReviewControls(app)?.details ?? "未取得核对页快照"))
+        }
+        let tabs = initial.picker != nil
+        guard !largeText || !tabs else {
+            return failInteraction(in: app, name: "iToolbox-Table-ReviewMenuMissing",
+                                   reason: "辅助功能字号应显示输出格式菜单")
+        }
+        let csvRows = app.descendants(matching: .menu).descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'CSV' OR label == 'CSV'"))
+        let csv = tabs ? picker.buttons["CSV"].firstMatch : csvRows.firstMatch
         if !tabs {
-            guard !csv.exists, !menuSelection.exists, menu.isEnabled, menu.isHittable else {
+            let menus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '输出格式' OR label == 'XLSX'"))
+            let menu = menus.firstMatch
+            let alreadyCSV = app.buttons.matching(NSPredicate(
+                format: "label BEGINSWITH '输出格式' AND (value == 'CSV' OR label CONTAINS 'CSV')")).firstMatch
+            let openDeadline = deadline - .seconds(8)
+            guard let original = initial.menu, !menuItem(in: app, identifier: "CSV", label: "CSV").exists,
+                  !alreadyCSV.exists, menus.count == 1, menu.isEnabled, menu.isHittable,
+                  menu.frame == original.frame, ContinuousClock.now < openDeadline else {
                 return failInteraction(in: app, name: "iToolbox-Table-ReviewMenuUnavailable",
-                                       reason: "输出格式菜单无法点按或 CSV 已出现")
+                                       reason: "输出格式菜单无法唯一定位、CSV 已出现或定位预算不足，未发送点击")
             }
             menu.tap()
+            guard ContinuousClock.now < openDeadline else {
+                return failInteraction(in: app, name: "iToolbox-Table-ReviewMenuTimeout",
+                                       reason: "展开菜单后剩余布局预算不足 8 秒，未点击 CSV")
+            }
         }
 
-        guard let target = reviewCSVPoint(csv, picker: tabs ? picker : nil, bar: bar, field: field, in: app) else {
-            return
-        }
-        if tabs && !(excel.exists && excel.isSelected && csv.exists && !csv.isSelected && numeric.exists) {
-            return failInteraction(in: app, name: "iToolbox-Table-ReviewUnexpectedFormat",
-                                   reason: "切换前应仅选中默认 XLSX，并显示数值转换开关")
-        }
+        let pointDeadline = tabs ? deadline : min(deadline, ContinuousClock.now + .seconds(8))
+        guard let target = reviewCSVPoint(csv, initial: initial, deadline: pointDeadline, in: app) else { return }
         let point = target.screenPoint
-        guard csv.exists, csv.frame.insetBy(dx: 2, dy: 2).contains(point) else {
+        guard tabs || csvRows.count == 1, csv.exists, csv.isEnabled, csv.isHittable,
+              csv.frame.insetBy(dx: 2, dy: 2).contains(point) else {
             return failInteraction(in: app, name: "iToolbox-Table-ReviewCSVMoved",
-                                   reason: "点击位置已离开 CSV 分段，未发送点击。目标 \(point)")
+                                   reason: "无法确认唯一 CSV 点位，未发送点击。目标 \(point)")
+        }
+        guard ContinuousClock.now < pointDeadline else {
+            return failInteraction(in: app, name: "iToolbox-Table-ReviewCSVPointTimeout",
+                                   reason: "CSV 点位复核超时，未发送点击。目标 \(point)")
         }
         target.tap()
         // Before editing starts only XLSX shows the numeric conversion switch.
-        let chosen = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let selected = tabs ? csv.exists && csv.isSelected && excel.exists && !excel.isSelected : menuSelection.exists
-            return selected && !numeric.exists
-        }, object: app)
-        guard XCTWaiter.wait(for: [chosen], timeout: 8) == .completed else {
-            let state = tabs ? "CSV 选中 \(csv.exists && csv.isSelected)，XLSX 选中 \(excel.exists && excel.isSelected)"
-                             : "菜单选中 CSV \(menuSelection.exists)"
+        func csvSelection(beforeEditing: Bool) -> ReviewControls? {
+            guard let state = ReviewControls(app), (state.picker != nil) == tabs,
+                  state.shows("CSV", beforeEditing: beforeEditing, originalMenu: initial.menu) else { return nil }
+            return state
+        }
+        let chosen = observeUI(until: .now + .seconds(8)) { csvSelection(beforeEditing: true) }
+        guard chosen != nil else {
             return failInteraction(in: app, name: "iToolbox-Table-ReviewCSVNotSelected",
-                                   reason: "单击 \(point) 后未确认 CSV。\(state)，数值开关存在 \(numeric.exists)")
+                                   reason: "单击 \(point) 后 8 秒内应仅选中 CSV、菜单收起且不再显示数值开关。"
+                                       + (ReviewControls(app)?.details ?? "未取得核对页快照"))
         }
         guard let original = field.value as? String, original.lowercased() == "coffee" else {
             return XCTFail("未找到样例表格的 Coffee 单元格")
@@ -208,7 +329,7 @@ final class TableExtractorTests: XCTestCase {
         waitUntilGone(discard)
         XCTAssertTrue(field.waitForExistence(timeout: 5) && field.isHittable)
         XCTAssertEqual(field.value as? String, edited)
-        XCTAssertTrue(tabs ? csv.isSelected : menuSelection.exists)
+        XCTAssertNotNil(csvSelection(beforeEditing: false))
         let retained = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         retained.name = "iToolbox-Table-ReviewRetained"
         retained.lifetime = .keepAlways
@@ -239,7 +360,7 @@ final class TableExtractorTests: XCTestCase {
         waitUntilGone(preview)
         XCTAssertTrue(field.waitForExistence(timeout: 8) && field.isHittable)
         XCTAssertEqual(field.value as? String, edited)
-        XCTAssertTrue(tabs ? csv.isSelected : menuSelection.exists)
+        XCTAssertNotNil(csvSelection(beforeEditing: false))
         confirmDiscardOffered()
         discard.tap()
         waitUntilGone(discard)

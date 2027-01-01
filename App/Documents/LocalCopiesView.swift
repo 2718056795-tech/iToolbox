@@ -18,8 +18,11 @@ struct LocalCopiesView: View {
     @State private var comparing: Bool
     @State private var choosingTag: Bool
     @State private var showingHistory: Bool
+    @State private var showingTrash = false
     @State private var grid = false
-    @State private var clearRecent = false
+    private enum ClearScope: Equatable { case all, recent }
+    @State private var checking: ClearScope?
+    @State private var clearHistory: LibraryStorage.Copy?
     @State private var loaded = false
     #if STANDALONE
     @State private var inboxProblems = [InboxProblem]()
@@ -67,7 +70,7 @@ struct LocalCopiesView: View {
                     Button(tr("导入", "Import"), systemImage: "plus") { library.selection = DocumentLaunch(tool: .store) }
                         .accessibilityIdentifier("library-import")
                     if !library.files.isEmpty {
-                        Button(role: .destructive) { library.removal = .all } label: {
+                        Button(role: .destructive) { checking = .all } label: {
                             Image(systemName: "trash")
                         }
                         .tint(.red)
@@ -91,18 +94,47 @@ struct LocalCopiesView: View {
         .sheet(item: $library.editing) { file in LibraryTagEditor(file: file) }
         .sheet(isPresented: $choosingTag) { tagPicker }
         .sheet(isPresented: $showingHistory) { history }
+        .sheet(isPresented: $showingTrash, onDismiss: { Task { await library.reload() } }) { LibraryTrashView() }
         .alert(
             library.removal?.title ?? "", isPresented: Binding(
                 get: { library.removal != nil }, set: { if !$0 { library.removal = nil } }
             ), presenting: library.removal
         ) { target in
-            Button(tr("永久删除", "Delete Permanently"), role: .destructive) { library.erase(target) }
+            if target.canMoveToTrash {
+                Button(tr("移到回收站", "Move to Trash")) { library.erase(target, permanently: false) }
+            }
+            if case .recent(let checked) = target {
+                Button(tr("清空最近打开", "Clear Recents"), role: .destructive) { library.clearRecent(confirmed: checked) }
+            } else {
+                Button(tr("永久删除", "Delete Permanently"), role: .destructive) { library.erase(target, permanently: true) }
+            }
             Button(tr("取消", "Cancel"), role: .cancel) {}
+        } message: { target in
+            if target.canMoveToTrash {
+                Text(tr("移到回收站后仍占用本机空间，可从“更多”中的“回收站”恢复。永久删除无法撤销。",
+                        "Trashed copies still use space. Restore them in More → Trash. Permanent deletion cannot be undone."))
+            }
         }
-        .alert(tr("清空最近打开的记录？所有文件和标签都会保留。", "Clear recent activity? Files and tags will be kept."),
-               isPresented: $clearRecent) {
-            Button(tr("清空最近打开", "Clear Recents"), role: .destructive) { library.clearRecent() }
-            Button(tr("取消", "Cancel"), role: .cancel) {}
+        .disabled(checking != nil)
+        .overlay {
+            if checking != nil {
+                HStack {
+                    ProgressView(tr("正在检查本地副本", "Checking Local Copies"))
+                    Button(tr("取消", "Cancel"), role: .cancel) { checking = nil }
+                }
+                .padding()
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .task(id: checking) {
+            guard let scope = checking else { return }
+            defer { if checking == scope { checking = nil } }
+            do {
+                let checked = try await Repository.shared.clearance(includingSignatures: scope == .all)
+                guard !Task.isCancelled, checking == scope, library.removal == nil else { return }
+                library.removal = scope == .all ? .all(checked) : .recent(checked)
+            } catch is CancellationError { return }
+            catch { library.error = error.localizedDescription }
         }
         .problem($library.error)
         .environment(library)
@@ -185,12 +217,13 @@ struct LocalCopiesView: View {
         Menu {
             Button(grid ? tr("列表", "List") : tr("网格", "Grid"),
                    systemImage: grid ? "list.bullet" : "square.grid.2x2") { grid.toggle() }
+            Button(tr("回收站", "Trash"), systemImage: "trash") { showingTrash = true }
+                .accessibilityIdentifier("library-open-trash")
             Divider()
-            if library.files.contains(where: { $0.labels.lastOpened != nil }) {
-                Button(tr("清空最近打开", "Clear Recents"), systemImage: "clock.badge.xmark") { clearRecent = true }
-            }
+            // Activity may remain only in Trash, including after a partial write.
+            Button(tr("清空最近打开", "Clear Recents"), systemImage: "clock.badge.xmark") { checking = .recent }
             Button(tr("清除本地副本和签名", "Clear Copies and Signatures"), systemImage: "trash", role: .destructive) {
-                library.removal = .all
+                checking = .all
             }
         } label: { Label(tr("更多", "More"), systemImage: "ellipsis.circle") }
         .accessibilityIdentifier("library-options")
@@ -222,8 +255,13 @@ struct LocalCopiesView: View {
                 }
             }
             if library.files.isEmpty {
-                ContentUnavailableView(tr("还没有副本", "No Local Copies"), systemImage: "folder",
-                    description: Text(tr("点右上角导入，或在处理后选择保存副本。", "Import a file or save a copy after processing.")))
+                ContentUnavailableView {
+                    Label(tr("还没有副本", "No Local Copies"), systemImage: "folder")
+                } description: {
+                    Text(tr("点右上角导入，或在处理后选择保存副本。", "Import a file or save a copy after processing."))
+                } actions: {
+                    Button(tr("查看回收站", "View Trash")) { showingTrash = true }
+                }
             } else if files.isEmpty {
                 ContentUnavailableView(tr("此范围内没有文件", "No Files in This View"), systemImage: "line.3.horizontal.decrease.circle",
                     description: Text(tr("长按文件即可收藏或添加标签。打开文件后会出现在最近打开中。",
@@ -249,7 +287,7 @@ struct LocalCopiesView: View {
             Text(tr("正文", "Text")).tag(LibrarySearch.Scope.contents)
         }
         .task(id: SearchKey(term: term, scope: scope, files: term.isEmpty ? [] : files.map(\.id),
-                            tagRevision: library.tagRevision, attempt: search.attempt)) {
+                            fileRevision: library.fileRevision, tagRevision: library.tagRevision, attempt: search.attempt)) {
             let selected = scope
             await search.run(count: term.isEmpty ? 0 : files.count) { progress in
                 try await Task.sleep(for: .milliseconds(250))
@@ -265,6 +303,7 @@ struct LocalCopiesView: View {
         let term: String
         let scope: LibrarySearch.Scope
         let files: [LibraryFile.ID]
+        let fileRevision: Int
         let tagRevision: Int
         let attempt: Int
     }
@@ -289,7 +328,8 @@ struct LocalCopiesView: View {
                 }
                 Spacer()
                 Button { showingHistory = true } label: {
-                    Label(tr("搜索历史", "Search History"), systemImage: "clock.arrow.circlepath")
+                    Label(tr("搜索历史", "Search History"),
+                          systemImage: library.historyIssue == nil ? "clock.arrow.circlepath" : "exclamationmark.triangle")
                 }.accessibilityIdentifier("library-history")
             }
             .buttonStyle(.borderless)
@@ -353,11 +393,20 @@ struct LocalCopiesView: View {
                             Button(tr("移除", "Remove"), role: .destructive) { library.changeHistory(.remove(term)) }
                         }
                     }
-                    if library.history.terms.isEmpty {
+                    if let issue = library.historyIssue {
+                        Label(issue, systemImage: "exclamationmark.triangle").font(.footnote)
+                        Button(tr("重新读取", "Retry Reading")) { Task { await library.refreshHistory() } }
+                    } else if library.history.terms.isEmpty {
                         Text(tr("尚未提交过搜索。", "No submitted searches.")).foregroundStyle(.secondary)
-                    } else {
+                    }
+                    if library.historyIssue != nil || !library.history.terms.isEmpty {
                         Button(tr("清除搜索历史", "Clear Search History"), role: .destructive) {
-                            library.changeHistory(.clear)
+                            Task {
+                                do {
+                                    let checked = try await Repository.shared.historyConfirmation()
+                                    if showingHistory { clearHistory = checked }
+                                } catch { await library.refreshHistory() }
+                            }
                         }
                     }
                 } footer: {
@@ -371,6 +420,18 @@ struct LocalCopiesView: View {
             .navigationTitle(tr("搜索历史", "Search History"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("完成", "Done")) { showingHistory = false } }
+            .task { await library.refreshHistory() }
+            .alert(tr("永久清除本机保存的所有搜索词？", "Permanently clear all saved search terms on this device?"),
+                   isPresented: Binding(get: { clearHistory != nil }, set: { if !$0 { clearHistory = nil } }),
+                   presenting: clearHistory) { checked in
+                Button(tr("清除搜索历史", "Clear Search History"), role: .destructive) {
+                    library.changeHistory(.clear, confirmed: checked)
+                }
+                Button(tr("取消", "Cancel"), role: .cancel) {}
+            } message: { _ in
+                Text(tr("本地副本、标签与最近打开记录都会保留。",
+                        "Local copies, tags and recent activity will be kept."))
+            }
         }
     }
 
@@ -409,6 +470,102 @@ struct LocalCopiesView: View {
         case .zip: return .blue
         case .unzip: return .indigo
         default: return .green
+        }
+    }
+}
+
+private struct LibraryTrashView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var records: [DocumentRecord]?
+    @State private var unreadable = 0
+    @State private var removing: DocumentRecord?
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(tr("副本保留到恢复或永久删除为止，不会自动清理。单独移出的副本会恢复为独立批次。清除全部本地副本也会清空回收站。",
+                            "Copies stay here until restored or permanently deleted. A copy removed separately returns as its own batch. Clearing all local copies also empties Trash."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if unreadable > 0 {
+                        Label(tr("有 \(unreadable) 批副本暂时无法读取。请解锁设备、检查空间后重试。",
+                                 "Could not read \(unreadable) batches. Unlock your device, check free space and retry."),
+                              systemImage: "exclamationmark.triangle")
+                    }
+                    if records == nil || unreadable > 0 {
+                        if working { ProgressView() }
+                        else { Button(tr("重试", "Retry")) { Task { await refresh() } } }
+                    }
+                }
+                if let records {
+                    if records.isEmpty && unreadable == 0 {
+                        ContentUnavailableView(tr("回收站为空", "Trash Is Empty"), systemImage: "trash")
+                    }
+                    ForEach(records) { batch in
+                        Section {
+                            if batch.names.count > 1 {
+                                DisclosureGroup(tr("整批 \(batch.names.count) 份", "Batch of \(batch.names.count)")) {
+                                    ForEach(batch.names, id: \.self) { Text(verbatim: $0) }
+                                }
+                            } else {
+                                Text(verbatim: batch.names.first ?? "")
+                            }
+                            HStack {
+                                Button(tr("恢复", "Restore"), systemImage: "arrow.uturn.backward") {
+                                    Task { await refresh { try await Repository.shared.restore(batch) } }
+                                }
+                                .accessibilityIdentifier("library-restore-" + batch.id.uuidString)
+                                Spacer()
+                                Button(tr("永久删除", "Delete Permanently"), role: .destructive) { removing = batch }
+                            }
+                            .buttonStyle(.borderless)
+                        } header: {
+                            let saved = batch.date.formatted(date: .abbreviated, time: .shortened)
+                            Text(tr("原保存于 ", "Saved ") + saved + " · " + batch.id.uuidString.prefix(8))
+                        }
+                    }
+                }
+            }
+            .privacySensitive()
+            .refreshable { await refresh() }
+            .navigationTitle(tr("回收站", "Trash"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(tr("完成", "Done")) { dismiss() } }
+            .disabled(working)
+            .interactiveDismissDisabled(working)
+            .task(id: phase) { if phase == .active { await refresh() } }
+            .alert(tr("永久删除后无法恢复", "Permanent deletion cannot be undone"), isPresented: Binding(
+                get: { removing != nil }, set: { if !$0 { removing = nil } }
+            ), presenting: removing) { batch in
+                Button(tr("永久删除", "Delete Permanently"), role: .destructive) {
+                    Task { await refresh { try await Repository.shared.remove(batch, inTrash: true) } }
+                }
+                Button(tr("取消", "Cancel"), role: .cancel) {}
+            } message: { batch in
+                let name = batch.names.first ?? ""
+                Text(batch.names.count == 1 ? name : tr("删除“\(name)”所在批次的全部 \(batch.names.count) 份副本？",
+                                                        "Delete all \(batch.names.count) copies in the batch containing “\(name)”?"))
+            }
+            .problem($error)
+        }
+    }
+
+    @MainActor private func refresh(_ action: () async throws -> Void = {}) async {
+        guard !working else { return }
+        working = true
+        defer { working = false }
+        do { try await action() } catch { self.error = error.localizedDescription }
+        do {
+            let result = try await Repository.shared.inventory(inTrash: true)
+            records = result.records
+            unreadable = result.unreadable
+        } catch is CancellationError { return }
+        catch {
+            records = nil
+            self.error = error.localizedDescription
         }
     }
 }

@@ -81,42 +81,65 @@ enum PageEngine {
         else { throw DocumentIssue.invalid }
         return page.rotation % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
     }
-    static func longImage(_ doc: PDFDocument, to url: URL, progress: Progress) throws {
-        var heights = [CGFloat]()
-        let width: CGFloat = 1200
+    static func longPlan(_ doc: PDFDocument, split: Bool, progress: Progress) throws -> LongImagePlan {
+        var sizes = [CGSize]()
         for i in 0..<doc.pageCount {
             try PDFProcessor.check(progress)
             guard let page = doc.page(at: i) else { throw DocumentIssue.invalid }
             try PDFWordVisibility.checkOverlays(page, index: i)
-            let size = try dimensions(page)
-            heights.append(ceil(width * size.height / size.width))
+            guard let ref = page.pageRef,
+                  let layout = PDFRaster.png.layout(mediaBox: ref.getBoxRect(.mediaBox), cropBox: ref.getBoxRect(.cropBox),
+                                                     sourceRotation: Int(ref.rotationAngle), rotation: 0)
+            else { throw PDFProcessor.Failure.render(i + 1) }
+            let crop = layout.crop.size
+            sizes.append(ref.rotationAngle % 180 == 0 ? crop : CGSize(width: crop.height, height: crop.width))
         }
-        let height = heights.reduce(0, +)
-        guard height <= 20000 else {
-            throw DocumentIssue("长图超过 2400 万像素，请分段提取。", "Image exceeds 24 MP. Extract fewer pages.")
+        do { return try LongImagePlan(sizes, split: split) }
+        catch LongImagePlan.Issue.oversizedPage(let i) {
+            throw DocumentIssue("第 \(i + 1) 页过长，请改为逐页输出 PNG 或 JPG。",
+                                "Page \(i + 1) is too tall. Export individual PNG or JPG images.")
+        } catch LongImagePlan.Issue.splitRequired {
+            throw DocumentIssue("长图超过 2400 万像素，请开启「过长时自动分段」或减少页数。",
+                                "The long image exceeds 24 MP. Enable automatic splitting or select fewer pages.")
         }
+    }
+
+    static func longImage(_ doc: PDFDocument, plan: LongImagePlan, part: LongImagePlan.Part,
+                          to url: URL, progress: Progress) throws {
+        try PDFProcessor.check(progress)
+        guard plan.heights.count == doc.pageCount, !part.indices.isEmpty,
+              part.indices.lowerBound >= 0, part.indices.upperBound <= plan.heights.count,
+              (1...LongImagePlan.limit).contains(part.height),
+              plan.heights[part.indices].reduce(0, +) == part.height else { throw DocumentIssue.invalid }
+        let width = CGFloat(LongImagePlan.width)
         var failure: Error?
-        let image = Imaging.canvas(CGSize(width: width, height: height)) { _ in
+        let image = Imaging.canvas(CGSize(width: width, height: CGFloat(part.height))) { _ in
             var y: CGFloat = 0
-            for (i, h) in heights.enumerated() {
+            for index in part.indices {
                 if progress.isCancelled || Task.isCancelled {
                     failure = CancellationError()
                     break
                 }
                 autoreleasepool {
-                    guard let ref = doc.page(at: i)?.pageRef, let cg = PDFRaster.png.render(ref) else {
-                        failure = DocumentIssue.invalid
+                    guard let ref = doc.page(at: index)?.pageRef, let cg = PDFRaster.png.render(ref) else {
+                        failure = PDFProcessor.Failure.render(index + 1)
                         return
                     }
-                    UIImage(cgImage: cg).draw(in: CGRect(x: 0, y: y, width: width, height: h))
-                    y += h
+                    let height = CGFloat(plan.heights[index])
+                    UIImage(cgImage: cg).draw(in: CGRect(x: 0, y: y, width: width, height: height))
+                    y += height
                 }
+                if failure != nil { break }
                 progress.completedUnitCount += 1
             }
         }
         if let failure { throw failure }
-        guard let cg = image.cgImage, PDFRaster.writePNG(cg, to: url) else { throw DocumentIssue.write }
+        try PDFProcessor.check(progress)
+        guard let cg = image.cgImage, cg.width == LongImagePlan.width, cg.height == part.height,
+              PDFRaster.writePNG(cg, to: url) else { throw DocumentIssue.write }
+        try PDFProcessor.check(progress)
     }
+
     static func modify(_ doc: PDFDocument, step: DocumentStep, to url: URL, progress: Progress) throws {
         // Validate every original page before changing even the first crop box.
         for i in 0..<doc.pageCount {

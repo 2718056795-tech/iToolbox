@@ -1,5 +1,8 @@
 #if targetEnvironment(simulator)
 import Foundation
+import PhotosUI
+import SwiftUI
+import UIKit
 import XCTest
 @testable import iToolbox
 
@@ -15,6 +18,153 @@ final class TableSessionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTFail("Table export did not finish")
+    }
+
+    @MainActor
+    func testSourceChangeRejectsLateCSVBeforeHostUpdateAndAcceptsPDFOnce() async throws {
+        let folder = try MediaFolder()
+        defer { withExtendedLifetime(folder) {} }
+        let csv = folder.url.appendingPathComponent("Old.csv")
+        try Data("Name,Count\nTea,2\n".utf8).write(to: csv)
+        let session = TableSession()
+        session.format = .spreadsheetFiles
+        let history = ImportRoute.History()
+        var previous = ImportRoute.files
+        previous.history = history
+        session.route = previous
+        let old = session.documentImport()
+        let host = ImportPicker.Host()
+        defer { host.invalidate() }
+        host.request(old.picker)
+        XCTAssertTrue(history.transfer.begin(.spreadsheetFiles, folder: false))
+
+        // Files vanished without cancellation. No second request or host update yet.
+        session.format = .pdf
+        XCTAssertNil(session.route)
+        XCTAssertNil(old.route)
+        host.picked([csv], for: previous.id)
+        XCTAssertTrue(history.transfer.needsAlternateRead(for: .spreadsheetFiles))
+        old.receive([.document(csv, format: .spreadsheetFiles)])
+        old.issue = "Late error"
+        XCTAssertFalse(session.busy)
+        XCTAssertNil(session.issue)
+
+        let pdf = folder.url.appendingPathComponent("New.pdf")
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 80, height: 80))
+            .writePDF(to: pdf) { $0.beginPage() }
+        let next = ImportRoute.files
+        session.route = next
+        let current = session.documentImport()
+        host.request(current.picker)
+        old.route = nil
+        old.onCancel?()
+        XCTAssertEqual(session.route?.id, next.id)
+        host.picked([pdf], for: next.id)
+        XCTAssertEqual(session.status, "正在读取PDF")
+        session.cancel() // Check dispatch only, without relying on Vision.
+        try await finish(session)
+        current.receive([.document(pdf, format: .pdf)])
+        XCTAssertFalse(session.busy)
+        XCTAssertNil(session.issue)
+    }
+
+    @MainActor
+    func testPhotosAndDirectInputRetirePendingFilesAndFolderCallbacks() throws {
+        let session = TableSession()
+        session.route = .files
+        let files = session.documentImport()
+        session.pickPhotos()
+        XCTAssertNil(session.route)
+        let first = try XCTUnwrap(session.photos)
+        files.receive([])
+        files.onCancel?()
+        XCTAssertEqual(session.photos?.id, first.id)
+        session.pickPhotos()
+        let second = try XCTUnwrap(session.photos)
+        session.receivePhotos([], for: first)
+        XCTAssertEqual(session.photos?.id, second.id)
+        XCTAssertNil(session.issue)
+
+        session.route = .folder
+        XCTAssertNil(session.photos)
+        let folder = session.documentImport()
+        folder.route = nil
+        session.format = .pdf
+        session.format = .images
+        folder.receive([])
+        XCTAssertNil(session.issue)
+
+        // Paste and drop share this entry. Even a rejected count supersedes Files.
+        session.route = .files
+        let pending = session.documentImport()
+        session.receive([], for: session.importID, format: .images)
+        XCTAssertNil(session.route)
+        XCTAssertNotNil(session.issue)
+        session.issue = nil
+        pending.issue = "Stale"
+        pending.receive([])
+        XCTAssertNil(session.issue)
+        XCTAssertFalse(session.busy)
+    }
+
+    @MainActor
+    func testFolderHandoffAndDirectReplacementEachReadOneSelection() async throws {
+        let folder = try MediaFolder()
+        defer { withExtendedLifetime(folder) {} }
+        let file = folder.url.appendingPathComponent("Current.csv")
+        try Data("Item,Count\nCoffee,0012\n".utf8).write(to: file)
+        let session = TableSession()
+        session.format = .spreadsheetFiles
+        for direct in [false, true] {
+            session.route = direct ? .files : .folder
+            let picker = session.documentImport()
+            let item = ImportItem.document(file, format: .spreadsheetFiles)
+            if direct {
+                session.receive([item], for: session.importID, format: .spreadsheetFiles)
+            } else {
+                picker.route = nil
+                picker.issue = nil // Reusing a folder also clears the picker notice.
+                picker.receive([item])
+            }
+            XCTAssertNil(session.route)
+            picker.onCancel?()
+            try await finish(session)
+            XCTAssertEqual(session.fileLabels, ["Current.csv"])
+            XCTAssertEqual(session.tables.first?.rows.last, ["Coffee", "0012"])
+            XCTAssertNil(session.issue)
+            session.clear()
+            picker.receive([])
+            XCTAssertNil(session.issue)
+        }
+    }
+
+    @MainActor
+    func testCSVSelectionUsesADataGridAndReturnsAnEditableTextWorkbook() async throws {
+        let session = TableSession()
+        let input = Data("Label,Value\n00123,13.50\nQuoted,\"1,234.00\"\nPlain,=2+2\n".utf8)
+        session.load(.spreadsheetFiles) { folder in
+            let file = folder.appendingPathComponent("original.csv")
+            try input.write(to: file)
+            return [file]
+        }
+        try await finish(session)
+        XCTAssertTrue(session.fileInput)
+        XCTAssertNil(session.issue)
+        XCTAssertEqual(session.fileLabels, ["original.csv"])
+        let before = try XCTUnwrap(session.tables.first)
+        XCTAssertEqual(before.rows[1][0], "00123")
+        session.correct(.init(row: 1, column: 0), to: "00031")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        session.share(.excel, all: false)
+        try await finish(session)
+        let export = try XCTUnwrap(session.export)
+        let converted = try SpreadsheetFiles.read(export.files)
+        XCTAssertEqual(converted.tables.first?.rows, session.tables.first?.rows)
+        XCTAssertEqual(converted.tables.first?.rows[2][1], "1,234.00")
+        XCTAssertEqual(converted.tables.first?.rows[3][1], "=2+2")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        session.clear()
+        XCTAssertFalse(session.fileInput)
     }
 
     @MainActor

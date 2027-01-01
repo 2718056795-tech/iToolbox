@@ -49,7 +49,7 @@ struct TableCalculationToggle: View {
 extension TableReader {
     /// Both table editors run all exports on the same serial worker as recognition.
     func export(_ tables: [ExtractedTable], as format: TableOutput, into directory: URL,
-                calculateFormattedNumbers: Bool = false) throws -> [URL] {
+                calculateFormattedNumbers: Bool = false, preserveSpelling: Bool = false) throws -> [URL] {
         try Task.checkCancellation()
         if let invalid = tables.first(where: { !$0.conflictingMerges.isEmpty }) {
             throw DocumentIssue("\(invalid.title) 的合并范围冲突，请先核对并取消冲突的合并。",
@@ -57,8 +57,9 @@ extension TableReader {
         }
         switch format {
         case .excel:
-            return [try ExcelWorkbook.write(tables, into: directory, calculateFormattedNumbers: calculateFormattedNumbers)]
-        case .csv: return try write(tables, into: directory)
+            return [try ExcelWorkbook.write(tables, into: directory, calculateFormattedNumbers: calculateFormattedNumbers,
+                                            textColumns: preserveSpelling ? Set(0..<64) : [])]
+        case .csv: return try write(tables, into: directory, preserveSpelling: preserveSpelling)
         case .word:
             let output = directory.appendingPathComponent("表格.docx")
             try WordDocument.writeTables(tables, to: output)
@@ -75,8 +76,28 @@ final class TableSession: ObservableObject {
         var id: URL { folder.url }
     }
 
+    struct PhotoRequest: Identifiable {
+        let id = UUID()
+    }
+
+    @Published var format: ImportFormat = .images {
+        didSet { if format != oldValue { invalidateImport() } }
+    }
+    @Published var route: ImportRoute? {
+        didSet {
+            // DocumentImport clears the route before delivery, including folder handoffs.
+            guard let route else { return }
+            importID = route.id
+            photos = nil
+        }
+    }
+    @Published var photos: PhotoRequest?
+    private(set) var importID = UUID()
+
     @Published private(set) var tables: [ExtractedTable]
     @Published var selection = 0
+    @Published private(set) var fileLabels: [String] = []
+    var fileInput: Bool { !fileLabels.isEmpty }
     @Published private(set) var omissions = [String]()
     @Published var issue: String?
     @Published var exportIssue: String?
@@ -121,12 +142,14 @@ final class TableSession: ObservableObject {
 
     func clear() {
         guard !busy else { return }
+        invalidateImport()
         selection = 0
         tables = []
         saved = []
         sources = []
         omissions = []
         originals = nil
+        fileLabels = []
         issue = nil
         clearExportFeedback()
     }
@@ -150,6 +173,56 @@ final class TableSession: ObservableObject {
         work.cancel()
     }
 
+    private func invalidateImport() {
+        importID = UUID()
+        route = nil
+        photos = nil
+    }
+
+    func pickPhotos() {
+        guard format == .images, !busy, tables.isEmpty else { return }
+        invalidateImport()
+        photos = PhotoRequest()
+    }
+
+    func receivePhotos(_ results: [PHPickerResult], for request: PhotoRequest) {
+        guard photos?.id == request.id, format == .images else { return }
+        invalidateImport()
+        guard !results.isEmpty else { return }
+        load(.images) { try await MediaSources.photos(results, job: .jpg, in: $0) }
+    }
+
+    private func acceptsImport(_ id: UUID?, format: ImportFormat) -> Bool {
+        id == importID && format == self.format && !busy && tables.isEmpty
+    }
+
+    func documentImport() -> DocumentImport {
+        let id = route?.id
+        let source = format
+        // Read the route live, even before SwiftUI updates the old picker host.
+        func current() -> Bool { acceptsImport(id, format: source) }
+        return DocumentImport(route: Binding(get: { current() ? self.route : nil }, set: { next in
+            if current() { self.route = next }
+        }), format: source, multiple: true, issue: Binding(get: { self.issue }, set: { reason in
+            guard current() else { return }
+            if reason != nil { self.invalidateImport() }
+            self.issue = reason
+        }), onCancel: {
+            if current() { self.invalidateImport() }
+        }, receive: { items in
+            guard let id else { return }
+            self.receive(items, for: id, format: source)
+        })
+    }
+
+    func receive(_ items: [ImportItem], for id: UUID, format: ImportFormat) {
+        guard acceptsImport(id, format: format) else { return }
+        // A paste or drop replaces a pending picker even if the new count is invalid.
+        invalidateImport()
+        guard (1...TableReader.limit).contains(items.count) else { issue = "请选择 1 至 30 份文件。"; return }
+        load(format, names: items.map(\.name)) { try await MediaSources.documents(items, in: $0) }
+    }
+
     func start(pages: [(number: Int, leaf: PDFLeaf)]) {
         run("正在打开 PDF") { [self] in
             try await reader.checkCount(pages.count)
@@ -157,11 +230,20 @@ final class TableSession: ObservableObject {
         }
     }
 
-    func load(_ format: ImportFormat, copy: @escaping (URL) async throws -> [URL]) {
+    func load(_ format: ImportFormat, names: [String] = [], copy: @escaping (URL) async throws -> [URL]) {
         run("正在读取\(format.label)") { [self] in
             let folder = try MediaFolder()
             let files = try await copy(folder.url)
             try await reader.checkCount(files.count)
+            if format == .spreadsheetFiles {
+                let loaded = try await reader.spreadsheetFiles(files, names: names)
+                try Task.checkCancellation()
+                fileLabels = loaded.labels
+                tables = loaded.tables
+                saved = loaded.tables
+                selection = 0
+                return
+            }
             var inputs = [TableReader.Source]()
             for file in files {
                 try Task.checkCancellation()
@@ -249,7 +331,8 @@ final class TableSession: ObservableObject {
         run("正在生成 \(format.rawValue)", exporting: true) { [self] in
             let folder = try MediaFolder()
             let files = try await reader.export(items, as: format, into: folder.url,
-                                                calculateFormattedNumbers: calculateFormattedNumbers)
+                                                calculateFormattedNumbers: calculateFormattedNumbers,
+                                                preserveSpelling: fileInput)
             try Task.checkCancellation()
             if save {
                 _ = try await repository.publish(files, name: nil, operation: DocumentTool.table.rawValue)
@@ -268,10 +351,8 @@ struct TableExtractorView: View {
     let pages: [(number: Int, leaf: PDFLeaf)]
     @StateObject private var session = TableSession()
     @State private var started = false
-    @State private var format: ImportFormat = .images
+    private var format: ImportFormat { session.format }
     @State private var output: TableOutput = .excel
-    @State private var route: ImportRoute?
-    @State private var photos = false
     @State private var clear = false
     @State private var discard = false
     @State private var join = false
@@ -372,15 +453,13 @@ struct TableExtractorView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .modifier(DocumentImport(route: $route, format: format, multiple: true, issue: $session.issue, receive: receive))
-        .sheet(isPresented: $photos) {
+        .modifier(session.documentImport())
+        .sheet(item: $session.photos) { request in
             MediaPicker(mode: .toPDF, maximum: TableReader.limit) { results in
-                photos = false
-                guard !results.isEmpty else { return }
-                session.load(.images) { try await MediaSources.photos(results, job: .jpg, in: $0) }
+                session.receivePhotos(results, for: request)
             }.ignoresSafeArea()
         }
-        .sheet(item: $session.export) { export in MediaShare(files: export.files) }
+        .sheet(item: $session.export) { export in MediaShare(files: export.files, folder: export.folder) }
         .tableExportAlert($exportCheck, selection: $session.selection) { item in
             session.share(output, all: item.only == nil, join: join, save: item.save,
                           calculateFormattedNumbers: calculateFormattedNumbers)
@@ -400,38 +479,41 @@ struct TableExtractorView: View {
 
     private var inputs: some View {
         VStack(spacing: 16) {
-            GlassTabs("来源", selection: $format, options: [.images, .pdf], title: { $0.label })
+            GlassTabs("来源", selection: $session.format, options: [.images, .pdf, .spreadsheetFiles], title: { $0.label })
+                .accessibilityIdentifier("table-source-kind")
             Panel {
-                Label(format == .images ? "票据与截图" : "PDF 表格", systemImage: "tablecells")
+                Label(format == .spreadsheetFiles ? "转换数据表" : format == .images ? "票据与截图" : "PDF 表格",
+                      systemImage: "tablecells")
                     .font(.headline)
-                Text("识别完成后可核对行列，再导出为 Excel、CSV 或 Word。")
+                Text(format == .spreadsheetFiles ? "直接读取单元格。核对后可导出 Excel、CSV 或 Word 表格。"
+                                           : "识别完成后可核对行列，再导出为 Excel、CSV 或 Word。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
-                    if format == .images { photos = true } else { route = .files }
+                    if format == .images { session.pickPhotos() } else { session.route = .files }
                 } label: {
-                    Label(format == .images ? "从相册选择" : "选择 PDF", systemImage: format == .images ? "photo" : "folder")
+                    Label(format == .spreadsheetFiles ? "选择 CSV、TSV 或 XLSX" : format == .images ? "从相册选择" : "选择 PDF",
+                          systemImage: format == .images ? "photo" : "folder")
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
                 .tableAction()
                 .accessibilityIdentifier("table-import")
                 if format == .images {
-                    Button { route = .files } label: {
+                    Button { session.route = .files } label: {
                         Label("从文件选择图片", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44)
                     }
                 }
                 Divider()
-                ImportAlternatives(format: format, route: $route, receive: receive)
+                ImportAlternatives(format: format, route: $session.route) { [id = session.importID, format] items in
+                    session.receive(items, for: id, format: format)
+                }
             }
-            Text(format == .images ? tr("按顺序最多 30 页，多页 TIFF 逐页计数。请选择静态图片，裁去多余背景并保持文字水平。",
+            Text(format == .spreadsheetFiles
+                 ? "每表最多 500 行、64 列。仅导入普通数值与文本，排版和样式不会保留。含公式、日期、隐藏内容或合并格的表请先另存为 CSV。"
+                 : format == .images ? tr("按顺序最多 30 页，多页 TIFF 逐页计数。请选择静态图片，裁去多余背景并保持文字水平。",
                                          "Up to 30 pages in order, including each TIFF page. Choose still images and crop excess background.") :
                  "一次最多 \(TableReader.limit) 页。较长的文档可以在「PDF 工具」中选页后提取。")
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func receive(_ items: [ImportItem]) {
-        guard (1...TableReader.limit).contains(items.count) else { session.issue = "请选择 1 至 30 份文件。"; return }
-        session.load(format) { try await MediaSources.documents(items, in: $0) }
     }
 
     private var results: some View {
@@ -452,36 +534,45 @@ struct TableExtractorView: View {
             if session.tables.count > 1 {
                 Picker("共 \(session.tables.count) 张表", selection: $session.selection) {
                     ForEach(session.tables.indices, id: \.self) { index in
-                        Text(session.tables[index].reviewTitle).tag(index)
+                        if session.fileLabels.indices.contains(index) {
+                            Text(verbatim: "\(index + 1) · " + session.fileLabels[index])
+                                .privacySensitive().tag(index)
+                        } else {
+                            Text(session.tables[index].reviewTitle).tag(index)
+                        }
                     }
                 }
                 .pickerStyle(.menu)
                 .frame(minHeight: 44)
+            } else if let file = session.fileLabels.first {
+                Text(verbatim: file).font(.subheadline).foregroundStyle(.secondary).privacySensitive()
             } else if !pages.isEmpty || format == .pdf || !session.omissions.isEmpty {
                 Text(table.reviewTitle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             Label("\(table.rows.count) 行 × \(table.width) 列", systemImage: "tablecells")
                 .font(.headline).monospacedDigit().accessibilityIdentifier("table-size")
-            let explanation = table.estimated ? "已按文字位置推测行列，请核对数字和空格。" : "合并单元格的内容放在左上角。"
+            let explanation = session.fileInput ? "已读取原始数据，按序号导出。" : table.estimated ? "已按文字位置推测行列，请核对数字和空格。" : "合并单元格的内容放在左上角。"
             Text(explanation + (typeSize.isAccessibilitySize ? "点按一项即可修改。" : "横滑查看更多列，点单元格修改。"))
                 .font(.subheadline).foregroundStyle(.secondary)
             TableReviewNotice(table: table) {
                 session.unmergeConflicts()
             }
-            DisclosureGroup("原图对照", isExpanded: $showOriginal) {
-                Group {
-                    if let image {
-                        TableReferenceImage(image: image)
-                    } else {
-                        ProgressView()
+            if !session.fileInput {
+                DisclosureGroup("原图对照", isExpanded: $showOriginal) {
+                    Group {
+                        if let image {
+                            TableReferenceImage(image: image)
+                        } else {
+                            ProgressView()
+                        }
                     }
                 }
-            }
-            .task(id: showOriginal ? session.selection : -1) {
-                image = nil
-                guard showOriginal else { return }
-                do { image = try await session.reference(at: session.selection) }
-                catch { if !Task.isCancelled { showOriginal = false; session.issue = error.localizedDescription } }
+                .task(id: showOriginal ? session.selection : -1) {
+                    image = nil
+                    guard showOriginal else { return }
+                    do { image = try await session.reference(at: session.selection) }
+                    catch { if !Task.isCancelled { showOriginal = false; session.issue = error.localizedDescription } }
+                }
             }
             TableGrid(table: table) { row, column, text in
                 session.correct(.init(row: row, column: column), to: text)
@@ -493,7 +584,7 @@ struct TableExtractorView: View {
                     Text("请核对首行、列数及合并单元格，总行数不能超过 500。").font(.footnote)
                 }
             }
-            if output == .excel {
+            if output == .excel && !session.fileInput {
                 TableCalculationToggle(enabled: $calculateFormattedNumbers)
             }
             if let saved = session.savedFormat {
@@ -551,7 +642,9 @@ struct TableExtractorView: View {
                 Text(TableOutput.excel.hint).hidden().accessibilityHidden(true)
                 Text(TableOutput.word.hint).hidden().accessibilityHidden(true)
                 Text(TableOutput.csv.hint).hidden().accessibilityHidden(true)
-                Text(output.hint)
+                Text(session.fileInput && output == .excel
+                     ? "按文本写入 Excel，保留编号和小数原文，不执行公式。"
+                     : output.hint)
             }
             .font(.footnote).foregroundStyle(Color.toolboxDetail)
             .fixedSize(horizontal: false, vertical: true)

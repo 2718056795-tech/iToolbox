@@ -333,6 +333,8 @@ struct SignOptions: View {
     @State private var pad = PKCanvasView()
     @State private var error: String?
     @State private var keys: [URL] = []
+    @State private var removal: SignatureStore.Removal?
+    @State private var thumbnailRevision = UUID()
     @State private var picking = false
     private let store = SignatureStore.local
 
@@ -343,6 +345,13 @@ struct SignOptions: View {
 
     func refresh() {
         do { keys = try store.list() } catch { self.error = error.localizedDescription }
+    }
+
+    private func removalFailed(_ failure: Error) {
+        error = failure.localizedDescription
+        // A replacement can have the same URL as the cached thumbnail.
+        thumbnailRevision = UUID()
+        refresh()
     }
     var body: some View {
         Section(tr("签名笔迹", "Signature")) {
@@ -389,16 +398,32 @@ struct SignOptions: View {
                 }
                 .accessibilityLabel(tr("使用常用签名", "Use saved signature"))
                 .accessibilityIdentifier("use-signature")
-                .swipeActions {
-                    Button(tr("移除", "Remove"), role: .destructive) {
-                        do { try store.remove(url) } catch { self.error = error.localizedDescription }
-                        refresh()
-                    }
+                .swipeActions(allowsFullSwipe: false) {
+                    Button(tr("移除", "Remove")) {
+                        guard !session.busy else { return }
+                        do { removal = try store.prepareRemoval(url) }
+                        catch { removalFailed(error) }
+                    }.tint(.red)
                 }
-            }
+            }.id(thumbnailRevision)
             Stepper(tr("页码", "Page") + " \(step.page)", value: $step.page, in: 1...500)
         }.disabled(session.busy)
             .onAppear { refresh() }
+            .alert(tr("从常用签名中移除？", "Remove saved signature?"), isPresented: Binding(
+                get: { removal != nil }, set: { if !$0 { removal = nil } }
+            ), presenting: removal) { item in
+                Button(tr("移除", "Remove"), role: .destructive) {
+                    guard !session.busy else { return }
+                    do {
+                        try store.confirmRemoval(item)
+                        refresh()
+                    } catch { removalFailed(error) }
+                }
+                Button(tr("取消", "Cancel"), role: .cancel) {}
+            } message: { _ in
+                Text(tr("只移除签名库中的这份副本。本次已选的笔迹和已签署的 PDF 都会保留。",
+                        "Only this saved copy will be removed. Your current selection and signed PDFs will be kept."))
+            }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.png]) { result in
                 switch result {
                 case .success(let file): session.importSignature(file, into: $step.ink)
@@ -470,9 +495,27 @@ struct ExtraOptions: View {
                 Text(tr("仅批量命名时编号，可从 1 至 999999 开始。", "Numbering applies to batches. Choose 1 to 999999."))
             }
         }
+        if tool == .long {
+            LongImageOption(enabled: Binding(get: { step.splitLong ?? false }, set: { step.splitLong = $0 }))
+        }
+        if tool == .slides {
+            Section {
+                Picker(tr("幻灯片比例", "Slide size"), selection: Binding(
+                    get: { step.slideAspect ?? .firstPage }, set: { step.slideAspect = $0 }
+                )) {
+                    Text(tr("跟随首页", "Match first page")).tag(PagePresentation.Aspect.firstPage)
+                    Text(tr("宽屏 16:9", "Widescreen 16:9")).tag(PagePresentation.Aspect.wide)
+                    Text(tr("标准 4:3", "Standard 4:3")).tag(PagePresentation.Aspect.standard)
+                }
+                .accessibilityIdentifier("slides-aspect")
+            } footer: {
+                Text(tr("每份 PDF 生成一个 PPTX。每页按原比例放入一张幻灯片，可调序、加批注，页内文字不可单独编辑。",
+                        "One PPTX per PDF. Each slide contains a full-page image. You can reorder slides and add notes. Page text stays in the image."))
+            }
+        }
         if tool == .barcodes {
-            Text(tr("识别结果可复制或保存为文字。不会自动打开链接。",
-                    "Copy results or save them as text. Links never open automatically."))
+            Text(tr("可复制结果、保存文字或导出 Excel 清单。不会自动打开链接。",
+                    "Copy a result, save text or export an Excel list. Links stay closed."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if tool == .compose || tool == .filter {
@@ -638,5 +681,22 @@ private struct WatermarkPreview: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.black.opacity(0.08)))
         }
+    }
+}
+
+struct LongImageOption: View {
+    @Binding var enabled: Bool
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tr("过长时自动分段", "Split long images when needed"))
+                Text(tr("每张宽 1200、高最多 20000 像素。只在页与页之间分段。",
+                        "Each image is 1200 px wide and up to 20000 px tall. Splits occur between pages only."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("pdf-long-split")
     }
 }

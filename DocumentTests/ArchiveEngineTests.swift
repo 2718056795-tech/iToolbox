@@ -254,7 +254,11 @@ final class ArchiveEngineTests: XCTestCase {
             XCTAssertEqual(try names(target), ["keep"])
         }
         let empty = try archive([("dir/", ""), ("empty.txt", "")], in: job)
-        XCTAssertThrowsError(try unpack([empty], target))
+        XCTAssertThrowsError(try unpack([empty], target)) { error in
+            XCTAssertTrue(error.localizedDescription.contains(empty.lastPathComponent))
+            XCTAssertTrue(error.localizedDescription.contains("empty.txt"))
+            XCTAssertTrue(error.localizedDescription.contains(tr("空文件", "empty file")))
+        }
         XCTAssertEqual(try names(target), ["keep"])
         XCTAssertEqual(try Data(contentsOf: sentinel), Data([13]))
     }
@@ -317,6 +321,236 @@ final class ArchiveEngineTests: XCTestCase {
         try Data([77]).write(to: existing)
         XCTAssertThrowsError(try ArchiveEngine.run([zip], into: target, extract: false, progress: Progress(totalUnitCount: 1)))
         XCTAssertEqual(try Data(contentsOf: existing), Data([77]))
+    }
+
+    func testRarRequiresDistinctSourcePathsBeforeOutputNumbering() throws {
+        var paths = UniversalArchive.RarPaths()
+        try paths.record("notes", directory: true)
+        try paths.record("notes", directory: true)
+        for name in ["notes/a.txt", "other/a.txt", "notes/A.txt", "caf\u{e9}.txt"] {
+            try paths.record(name, directory: false)
+        }
+        for duplicate in ["notes/a.txt", "cafe\u{301}.txt", "notes"] {
+            XCTAssertThrowsError(try paths.record(duplicate, directory: false))
+        }
+        XCTAssertThrowsError(try paths.record("notes/a.txt", directory: true))
+    }
+
+    func testEncryptedAndSplitZipExplainTheUnsupportedFormatAndRollBack() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let out = try DocumentDisk.directory(job.appending(path: "out"))
+        let good = try archive([("a.txt", "first")], in: job)
+        let file = try archive([("b.txt", "second")], in: job, name: "next.zip")
+        let original = try Data(contentsOf: file)
+        let header = try XCTUnwrap(original.range(of: Data([0x50, 0x4b, 1, 2]))?.lowerBound)
+        var encrypted = original
+        encrypted[6] |= 1
+        encrypted[header + 8] |= 1
+        var split = original
+        split[split.count - 18] = 1
+        for (data, reason) in [(encrypted, tr("加密 ZIP", "Encrypted ZIP")), (split, tr("分卷 ZIP", "Split ZIP"))] {
+            try data.write(to: file)
+            XCTAssertThrowsError(try unpack([good, file], out)) { error in
+                XCTAssertTrue(error.localizedDescription.contains(reason))
+            }
+            XCTAssertEqual(try names(out), [])
+            XCTAssertEqual(try Data(contentsOf: file), data)
+        }
+    }
+
+    func testTarDuplicateNamesAndDirectorySurviveZipRoundTrip() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let tar = job.appending(path: "input.tar")
+        let bodies = [Data("one".utf8), Data("two".utf8), Data(repeating: 65, count: ArchiveOutput.chunkSize + 7)]
+        try UniversalArchive.makeTar([
+            ("docs/empty/", true, Data()), ("docs/A.txt", false, bodies[0]),
+            ("docs/a (2).txt", false, bodies[1]), ("docs/a.txt", false, bodies[2])
+        ]).write(to: tar)
+        let progress = Progress(totalUnitCount: 1)
+        let batch = try ArchiveEngine.extractBatch([tar], into: job, progress: progress)
+        let zip = try ArchiveEngine.pack(batch.product.files, into: job, progress: progress, tree: batch.tree)
+        XCTAssertEqual(progress.completedUnitCount, 4)
+        XCTAssertEqual(progress.totalUnitCount, 4)
+        for result in [batch.product, try unpack(zip, job)] {
+            let root = try XCTUnwrap(result.archiveFolder)
+            XCTAssertEqual(try names(root.appending(path: "docs/empty")), [])
+            XCTAssertEqual(result.files.map(\.lastPathComponent), ["A.txt", "a (2).txt", "a (3).txt"])
+            XCTAssertEqual(try result.files.map { try Data(contentsOf: $0) }, bodies)
+        }
+    }
+
+    func testGzipMembersPreserveTheWholeFileAndSplitTarHeader() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let file = job.appending(path: "rows.gz")
+        let first = try UniversalArchive.makeGzip(Data("first\n".utf8), fileName: "rows.txt")
+        let second = try UniversalArchive.makeGzip(Data("second\n".utf8))
+        try (first + second).write(to: file)
+        let result = try unpack([file], job)
+        XCTAssertEqual(result.files.map(\.lastPathComponent), ["rows.txt"])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(result.files.first)), Data("first\nsecond\n".utf8))
+        let out = try DocumentDisk.directory(job.appending(path: "incomplete"))
+        try (first + second.dropLast(1)).write(to: file)
+        XCTAssertThrowsError(try unpack([file], out))
+        XCTAssertEqual(try names(out), [])
+
+        let tar = UniversalArchive.makeTar([("folder/item", false, Data("joined".utf8))])
+        let part1 = try UniversalArchive.makeGzip(Data(tar.prefix(259)))
+        let part2 = try UniversalArchive.makeGzip(Data(tar.dropFirst(259)))
+        try (part1 + part2).write(to: file)
+        let opened = try unpack([file], job)
+        XCTAssertEqual(opened.files.map(\.lastPathComponent), ["item"])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(opened.files.first)), Data("joined".utf8))
+    }
+
+    func testGzipTextWithIncidentalUstarRemainsAFileUnlessNamedAsTar() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let short = Data((String(repeating: "a", count: 256) + "custard").utf8)
+        let long = short + Data(repeating: 97, count: 512)
+        let file = job.appending(path: "report.txt.gz")
+        let out = try DocumentDisk.directory(job.appending(path: "out"))
+        for body in [short, long] {
+            let compressed = try UniversalArchive.makeGzip(Data(body.prefix(259)))
+                + UniversalArchive.makeGzip(Data(body.dropFirst(259)))
+            try compressed.write(to: file)
+            let product = try unpack([file], job)
+            XCTAssertEqual(product.files.map(\.lastPathComponent), ["report.txt"])
+            XCTAssertEqual(try Data(contentsOf: XCTUnwrap(product.files.first)), body)
+            for name in ["report.tgz", "report.TAR.GZ"] {
+                let hinted = job.appending(path: name)
+                try compressed.write(to: hinted)
+                XCTAssertThrowsError(try unpack([hinted], out)) { error in
+                    XCTAssertTrue(error.localizedDescription.contains("TAR"))
+                    XCTAssertTrue(error.localizedDescription.contains(name))
+                }
+                XCTAssertEqual(try names(out), [])
+            }
+        }
+    }
+
+    func testConfirmedTarRejectsDamagedLaterHeaderAndNonPaddingAfterEnd() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let out = try DocumentDisk.directory(job.appending(path: "out"))
+        let good = UniversalArchive.makeTar([("first", false, Data([1])), ("last.txt", false, Data([2]))])
+        var damaged = good
+        let second = try XCTUnwrap(good.range(of: Data("last.txt".utf8), options: .backwards)?.lowerBound)
+        damaged[second] ^= 1
+        let file = job.appending(path: "hidden.gz")
+        for data in [damaged, good + good, Data(good.dropLast())] {
+            try UniversalArchive.makeGzip(data).write(to: file)
+            XCTAssertThrowsError(try unpack([file], out)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("TAR"))
+                XCTAssertTrue(error.localizedDescription.contains(file.lastPathComponent))
+            }
+            XCTAssertEqual(try names(out), [])
+        }
+        damaged = good
+        damaged[0] ^= 1
+        let explicit = job.appending(path: "explicit.tar.gz")
+        try UniversalArchive.makeGzip(damaged).write(to: explicit)
+        XCTAssertThrowsError(try unpack([explicit], out)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("TAR"))
+            XCTAssertTrue(error.localizedDescription.contains(explicit.lastPathComponent))
+        }
+        XCTAssertEqual(try names(out), [])
+    }
+
+    func testStagedGzipPreservesDuplicateNamesCRCAndZipNonemptyRule() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let out = try DocumentDisk.directory(job.appending(path: "out"))
+        let bodies = [Data(repeating: 1, count: ArchiveOutput.chunkSize + 513), Data("second".utf8)]
+        let inputs = try bodies.enumerated().map { index, body in
+            let file = job.appending(path: "in\(index).gz")
+            try UniversalArchive.makeGzip(body, fileName: "same.txt").write(to: file)
+            return file
+        }
+        let progress = Progress(totalUnitCount: 1)
+        let batch = try ArchiveEngine.extractBatch(inputs, into: job, progress: progress, preserveFolders: false)
+        let zip = try ArchiveEngine.pack(batch.product.files, into: job, progress: progress, tree: batch.tree)
+        for product in [batch.product, try unpack(zip, job)] {
+            XCTAssertEqual(product.files.map(\.lastPathComponent), ["same.txt", "same (2).txt"])
+            XCTAssertEqual(try product.files.map { try Data(contentsOf: $0) }, bodies)
+        }
+        let empty = job.appending(path: "empty.txt")
+        try Data().write(to: empty)
+        XCTAssertThrowsError(try ArchiveEngine.pack([empty], into: out, progress: progress))
+        XCTAssertEqual(try names(out), [])
+    }
+
+    func testGzipBudgetFailureDoesNotPublishOrLeaveASpool() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let file = job.appending(path: "multi.gz")
+        let bytes = try UniversalArchive.makeGzip(Data([1, 2])) + UniversalArchive.makeGzip(Data([3, 4]))
+        try bytes.write(to: file)
+        var budget = ArchiveDirectory()
+        try budget.reserve(entries: 0, bytes: ArchiveDirectory.byteLimit - 3)
+        XCTAssertThrowsError(try UniversalArchive.readEntries(
+            from: file, format: .gzip, password: nil, progress: Progress(totalUnitCount: 1),
+            staging: job, budget: &budget
+        ) { _, _ in XCTFail("Unexpected output") }) { error in
+            guard case ArchiveDirectory.Failure.limit = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(budget.remainingBytes, 3)
+        XCTAssertEqual(try names(job), ["multi.gz"])
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    func testTarFailureDiscardsEarlierFilesInPlainAndCompressedBatches() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let out = try DocumentDisk.directory(job.appending(path: "out"))
+        let sentinel = out.appending(path: "keep")
+        try Data([7]).write(to: sentinel)
+        let good = try archive([("first.txt", "keep this input")], in: job)
+        let tar = UniversalArchive.makeTar([("ok", false, Data([1])), ("empty.txt", false, Data())])
+        let gz = try UniversalArchive.makeGzip(tar)
+        let emptyGzip = try UniversalArchive.makeGzip(Data(), fileName: "empty.txt")
+        for (name, data) in [("normal.tar", tar), ("hidden.gz", gz), ("normal.tgz", gz), ("blank.gz", emptyGzip)] {
+            let file = job.appending(path: name)
+            try data.write(to: file)
+            XCTAssertThrowsError(try unpack([good, file], out)) { error in
+                XCTAssertTrue(error.localizedDescription.contains(name))
+                XCTAssertTrue(error.localizedDescription.contains("empty.txt"))
+                XCTAssertTrue(error.localizedDescription.contains(tr("空文件", "empty file")))
+            }
+            XCTAssertEqual(try names(out), ["keep"])
+            XCTAssertEqual(try Data(contentsOf: sentinel), Data([7]))
+            XCTAssertEqual(try Data(contentsOf: file), data)
+        }
+    }
+
+    func testRecognizedCompressedTarPropagatesBudgetAndCancellation() throws {
+        let job = try DocumentDisk.job()
+        defer { DocumentDisk.clean(job) }
+        let tar = UniversalArchive.makeTar([("first", false, Data([1])), ("next", false, Data([2]))])
+        let compressed = try UniversalArchive.makeGzip(tar)
+        for name in ["hidden.gz", "hinted.tgz"] {
+            let file = job.appending(path: name)
+            try compressed.write(to: file)
+            for cancel in [false, true] {
+                let progress = Progress(totalUnitCount: 1)
+                var budget = ArchiveDirectory()
+                try budget.reserve(entries: ArchiveDirectory.entryLimit - 1, bytes: 0)
+                var received = [String]()
+                XCTAssertThrowsError(try UniversalArchive.readEntries(
+                    from: file, format: .gzip, password: nil, progress: progress,
+                    staging: job, budget: &budget
+                ) { path, _ in
+                    received.append(path)
+                    if cancel { progress.cancel() }
+                }) { error in
+                    if cancel { return XCTAssertTrue(error is CancellationError) }
+                    guard case ArchiveDirectory.Failure.limit = error else { return XCTFail("\(error)") }
+                }
+                XCTAssertEqual(received, ["first"])
+            }
+        }
     }
 
     func testTarTarGzAndSingleGzipExtractWithDirectoryTreeAndSafetyChecks() throws {

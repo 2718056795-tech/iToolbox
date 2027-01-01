@@ -81,7 +81,7 @@ enum DocumentMarkdown {
         return writer.text
     }
 
-    private static func decode(_ data: Data, allowWindowsChinese: Bool) throws -> String {
+    private static func decode(_ data: Data, allowWindowsChinese: Bool, tableLimit: Int? = nil) throws -> String {
         let encoding: String.Encoding
         let skip: Int
         if data.starts(with: [0xFF, 0xFE]) { encoding = .utf16LittleEndian; skip = 2 }
@@ -100,7 +100,10 @@ enum DocumentMarkdown {
                           ? "无法识别文本。请使用 UTF-8、带 BOM 的 UTF-16 或 GB18030／GBK 中文文本。"
                           : "请使用 UTF-8 或带 BOM 的 UTF-16 文本文件。")
         }
-        guard text.utf8.count <= outputLimit else { throw tooLarge }
+        guard text.utf8.count <= (tableLimit ?? outputLimit) else {
+            if tableLimit != nil { throw Failure("解码后的表格超过 8 MB，请先拆分。") }
+            throw tooLarge
+        }
         guard text.contains(where: { !$0.isWhitespace }) else { throw Failure("文件中没有可转换的文字。") }
         return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
@@ -211,7 +214,7 @@ enum DocumentMarkdown {
     }
 
     struct Table {
-        private var rows = [[String]]()
+        private(set) var rows = [[String]]()
         private var width = 0
 
         mutating func add(_ row: [String]) throws {
@@ -236,8 +239,15 @@ enum DocumentMarkdown {
         }
     }
 
+    /// Share strict decoding and quoting with Notes. For round-trip table
+    /// imports keep empty physical records, including sparse leading rows.
+    static func delimitedRows(_ data: Data, tab: Bool) throws -> [[String]] {
+        let text = try decode(data, allowWindowsChinese: true, tableLimit: 8 * 1024 * 1024)
+        return try parse(text, delimiter: tab ? 9 : 44, preserveBlankRows: true).rows
+    }
+
     /// Byte-wise parsing keeps delimiters, doubled quotes and quoted newlines unambiguous in UTF-8.
-    private static func parse(_ text: String, delimiter: UInt8) throws -> Table {
+    private static func parse(_ text: String, delimiter: UInt8, preserveBlankRows: Bool = false) throws -> Table {
         enum Field { case start, plain, quoted, closed }
         var table = Table()
         var row = [String]()
@@ -263,7 +273,11 @@ enum DocumentMarkdown {
             } else if byte == delimiter {
                 try finishField()
             } else if byte == 10 {
-                try finishRow()
+                if preserveBlankRows && row.isEmpty && state == .start {
+                    try table.add([""])
+                } else {
+                    try finishRow()
+                }
             } else if byte == 34 {
                 guard state == .start || state == .closed else { throw malformed }
                 if state == .closed { bytes.append(byte) }

@@ -1,6 +1,7 @@
 #if targetEnvironment(simulator)
 import Combine
 import Foundation
+import SwiftUI
 import UIKit
 import XCTest
 @testable import iToolbox
@@ -10,6 +11,202 @@ final class NoteImportCallbackTests: XCTestCase {
         let file = folder.appendingPathComponent(name + ".txt")
         try Data("Body \(name)".utf8).write(to: file)
         return .document(file, format: .documents)
+    }
+
+    @MainActor
+    func testLatePickerCannotTurnUnansweredCopyIntoSuccessfulReadBeforeHostUpdate() throws {
+        let folder = try MediaFolder()
+        defer { withExtendedLifetime(folder) {} }
+        let file = folder.url.appendingPathComponent("Previous.txt")
+        try Data("previous".utf8).write(to: file)
+        let session = NotesSession()
+        let host = ImportPicker.Host()
+        defer { host.invalidate() }
+        session.pickDocument(.tap)
+        let first = try XCTUnwrap(session.documentRoute)
+        let history = try XCTUnwrap(first.history)
+        let old = session.documentImport(format: .documents) { _, _ in XCTFail("Late selection") }
+        host.request(old.picker)
+        XCTAssertEqual(first.noteOpening, .tap)
+        XCTAssertTrue(history.transfer.begin(.documents, folder: false))
+
+        // Files vanished without cancelling. The user reopened it, but
+        // updateUIViewController has not yet installed the new delegate.
+        session.pickDocument(.tap)
+        let next = try XCTUnwrap(session.documentRoute)
+        XCTAssertNotEqual(first.id, next.id)
+        XCTAssertEqual(next.noteOpening, .confirm)
+        XCTAssertNil(old.route)
+        host.picked([file], for: first.id)
+        XCTAssertTrue(history.transfer.needsAlternateRead(for: .documents))
+        XCTAssertEqual(session.picking?.id, next.id)
+        XCTAssertFalse(session.busy)
+        XCTAssertNil(session.importIssue)
+
+        let retry = session.documentImport(format: .documents) { _, _ in XCTFail("Unexpected selection") }
+        host.request(retry.picker)
+        XCTAssertFalse(history.transfer.begin(.documents, folder: false))
+        host.cancel(first.id)
+        host.picked([], for: first.id)
+        XCTAssertEqual(session.picking?.id, next.id)
+        host.cancel(next.id)
+        XCTAssertFalse(session.acceptsImport(next.id))
+        XCTAssertFalse(session.retryingDocument)
+        XCTAssertTrue(session.retriedDocument)
+        XCTAssertNil(session.importIssue)
+        session.pickDocument(.tap)
+        XCTAssertEqual(session.documentRoute?.noteOpening, .tap)
+        XCTAssertFalse(session.retriedDocument)
+    }
+
+    @MainActor
+    func testReplacedRequestBeforePresentationDoesNotAdvanceReadHistory() throws {
+        for explicitCancel in [false,true] {
+            let session = NotesSession()
+            session.pickDocument(.tap)
+            let old = session.importID
+            session.pickDocument(.tap)
+            XCTAssertFalse(session.acceptsImport(old))
+            let current = try XCTUnwrap(session.documentRoute)
+            let history = try XCTUnwrap(current.history)
+            XCTAssertFalse(session.retryingDocument)
+            XCTAssertEqual(current.noteOpening, .tap)
+            XCTAssertTrue(history.transfer.begin(.documents, folder: false))
+            history.onDocumentStart?()
+            if explicitCancel {
+                session.picking = nil
+                history.transfer.finish(receivedURL: false)
+                session.pickerCancelled(current.id)
+            }
+            XCTAssertTrue(session.retryingDocument)
+            session.pickDocument(.tap)
+            let next = try XCTUnwrap(session.documentRoute)
+            XCTAssertEqual(next.noteOpening, .confirm)
+            XCTAssertFalse(history.transfer.begin(.documents, folder: false))
+            XCTAssertFalse(session.retryingDocument)
+            session.pickDocument(.tap)
+            XCTAssertEqual(session.documentRoute?.noteOpening, .tap)
+        }
+    }
+
+    @MainActor
+    func testSilentDismissalsKeepDelegateUntilExplicitReplacementAndConfirmOnlyOnce() {
+        let session = NotesSession()
+        for opening in [NoteDocumentOpening.tap, .confirm, .tap] {
+            let previous = session.importID
+            session.pickDocument(.tap)
+            XCTAssertFalse(session.acceptsImport(previous))
+            XCTAssertEqual(session.documentRoute?.noteOpening, opening)
+            XCTAssertEqual(session.documentPicks.transfer.begin(.documents, folder: false), opening == .tap)
+            session.cancel() // A full-screen transition is not a picker cancellation.
+            XCTAssertTrue(session.acceptsImport(session.importID))
+            XCTAssertEqual(session.retriedDocument, opening == .confirm)
+        }
+        session.invalidateImport()
+        XCTAssertFalse(session.retryingDocument)
+        XCTAssertFalse(session.retriedDocument)
+    }
+
+    @MainActor
+    func testConfirmationRejectsMultipleFilesAndAnEmptyResponseAllowsExplicitRetry() throws {
+        let session = NotesSession()
+        let host = ImportPicker.Host()
+        defer { host.invalidate() }
+        let folder = try MediaFolder()
+        defer { withExtendedLifetime(folder) {} }
+        let item = try document("One", in: folder.url)
+        let file = folder.url.appendingPathComponent("One.txt")
+        for urls in [[file, file], []] {
+            session.pickDocument(.confirm)
+            let route = try XCTUnwrap(session.documentRoute)
+            XCTAssertEqual(route.noteOpening, .confirm)
+            let current = session.documentImport(format: .documents) { _, _ in XCTFail("Rejected pick delivered") }
+            host.request(current.picker)
+            XCTAssertTrue(session.documentPicks.transfer.begin(.documents, folder: false))
+            host.picked(urls, for: route.id)
+            XCTAssertFalse(session.acceptsImport(route.id))
+            current.receive([item])
+            host.picked([file], for: route.id)
+            XCTAssertNil(session.picking)
+            XCTAssertNotNil(session.importIssue)
+            XCTAssertFalse(session.busy)
+            XCTAssertTrue(session.draft.isEmpty)
+            XCTAssertEqual(session.retryNeedsOpen, urls.isEmpty)
+        }
+        // A cached guest folder can bypass the system picker entirely.
+        let previous = session.documentPicks
+        session.picking = .folder
+        let browser = session.documentImport(format: .documents) { _, _ in XCTFail("Obsolete folder delivered") }
+        browser.route = nil
+        XCTAssertNotIdentical(previous, session.documentPicks)
+        XCTAssertFalse(session.retryNeedsOpen)
+        let handoff = session.importID
+        XCTAssertTrue(session.acceptsImport(handoff))
+        browser.onCancel?()
+        XCTAssertFalse(session.acceptsImport(handoff))
+        browser.receive([item])
+        session.pickDocument(.tap)
+        browser.receive([item])
+        browser.onCancel?()
+        XCTAssertEqual(session.documentRoute?.noteOpening, .tap)
+        XCTAssertNil(session.importIssue)
+    }
+
+    @MainActor
+    func testCancelThenRepickSameTemporaryNamePinsOnlyNewSelectionAndDeliversOnce() async throws {
+        let folder = try MediaFolder()
+        defer { withExtendedLifetime(folder) {} }
+        let file = folder.url.appendingPathComponent("Same.txt")
+        let session = NotesSession()
+        let host = ImportPicker.Host()
+        defer { host.invalidate() }
+        for cancel in [true, false] {
+            let body = cancel ? "cancelled" : "chosen"
+            try Data(body.utf8).write(to: file, options: .atomic)
+            session.pickDocument(.tap)
+            let request = session.importID
+            var deliveries = 0
+            let current = session.documentImport(format: .documents) { items, id in
+                deliveries += 1
+                XCTAssertEqual(id, request)
+                XCTAssertNil(session.picking)
+                XCTAssertEqual(items.count, 1)
+                if let item = items.first {
+                    session.importFile(item, request: id, reference: nil, locale: .current)
+                }
+            }
+            let finished = expectation(description: "Selection settled")
+            let observation = session.$status.dropFirst().filter { $0.isEmpty }.prefix(1).sink { _ in
+                finished.fulfill()
+            }
+            defer { observation.cancel() }
+            host.request(current.picker)
+            XCTAssertTrue(session.documentPicks.transfer.begin(.documents, folder: false))
+            host.picked([file], for: request)
+            XCTAssertTrue(session.busy)
+            // The provider reuses its path before the main actor yields.
+            try Data("unselected replacement".utf8).write(to: file, options: .atomic)
+            if cancel {
+                session.cancel()
+                session.cancel()
+                XCTAssertTrue(session.isCancelling)
+                XCTAssertTrue(session.progress?.isCancelled == true)
+                session.pickDocument(.tap)
+                XCTAssertNil(session.picking)
+            }
+            host.picked([file], for: request)
+            host.cancel(request)
+            await fulfillment(of: [finished], timeout: 5)
+            current.receive([.document(file, format: .documents)])
+            XCTAssertEqual(deliveries, 1)
+            XCTAssertFalse(session.busy)
+            XCTAssertFalse(session.isCancelling)
+            XCTAssertNil(session.progress)
+            XCTAssertNil(session.importIssue)
+            XCTAssertNil(session.message)
+            XCTAssertEqual(session.draft, cancel ? "" : "# Same\n\nchosen")
+            XCTAssertEqual(try Data(contentsOf: file), Data("unselected replacement".utf8))
+        }
     }
 
     @MainActor

@@ -18,6 +18,34 @@ final class RedactionTests: XCTestCase {
         return url
     }
 
+    @MainActor
+    func testNumberReviewKeepsOnlyVisibleTextAndNeverChangesSource() async throws {
+        let url = try folder().appending(path: "review.pdf")
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
+        let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            for text in ["4111111111111111", "13100000000", ""] {
+                context.beginPage()
+                if !text.isEmpty {
+                    (text as NSString).draw(at: CGPoint(x: 25, y: 25),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 16), .foregroundColor: UIColor.black])
+                }
+            }
+        }
+        let pdf = try XCTUnwrap(PDFDocument(data: bytes))
+        let cropped = try XCTUnwrap(pdf.page(at: 1))
+        cropped.setBounds(CGRect(x: 0, y: 0, width: 100, height: 40), for: .cropBox)
+        let original = try XCTUnwrap(pdf.dataRepresentation())
+        try original.write(to: url)
+        let report = try await RedactionNumberReview.inspect(url)
+        XCTAssertEqual(report.checkedPages, 1)
+        XCTAssertEqual(report.skipped, [2, 3])
+        XCTAssertEqual(report.items.map(\.kind), [.card])
+        let visible = try XCTUnwrap(report.items.first)
+        XCTAssertFalse(visible.display.contains("4111111111111111"))
+        XCTAssertEqual(try report.adding([visible.id], to: ""), "4111111111111111")
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     func testLimitAndMissingPhrasesCannotPublishPartialResults() throws {
         let input = try fixture("mask-limit")
         let keywords = try String(contentsOf: fixture("keywords", "txt"), encoding: .utf8)

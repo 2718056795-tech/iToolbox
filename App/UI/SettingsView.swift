@@ -15,6 +15,8 @@ struct SettingsView: View {
 
     let bridge: DisplayBridge
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("document.pinned") private var pins = ""
+    @State private var editingTools = false
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage(NoteDocumentOpening.preferenceKey) private var documentOpening = NoteDocumentOpening.initial
 
@@ -23,6 +25,12 @@ struct SettingsView: View {
             Form {
                 Section("外观") {
                     GlassTabs("外观", selection: $appearance, options: Appearance.allCases, title: { $0.title })
+                }
+                Section {
+                    Button { editingTools = true } label: {
+                        Label(tr("编辑常用工具", "Edit Favorites"), systemImage: "star")
+                    }
+                    .accessibilityIdentifier("settings-favorites")
                 }
                 Section {
                     Picker("打开文档", selection: $documentOpening) {
@@ -75,6 +83,7 @@ struct SettingsView: View {
                 }
             }
             .toolboxList()
+            .sheet(isPresented: $editingTools) { FavoriteToolsEditor(stored: pins) }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

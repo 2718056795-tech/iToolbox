@@ -231,7 +231,7 @@ extension View {
             }
             .modifier(job.documentImport(onLoad: onLoad))
             .sheet(item: Binding(get: { job.share }, set: { job.share = $0 })) { file in
-                MediaShare(files: [file.url])
+                MediaShare(files: [file.url], retaining: [file])
             }
             .onExitTool { if job.busy { job.cancel() } }
             .toolbar {

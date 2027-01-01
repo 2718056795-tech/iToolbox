@@ -200,6 +200,22 @@ final class BarcodeReportTests: XCTestCase {
         }
     }
 
+    func testNumericIdentifiersStayVerbatimAndCanBeSpokenDigitByDigit() throws {
+        var report = BarcodeReport()
+        let labels = ["0", "000000", "01234565", "000123456789012345678901234567890"]
+        let codes = try labels.map { try XCTUnwrap(BarcodeReport.Code(format: "Code 128", text: $0, data: nil)) }
+        try report.append(source: "labels", page: nil, codes: codes)
+        XCTAssertEqual(codes.map(\.payload), labels)
+        XCTAssertTrue(codes.allSatisfy(\.isDigitsOnly))
+        let saved = report.text(empty: "none", unreadable: "error")
+        XCTAssertEqual(saved, "[1] labels\n" + labels.map { "Code 128\n\($0)\n" }.joined())
+        for text in [" 00012 ", "AB001", "https://example.invalid/001", "12.0"] {
+            let code = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: text, data: nil))
+            XCTAssertFalse(code.isDigitsOnly)
+            XCTAssertEqual(code.payload, text)
+        }
+    }
+
     func testBinaryPayloadIsLabeledAndReversible() throws {
         let bytes = Data([0, 255, 129, 0, 46])
         let code = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: nil, data: bytes))
@@ -208,6 +224,11 @@ final class BarcodeReportTests: XCTestCase {
         let nul = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: "a\u{0}b", data: nil))
         XCTAssertTrue(nul.binary)
         XCTAssertEqual(Data(base64Encoded: nul.payload), Data([97, 0, 98]))
+        XCTAssertEqual(BarcodeReport.Code(format: "QR", text: "a\u{0}b", data: Data()), nul)
+        XCTAssertEqual(BarcodeReport.Code(format: "QR", text: "a\u{0}b", data: bytes), code)
+        let digits = try XCTUnwrap(Data(base64Encoded: "0000"))
+        let binary = try XCTUnwrap(BarcodeReport.Code(format: "QR", text: nil, data: digits))
+        XCTAssertFalse(binary.isDigitsOnly)
         XCTAssertNil(BarcodeReport.Code(format: "QR", text: nil, data: Data()))
         XCTAssertNil(BarcodeReport.Code(format: "QR", text: "", data: nil))
     }

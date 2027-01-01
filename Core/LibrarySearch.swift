@@ -51,7 +51,10 @@ enum LibrarySearch {
             guard scope != .details else { continue }
             do {
                 func contents() throws -> Result {
-                    try read(file.url, term: term, progress: progress, skippedPages: &report.skippedPages)
+                    guard try file.id.observed?.matches(file.url) != false else { throw Failure.unavailable }
+                    let result = try read(file.url, term: term, progress: progress, skippedPages: &report.skippedPages)
+                    guard try file.id.observed?.matches(file.url) != false else { throw Failure.unavailable }
+                    return result
                 }
                 #if canImport(ObjectiveC)
                 let result = try autoreleasepool { try contents() }

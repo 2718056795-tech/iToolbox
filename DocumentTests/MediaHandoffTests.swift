@@ -1,7 +1,9 @@
 #if os(iOS) && canImport(iToolbox)
+import ImageIO
 import PDFKit
 import QuickLook
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import iToolbox
 
@@ -313,23 +315,36 @@ final class MediaHandoffTests: XCTestCase {
                 context.cgContext.fill(bounds.insetBy(dx: 8, dy: 8))
             }
         }
-        let input = try MediaFile(source)
+        let original = try Data(contentsOf: source)
         let session = MediaSession()
+        session.importPDFs([.picked(source, format: .pdf)])
+        await session.work?.value
+        let input = try XCTUnwrap(session.inputs.first)
         let repository = Repository(root: try directory())
         for format in [DocumentTool.png, .long, .jpg] {
             session.resetResults()
             XCTAssertTrue(session.results.isEmpty)
             XCTAssertNil(session.latestResultID)
+            let inputs = session.inputs
+            XCTAssertEqual(inputs.map(\.url), [input.url])
+            XCTAssertEqual(try Data(contentsOf: input.url), original)
             session.perform(importing: false) { folder, _ in
-                try await MediaProcessor.run(.fromPDF, [input], nil, "", folder, pdfFormat: format)
+                try await MediaProcessor.run(.fromPDF, inputs, nil, "", folder, pdfFormat: format)
             }
             await session.work?.value
             XCTAssertNil(session.failure)
             let batch = try XCTUnwrap(session.results.first)
+            XCTAssertEqual(session.results.map(\.id), [batch.id])
+            XCTAssertEqual(session.latestResultID, batch.id)
             let ext = format == .jpg ? "jpg" : "png"
             let expected = format == .long ? ["Report.png"] : ["Report-001.\(ext)", "Report-002.\(ext)"]
             XCTAssertEqual(batch.files.count, expected.count)
-            for file in batch.files { XCTAssertTrue(QLPreviewController.canPreview(file.url as NSURL)) }
+            for file in batch.files {
+                XCTAssertTrue(QLPreviewController.canPreview(file.url as NSURL))
+                let image = try XCTUnwrap(CGImageSourceCreateWithURL(file.url as CFURL, nil))
+                let type = try XCTUnwrap(CGImageSourceGetType(image)) as String
+                XCTAssertEqual(type, format == .jpg ? UTType.jpeg.identifier : UTType.png.identifier)
+            }
             let named = try await batch.prepared(name: "Report.\(ext)")
             defer { withExtendedLifetime(named) {} }
             XCTAssertEqual(named.files.map { $0.url.lastPathComponent }, expected)

@@ -5,7 +5,8 @@ import Unrar
 
 /// Multi-format offline archive reader backed by SevenZip (7-Zip LZMA SDK),
 /// Unrar (RARLAB UnRAR for RAR4/RAR5 + encrypted RAR), and SWCompression
-/// (TAR / GZ / BZ2 / XZ / LZMA / LZ4). ZIP stays on ArchiveDirectory + ZIPFoundation.
+/// (TAR / BZ2 / XZ / LZMA / LZ4). GZ uses the system zlib stream API.
+/// ZIP stays on ArchiveDirectory + ZIPFoundation.
 enum UniversalArchive {
     enum Format: Equatable {
         case zip
@@ -19,12 +20,24 @@ enum UniversalArchive {
         case lz4
     }
 
-    struct Entry {
-        let path: String
-        let isDirectory: Bool
-        let data: Data
-        let checksum: UInt32
+    // Consume entries synchronously, in archive order. Only the current file
+    // needs to stay alive while the engine writes to its private stage.
+    enum Contents {
+        case directory
+        case file(size: Int, write: (ArchiveOutput) throws -> Void)
+        case staged(URL, ArchiveDirectory.Member)
+
+        var isDirectory: Bool {
+            if case .directory = self { return true }
+            return false
+        }
+
+        static func bytes(_ data: Data) -> Self {
+            .file(size: data.count) { try $0.append(data) }
+        }
     }
+
+    typealias Consumer = (String, Contents) throws -> Void
 
     static let supportedExtensions: [String] = [
         "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "lz4"
@@ -39,6 +52,9 @@ enum UniversalArchive {
                 if format == .rar { return true }
                 continue
             }
+            // Keep the existing short signature for password visibility
+            // only. Extraction requires a full, checksummed header.
+            if head.count >= 263, head.dropFirst(257).starts(with: "ustar".utf8) { continue }
             // Legacy TAR and LZMA can lack magic bytes. Require at least a full header.
             switch url.pathExtension.lowercased() {
             case "tar" where head.count >= 512: continue
@@ -59,7 +75,7 @@ enum UniversalArchive {
         if head.count >= 3, head.starts(with: [0x42, 0x5A, 0x68]) { return .bzip2 }
         if head.count >= 6, head.starts(with: [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00]) { return .xz }
         if head.count >= 4, head.starts(with: [0x04, 0x22, 0x4D, 0x18]) { return .lz4 }
-        if isTarData(head) { return .tar }
+        if ArchiveTarHeader.matches(head) { return .tar }
         return nil
     }
 
@@ -112,116 +128,115 @@ enum UniversalArchive {
         format: Format,
         password: String?,
         progress: Progress,
-        reserve: (Int, Int) throws -> Void
-    ) throws -> [Entry] {
-        let cleanPassword = password.flatMap { $0.isEmpty ? nil : $0 }
+        staging: URL,
+        budget: inout ArchiveDirectory,
+        consume: Consumer
+    ) throws {
+        try PDFProcessor.check(progress)
         switch format {
         case .zip:
             throw ArchiveEngine.rejected
         case .sevenZip:
-            return try extractSevenZip(url, password: cleanPassword, progress: progress, reserve: reserve)
+            try extractSevenZip(url, progress: progress, budget: &budget, consume: consume)
         case .rar:
-            return try extractRar(url, password: cleanPassword, progress: progress, reserve: reserve)
+            let cleanPassword = password.flatMap { $0.isEmpty ? nil : $0 }
+            try extractRar(url, password: cleanPassword, progress: progress, budget: &budget, consume: consume)
         case .tar:
-            let raw = try readBoundedData(url)
-            return try extractTar(raw, progress: progress, reserve: reserve)
+            try extractTarFile(url, source: url, progress: progress, budget: &budget, consume: consume)
         case .gzip:
-            let raw = try readBoundedData(url)
-            let headerName = (try? GzipHeader(archive: raw))?.fileName
-            let payload = try GzipArchive.unarchive(archive: raw)
-            return try extractSingleOrTar(payload, source: url, hintedName: headerName,
-                                          isTarHint: isTarCompound(url, singleExts: ["tgz"]),
-                                          progress: progress, reserve: reserve)
+            try extractGzip(url, staging: staging, progress: progress, budget: &budget, consume: consume)
         case .bzip2:
-            let raw = try readBoundedData(url)
-            let payload = try BZip2.decompress(data: raw)
-            return try extractSingleOrTar(payload, source: url, hintedName: nil,
-                                          isTarHint: isTarCompound(url, singleExts: ["tbz2"]),
-                                          progress: progress, reserve: reserve)
+            let raw = try readBoundedData(url, progress: progress)
+            try extractSingleOrTar(BZip2.decompress(data: raw), source: url, staging: staging,
+                                   isTarHint: isTarCompound(url, singleExts: ["tbz2"]),
+                                   progress: progress, budget: &budget, consume: consume)
         case .xz:
-            let raw = try readBoundedData(url)
-            let payload = try XZArchive.unarchive(archive: raw)
-            return try extractSingleOrTar(payload, source: url, hintedName: nil,
-                                          isTarHint: isTarCompound(url, singleExts: ["txz"]),
-                                          progress: progress, reserve: reserve)
+            let raw = try readBoundedData(url, progress: progress)
+            try extractSingleOrTar(XZArchive.unarchive(archive: raw), source: url, staging: staging,
+                                   isTarHint: isTarCompound(url, singleExts: ["txz"]),
+                                   progress: progress, budget: &budget, consume: consume)
         case .lzma:
-            let raw = try readBoundedData(url)
-            let payload = try LZMA.decompress(data: raw)
-            return try extractSingleOrTar(payload, source: url, hintedName: nil,
-                                          isTarHint: isTarCompound(url, singleExts: []),
-                                          progress: progress, reserve: reserve)
+            let raw = try readBoundedData(url, progress: progress)
+            try extractSingleOrTar(LZMA.decompress(data: raw), source: url, staging: staging,
+                                   isTarHint: isTarCompound(url, singleExts: []),
+                                   progress: progress, budget: &budget, consume: consume)
         case .lz4:
-            let raw = try readBoundedData(url)
-            let payload = try LZ4.decompress(data: raw)
-            return try extractSingleOrTar(payload, source: url, hintedName: nil,
-                                          isTarHint: isTarCompound(url, singleExts: []),
-                                          progress: progress, reserve: reserve)
+            let raw = try readBoundedData(url, progress: progress)
+            try extractSingleOrTar(LZ4.decompress(data: raw), source: url, staging: staging,
+                                   isTarHint: isTarCompound(url, singleExts: []),
+                                   progress: progress, budget: &budget, consume: consume)
         }
     }
 
     // MARK: - 7-Zip (SevenZip.swift / 7-Zip LZMA C SDK)
 
     private static func extractSevenZip(
-        _ url: URL,
-        password: String?,
-        progress: Progress,
-        reserve: (Int, Int) throws -> Void
-    ) throws -> [Entry] {
+        _ url: URL, progress: Progress, budget: inout ArchiveDirectory, consume: Consumer
+    ) throws {
+        // In a mixed batch the password belongs to RAR, not to this 7Z.
+        let issue = DocumentIssue("无法解压 7Z，请确认文件完整。暂不支持加密或分卷 7Z。",
+                                  "Cannot extract 7Z. Check the file is complete. Encrypted or split 7Z is unsupported.")
         let archive: SevenZip.Archive
         do {
             archive = try SevenZip.Archive(fileURL: url)
         } catch {
-            if password != nil {
-                throw DocumentIssue("暂不支持解密带密码的 7Z 压缩包，请先取消密码或改用 RAR/ZIP。",
-                                    "Encrypted 7Z archives are not supported yet.")
-            }
-            throw DocumentIssue("无法读取此 7Z 压缩包。文件可能已加密（7Z 暂不支持密码解密）或已损坏。",
-                                "Cannot open 7Z archive. It may be encrypted or damaged.")
+            throw issue
         }
         let entries = archive.entries
         guard !entries.isEmpty else { throw ArchiveEngine.rejected }
+        guard entries.count <= ArchiveDirectory.entryLimit else { throw ArchiveDirectory.Failure.limit }
         var totalBytes = 0
         for item in entries where !item.directory {
-            guard item.uncompressedSize <= UInt64(ArchiveDirectory.byteLimit),
-                  let size = Int(exactly: item.uncompressedSize),
-                  totalBytes <= ArchiveDirectory.byteLimit - size else {
-                throw ArchiveDirectory.Failure.limit
-            }
-            totalBytes += size
+            try PDFProcessor.check(progress)
+            try countFile(item.uncompressedSize, path: item.path, in: url, total: &totalBytes)
         }
-        try reserve(entries.count, totalBytes)
+        try budget.reserve(entries: entries.count, bytes: totalBytes)
 
-        var output = [Entry]()
-        output.reserveCapacity(entries.count)
         for item in entries {
             try PDFProcessor.check(progress)
-            let normalized = normalizeForeignPath(item.path, isDirectory: item.directory)
-            guard !normalized.isEmpty else { continue }
+            let path = normalizeForeignPath(item.path, isDirectory: item.directory)
             if item.directory {
-                output.append(Entry(path: normalized, isDirectory: true, data: Data(), checksum: 0))
-            } else {
+                if !path.isEmpty { try consume(path, .directory) }
+                continue
+            }
+            guard !path.isEmpty else { throw ArchiveEngine.rejected }
+            try consume(path, .file(size: Int(item.uncompressedSize)) { output in
                 let data: Data
                 do {
                     data = try archive.extract(entry: item)
                 } catch {
-                    throw DocumentIssue("7Z 解压失败。文件可能已加密（7Z 暂不支持密码解密）或已损坏。",
-                                        "Failed to extract 7Z entry. The archive may be encrypted or damaged.")
+                    throw issue
                 }
-                guard UInt64(data.count) == item.uncompressedSize else { throw ArchiveEngine.rejected }
-                output.append(Entry(path: normalized, isDirectory: false, data: data, checksum: crc32(data)))
-            }
+                try output.append(data)
+            })
         }
-        return output
+    }
+
+    private static func countFile(_ size: UInt64, path: String, in url: URL, total: inout Int) throws {
+        guard size > 0 else { throw ArchiveEngine.emptyFile(path, in: url) }
+        guard size <= UInt64(ArchiveDirectory.byteLimit - total) else { throw ArchiveDirectory.Failure.limit }
+        total += Int(size)
     }
 
     // MARK: - RAR / RAR5 (Unrar.swift / RARLAB UnRAR)
 
+    struct RarPaths {
+        private var isDirectoryByName = [String: Bool]()
+
+        mutating func record(_ name: String, directory: Bool) throws {
+            // Unrar.swift 0.6.0 looks up the first Entry equal by fileName.
+            // Numbering a second output cannot recover its actual contents.
+            if let previousIsDirectory = isDirectoryByName[name], !previousIsDirectory || !directory {
+                throw DocumentIssue("此 RAR 中有完整路径相同的文件，无法逐一读取。请分别命名后重新打包。",
+                                    "This RAR contains duplicate file paths. Rename the files and repack the archive.")
+            }
+            isDirectoryByName[name] = directory
+        }
+    }
+
     private static func extractRar(
-        _ url: URL,
-        password: String?,
-        progress: Progress,
-        reserve: (Int, Int) throws -> Void
-    ) throws -> [Entry] {
+        _ url: URL, password: String?, progress: Progress, budget: inout ArchiveDirectory, consume: Consumer
+    ) throws {
         let archive: Unrar.Archive
         do {
             archive = try Unrar.Archive(fileURL: url, password: password)
@@ -237,139 +252,230 @@ enum UniversalArchive {
             throw DocumentIssue("此 RAR 压缩包已加密，请在上方输入解压密码后再试。",
                                 "This RAR archive is encrypted. Enter the password above and try again.")
         }
-        let entries: [Unrar.Entry]
+        try PDFProcessor.check(progress)
+        let entries = try readingRar(encrypted: archive.isHeaderEncrypted) { try archive.entries() }
+        guard !entries.isEmpty else { throw ArchiveEngine.rejected }
+        guard entries.count <= ArchiveDirectory.entryLimit else { throw ArchiveDirectory.Failure.limit }
+        if entries.contains(where: \.encrypted) && password == nil {
+            throw DocumentIssue("此 RAR 压缩包包含加密文件，请在上方输入解压密码后再试。",
+                                "This RAR archive contains encrypted files. Enter the password above and try again.")
+        }
+        var totalBytes = 0
+        var paths = RarPaths()
+        for item in entries {
+            try PDFProcessor.check(progress)
+            try paths.record(item.fileName, directory: item.directory)
+            if item.directory { continue }
+            try countFile(item.uncompressedSize, path: item.fileName, in: url, total: &totalBytes)
+        }
+        try budget.reserve(entries: entries.count, bytes: totalBytes)
+
+        for item in entries {
+            try PDFProcessor.check(progress)
+            let path = normalizeForeignPath(item.fileName, isDirectory: item.directory)
+            if item.directory {
+                if !path.isEmpty { try consume(path, .directory) }
+                continue
+            }
+            guard !path.isEmpty else { throw ArchiveEngine.rejected }
+            try consume(path, .file(size: Int(item.uncompressedSize)) { output in
+                // Unrar's non-throwing callback reports cancellation as a
+                // library error. Preserve the original write or cancel error.
+                var failure: Error?
+                do {
+                    try readingRar(encrypted: item.encrypted || archive.isHeaderEncrypted) {
+                        try archive.extract(item) { chunk, rarProgress in
+                            guard failure == nil else { return }
+                            do {
+                                try output.append(chunk)
+                            } catch {
+                                failure = error
+                                rarProgress.cancel()
+                            }
+                        }
+                    }
+                } catch {
+                    throw failure ?? error
+                }
+                if let failure { throw failure }
+            })
+        }
+    }
+
+    private static func readingRar<T>(encrypted: Bool, _ read: () throws -> T) throws -> T {
         do {
-            entries = try archive.entries()
+            return try read()
         } catch UnrarError.missingPassword {
             throw DocumentIssue("此 RAR 压缩包已加密，请在上方输入解压密码后再试。",
                                 "This RAR archive is encrypted. Enter the password above and try again.")
         } catch UnrarError.badPassword {
             throw DocumentIssue("解压密码不正确，请核对后重试。",
                                 "Incorrect archive password.")
-        } catch UnrarError.badData where password != nil || archive.isHeaderEncrypted {
+        } catch UnrarError.badData where encrypted {
             throw DocumentIssue("解压密码不正确或压缩包数据损坏。",
                                 "Incorrect password or damaged RAR archive.")
-        } catch {
-            throw ArchiveEngine.rejected
         }
-        guard !entries.isEmpty else { throw ArchiveEngine.rejected }
-        if entries.contains(where: \.encrypted) && password == nil {
-            throw DocumentIssue("此 RAR 压缩包包含加密文件，请在上方输入解压密码后再试。",
-                                "This RAR archive contains encrypted files. Enter the password above and try again.")
-        }
-        var totalBytes = 0
-        for item in entries where !item.directory {
-            guard item.uncompressedSize <= UInt64(ArchiveDirectory.byteLimit),
-                  let size = Int(exactly: item.uncompressedSize),
-                  totalBytes <= ArchiveDirectory.byteLimit - size else {
-                throw ArchiveDirectory.Failure.limit
-            }
-            totalBytes += size
-        }
-        try reserve(entries.count, totalBytes)
-
-        var output = [Entry]()
-        output.reserveCapacity(entries.count)
-        for item in entries {
-            try PDFProcessor.check(progress)
-            let normalized = normalizeForeignPath(item.fileName, isDirectory: item.directory)
-            guard !normalized.isEmpty else { continue }
-            if item.directory {
-                output.append(Entry(path: normalized, isDirectory: true, data: Data(), checksum: 0))
-            } else {
-                var data = Data()
-                data.reserveCapacity(min(Int(item.uncompressedSize), 4 * 1024 * 1024))
-                var overflow = false
-                var cancelled = false
-                do {
-                    try archive.extract(item) { chunk, rarProgress in
-                        if progress.isCancelled || Task.isCancelled {
-                            cancelled = true
-                            rarProgress.cancel()
-                            return
-                        }
-                        if UInt64(data.count + chunk.count) > item.uncompressedSize {
-                            overflow = true
-                            rarProgress.cancel()
-                            return
-                        }
-                        data.append(chunk)
-                    }
-                } catch UnrarError.missingPassword {
-                    throw DocumentIssue("此 RAR 压缩包已加密，请在上方输入解压密码后再试。",
-                                        "This RAR archive is encrypted. Enter the password above and try again.")
-                } catch UnrarError.badPassword {
-                    throw DocumentIssue("解压密码不正确，请核对后重试。",
-                                        "Incorrect archive password.")
-                } catch UnrarError.badData where item.encrypted || password != nil {
-                    throw DocumentIssue("解压密码不正确或压缩包数据损坏。",
-                                        "Incorrect password or damaged RAR archive.")
-                }
-                if cancelled { throw CancellationError() }
-                try PDFProcessor.check(progress)
-                guard !overflow, UInt64(data.count) == item.uncompressedSize else { throw ArchiveEngine.rejected }
-                output.append(Entry(path: normalized, isDirectory: false, data: data, checksum: crc32(data)))
-            }
-        }
-        return output
     }
 
-    // MARK: - TAR & Single-Stream Compressed Formats (SWCompression)
+    // MARK: - TAR & Single-Stream Compressed Formats
+
+    private static func damagedTar(_ source: URL) -> DocumentIssue {
+        let name = DocumentFilename.sourceLabel(source.lastPathComponent) ?? tr("当前压缩包", "Selected archive")
+        return DocumentIssue("「\(name)」中的 TAR 数据不完整、已损坏或格式不受支持。",
+                             "“\(name)” contains incomplete, damaged or unsupported TAR data.")
+    }
+
+    // Keep the temporary stream outside the export tree. A plain GZ can
+    // move this exact file into place after all member trailers validate.
+    private static func withSpool<T>(in staging: URL, write: (FileHandle) throws -> T,
+                                     use: (URL, T) throws -> Void) throws {
+        let file = staging.appending(component: UUID().uuidString, directoryHint: .notDirectory)
+        try Data().write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+        defer { DocumentDisk.clean(file) }
+        let handle = try FileHandle(forWritingTo: file)
+        let result: T
+        do {
+            result = try write(handle)
+            try handle.close()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        try use(file, result)
+    }
+
+    private static func extractGzip(_ url: URL, staging: URL, progress: Progress,
+                                    budget: inout ArchiveDirectory, consume: Consumer) throws {
+        let size = try url.bytes()
+        guard size >= 20 else { throw ArchiveEngine.rejected }
+        guard size <= ArchiveDirectory.byteLimit else { throw ArchiveDirectory.Failure.limit }
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        // ISIZE is only the final member's length modulo 2^32.
+        try input.seek(toOffset: UInt64(size - 4))
+        guard let tail = try input.read(upToCount: 4), tail.count == 4 else { throw ArchiveEngine.rejected }
+        let lastSize = tail.reversed().reduce(0) { ($0 << 8) | Int($1) }
+        guard lastSize <= ArchiveDirectory.byteLimit else { throw ArchiveDirectory.Failure.limit }
+        try input.seek(toOffset: 0)
+        try withSpool(in: staging) { writer in
+            try ArchiveGzip.decode(size: size, tarHint: isTarCompound(url, singleExts: ["tgz"]),
+                                   remainingBytes: budget.remainingBytes, check: { try PDFProcessor.check(progress) },
+                                   read: { try input.read(upToCount: $0) ?? Data() },
+                                   write: { try writer.write(contentsOf: $0) })
+        } use: { file, result in
+            guard try input.seekToEnd() == UInt64(size) else { throw ArchiveEngine.rejected }
+            if result.isTar {
+                guard result.size > 0 else { throw damagedTar(url) }
+                guard (try? file.bytes()) == result.size else { throw DocumentIssue.write }
+                try extractTarFile(file, source: url, progress: progress, budget: &budget, consume: consume)
+            } else {
+                let name = singleOutputName(source: url, hintedName: result.fileName)
+                guard result.size > 0 else { throw ArchiveEngine.emptyFile(name, in: url) }
+                try budget.reserve(entries: 1, bytes: result.size)
+                let member = ArchiveDirectory.Member(size: result.size, compressed: size, checksum: result.checksum)
+                try consume(name, .staged(file, member))
+            }
+        }
+    }
 
     private static func extractSingleOrTar(
-        _ payload: Data,
-        source: URL,
-        hintedName: String?,
-        isTarHint: Bool,
-        progress: Progress,
-        reserve: (Int, Int) throws -> Void
-    ) throws -> [Entry] {
+        _ payload: Data, source: URL, staging: URL, isTarHint: Bool,
+        progress: Progress, budget: inout ArchiveDirectory, consume: Consumer
+    ) throws {
+        try PDFProcessor.check(progress)
         guard payload.count <= ArchiveDirectory.byteLimit else { throw ArchiveDirectory.Failure.limit }
-        if isTarHint || isTarData(payload) {
-            if let tarEntries = try? extractTar(payload, progress: progress, reserve: reserve), !tarEntries.isEmpty {
-                return tarEntries
+        if isTarHint || ArchiveTarHeader.matches(payload) {
+            guard !payload.isEmpty else { throw damagedTar(source) }
+            // Read one entry at a time instead of copying all entry bodies
+            // into TarContainer.open's array alongside the decoded payload.
+            try withSpool(in: staging) { writer in
+                var rest = payload
+                while !rest.isEmpty {
+                    try PDFProcessor.check(progress)
+                    let chunk = rest.prefix(ArchiveOutput.chunkSize)
+                    try writer.write(contentsOf: chunk)
+                    rest = rest.dropFirst(chunk.count)
+                }
+            } use: { file, _ in
+                guard (try? file.bytes()) == payload.count else { throw DocumentIssue.write }
+                try extractTarFile(file, source: source, progress: progress, budget: &budget, consume: consume)
             }
-            if isTarHint { throw ArchiveEngine.rejected }
+            return
         }
-        let name = singleOutputName(source: source, hintedName: hintedName)
-        try reserve(1, payload.count)
-        return [Entry(path: name, isDirectory: false, data: payload, checksum: crc32(payload))]
+        let name = singleOutputName(source: source, hintedName: nil)
+        guard !payload.isEmpty else { throw ArchiveEngine.emptyFile(name, in: source) }
+        try budget.reserve(entries: 1, bytes: payload.count)
+        try consume(name, .bytes(payload))
     }
 
-    private static func extractTar(
-        _ data: Data,
-        progress: Progress,
-        reserve: (Int, Int) throws -> Void
-    ) throws -> [Entry] {
-        let tarEntries = try TarContainer.open(container: data)
-        guard !tarEntries.isEmpty else { throw ArchiveEngine.rejected }
-
-        var output = [Entry]()
-        var totalBytes = 0
-        for item in tarEntries {
-            try PDFProcessor.check(progress)
-            switch item.info.type {
-            case .directory:
-                let path = normalizeTarPath(item.info.name, isDirectory: true)
-                if !path.isEmpty {
-                    output.append(Entry(path: path, isDirectory: true, data: Data(), checksum: 0))
-                }
-            case .regular, .contiguous:
-                let path = normalizeTarPath(item.info.name, isDirectory: false)
-                guard !path.isEmpty else { throw ArchiveEngine.rejected }
-                let bytes = item.data ?? Data()
-                guard totalBytes <= ArchiveDirectory.byteLimit - bytes.count else {
-                    throw ArchiveDirectory.Failure.limit
-                }
-                totalBytes += bytes.count
-                output.append(Entry(path: path, isDirectory: false, data: bytes, checksum: crc32(bytes)))
-            case .symbolicLink, .hardLink, .blockSpecial, .characterSpecial, .fifo, .socket, .unknown:
-                throw ArchiveEngine.rejected
-            }
+    private static func extractTarFile(
+        _ url: URL, source: URL, progress: Progress, budget: inout ArchiveDirectory, consume: Consumer
+    ) throws {
+        let size = try url.bytes()
+        guard size <= ArchiveDirectory.byteLimit else { throw ArchiveDirectory.Failure.limit }
+        guard size >= ArchiveTarHeader.length, size.isMultiple(of: ArchiveTarHeader.length)
+        else { throw damagedTar(source) }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        do {
+            try readTar(handle, size: size, source: source, progress: progress, budget: &budget, consume: consume)
+        } catch is TarError {
+            throw damagedTar(source)
+        } catch ArchiveDirectory.Failure.invalid {
+            throw damagedTar(source)
         }
-        guard !output.isEmpty else { throw ArchiveEngine.rejected }
-        try reserve(output.count, totalBytes)
-        return output
+    }
+
+    private static func readTar(
+        _ handle: FileHandle, size: Int, source: URL, progress: Progress,
+        budget: inout ArchiveDirectory, consume: Consumer
+    ) throws {
+        var reader = TarReader(fileHandle: handle)
+        // TarReader.process drains an autorelease pool per entry on iOS.
+        while true {
+            try PDFProcessor.check(progress)
+            let start = try handle.offset()
+            guard start <= UInt64(size) else { throw damagedTar(source) }
+            try ArchiveTarHeader.checkNext(at: Int(start), length: size, budget: budget) { offset in
+                try PDFProcessor.check(progress)
+                try handle.seek(toOffset: UInt64(offset))
+                return try handle.read(upToCount: ArchiveTarHeader.length) ?? Data()
+            }
+            try handle.seek(toOffset: start)
+            let hasEntry = try reader.process { item -> Bool in
+                guard let item else { return false }
+                try PDFProcessor.check(progress)
+                guard try handle.offset() <= UInt64(size) else { throw damagedTar(source) }
+                try consumeTar(item, source: source, budget: &budget, consume: consume)
+                return true
+            }
+            if !hasEntry { break }
+        }
+        // TarReader stops at the first pair of zero blocks. Only padding
+        // may follow it, otherwise later members would disappear silently.
+        while let tail = try handle.read(upToCount: ArchiveOutput.chunkSize), !tail.isEmpty {
+            try PDFProcessor.check(progress)
+            guard tail.allSatisfy({ $0 == 0 }) else { throw damagedTar(source) }
+        }
+        guard try handle.offset() == UInt64(size) else { throw damagedTar(source) }
+    }
+
+    private static func consumeTar(_ item: TarEntry, source: URL, budget: inout ArchiveDirectory, consume: Consumer) throws {
+        switch item.info.type {
+        case .directory:
+            let path = normalizeTarPath(item.info.name, isDirectory: true)
+            try budget.reserve(entries: 1, bytes: 0)
+            if !path.isEmpty { try consume(path, .directory) }
+        case .regular, .contiguous:
+            let path = normalizeTarPath(item.info.name, isDirectory: false)
+            guard !path.isEmpty, let data = item.data, item.info.size == data.count
+            else { throw ArchiveEngine.rejected }
+            guard !data.isEmpty else { throw ArchiveEngine.emptyFile(path, in: source) }
+            try budget.reserve(entries: 1, bytes: data.count)
+            try consume(path, .bytes(data))
+        case .symbolicLink, .hardLink, .blockSpecial, .characterSpecial, .fifo, .socket, .unknown:
+            throw ArchiveEngine.rejected
+        }
     }
 
     // MARK: - Helpers
@@ -380,23 +486,19 @@ enum UniversalArchive {
         return (try handle.read(upToCount: limit)) ?? Data()
     }
 
-    private static func readBoundedData(_ url: URL) throws -> Data {
+    private static func readBoundedData(_ url: URL, progress: Progress) throws -> Data {
         let size = try url.bytes()
         guard size > 0 else { throw ArchiveEngine.rejected }
         guard size <= ArchiveDirectory.byteLimit else { throw ArchiveDirectory.Failure.limit }
-        return try Data(contentsOf: url, options: .mappedIfSafe)
-    }
-
-    private static func isTarData(_ data: Data) -> Bool {
-        guard data.count >= 263 else { return false }
-        let magic = data[257..<262]
-        return magic.elementsEqual([0x75, 0x73, 0x74, 0x61, 0x72]) // "ustar"
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        try PDFProcessor.check(progress)
+        guard data.count == size else { throw ArchiveEngine.rejected }
+        return data
     }
 
     private static func isTarCompound(_ url: URL, singleExts: [String]) -> Bool {
-        let lower = url.lastPathComponent.lowercased()
-        if singleExts.contains(url.pathExtension.lowercased()) { return true }
-        return lower.contains(".tar.")
+        url.pathExtension.lowercased() == "tar" || singleExts.contains(url.pathExtension.lowercased())
+            || url.deletingPathExtension().pathExtension.lowercased() == "tar"
     }
 
     private static func singleOutputName(source: URL, hintedName: String?) -> String {
@@ -427,23 +529,6 @@ enum UniversalArchive {
         if path == "." || path == "./" || path.isEmpty { return "" }
         if isDirectory, !path.hasSuffix("/") { path += "/" }
         return path
-    }
-
-    private static let crcTable: [UInt32] = (0..<256).map { i -> UInt32 in
-        var c = UInt32(i)
-        for _ in 0..<8 {
-            c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
-        }
-        return c
-    }
-
-    private static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFF_FFFF
-        for byte in data {
-            let idx = Int((crc ^ UInt32(byte)) & 0xFF)
-            crc = crcTable[idx] ^ (crc >> 8)
-        }
-        return crc ^ 0xFFFF_FFFF
     }
 
     #if DEBUG

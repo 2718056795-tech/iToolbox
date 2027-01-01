@@ -24,11 +24,26 @@ struct ComposerPDFResult {
         try DocumentOutputName.base(name, files: [file], start: start)
     }
 
-    func compression() throws -> DocumentLaunch {
-        // The parent preview owns the job while the sheet is open. The new
-        // DocumentSession applies the name when it makes its one input copy.
-        DocumentLaunch(tool: .compress, files: [file], pdfStem: try stem())
+    // The menu and the input guard share one list. Only include tools that
+    // accept a single PDF and expose all their controls in Composer.
+    static let nextTools: [DocumentTool] = [.compress, .watermark, .sign, .searchable, .word, .slides, .jpg]
+
+    /// The workspace already presents a single PNG/JPG/long-image selector.
+    /// Preserve its crop and local-copy destinations and its batch behavior.
+    static func workspaceTools(single: Bool) -> [DocumentTool] {
+        let original: [DocumentTool] = [.compress, .crop, .watermark, .sign, .store]
+        guard single else { return original }
+        return Array(original.dropLast()) + nextTools.filter { !original.contains($0) && $0 != .jpg } + [.store]
     }
+
+    func launch(_ tool: DocumentTool) throws -> DocumentLaunch {
+        guard Self.nextTools.contains(tool) else { throw DocumentIssue.invalid }
+        // The parent continues owning the previous job while the new session
+        // imports a named, private copy. Never hand off the comparison URL.
+        return DocumentLaunch(tool: tool, files: [file], pdfStem: try stem())
+    }
+
+    func compression() throws -> DocumentLaunch { try launch(.compress) }
 
     func prepareShare() async throws -> PDFResultShare {
         defer { withExtendedLifetime(jobs) {} }

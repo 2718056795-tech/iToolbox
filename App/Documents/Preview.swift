@@ -201,7 +201,8 @@ struct ResultPreview: View {
     @State private var published: DocumentRecord?
     @State private var shareTask: Task<Void, Never>?
     @State private var pdfShare: PDFResultShare?
-    @State private var compression: DocumentLaunch?
+    @State private var nextLaunch: DocumentLaunch?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
     var sizeSummary: String {
@@ -266,7 +267,7 @@ struct ResultPreview: View {
     }
 
     private func sharePDF(_ result: ComposerPDFResult) {
-        guard !saving, !original, shareTask == nil, pdfShare == nil, compression == nil else { return }
+        guard !saving, !original, shareTask == nil, pdfShare == nil, nextLaunch == nil else { return }
         shareTask = Task { @MainActor in
             defer { shareTask = nil }
             do {
@@ -282,7 +283,9 @@ struct ResultPreview: View {
     @ViewBuilder private var pdfActions: some View {
         if commit != nil, saved == nil,
            let result = ComposerPDFResult(product, published: published, name: name, start: sequenceStart) {
-            HStack(spacing: 12) {
+            let actions = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
+            actions {
                 if published == nil {
                     Button { sharePDF(result) } label: {
                         if shareTask != nil {
@@ -295,13 +298,14 @@ struct ResultPreview: View {
                     .accessibilityIdentifier("result-share")
                 }
                 Menu {
-                    let tool = DocumentTool.compress
-                    Button(tool.name, systemImage: tool.symbol) {
-                        guard !saving, !original, shareTask == nil, pdfShare == nil, compression == nil else { return }
-                        do { compression = try result.compression() }
-                        catch { self.error = error.localizedDescription }
+                    ForEach(ComposerPDFResult.nextTools) { tool in
+                        Button(tool.name, systemImage: tool.symbol) {
+                            guard !saving, !original, shareTask == nil, pdfShare == nil, nextLaunch == nil else { return }
+                            do { nextLaunch = try result.launch(tool) }
+                            catch { self.error = error.localizedDescription }
+                        }
+                        .accessibilityIdentifier("result-" + tool.rawValue)
                     }
-                    .accessibilityIdentifier("result-compress")
                 } label: {
                     Label(tr("继续处理", "Continue"), systemImage: "wand.and.stars")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -312,7 +316,7 @@ struct ResultPreview: View {
             .disabled(original)
             .onDisappear { shareTask?.cancel() }
             .sheet(item: $pdfShare) { PDFResultShareSheet(item: $0) }
-            .sheet(item: $compression) { launch in
+            .sheet(item: $nextLaunch) { launch in
                 // Break the recursive Composer → ResultPreview → Composer view type.
                 AnyView(Composer(launch: launch))
             }

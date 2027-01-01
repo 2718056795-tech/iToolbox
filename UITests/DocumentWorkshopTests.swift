@@ -5,9 +5,10 @@
     extension XCTestCase {
         /// Capture only a rendered fixture body, never a title or filename.
         @MainActor func wordPreviewShot(containing markers: [String], timeout: TimeInterval = 25) throws -> XCUIScreenshot? {
-            let deadline = Date().addingTimeInterval(timeout)
-            repeat {
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            return try observeUI(until: deadline, interval: 0.25) {
                 let shot = XCUIScreen.main.screenshot()
+                guard ContinuousClock.now < deadline else { return nil }
                 let visible = try autoreleasepool {
                     let request = VNRecognizeTextRequest()
                     request.recognitionLevel = .accurate
@@ -23,10 +24,8 @@
                         }
                     }
                 }
-                if visible { return shot }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
-            } while Date() < deadline
-            return nil
+                return visible ? shot : nil
+            }
         }
 
         /// A SwiftUI row can enter the accessibility tree while its sheet or
@@ -34,10 +33,11 @@
         /// Only the caller performs a gesture, exactly once.
         @MainActor func settledPoint(_ item: XCUIElement, in app: XCUIApplication,
                                      offset: CGVector = CGVector(dx: 0.5, dy: 0.5),
+                                     until deadline: ContinuousClock.Instant = .now + .seconds(15),
+                                     name: String = "iToolbox-UnsettledControl",
                                      file: StaticString = #filePath, line: UInt = #line) -> XCUICoordinate? {
-            let deadline = Date().addingTimeInterval(15)
             var previous = CGRect.null
-            repeat {
+            let target: XCUICoordinate? = observeUI(until: deadline) {
                 if item.exists && item.isEnabled && item.isHittable {
                     let rect = item.frame
                     if !rect.isEmpty, rect == previous {
@@ -49,9 +49,10 @@
                 } else {
                     previous = .null
                 }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
-            } while Date() < deadline
-            failInteraction(in: app, name: "iToolbox-UnsettledControl",
+                return nil
+            }
+            if let target, ContinuousClock.now < deadline { return target }
+            failInteraction(in: app, name: name,
                             reason: "控件未稳定或不可点按 \(item)，末次区域 \(previous)", file: file, line: line)
             return nil
         }
@@ -79,19 +80,29 @@
         @MainActor func revealDocumentItem(_ item: XCUIElement, in app: XCUIApplication,
                                            towardTop: Bool = false, timeout: TimeInterval = 12,
                                            file: StaticString = #filePath, line: UInt = #line) {
-            let deadline = Date().addingTimeInterval(timeout)
-            if item.waitForExistence(timeout: 2), item.isHittable { return }
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            func visible(within limit: TimeInterval) -> Bool {
+                let remaining = ContinuousClock.now.duration(to: deadline) / .seconds(1)
+                return remaining > 0 && item.waitForExistence(timeout: min(remaining, limit))
+                    && ContinuousClock.now < deadline && item.isHittable && ContinuousClock.now < deadline
+            }
+            if visible(within: 2) { return }
             for attempt in 0..<8 {
+                guard ContinuousClock.now < deadline else { break }
                 let frame = item.exists ? item.frame : .zero
                 let searchTop = frame.isEmpty ? (attempt < 3 ? towardTop : !towardTop) : frame.midY < app.frame.midY
+                guard ContinuousClock.now < deadline else { break }
                 if searchTop { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
-                if item.waitForExistence(timeout: 0.5), item.isHittable { return }
-                if Date() >= deadline { break }
+                if visible(within: 0.5) { return }
             }
-            let visible = XCTNSPredicateExpectation(
+            let ready = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "exists == true AND isHittable == true"), object: item)
-            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: max(1, deadline.timeIntervalSinceNow)),
-                           .completed, "无法显示 \(item)", file: file, line: line)
+            let remaining = ContinuousClock.now.duration(to: deadline) / .seconds(1)
+            guard remaining > 0, XCTWaiter.wait(for: [ready], timeout: remaining) == .completed,
+                  ContinuousClock.now < deadline else {
+                return failInteraction(in: app, name: "iToolbox-Document-ItemTimeout",
+                                       reason: "未在时限内显示 \(item)", file: file, line: line)
+            }
         }
 
         enum MediaReceipt: String {
@@ -236,7 +247,7 @@
             capture("Home")
             tap("tool-PDF 工具")
             XCTAssertTrue(elements["pdf-action-compress"].firstMatch.waitForExistence(timeout: 8))
-            for id in ["pdf-toPDF", "pdf-fromPDF", "pdf-action-word", "pdf-action-extractText",
+            for id in ["pdf-toPDF", "pdf-fromPDF", "pdf-action-word", "pdf-action-slides", "pdf-action-extractText",
                        "pdf-action-searchable", "pdf-table-source", "pdf-action-split", "pdf-action-crop",
                        "pdf-action-watermark", "pdf-action-sign", "pdf-action-ink",
                        "pdf-action-insertBlank", "pdf-action-runningTitle", "pdf-action-nUp",
@@ -456,8 +467,14 @@
                 XCTAssertFalse(app.buttons["import-retry-folder"].firstMatch.exists)
                 snapshot(delayed ? "FolderRetryListed" : "CodesListed")
             }
-            guard let point = settledPoint(row, in: app, offset: CGVector(dx: 0.38, dy: 0.5)) else { return }
+            let deadline = ContinuousClock.now + .seconds(15)
+            guard let point = settledPoint(row, in: app, offset: CGVector(dx: 0.38, dy: 0.5),
+                                           until: deadline) else { return }
             XCTAssertFalse(row.isSelected)
+            guard ContinuousClock.now < deadline else {
+                return failInteraction(in: app, name: "iToolbox-Workshop-SelectionTimeout",
+                                       reason: "核对文件行时已超时，未发送点击")
+            }
             point.tap()
             let checked = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "selected == true AND value == %@", "已选，第 1 项"), object: row)
@@ -553,6 +570,46 @@
             XCTAssertTrue(all["share"].firstMatch.waitForExistence(timeout: 12))
         }
 
+        @MainActor func testBarcodeExcelCanCloseWithoutLosingTextReport() {
+            let app = XCUIApplication()
+            openFiles(app, codes: true)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-识别二维码与条码"].firstMatch, in: app)
+            pick("ITBPickerLabel.png", in: app)
+            tap(all["process"].firstMatch, in: app)
+            let value = app.staticTexts["ITB-QR-00042"].firstMatch
+            XCTAssertTrue(value.waitForExistence(timeout: 25))
+            tap(all["codes-excel"].firstMatch, in: app)
+            let xlsx = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "扫码清单.xlsx")).firstMatch
+            XCTAssertTrue(xlsx.waitForExistence(timeout: 15))
+            XCTAssertTrue(all["save"].firstMatch.isEnabled)
+            snapshot("CodesExcel")
+            tap(all["codes-excel-close"].firstMatch, in: app)
+            XCTAssertTrue(value.waitForExistence(timeout: 8))
+            tap(app.buttons["复制"].firstMatch, in: app)
+            XCTAssertTrue(app.buttons["已复制"].firstMatch.waitForExistence(timeout: 5))
+            tap(all["save"].firstMatch, in: app)
+            XCTAssertTrue(all["share"].firstMatch.waitForExistence(timeout: 12))
+        }
+
+        @MainActor func testPDFToPresentationAndSave() {
+            let app = XCUIApplication()
+            openFiles(app)
+            let all = app.descendants(matching: .any)
+            tap(all["tool-PDF 工具"].firstMatch, in: app)
+            tap(all["pdf-action-slides"].firstMatch, in: app)
+            pick("ITBPickerPages.pdf", in: app)
+            XCTAssertTrue(all["slides-aspect"].firstMatch.waitForExistence(timeout: 15))
+            snapshot("Slides")
+            tap(all["process"].firstMatch, in: app)
+            let deck = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ITBPickerPages.pptx")).firstMatch
+            XCTAssertTrue(deck.waitForExistence(timeout: 25))
+            snapshot("SlidesPreview")
+            tap(all["save"].firstMatch, in: app)
+            XCTAssertTrue(all["share"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertTrue(deck.exists)
+        }
+
         @MainActor func testDiffLoadsBothSlotsFromSameFolderAndCompares() {
             let app = XCUIApplication()
             openFiles(app)
@@ -605,13 +662,11 @@
             // identifier as its button. Only tap a visible button on the sheet.
             let buttons = app.navigationBars.buttons.matching(NSPredicate(
                 format: "identifier == %@ OR label == %@", "done", "完成"))
-            let deadline = Date().addingTimeInterval(12)
-            var done: XCUIElement?
-            repeat {
-                done = buttons.allElementsBoundByIndex.first { $0.isEnabled && $0.isHittable }
-                if done == nil { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2)) }
-            } while done == nil && Date() < deadline
-            guard let done else {
+            let deadline = ContinuousClock.now + .seconds(12)
+            let done = observeUI(until: deadline) {
+                buttons.allElementsBoundByIndex.first { $0.isEnabled && $0.isHittable }
+            }
+            guard let done, ContinuousClock.now < deadline else {
                 return failInteraction(in: app, name: "iToolbox-Compression-Done",
                                        reason: "压缩结果页没有可点按的完成按钮")
             }

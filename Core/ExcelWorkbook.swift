@@ -17,7 +17,7 @@ enum ExcelWorkbook {
     /// Only publish a complete workbook. Each sheet is written before rendering
     /// the next one, so a multi-page PDF never needs a whole second copy in RAM.
     static func write(_ tables: [ExtractedTable], into directory: URL,
-                      calculateFormattedNumbers: Bool = false) throws -> URL {
+                      calculateFormattedNumbers: Bool = false, textColumns: Set<Int> = []) throws -> URL {
         try Task.checkCancellation()
         guard let first = tables.first else { throw Failure("没有可以导出的表格。") }
         guard tables.count <= 4090 else { throw tooLarge }
@@ -27,7 +27,13 @@ enum ExcelWorkbook {
             throw Failure("已存在同名工作簿。请另选文件夹或更换名称。")
         }
         let pending = directory.appendingPathComponent(UUID().uuidString)
+        // Apply protection before the first page or row is staged, including
+        // incomplete and cancelled exports. A rename keeps the file attributes.
+        #if os(iOS)
+        try Data().write(to: pending, options: [.withoutOverwriting, .completeFileProtection])
+        #else
         try Data().write(to: pending, options: .withoutOverwriting)
+        #endif
         defer { try? FileManager.default.removeItem(at: pending) }
         let file = try FileHandle(forWritingTo: pending)
         do {
@@ -60,7 +66,7 @@ enum ExcelWorkbook {
                 links += "<Relationship Id=\"rId\(index)\" Type=\"\(office)/worksheet\" Target=\"\(path)\"/>"
                 types += "<Override PartName=\"/xl/\(path)\" ContentType=\"\(content).worksheet+xml\"/>"
                 try zip.add("xl/" + path, try worksheet(table, calculateFormattedNumbers: calculateFormattedNumbers,
-                                                      styles: &styles))
+                                                      textColumns: textColumns, styles: &styles))
             }
             try zip.add("xl/styles.xml", numberStyles(styles))
             try zip.add("xl/workbook.xml", book + "</sheets></workbook>")
@@ -204,7 +210,7 @@ enum ExcelWorkbook {
     }
 
     private static func worksheet(_ table: ExtractedTable, calculateFormattedNumbers: Bool,
-                                  styles: inout ExtraNumberStyles) throws -> String {
+                                  textColumns: Set<Int>, styles: inout ExtraNumberStyles) throws -> String {
         guard table.conflictingMerges.isEmpty else {
             throw Failure("\(table.title) 的合并范围冲突，请先核对原图并取消冲突的合并。")
         }
@@ -224,10 +230,11 @@ enum ExcelWorkbook {
                 }
                 let length = value.unicodeScalars.prefix(40).reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
                 widths[c] = max(widths[c], min(42, length + 2))
-                if let number = TableNumber(value) {
+                if !textColumns.contains(c), let number = TableNumber(value) {
                     let style = styles.style(for: number, source: value)
                     data += "<c r=\"\(ref)\" s=\"\(style)\" t=\"n\"><v>\(number.canonical)</v></c>"
-                } else if calculateFormattedNumbers, let number = styles.currency(value) ?? rateOrExponent(value) {
+                } else if !textColumns.contains(c), calculateFormattedNumbers,
+                          let number = styles.currency(value) ?? rateOrExponent(value) {
                     widths[c] = max(widths[c], 4 + number.value.utf8.count)
                     data += "<c r=\"\(ref)\" s=\"\(number.style)\" t=\"n\"><v>\(number.value)</v></c>"
                 } else {

@@ -22,6 +22,10 @@ final class PDFToolSearchTests: XCTestCase {
             XCTAssertFalse(launch.scan)
             XCTAssertNil(launch.recipe)
         }
+        for key in ["PPTX", "PDF转PPT", "PDF→PowerPoint", "幻灯片", "演示文稿"] {
+            XCTAssertEqual(results(key), [.pdfSlides], key)
+            XCTAssertEqual(results(key).first?.request?.tool, .slides)
+        }
         XCTAssertEqual(results("表格转 Word"), [.table])
         XCTAssertEqual(results("PDF 转 Excel"), [.table])
         XCTAssertEqual(results("CSV"), [.table])
@@ -30,12 +34,23 @@ final class PDFToolSearchTests: XCTestCase {
     }
 
     @MainActor
+    func testBarcodeReportAliasesKeepPlainSpreadsheetQueriesUnambiguous() {
+        let reports = ["扫码清单", "条形码转 Excel", "Barcode → Excel", "Barcode2XLSX",
+                       "QR→Excel", "QR to Excel", "QR Code → .XLSX", "二维码→.Excel"]
+        for term in reports + ["Excel", "XLSX"] {
+            let expected: [Tool] = reports.contains(term) ? [.readCodes] : [.table]
+            XCTAssertEqual(results(term), expected, term)
+            XCTAssertEqual(Tool.toolRows(matching: term).flatMap(\.tools), expected, term)
+        }
+    }
+
+    @MainActor
     func testSearchUsesTheSameChildrenAsTheWorkspaceGroups() {
         let groups = Tool.pdfGroups
         XCTAssertEqual(groups.map(\.title), ["页面与压缩", "格式转换", "识别与表格", "排版与打印", "标注与签署", "核对与隐私"])
         XCTAssertEqual(groups.map(\.tools), [
             [.pdfPages, .pdfSplit, .pdfCrop, .pdfCompress],
-            [.pdfWord, .pdfImages, .pdfText, .imagesPDF],
+            [.pdfWord, .pdfSlides, .pdfImages, .pdfText, .imagesPDF],
             [.pdfSearchable, .table, .readCodes],
             [.pdfBlank, .pdfTitle, .pdfNUp, .pdfPaper, .pdfMono, .pdfParity],
             [.pdfNumber, .pdfStamp, .pdfWatermark, .pdfSign, .pdfInk],
@@ -79,7 +94,7 @@ final class PDFToolSearchTests: XCTestCase {
     func testSearchAndFavoritesUseTheSameEditor() {
         let editors: [(Tool, DocumentTool)] = [
             (.pdfSplit, .split), (.pdfCrop, .crop), (.pdfCompress, .compress), (.pdfWord, .word),
-            (.pdfText, .extractText), (.pdfSearchable, .searchable), (.pdfWatermark, .watermark),
+            (.pdfSlides, .slides), (.pdfText, .extractText), (.pdfSearchable, .searchable), (.pdfWatermark, .watermark),
             (.pdfSign, .sign), (.pdfInk, .ink), (.pdfRedact, .redact),
             (.pdfBlank, .insertBlank), (.pdfTitle, .runningTitle), (.pdfNUp, .nUp), (.pdfPaper, .uniformPaper),
             (.pdfMono, .monochrome), (.pdfParity, .oddEven), (.readCodes, .barcodes)
@@ -120,7 +135,7 @@ final class PDFToolSearchTests: XCTestCase {
             XCTAssertEqual(results(item.info.name), [item])
         }
         XCTAssertEqual(results("体检"), [.pdfWord, .pdfPrivacy])
-        XCTAssertEqual(results("PDF 转"), [.pdfWord, .pdfImages, .pdfText, .table])
+        XCTAssertEqual(results("PDF 转"), [.pdfWord, .pdfSlides, .pdfImages, .pdfText, .table])
         XCTAssertEqual(results("PDF 工具"), [.pdf])
         XCTAssertEqual(results(" \n "), Tool.files)
         XCTAssertEqual(results("文档处理"), [.pdf, .notes, .table])

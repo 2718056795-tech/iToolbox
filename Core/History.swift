@@ -40,6 +40,9 @@ struct ChargeEvent: Identifiable, Codable {
 }
 
 struct ChargeEntry: Identifiable, Codable {
+    static let noteLimit = 80
+    static let cableLimit = 60
+
     enum Load: String, Codable, CaseIterable {
         case unknown = "未标注"
         case light = "轻度使用"
@@ -110,6 +113,26 @@ struct ChargeEntry: Identifiable, Codable {
     }
 }
 
+struct ChargeAnnotationInput {
+    enum Field { case liveNote, note, cable }
+
+    let field: Field
+    let text: String
+    let limit: Int
+    let count: Int
+
+    init(_ text: String, for field: Field) {
+        self.field = field
+        // Only the history editor strips surrounding whitespace before saving.
+        self.text = field == .liveNote ? text : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        limit = field == .cable ? ChargeEntry.cableLimit : ChargeEntry.noteLimit
+        count = self.text.count
+    }
+
+    var nearLimit: Bool { count >= limit - 10 }
+    var exceedsLimit: Bool { count > limit }
+}
+
 /// Memory-only continuity data (in particular the opaque adapter key) never enters the archive.
 struct HistoryBook {
     static let limit = 100
@@ -137,8 +160,8 @@ struct HistoryBook {
 
     mutating func annotate(id: UUID, note: String, cable: String, load: ChargeEntry.Load) {
         func update(_ entry: inout ChargeEntry) {
-            entry.note = String(note.prefix(80))
-            entry.cable = String(cable.prefix(60))
+            entry.note = String(note.prefix(ChargeEntry.noteLimit))
+            entry.cable = String(cable.prefix(ChargeEntry.cableLimit))
             entry.load = load
         }
         if var entry = current, entry.id == id {

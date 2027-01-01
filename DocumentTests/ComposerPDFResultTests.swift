@@ -4,6 +4,17 @@ import XCTest
 @testable import iToolbox
 
 final class ComposerPDFResultTests: XCTestCase {
+    func testWorkspaceOffersAllSharedSinglePDFDestinationsWithoutImageDuplicates() {
+        let single = ComposerPDFResult.workspaceTools(single: true)
+        let multiple = ComposerPDFResult.workspaceTools(single: false)
+        XCTAssertEqual(multiple, [.compress, .crop, .watermark, .sign, .store])
+        XCTAssertEqual(single, [.compress, .crop, .watermark, .sign, .searchable, .word, .slides, .store])
+        XCTAssertFalse(single.contains(.jpg)) // Workspace already has a combined image selector.
+        for tool in ComposerPDFResult.nextTools where tool != .jpg {
+            XCTAssertTrue(single.contains(tool))
+        }
+    }
+
     @MainActor
     private func product() throws -> DocumentProduct {
         let folder = try DocumentDisk.job()
@@ -99,6 +110,38 @@ final class ComposerPDFResultTests: XCTestCase {
         XCTAssertEqual(parent.preview?.files, [source])
         XCTAssertEqual(try Data(contentsOf: source), bytes)
         try DocumentDisk.verify(XCTUnwrap(parent.preview?.baseline), pages: 1)
+    }
+
+    @MainActor
+    func testNextToolsReceiveOnlyTheNamedResultAndDeclineIncompatibleSteps() async throws {
+        let preview = try product()
+        let url = try XCTUnwrap(preview.files.first)
+        let result = try XCTUnwrap(ComposerPDFResult(preview, name: "审核副本.PDF"))
+        let tools = ComposerPDFResult.nextTools
+        XCTAssertEqual(Set(tools).count, tools.count)
+        XCTAssertEqual(tools.first, .compress)
+        XCTAssertTrue(tools.contains(.word) && tools.contains(.sign) && tools.contains(.watermark))
+        for tool in DocumentTool.allCases {
+            guard tools.contains(tool) else {
+                XCTAssertThrowsError(try result.launch(tool))
+                continue
+            }
+            XCTAssertTrue(tool.accepts(url))
+            let launch = try result.launch(tool)
+            XCTAssertEqual(launch.tool, tool)
+            XCTAssertEqual(launch.files, [url])
+            XCTAssertNotEqual(launch.files.first, preview.baseline)
+            XCTAssertEqual(launch.pdfStem, "审核副本")
+            let child = DocumentSession()
+            child.load(launch)
+            await child.work?.value
+            XCTAssertNil(child.failure)
+            XCTAssertEqual(child.files.map(\.lastPathComponent), ["审核副本.PDF"])
+            try DocumentDisk.verify(XCTUnwrap(child.files.first), pages: 2)
+            child.finish()
+        }
+        try DocumentDisk.verify(url, pages: 2)
+        try DocumentDisk.verify(XCTUnwrap(preview.baseline), pages: 1)
     }
 
     @MainActor

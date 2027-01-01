@@ -126,7 +126,11 @@ actor TableReader {
         return result
     }
 
-    func write(_ tables: [ExtractedTable], into directory: URL) throws -> [URL] {
+    func spreadsheetFiles(_ files: [URL], names: [String]) throws -> SpreadsheetFiles.Selection {
+        try SpreadsheetFiles.read(files, displayNames: names)
+    }
+
+    func write(_ tables: [ExtractedTable], into directory: URL, preserveSpelling: Bool = false) throws -> [URL] {
         guard !tables.isEmpty else { throw MediaFailure("没有可以导出的表格。") }
         var outputs = [URL]()
         var complete = false
@@ -139,10 +143,9 @@ actor TableReader {
                   table.rows.allSatisfy({ $0.count == table.width }) else { throw DocumentIssue.invalid }
             let url = try DocumentDisk.available(directory, "第\(table.page)页-表\(table.number)", "csv")
             let temporary = directory.appending(path: UUID().uuidString)
-            let bytes = table.csv()
-            try bytes.write(to: temporary, options: .withoutOverwriting)
+            let count = try table.stageCSV(at: temporary, preserveSpelling: preserveSpelling)
             defer { DocumentDisk.clean(temporary) }
-            guard try temporary.bytes() == bytes.count else { throw DocumentIssue.write }
+            guard try temporary.bytes() == count else { throw DocumentIssue.write }
             try Task.checkCancellation()
             try FileManager.default.moveItem(at: temporary, to: url)
             outputs.append(url)

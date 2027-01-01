@@ -159,6 +159,8 @@ struct DocumentRecord: Codable, Identifiable {
     // While pending, names and labels still describe the complete original batch.
     var pendingRemoval: String?
     var root = DocumentDisk.root
+    // Never persist a confirmation or restore it from an old manifest.
+    var observed: LibraryStorage.Folder?
     private enum CodingKeys: String, CodingKey { case id, date, operation, names, labels, pendingRemoval }
 
     var folder: URL { root.appending(path: id.uuidString) }
@@ -166,7 +168,7 @@ struct DocumentRecord: Codable, Identifiable {
     var entries: [LibraryFile] {
         let title = DocumentTool(rawValue: operation)?.name ?? tr("工作流", "Workflow")
         return names.map { name in
-            LibraryFile(id: .init(batch: id, name: name), url: folder.appendingPathComponent(name),
+            LibraryFile(id: .init(batch: id, name: name, observed: observed?.copy(name)), url: folder.appendingPathComponent(name),
                         saved: date, operation: title, labels: labels?[name] ?? LibraryLabels())
         }
     }
@@ -175,38 +177,59 @@ struct DocumentRecord: Codable, Identifiable {
 actor Repository {
     static let shared = Repository()
     let root: URL
-    private let removeFile: @Sendable (URL) throws -> Void
+    private let removeFile: (@Sendable (URL) throws -> Void)?
+    private static let changed = DocumentIssue(
+        "副本已更改或含未登记的内容，已停止操作。请重新载入后检查。",
+        "Copies changed or contain unlisted items. The operation stopped. Reload and check the files.")
 
     init(root: URL = DocumentDisk.root,
-         removeFile: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) {
+         removeFile: (@Sendable (URL) throws -> Void)? = nil) {
         self.root = root
         self.removeFile = removeFile
     }
 
-    private func read(_ id: UUID) throws -> DocumentRecord {
-        guard let record = try load(id) else { throw DocumentIssue.invalid }
+    private func location(inTrash: Bool) throws -> URL {
+        if let type = try LibraryStorage.type(at: root), type != .typeDirectory { throw DocumentIssue.invalid }
+        guard inTrash else { return root }
+        let trash = root.appending(path: ".trash")
+        if let type = try LibraryStorage.type(at: trash), type != .typeDirectory { throw DocumentIssue.invalid }
+        return trash
+    }
+
+    private func read(_ id: UUID, inTrash: Bool = false) throws -> DocumentRecord {
+        guard let record = try load(id, in: location(inTrash: inTrash)) else { throw DocumentIssue.invalid }
         return record
     }
 
-    private func load(_ id: UUID) throws -> DocumentRecord? {
+    // A clear preflight must be read-only, including for interrupted transfers.
+    private func decode(_ id: UUID, in root: URL) throws -> DocumentRecord {
         let folder = root.appending(path: id.uuidString)
         let manifest = folder.appending(path: ".record")
-        guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true,
-              try manifest.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
+        guard try LibraryStorage.type(at: folder) == .typeDirectory,
+              let version = try LibraryStorage.version(at: manifest)
         else { throw DocumentIssue.invalid }
         var item = try JSONDecoder().decode(DocumentRecord.self, from: Data(contentsOf: manifest))
-        guard item.id == id, !item.names.isEmpty, item.names.allSatisfy(LibraryFile.validName),
+        guard try LibraryStorage.version(at: manifest) == version, item.id == id,
+              !item.names.isEmpty, item.names.allSatisfy(LibraryFile.validName),
               Set(item.names).count == item.names.count else { throw DocumentIssue.invalid }
+        if let name = item.pendingRemoval, !item.names.contains(name) { throw DocumentIssue.invalid }
         item.root = root
+        return item
+    }
+
+    private func load(_ id: UUID, in root: URL) throws -> DocumentRecord? {
+        var item = try decode(id, in: root)
         if let name = item.pendingRemoval {
-            guard item.names.contains(name) else { throw DocumentIssue.invalid }
+            let observed = try checkContents(item, allowMissing: true)
             // A restart never repeats a deletion. If the file survived, roll back
             // the intent. Only a confirmed absence commits the manifest change.
-            if try containsFile(name, in: item) {
+            let present = try containsFile(name, in: item)
+            guard present == (observed.files[name] != nil) else { throw Self.changed }
+            if present {
                 item.pendingRemoval = nil
-                try write(item, in: folder)
+                try write(item, in: item.folder)
             } else {
-                return try finishRemoval(name, in: item)
+                return try finishRemoval(name, in: item, directory: observed.identity)
             }
         }
         return item
@@ -216,19 +239,41 @@ actor Repository {
         try inventory().records
     }
 
-    func inventory() throws -> (records: [DocumentRecord], unreadable: Int) {
-        let folders = try DocumentDisk.fm.contentsOfDirectory(
-            at: DocumentDisk.directory(root), includingPropertiesForKeys: nil)
+    func inventory(inTrash: Bool = false) throws -> (records: [DocumentRecord], unreadable: Int) {
+        let directory = try location(inTrash: inTrash)
+        if inTrash {
+            guard try LibraryStorage.type(at: directory) != nil else { return ([], 0) }
+        } else {
+            _ = try DocumentDisk.directory(directory)
+        }
+        let folders = try DocumentDisk.fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         var items = [DocumentRecord]()
         var unreadable = 0
         for folder in folders {
+            try Task.checkCancellation()
             guard let id = UUID(uuidString: folder.lastPathComponent), folder.lastPathComponent == id.uuidString
-            else { continue }
+            else {
+                if inTrash { unreadable += 1 }
+                continue
+            }
             do {
-                if let item = try load(id) { items.append(item) }
-            } catch { unreadable += 1 }
+                if var item = try load(id, in: directory) {
+                    // Legacy extras block destructive actions, but should not
+                    // hide readable copies. Never expose a listed link as a row.
+                    item.observed = try LibraryStorage.snapshot(item.names, in: item.folder, allowMissing: true)
+                    if item.observed == nil {
+                        for name in item.names {
+                            try Task.checkCancellation()
+                            _ = try containsFile(name, in: item)
+                        }
+                    }
+                    items.append(item)
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch { unreadable += 1 }
         }
-        return (items.sorted { $0.date > $1.date }, unreadable)
+        // A restored sibling shares the original save date with its batch.
+        return (items.sorted { $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date }, unreadable)
     }
 
     private func write(_ record: DocumentRecord, in folder: URL) throws {
@@ -249,7 +294,7 @@ actor Repository {
     func prepareBatch(_ urls: [URL], in tmp: URL, name: String?, operation: String,
                       start: Int = 1, id: UUID = UUID()) throws -> DocumentRecord {
         guard (1...999_999).contains(start), !urls.isEmpty else { throw DocumentIssue.invalid }
-        _ = try DocumentDisk.directory(root)
+        _ = try DocumentDisk.directory(location(inTrash: false))
         var record = DocumentRecord(id: id, operation: operation, names: [], root: root)
         // The manifest and per-file labels use Swift string equality even on
         // volumes that allow two canonically equivalent spellings on disk.
@@ -266,6 +311,8 @@ actor Repository {
             record.names.append(dst.lastPathComponent)
         }
         try write(record, in: tmp)
+        record.observed = try LibraryStorage.snapshot(record.names, in: tmp)
+        guard record.observed != nil else { throw DocumentIssue.write }
         try Task.checkCancellation()
         return record
     }
@@ -279,6 +326,12 @@ actor Repository {
     func update(_ id: LibraryFile.ID, _ edit: Edit) throws {
         var batch = try read(id.batch)
         guard batch.names.contains(id.name) else { throw DocumentIssue.invalid }
+        // A tag editor can outlive a same-name replacement. Check the selected
+        // copy alone so unrelated sibling removals and label edits remain valid.
+        if let observed = id.observed {
+            let file = batch.folder.appendingPathComponent(id.name, isDirectory: false)
+            guard try observed.matches(file) else { throw Self.changed }
+        }
         var labels = batch.labels ?? [:]
         var item = labels[id.name] ?? LibraryLabels()
         switch edit {
@@ -300,30 +353,56 @@ actor Repository {
         try write(batch, in: batch.folder)
     }
 
-    func clearRecent() throws {
-        for var batch in try records() {
+    func clearRecent(confirmed expected: Clearance? = nil,
+                     afterWrite: @Sendable () throws -> Void = {}) throws {
+        // Preflight both locations before the first write. Do not reconcile a
+        // pending move here: clear both labels and let normal reads recover it.
+        let (checked, records) = try inspectLibrary(includingSignatures: false)
+        guard expected == nil || checked == expected else { throw Self.changed }
+        for var batch in records {
+            try Task.checkCancellation()
             guard var labels = batch.labels, labels.values.contains(where: { $0.lastOpened != nil }) else { continue }
             for key in labels.keys { labels[key]?.lastOpened = nil }
             labels = labels.filter { $0.value != LibraryLabels() }
             batch.labels = labels.isEmpty ? nil : labels
+            guard try checkContents(batch, allowMissing: true) == checked[batch.folder] else { throw Self.changed }
             try write(batch, in: batch.folder)
+            try afterWrite()
         }
     }
 
-    private var historyURL: URL { root.appending(path: ".searches") }
+    private func historyFile() throws -> URL? {
+        let file = try location(inTrash: false).appending(path: ".searches")
+        guard try LibraryStorage.type(at: file) != nil else { return nil }
+        guard try LibraryStorage.version(at: file) != nil else { throw DocumentIssue.invalid }
+        return file
+    }
 
     func history() throws -> LibrarySearchHistory {
-        guard DocumentDisk.fm.fileExists(atPath: historyURL.path) else { return LibrarySearchHistory() }
-        guard try historyURL.bytes() <= 64 * 1024 else { throw DocumentIssue.invalid }
-        return try JSONDecoder().decode(LibrarySearchHistory.self, from: Data(contentsOf: historyURL))
+        guard let file = try historyFile() else { return LibrarySearchHistory() }
+        guard try file.bytes() <= 64 * 1024 else { throw DocumentIssue.invalid }
+        let saved = try JSONDecoder().decode(LibrarySearchHistory.self, from: Data(contentsOf: file))
+        guard saved.isValid else { throw DocumentIssue.invalid }
+        return saved
     }
 
     enum HistoryEdit { case submit(String), remove(String), clear }
 
+    func historyConfirmation() throws -> LibraryStorage.Copy {
+        guard let file = try historyFile(), let directory = try LibraryStorage.directory(at: root),
+              let version = try LibraryStorage.version(at: file) else { throw Self.changed }
+        return LibraryStorage.Copy(directory: directory, file: version)
+    }
+
     @discardableResult
-    func changeHistory(_ edit: HistoryEdit) throws -> LibrarySearchHistory {
+    func changeHistory(_ edit: HistoryEdit, confirmed expected: LibraryStorage.Copy? = nil) throws -> LibrarySearchHistory {
         if case .clear = edit {
-            if DocumentDisk.fm.fileExists(atPath: historyURL.path) { try DocumentDisk.fm.removeItem(at: historyURL) }
+            if let file = try historyFile() {
+                let current = try historyConfirmation()
+                guard expected == nil || current == expected, let version = current.file else { throw Self.changed }
+                try Task.checkCancellation()
+                try LibraryStorage.unlinkFile(file, in: current.directory, matching: version)
+            } else if expected != nil { throw Self.changed }
             return LibrarySearchHistory()
         }
         let previous = try history()
@@ -334,78 +413,227 @@ actor Repository {
         case .clear: break
         }
         guard state != previous else { return state }
-        _ = try DocumentDisk.directory(root)
-        try JSONEncoder().encode(state).write(to: historyURL, options: [.atomic, .completeFileProtection])
+        let file = try DocumentDisk.directory(root).appending(path: ".searches")
+        try JSONEncoder().encode(state).write(to: file, options: [.atomic, .completeFileProtection])
         return state
     }
 
     private func containsFile(_ name: String, in record: DocumentRecord) throws -> Bool {
-        let file = record.folder.appendingPathComponent(name)
-        do {
-            let attributes = try DocumentDisk.fm.attributesOfItem(atPath: file.path)
-            guard attributes[.type] as? FileAttributeType == .typeRegular else { throw DocumentIssue.invalid }
-            return true
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            return false
-        }
+        let file = record.folder.appendingPathComponent(name, isDirectory: false)
+        guard try LibraryStorage.type(at: file) != nil else { return false }
+        guard try LibraryStorage.version(at: file) != nil else { throw DocumentIssue.invalid }
+        return true
     }
 
-    // A batch left by an older version might contain files missing from its
-    // manifest. Never include those files in a confirmed row or batch deletion.
-    private func checkContents(_ record: DocumentRecord) throws {
-        let known = Set(record.names).union([".record"])
-        let contents = try DocumentDisk.fm.contentsOfDirectory(atPath: record.folder.path)
-        guard contents.allSatisfy(known.contains) else {
-            throw DocumentIssue("此批次含未登记的文件，已停止删除。", "Deletion stopped because this batch contains unlisted files.")
-        }
+    private func checkContents(_ record: DocumentRecord, allowMissing: Bool = false) throws -> LibraryStorage.Folder {
+        guard try location(inTrash: record.root != root) == record.root,
+              let contents = try LibraryStorage.snapshot(record.names, in: record.folder, allowMissing: allowMissing)
+        else { throw Self.changed }
+        return contents
     }
 
-    private func finishRemoval(_ name: String, in current: DocumentRecord) throws -> DocumentRecord? {
+    private func finishRemoval(_ name: String, in current: DocumentRecord,
+                               directory: LibraryStorage.Identity) throws -> DocumentRecord? {
+        let checked = try checkContents(current, allowMissing: true)
+        guard checked.identity == directory, checked.files[name] == nil else { throw Self.changed }
         var remaining = current
         remaining.pendingRemoval = nil
         remaining.names.removeAll { $0 == name }
         remaining.labels?[name] = nil
         if remaining.labels?.isEmpty == true { remaining.labels = nil }
         if remaining.names.isEmpty {
-            try checkContents(remaining)
-            try DocumentDisk.fm.removeItem(at: current.folder)
+            try eraseFolder(current.folder, checked: checked)
             return nil
         }
         try write(remaining, in: current.folder)
         return remaining
     }
 
-    func remove(_ id: LibraryFile.ID) throws {
-        var current = try read(id.batch)
-        guard current.names.contains(id.name) else { throw DocumentIssue.invalid }
-        if current.names.count == 1 { try checkContents(current) }
-        let present = try containsFile(id.name, in: current)
+    private func confirmed(_ id: LibraryFile.ID, saved: Date?, allowMissing: Bool) throws -> DocumentRecord {
+        var current = try decode(id.batch, in: location(inTrash: false))
+        guard current.pendingRemoval == nil, current.names.contains(id.name),
+              saved == nil || saved == current.date else { throw Self.changed }
+        let checked = try checkContents(current, allowMissing: allowMissing)
+        guard checked.copy(id.name) == id.observed else { throw Self.changed }
+        current.observed = checked
+        return current
+    }
+
+    func remove(_ id: LibraryFile.ID, saved: Date? = nil) throws {
+        var current = try confirmed(id, saved: saved, allowMissing: true)
+        guard let copy = id.observed else { throw Self.changed }
         try Task.checkCancellation()
         current.pendingRemoval = id.name
         try write(current, in: current.folder)
         // Removing the file is the commit point. Both sides of it are recoverable
         // on the next read, even if the final atomic manifest write fails.
-        if present {
-            try removeFile(current.folder.appendingPathComponent(id.name))
+        if let version = copy.file {
+            let url = current.folder.appendingPathComponent(id.name, isDirectory: false)
+            try Task.checkCancellation()
+            if let removeFile { try removeFile(url) }
+            else { try LibraryStorage.unlinkFile(url, in: copy.directory, matching: version) }
         }
-        _ = try finishRemoval(id.name, in: current)
+        _ = try finishRemoval(id.name, in: current, directory: copy.directory)
     }
 
-    func remove(_ record: DocumentRecord) throws {
-        let current = try read(record.id)
-        try checkContents(current)
-        try DocumentDisk.fm.removeItem(at: current.folder)
+    private func confirmed(_ record: DocumentRecord, inTrash: Bool) throws -> DocumentRecord {
+        var current = try decode(record.id, in: location(inTrash: inTrash))
+        guard current.pendingRemoval == nil, current.root == record.root,
+              current.date == record.date, current.names == record.names,
+              current.operation == record.operation, let observed = record.observed else { throw Self.changed }
+        current.observed = observed
+        return current
     }
 
-    func clear() throws {
-        if root == DocumentDisk.root {
-            let signatures = SignatureStore.local.folder
-            if DocumentDisk.fm.fileExists(atPath: signatures.path) {
-                try DocumentDisk.fm.removeItem(at: signatures)
+    func remove(_ record: DocumentRecord, inTrash: Bool = false) throws {
+        let current = try confirmed(record, inTrash: inTrash)
+        let checked = try checkContents(current, allowMissing: true)
+        guard current.observed?.sameCopies(as: checked) == true else { throw Self.changed }
+        try eraseFolder(current.folder, checked: checked)
+    }
+
+    private func moveBatch(_ current: DocumentRecord, to directory: URL) throws {
+        let checked = try checkContents(current)
+        guard current.observed?.sameCopies(as: checked) == true else { throw Self.changed }
+        try Task.checkCancellation()
+        if directory != root { _ = try DocumentDisk.directory(location(inTrash: true)) }
+        let target = directory.appending(path: current.id.uuidString)
+        guard try LibraryStorage.type(at: target) == nil else {
+            throw DocumentIssue("目标位置已有同一批次，未覆盖任何文件。",
+                                "This batch already exists at the destination. No files were replaced.")
+        }
+        try Task.checkCancellation()
+        try DocumentDisk.fm.moveItem(at: current.folder, to: target)
+    }
+
+    func restore(_ record: DocumentRecord) throws {
+        try moveBatch(confirmed(record, inTrash: true), to: root)
+    }
+
+    func moveToTrash(_ record: DocumentRecord) throws {
+        let current = try confirmed(record, inTrash: false)
+        try moveBatch(current, to: location(inTrash: true))
+    }
+
+    enum TrashCheckpoint { case prepared, moved }
+
+    func moveToTrash(_ file: LibraryFile, checkpoint: @Sendable (TrashCheckpoint) throws -> Void = { _ in }) throws {
+        let name = file.id.name
+        var current = try confirmed(file.id, saved: file.saved, allowMissing: false)
+        if current.names.count == 1 {
+            try moveBatch(current, to: location(inTrash: true))
+            return
+        }
+
+        // Split one sibling into its own batch. Two existing pendingRemoval
+        // markers bracket a single same-volume move. After an interruption the
+        // side with the file keeps its labels, the other drops the empty entry.
+        try Task.checkCancellation()
+        let trash = try DocumentDisk.directory(location(inTrash: true))
+        let labels = current.labels?[name].map { [name: $0] }
+        var removed = DocumentRecord(date: current.date, operation: current.operation, names: [name],
+                                     labels: labels, pendingRemoval: name, root: trash)
+        let stage = try DocumentDisk.job()
+        defer { DocumentDisk.clean(stage) }
+        try write(removed, in: stage)
+        try Task.checkCancellation()
+        try DocumentDisk.fm.moveItem(at: stage, to: removed.folder)
+        current.pendingRemoval = name
+        try write(current, in: current.folder)
+        let source = try checkContents(current)
+        let target = try checkContents(removed, allowMissing: true)
+        guard source.copy(name) == file.id.observed, target.files[name] == nil else { throw Self.changed }
+        try checkpoint(.prepared)
+        try Task.checkCancellation()
+        guard try checkContents(current) == source, try checkContents(removed, allowMissing: true) == target
+        else { throw Self.changed }
+        try DocumentDisk.fm.moveItem(at: current.folder.appendingPathComponent(name),
+                                     to: removed.folder.appendingPathComponent(name))
+        try checkpoint(.moved)
+        do {
+            let moved = try checkContents(removed)
+            guard moved.identity == target.identity, moved.files[name]?.identity == source.files[name]?.identity,
+                  moved.files[".record"] == target.files[".record"] else { throw Self.changed }
+            _ = try finishRemoval(name, in: current, directory: source.identity)
+            removed.pendingRemoval = nil
+            try write(removed, in: removed.folder)
+        } catch {
+            throw DocumentIssue("副本已移到回收站，但记录尚未更新完成。请检查可用空间后重新打开本地副本和回收站。",
+                                "The copy moved to Trash, but its records are pending. Check free space and reopen Local Copies and Trash.")
+        }
+    }
+
+    typealias Clearance = [URL: LibraryStorage.Folder]
+
+    // Normal browsing skips unrelated entries. A destructive operation must
+    // account for every child, including hidden files and unreadable batches.
+    private func inspectLibrary(includingSignatures: Bool) throws -> (Clearance, [DocumentRecord]) {
+        var checked = Clearance()
+        var records = [DocumentRecord]()
+        for inTrash in [false, true] {
+            try Task.checkCancellation()
+            let parent = try location(inTrash: inTrash)
+            guard let directory = try LibraryStorage.directory(at: parent) else { continue }
+            var files = [String: LibraryStorage.Version]()
+            for name in try DocumentDisk.fm.contentsOfDirectory(atPath: parent.path) {
+                try Task.checkCancellation()
+                if !inTrash && name == ".trash" {
+                    guard try LibraryStorage.directory(at: parent.appending(path: name)) != nil else { throw Self.changed }
+                } else if !inTrash && name == ".searches" {
+                    guard let file = try LibraryStorage.version(at: parent.appending(path: name)) else { throw Self.changed }
+                    files[name] = file
+                } else {
+                    guard let id = UUID(uuidString: name), id.uuidString == name,
+                          let batch = try? decode(id, in: parent) else { throw Self.changed }
+                    checked[batch.folder] = try checkContents(batch, allowMissing: true)
+                    records.append(batch)
+                }
+            }
+            checked[parent] = LibraryStorage.Folder(identity: directory, files: files)
+        }
+        if includingSignatures && root == DocumentDisk.root {
+            let folder = SignatureStore.local.folder
+            if try LibraryStorage.type(at: folder) != nil {
+                guard let directory = try LibraryStorage.directory(at: folder) else { throw Self.changed }
+                var files = [String: LibraryStorage.Version]()
+                for name in try DocumentDisk.fm.contentsOfDirectory(atPath: folder.path) {
+                    try Task.checkCancellation()
+                    guard let id = UUID(uuidString: String(name.dropLast(4))), name == id.uuidString + ".png",
+                          let file = try LibraryStorage.version(at: folder.appending(path: name)) else { throw Self.changed }
+                    files[name] = file
+                }
+                checked[folder] = LibraryStorage.Folder(identity: directory, files: files)
             }
         }
-        if DocumentDisk.fm.fileExists(atPath: root.path) {
-            try DocumentDisk.fm.removeItem(at: root)
+        return (checked, records)
+    }
+
+    func clearance(includingSignatures: Bool) throws -> Clearance {
+        try inspectLibrary(includingSignatures: includingSignatures).0
+    }
+
+    private func eraseFolder(_ folder: URL, checked: LibraryStorage.Folder) throws {
+        try Task.checkCancellation()
+        guard try LibraryStorage.directory(at: folder) == checked.identity else { throw Self.changed }
+        for (name, version) in checked.files where name != ".record" {
+            try Task.checkCancellation()
+            try LibraryStorage.unlinkFile(folder.appendingPathComponent(name, isDirectory: false),
+                                          in: checked.identity, matching: version)
+        }
+        // Leave the manifest in place on cancellation or unexpected additions.
+        if let manifest = checked.files[".record"] {
+            guard try DocumentDisk.fm.contentsOfDirectory(atPath: folder.path) == [".record"] else { throw Self.changed }
+            try LibraryStorage.unlinkFile(folder.appending(path: ".record"), in: checked.identity, matching: manifest)
+        }
+        try LibraryStorage.removeEmpty(folder, matching: checked.identity)
+    }
+
+    func clear(confirmed expected: Clearance? = nil) throws {
+        let checked = try clearance(includingSignatures: true)
+        guard expected == nil || checked == expected else { throw Self.changed }
+        // Remove verified children before their containers. Never sweep a tree.
+        for (folder, contents) in checked.sorted(by: { $0.key.pathComponents.count > $1.key.pathComponents.count }) {
+            try eraseFolder(folder, checked: contents)
         }
         // The shared scratch directory also contains live scans and exports
         // in other windows. Jobs clean their own files, and the next launch
@@ -421,6 +649,8 @@ actor Repository {
     private(set) var byID: [LibraryFile.ID: LibraryFile] = [:]
     private(set) var batches: [UUID: DocumentRecord] = [:]
     private(set) var history = LibrarySearchHistory()
+    private(set) var historyIssue: String?
+    private var historyID = UUID()
     private(set) var tagRevision = 0
     private var loadID = UUID()
     var error: String?
@@ -432,17 +662,28 @@ actor Repository {
     var removal: Removal?
 
     enum Removal {
-        case file(LibraryFile), batch(DocumentRecord), all
+        case file(LibraryFile), batch(DocumentRecord)
+        case all(Repository.Clearance), recent(Repository.Clearance)
+
+        var canMoveToTrash: Bool {
+            switch self {
+            case .file, .batch: return true
+            case .all, .recent: return false
+            }
+        }
 
         var title: String {
             switch self {
             case .file(let file):
-                return tr("永久删除“\(file.id.name)”这一份本地副本？", "Permanently delete the local copy “\(file.id.name)”?")
+                return tr("删除“\(file.id.name)”这一份本地副本？", "Delete the local copy “\(file.id.name)”?")
             case .batch(let batch):
-                return tr("永久删除本批全部 \(batch.names.count) 份副本？", "Permanently delete all \(batch.names.count) copies in this batch?")
+                return tr("删除本批全部 \(batch.names.count) 份副本？", "Delete all \(batch.names.count) copies in this batch?")
             case .all:
-                return tr("清除全部本地副本、处理记录、搜索记录和常用签名？此操作无法撤销。",
-                          "Permanently clear local copies, processing and search history, and saved signatures?")
+                return tr("清除全部本地副本（含回收站）、处理记录、搜索记录和常用签名？此操作无法撤销。",
+                          "Permanently clear all local copies including Trash, processing and search history, and saved signatures?")
+            case .recent:
+                return tr("清空最近打开的记录（含回收站）？所有文件、收藏和标签都会保留。",
+                          "Clear recent activity, including Trash? Files, favorites and tags will be kept.")
             }
         }
     }
@@ -459,22 +700,42 @@ actor Repository {
                            "Could not read or recover \(inventory.unreadable) batches. Unlock your device, check free space and reopen Local Copies.")
             }
             let entries = items.flatMap(\.entries)
-            if files.map(\.id) != entries.map(\.id) { fileRevision += 1 }
+            // A replacement can invalidate a search hit or duplicate group even
+            // when the stable row ID and the manifest did not change.
+            if !files.elementsEqual(entries, by: { $0.id == $1.id && $0.id.observed == $1.id.observed }) {
+                fileRevision += 1
+            }
             if !files.elementsEqual(entries, by: { $0.labels.tags == $1.labels.tags }) { tagRevision += 1 }
             records = items
             batches = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
             files = entries
             byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
             tags = LibraryLabels.unique(files.flatMap { $0.labels.tags }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            let searches = try await Repository.shared.history()
-            if loadID == token { history = searches }
-        } catch { if loadID == token { self.error = error.localizedDescription } }
+            await refreshHistory()
+        } catch is CancellationError { return }
+        catch { if loadID == token { self.error = error.localizedDescription } }
     }
 
-    func changeHistory(_ edit: Repository.HistoryEdit) {
-        Task {
-            do { history = try await Repository.shared.changeHistory(edit) }
-            catch { self.error = error.localizedDescription }
+    func changeHistory(_ edit: Repository.HistoryEdit, confirmed: LibraryStorage.Copy? = nil) {
+        Task { await refreshHistory(edit, confirmed: confirmed) }
+    }
+
+    func refreshHistory(_ edit: Repository.HistoryEdit? = nil, confirmed: LibraryStorage.Copy? = nil) async {
+        let token = UUID()
+        historyID = token
+        do {
+            let saved: LibrarySearchHistory
+            if let edit { saved = try await Repository.shared.changeHistory(edit, confirmed: confirmed) }
+            else { saved = try await Repository.shared.history() }
+            guard historyID == token else { return }
+            history = saved
+            historyIssue = nil
+        } catch {
+            guard historyID == token else { return }
+            history = LibrarySearchHistory()
+            historyIssue = tr("无法读取或更改搜索历史。请解锁设备、检查可用空间后重试。",
+                              "Could not read or update search history. Unlock your device, check free space and retry.")
+            if case .submit? = edit { self.error = historyIssue }
         }
     }
 
@@ -482,14 +743,23 @@ actor Repository {
         perform { try await $0.update(id, edit) }
     }
 
-    func clearRecent() { perform { try await $0.clearRecent() } }
+    func clearRecent(confirmed: Repository.Clearance? = nil) {
+        perform { try await $0.clearRecent(confirmed: confirmed) }
+    }
 
-    func erase(_ target: Removal) {
+    func erase(_ target: Removal, permanently: Bool) {
         perform { store in
             switch target {
-            case .file(let file): try await store.remove(file.id)
-            case .batch(let batch): try await store.remove(batch)
-            case .all: try await store.clear()
+            case .file(let file):
+                if permanently { try await store.remove(file.id, saved: file.saved) }
+                else { try await store.moveToTrash(file) }
+            case .batch(let batch):
+                if permanently { try await store.remove(batch) }
+                else { try await store.moveToTrash(batch) }
+            case .all(let checked):
+                if permanently { try await store.clear(confirmed: checked) }
+            case .recent(let checked):
+                if permanently { try await store.clearRecent(confirmed: checked) }
             }
         }
     }

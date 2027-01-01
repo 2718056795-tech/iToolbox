@@ -265,11 +265,28 @@ enum DocumentJobScope {
         return result
     }
 }
+extension SignatureConsent.Batch {
+    @MainActor init?(session: DocumentSession, launch: DocumentLaunch, step: DocumentStep) {
+        guard step.tool == .sign, launch.recipe == nil, !launch.scan,
+              !session.busy, session.files.count > 1, let ink = step.ink else { return nil }
+        self.init(session: ObjectIdentifier(session), launch: launch.id, step: step.id,
+                  files: session.files, page: step.page, ink: ink,
+                  x: step.mark.x, y: step.mark.y, scale: step.mark.scale)
+    }
+
+    // Only stat the staged inputs at the two taps, never during view rendering.
+    var versions: [LibraryStorage.Version] {
+        files.compactMap { try? LibraryStorage.version(at: $0) }
+    }
+}
+
 struct Composer: View {
     let launch: DocumentLaunch
     private let onPublished: (@MainActor (DocumentRecord) async -> Void)?
     @State var session = DocumentSession()
     @State var step: DocumentStep
+    @State private var signatureConsent = SignatureConsent()
+    @State private var confirmingSignature = false
     @State private var scanPDF = true
     @State private var confirmDiscard = false
     @State private var discardCloses = true
@@ -311,7 +328,7 @@ struct Composer: View {
         }
         if launch.scan { return "扫描文稿" }
         let tool = launch.tool
-        if [.unzip, .store, .compress, .word, .jpg, .long, .extractText, .oddEven].contains(tool) { return "" }
+        if [.unzip, .store, .compress, .word, .slides, .jpg, .long, .extractText, .oddEven].contains(tool) { return "" }
         return tool == .rename ? "iToolbox" : tool.name
     }
     var target: Int {
@@ -713,6 +730,16 @@ struct Composer: View {
     }
     private var missingSignature: Bool { tool == .sign && launch.recipe == nil && step.ink == nil }
 
+    private var signatureBatch: SignatureConsent.Batch? {
+        SignatureConsent.Batch(session: session, launch: launch, step: step)
+    }
+
+    private func cancelSignature() {
+        guard confirmingSignature || signatureConsent.pending != nil else { return }
+        confirmingSignature = false
+        signatureConsent.cancel()
+    }
+
     @ViewBuilder var bottom: some View {
         if session.work != nil {
             HStack(spacing: 12) {
@@ -733,6 +760,16 @@ struct Composer: View {
                 .frame(maxWidth: .infinity)
             }.prominent().padding().disabled(checkingArchive || missingSignature || target < 0 || !(1...999_999).contains(sequenceStart))
                 .accessibilityIdentifier("process")
+                .alert(tr("批量签署 PDF？", "Sign multiple PDFs?"),
+                       isPresented: $confirmingSignature, presenting: signatureConsent.pending) { request in
+                    Button(tr("签署并预览", "Sign and preview")) { run(confirmedSignature: request) }
+                    Button(tr("取消", "Cancel"), role: .cancel) { cancelSignature() }
+                } message: { request in
+                    Text(tr("将把同一笔迹添加到 \(request.count) 份 PDF 各自的第 \(request.page) 页。仅添加签名图像，不含数字证书。",
+                            "Add the same signature to page \(request.page) of each of the \(request.count) PDFs. This adds an image only, without a digital certificate."))
+                }
+                .onChange(of: signatureBatch) { cancelSignature() }
+                .onDisappear { cancelSignature() }
         }
     }
     nonisolated static func extract(_ pages: [PDFLeaf], _ folder: URL, _ progress: Progress,
@@ -779,10 +816,13 @@ struct Composer: View {
 
         var named = [URL]()
         var reserved = Set<String>()
-        for source in files {
+        for (index, source) in files.enumerated() {
             try PDFProcessor.check(progress)
             let count: Int
-            if step.tool != .jpg || files.count == output.files.count {
+            if step.tool == .long && step.splitLong == true {
+                guard output.longImageCounts.count == files.count else { throw DocumentIssue.write }
+                count = output.longImageCounts[index]
+            } else if step.tool != .jpg || files.count == output.files.count {
                 count = 1
             } else if files.count == 1 {
                 count = output.files.count
@@ -807,7 +847,26 @@ struct Composer: View {
         return output
     }
 
-    private func run(retry: (Recipe.Interruption, DocumentStep)? = nil) {
+    private func run(retry: (Recipe.Interruption, DocumentStep)? = nil,
+                     confirmedSignature request: SignatureConsent.Request? = nil) {
+        // A stale alert must never fall through to the single-file path.
+        if let request {
+            guard signatureConsent.pending?.id == request.id else { return }
+            let current = signatureBatch
+            guard signatureConsent.confirm(request, current: current, versions: current?.versions ?? []) else {
+                session.failure = tr("签署内容已变更或无法核对。请检查后重新确认。",
+                                     "The signing details changed or could not be verified. Check them and confirm again.")
+                return
+            }
+        } else if let batch = signatureBatch {
+            guard !confirmingSignature else { return }
+            confirmingSignature = signatureConsent.request(batch, versions: batch.versions)
+            if !confirmingSignature {
+                session.failure = tr("无法核对本次签署的文件和笔迹。请重新选择。",
+                                     "Couldn’t verify the files and signature. Select them again.")
+            }
+            return
+        }
         guard !session.busy, !checkingArchive, !missingSignature else { return }
         var action = step
         if launch.scan { action.tool = scanPDF ? .compose : .filter }
@@ -826,7 +885,7 @@ struct Composer: View {
         } interrupted: { failure in
             failedStep = failure
         } onCancel: {
-            if let retry { failedStep = retry.0 }
+            if let (previous, edited) = retry { failedStep = previous.afterCancelledRetry(edited) }
         }
     }
 }

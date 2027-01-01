@@ -22,7 +22,7 @@ enum LibraryDuplicates {
         let number: UInt64
 
         init(_ file: LibraryFile) throws {
-            guard file.url.isFileURL else { throw Failure.changed }
+            guard file.url.isFileURL, try file.id.observed?.matches(file.url) != false else { throw Failure.changed }
             let attributes = try FileManager.default.attributesOfItem(atPath: file.url.path)
             guard attributes[.type] as? FileAttributeType == .typeRegular,
                   let size = attributes[.size] as? NSNumber,

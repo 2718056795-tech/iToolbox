@@ -1,7 +1,9 @@
+import AVFoundation
 import CoreImage
 import PDFKit
 import UIKit
 import Vision
+import VisionKit
 import XCTest
 
 @testable import iToolbox
@@ -10,6 +12,40 @@ final class BarcodeReaderTests: XCTestCase {
     private var root: URL!
     override func setUpWithError() throws { root = try DocumentDisk.job() }
     override func tearDownWithError() throws { if let root { DocumentDisk.clean(root) } }
+
+    @MainActor func testCameraPreflightSkipsUnsafeProbesAndDistinguishesRecoveryPaths() {
+        func unexpectedProbe() -> Bool { XCTFail("Unexpected camera capability probe"); return false }
+        func unexpectedAuthorization() -> AVAuthorizationStatus { XCTFail("Unexpected authorization check"); return .denied }
+        XCTAssertEqual(LiveBarcodeCamera.resolve(hasPurpose: false, supported: unexpectedProbe(),
+                                                  authorization: unexpectedAuthorization(), available: unexpectedProbe()),
+                       .blocked(.missingPurpose))
+        XCTAssertEqual(LiveBarcodeCamera.resolve(hasPurpose: true, supported: false,
+                                                  authorization: unexpectedAuthorization(), available: unexpectedProbe()),
+                       .blocked(.unsupported))
+        let outcomes: [(AVAuthorizationStatus, BarcodeCameraSession.Access)] = [
+            (.notDetermined, .needsPermission), (.restricted, .blocked(.restricted)), (.denied, .blocked(.denied))
+        ]
+        for (status, expected) in outcomes {
+            XCTAssertEqual(LiveBarcodeCamera.resolve(hasPurpose: true, supported: true,
+                                                      authorization: status, available: unexpectedProbe()), expected)
+        }
+        for available in [true, false] {
+            XCTAssertEqual(LiveBarcodeCamera.resolve(hasPurpose: true, supported: true,
+                                                      authorization: .authorized, available: available),
+                           available ? .ready : .blocked(.unavailable))
+        }
+    }
+
+    @MainActor func testScannerInterruptionPrefersCurrentPermissionAndOtherwiseUsesVisionKitReason() {
+        XCTAssertEqual(LiveBarcodeCamera.failure(.cameraRestricted, access: .blocked(.denied)), .denied)
+        XCTAssertEqual(LiveBarcodeCamera.failure(.cameraRestricted, access: .blocked(.restricted)), .restricted)
+        XCTAssertEqual(LiveBarcodeCamera.failure(.cameraRestricted, access: .blocked(.unavailable)), .unavailable)
+        XCTAssertEqual(LiveBarcodeCamera.failure(.cameraRestricted, access: .ready), .unavailable)
+        XCTAssertEqual(LiveBarcodeCamera.failure(.unsupported, access: .ready), .unsupported)
+        XCTAssertEqual(LiveBarcodeCamera.failure(nil, access: .needsPermission), .noDecision)
+        XCTAssertEqual(LiveBarcodeCamera.failure(nil, access: .blocked(.missingPurpose)), .missingPurpose)
+        XCTAssertEqual(LiveBarcodeCamera.failure(nil, access: .ready), .unavailable)
+    }
 
     private func mark(_ text: String, qr: Bool, border: CGFloat = 96) throws -> UIImage {
         let filter = try XCTUnwrap(CIFilter(name: qr ? "CIQRCodeGenerator" : "CICode128BarcodeGenerator"))
@@ -118,6 +154,30 @@ final class BarcodeReaderTests: XCTestCase {
         XCTAssertEqual(report.sheets.map { $0.codes.map(\.payload) }, [["ITB-QR-00042"], ["BOX-30751"]])
         XCTAssertEqual(report.sheets.map { $0.codes.map(\.format) }, [["QR"], ["Code 128"]])
         XCTAssertEqual(report.sheets.map(\.unreadable), [0, 0])
+    }
+
+    func testLeadingZerosFromCode128PixelsAndPDFQRCodeSurviveTextExport() throws {
+        let value = "0000256310"
+        let label = try mark(value, qr: false)
+        let qr = try mark(value, qr: true)
+        let progress = Progress(totalUnitCount: 1)
+        let fallback = try BarcodeReader.detect(XCTUnwrap(label.cgImage), progress: progress) { _, _ in [] }
+        XCTAssertTrue(fallback.usedFallback)
+        XCTAssertEqual(fallback.codes.map(\.payload), [value])
+
+        let image = root.appending(path: "digits.png")
+        try XCTUnwrap(label.pngData()).write(to: image)
+        let pdf = root.appending(path: "digits.pdf")
+        try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: qr.size)).writePDF(to: pdf) { renderer in
+            renderer.beginPage()
+            qr.draw(at: .zero)
+        }
+        let result = try BarcodeReader.run([image, pdf], in: root, progress: progress)
+        let report = try XCTUnwrap(result.barcodes)
+        XCTAssertEqual(report.sheets.map { $0.codes.map(\.payload) }, [[value], [value]])
+        XCTAssertEqual(report.sheets.flatMap(\.codes).map(\.format), ["Code 128", "QR"])
+        let saved = try String(contentsOf: XCTUnwrap(result.files.first), encoding: .utf8)
+        XCTAssertEqual(saved.components(separatedBy: "\n").filter { $0 == value }.count, 2)
     }
 
     func testRepeatedCode128ScanlinesStayDistinctAcrossPhysicalLabels() throws {

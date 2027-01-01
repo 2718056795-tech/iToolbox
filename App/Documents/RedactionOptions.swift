@@ -5,6 +5,7 @@ struct RedactionOptions: View {
     @Binding var step: DocumentStep
     let files: [URL]
     @State private var fileIndex = 0
+    @State private var checkingNumbers = false
 
     private var inputIssue: String? {
         do {
@@ -15,9 +16,23 @@ struct RedactionOptions: View {
 
     var body: some View {
         Section {
+            if files.count == 1, let file = files.first {
+                Button {
+                    checkingNumbers = true
+                } label: {
+                    Label(tr("查找敏感号码", "Find sensitive numbers"), systemImage: "text.magnifyingglass")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("redact-suggest")
+                .sheet(isPresented: $checkingNumbers) {
+                    RedactionSelection(file: file, entered: $step.text).id(file)
+                }
+            }
             TextField(tr("每行一段要去掉的文字", "One phrase per line"), text: $step.text, axis: .vertical)
                 .lineLimit(3...6)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .privacySensitive()
                 .accessibilityIdentifier("pdf-redact-text")
             Text(tr("每行一条，最多 \(PDFRedaction.phrasesLimit) 条，每条最多 \(PDFRedaction.lengthLimit) 个字符。每份文件须全部命中，合计不超过 \(PDFRedaction.matchLimit) 处。",
                     "One phrase per line, up to \(PDFRedaction.phrasesLimit) phrases of \(PDFRedaction.lengthLimit) characters each. Each file must match every phrase, with at most \(PDFRedaction.matchLimit) hits."))
@@ -48,7 +63,7 @@ struct RedactionOptions: View {
             Text(tr("仅导出各页可见区域。涂黑页变为图片。关键词按文字层定位，其他页用识字重建搜索文字。识字可能出错，请逐页核对后再分享。",
                     "Only visible page areas are exported. Marked pages become images. Keyword mode uses the text layer and rebuilds search text on other pages with OCR. Review every page before sharing."))
         }
-        .onChange(of: files) { fileIndex = 0 }
+        .onChange(of: files) { fileIndex = 0; checkingNumbers = false }
     }
 
     private func slider(_ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
@@ -81,7 +96,7 @@ private struct RedactionPreview: View {
             if let plan {
                 ForEach(plan.hits.indices, id: \.self) { i in
                     let hit = plan.hits[i]
-                    LabeledContent(hit.phrase, value: "\(hit.count)")
+                    LabeledContent(hit.phrase, value: "\(hit.count)").privacySensitive()
                         .foregroundStyle(hit.count == 0 ? Color.toolboxDanger : Color.primary)
                 }
                 if !plan.unsearchable.isEmpty && plan.hits.isEmpty {

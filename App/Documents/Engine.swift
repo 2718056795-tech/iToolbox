@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 enum DocumentTool: String, CaseIterable, Identifiable, Codable {
     case compose, compress, merge, split, png, jpg, extractText, word, searchable, ocr, rename, store, zip, unzip, long,
         pages, crop, watermark, sign, redact, cards, ink, filter, table,
-        insertBlank, runningTitle, nUp, uniformPaper, monochrome, oddEven, barcodes
+        insertBlank, runningTitle, nUp, uniformPaper, monochrome, oddEven, barcodes, slides
 
     static let pageLayoutTools: [DocumentTool] = [
         .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven
@@ -14,6 +14,7 @@ enum DocumentTool: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var info: (String, String, String) {
         switch self {
+        case .slides: return ("PDF 转 PPTX", "PDF to PowerPoint", "rectangle.on.rectangle")
         case .long: return ("PDF 转长图", "PDF to long image", "rectangle.portrait")
         case .pages: return ("整理与提取页面", "Organize pages", "rectangle.grid.2x2")
         case .insertBlank: return ("插入空白页", "Insert blank pages", "doc.badge.plus")
@@ -80,6 +81,8 @@ struct DocumentStep: Codable, Identifiable {
     var ink: Data?
     var style: ScanStyle = .original
     var correctPerspective = false
+    var slideAspect: PagePresentation.Aspect?
+    var splitLong: Bool?
     var range = ""
     var wordMode: WordMode?
     var strictWordVisibility = false
@@ -135,6 +138,8 @@ struct DocumentStep: Codable, Identifiable {
         page = try box.decodeIfPresent(Int.self, forKey: .page) ?? 1
         ink = try box.decodeIfPresent(Data.self, forKey: .ink)
         style = try box.decodeIfPresent(ScanStyle.self, forKey: .style) ?? .original
+        splitLong = try box.decodeIfPresent(Bool.self, forKey: .splitLong)
+        slideAspect = try box.decodeIfPresent(PagePresentation.Aspect.self, forKey: .slideAspect)
         correctPerspective = try box.decodeIfPresent(Bool.self, forKey: .correctPerspective) ?? false
         range = try box.decodeIfPresent(String.self, forKey: .range) ?? ""
         wordMode = try box.decodeIfPresent(WordMode.self, forKey: .wordMode)
@@ -165,6 +170,12 @@ extension DocumentStep: ProcessingNode {
             for (input, file) in zip(files, output.files) {
                 output.pageSources.pages[file] = tool == .long ? [sources.all(in: [input])] : sources.pages[input]
             }
+        case .slides:
+            if files.count == output.files.count {
+                for (input, deck) in zip(files, output.files) {
+                    output.pageSources.pages[deck] = sources.pages[input]
+                }
+            }
         case .merge, .split, .png, .jpg:
             let pages = files.flatMap { sources.pages[$0] ?? [] }
             if tool == .merge, output.files.count == 1 {
@@ -190,6 +201,10 @@ extension DocumentStep: ProcessingNode {
         switch tool {
         case .insertBlank, .runningTitle, .nUp, .uniformPaper, .monochrome, .oddEven:
             return try PrintLayoutEngine.run(files, step: self, in: folder, progress: progress, pageSources: sources)
+        case .slides:
+            let decks = try PDFSlideExport.run(files, aspect: slideAspect ?? .firstPage, in: folder, progress: progress)
+            return DocumentProduct(files: decks, notice: tr("每页是一张图片，可调整顺序，不能逐字编辑。",
+                                                          "Each page is one image. Slides can be reordered. Page text stays in the image."))
         case .barcodes:
             return try BarcodeReader.run(files, in: folder, progress: progress)
         case .compress:
@@ -212,6 +227,20 @@ extension DocumentStep: ProcessingNode {
             if !range.isEmpty { try book.select(range) }
             return DocumentProduct(files: [], book: book)
         case .long, .png, .jpg:
+            if tool == .long && splitLong == true {
+                var counts = [Int](repeating: 0, count: files.count)
+                var mapping = PageSources()
+                let images = try PDFImageExport.run(files, format: tool, in: folder, progress: progress,
+                                                    splitLong: true) { index, range, image in
+                    counts[index] += 1
+                    if !sources.pages.isEmpty {
+                        let origins = range.reduce(into: Set<URL>()) { $0.formUnion(sources.page(files[index], $1)) }
+                        mapping.pages[image] = [origins]
+                    }
+                }
+                guard counts.allSatisfy({ $0 > 0 }), counts.reduce(0, +) == images.count else { throw DocumentIssue.write }
+                return DocumentProduct(files: images, longImageCounts: counts, pageSources: mapping)
+            }
             return DocumentProduct(files: try PDFImageExport.run(files, format: tool, in: folder, progress: progress))
         case .crop, .watermark, .sign, .redact:
             var results = [URL]()

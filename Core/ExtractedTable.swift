@@ -396,8 +396,8 @@ struct ExtractedTable: Sendable {
 
     /// Always quote cells. Protect spreadsheet readers against formulas,
     /// including leading controls, without changing signed decimal amounts.
-    private static func csvField(_ value: String) -> String {
-        if let number = TableNumber(value) { return "\"\(number.canonical)\"" }
+    private static func csvField(_ value: String, preserve: Bool) -> String {
+        if !preserve, let number = TableNumber(value) { return "\"\(number.canonical)\"" }
         let clean = value.replacingOccurrences(of: "\0", with: "")
         let check = clean.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
         let risky = check.first.map { "=+-@＝＋－＠".contains($0) } ?? false
@@ -405,12 +405,65 @@ struct ExtractedTable: Sendable {
         return "\"" + prefix + clean.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
-    func csv() -> Data {
-        var output = "\u{FEFF}"  // Detect UTF-8 when opened directly by Excel on Windows.
-        for row in rows {
-            output += row.map(Self.csvField).joined(separator: ",") + "\r\n"
-        }
+    private static func csvLine(_ row: [String], preserve: Bool) -> String {
+        row.map { csvField($0, preserve: preserve) }.joined(separator: ",") + "\r\n"
+    }
+
+    func csv(preserveSpelling: Bool = false) -> Data {
+        var output = "\u{FEFF}"
+        for row in rows { output += Self.csvLine(row, preserve: preserveSpelling) }
         return Data(output.utf8)
+    }
+
+    private struct CSVLimit: LocalizedError {
+        var errorDescription: String? { "CSV 文字过长，请缩短单元格内容或分表导出。" }
+    }
+
+    /// Deliver the same escaped CSV as the in-memory helper, but hold only
+    /// one row at a time. The caller owns the final publication move.
+    func stageCSV(at url: URL, preserveSpelling: Bool = false,
+                  check: () throws -> Void = {}) throws -> Int {
+        try Task.checkCancellation()
+        try check()
+        var options: Data.WritingOptions = [.withoutOverwriting]
+        #if os(iOS)
+        options.insert(.completeFileProtection)
+        #endif
+        try Data().write(to: url, options: options)
+        var complete = false
+        defer { if !complete { try? FileManager.default.removeItem(at: url) } }
+        let file = try FileHandle(forWritingTo: url)
+        var count = 0
+        let maximum = 24 * 1024 * 1024
+        do {
+            // UTF-8 BOM for spreadsheets opened directly by desktop Excel.
+            let marker = Data("\u{FEFF}".utf8)
+            try file.write(contentsOf: marker)
+            count += marker.count
+            for row in rows {
+                try Task.checkCancellation()
+                try check()
+                var size = 0
+                for value in row {
+                    guard value.utf8.count <= 256 * 1024 else { throw CSVLimit() }
+                    size += value.utf8.count
+                }
+                guard size <= 8 * 1024 * 1024 else { throw CSVLimit() }
+                let bytes = Data(Self.csvLine(row, preserve: preserveSpelling).utf8)
+                guard bytes.count <= maximum - count else { throw CSVLimit() }
+                try Task.checkCancellation()
+                try file.write(contentsOf: bytes)
+                count += bytes.count
+            }
+            try file.close()
+        } catch {
+            try? file.close()
+            throw error
+        }
+        try Task.checkCancellation()
+        try check()
+        complete = true
+        return count
     }
 }
 

@@ -4,7 +4,7 @@ import Foundation
 /// entry. Check the single-disk directory independently so a valid prefix
 /// can never be published as a successful extraction.
 struct ArchiveDirectory {
-    enum Failure: Error { case invalid, limit }
+    enum Failure: Error { case invalid, limit, encryptedZIP, splitZIP }
 
     static let entryLimit = 1_000
     static let byteLimit = 512 * 1024 * 1024
@@ -45,7 +45,13 @@ struct ArchiveDirectory {
         let tail = try read(start, length - start)
         guard let end = stride(from: tail.count - 22, through: 0, by: -1).first(where: {
             tail.zip32($0) == 0x06054b50 && $0 + 22 + tail.zip16($0 + 20) == tail.count
-        }), tail.zip32(end + 4) == 0, tail.zip16(end + 8) == tail.zip16(end + 10) else { throw Failure.invalid }
+        }) else {
+            // A first split volume can have a spanning marker but no end record.
+            if try read(0, 8).starts(with: [0x50, 0x4b, 7, 8, 0x50, 0x4b, 3, 4]) { throw Failure.splitZIP }
+            throw Failure.invalid
+        }
+        guard tail.zip32(end + 4) == 0 else { throw Failure.splitZIP }
+        guard tail.zip16(end + 8) == tail.zip16(end + 10) else { throw Failure.invalid }
         var count = tail.zip16(end + 10)
         var size = tail.zip32(end + 12)
         var directory = tail.zip32(end + 16)
@@ -53,14 +59,14 @@ struct ArchiveDirectory {
         if directory + size != limit {
             // ZIP64 writers can emit the extended records even for small archives.
             let locator = try read(limit - 20, 20)
-            guard locator.zip32(0) == 0x07064b50, locator.zip32(4) == 0, locator.zip32(16) == 1 else {
-                throw Failure.invalid
-            }
+            guard locator.zip32(0) == 0x07064b50, locator.zip32(16) > 0 else { throw Failure.invalid }
+            guard locator.zip32(4) == 0, locator.zip32(16) == 1 else { throw Failure.splitZIP }
             let position = try locator.zip64(8)
             let header = try read(position, 56)
-            guard header.zip32(0) == 0x06064b50, try header.zip64(4) == limit - 32 - position,
-                  header.zip32(16) == 0, header.zip32(20) == 0, try header.zip64(24) == header.zip64(32)
+            guard header.zip32(0) == 0x06064b50, try header.zip64(4) == limit - 32 - position
             else { throw Failure.invalid }
+            guard header.zip32(16) == 0, header.zip32(20) == 0 else { throw Failure.splitZIP }
+            guard try header.zip64(24) == header.zip64(32) else { throw Failure.invalid }
             count = try header.zip64(32)
             size = try header.zip64(40)
             directory = try header.zip64(48)
@@ -71,6 +77,7 @@ struct ArchiveDirectory {
         var members = [Member]()
         var intervals = [Range<Int>]()
         var cursor = directory
+        var bytes = 0
         for _ in 0..<count {
             try check()
             let header = try read(cursor, 46)
@@ -78,9 +85,11 @@ struct ArchiveDirectory {
             let nameSize = header.zip16(28), extraSize = header.zip16(30)
             let next = cursor + 46 + nameSize + extraSize + header.zip16(32)
             let mode = header.zip16(40) & 0xf000
-            guard header.zip32(0) == 0x02014b50, flags & 0x2041 == 0, method == 0 || method == 8,
-                  header.zip16(34) == 0, next <= limit, (1...1_024).contains(nameSize),
+            guard header.zip32(0) == 0x02014b50, next <= limit, (1...1_024).contains(nameSize),
                   mode == 0 || mode == 0x4000 || mode == 0x8000 else { throw Failure.invalid }
+            guard header.zip16(34) == 0 else { throw Failure.splitZIP }
+            guard flags & 0x2041 == 0 else { throw Failure.encryptedZIP }
+            guard method == 0 || method == 8 else { throw Failure.invalid }
             let name = try read(cursor + 46, nameSize)
             var lengths = [header.zip32(24), header.zip32(20), header.zip32(42)]
             if lengths.contains(Int(UInt32.max)) {
@@ -88,7 +97,7 @@ struct ArchiveDirectory {
                 try extra.expandZIP64(&lengths)
             }
             let member = Member(size: lengths[0], compressed: lengths[1], checksum: UInt32(header.zip32(16)))
-            guard member.size <= remainingBytes else { throw Failure.limit }
+            guard member.size <= remainingBytes - bytes else { throw Failure.limit }
             let offset = lengths[2]
             let local = try read(offset, 30)
             let data = offset + 30 + nameSize + local.zip16(28)
@@ -114,8 +123,7 @@ struct ArchiveDirectory {
             }
             intervals.append(offset..<upper)
             members.append(member)
-            remainingBytes -= member.size
-            remainingEntries -= 1
+            bytes += member.size
             cursor = next
         }
         guard cursor == limit else { throw Failure.invalid }
@@ -124,6 +132,8 @@ struct ArchiveDirectory {
             guard range.lowerBound >= previous else { throw Failure.invalid }
             previous = range.upperBound
         }
+        try check()
+        try reserve(entries: count, bytes: bytes)
         return members
     }
 }

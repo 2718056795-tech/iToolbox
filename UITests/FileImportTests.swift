@@ -90,6 +90,19 @@ final class FileImportTests: XCTestCase {
                     cancelBeforeSelection: true, confirmedNote: true)
     }
 
+    // Independent paths. Neither may recover a failed first-selection test.
+    @MainActor
+    func testNotesFromTextWithOneTimeConfirmationKeepsTap() {
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
+                    confirmedNote: true, noteEntry: .confirmOnce)
+    }
+
+    @MainActor
+    func testNotesHostedFolderAfterTwoCancelledFileRequests() {
+        checkImport("04-Windows", in: .notes(["中文文档导入成功。", "海岸记录第 4 页。"]),
+                    selectDirectory: true, hosted: true, noteEntry: .folderAfterCancels)
+    }
+
     @MainActor
     func testWirelessDrivePasteWithoutSystemPicker() {
         continueAfterFailure = false
@@ -146,9 +159,12 @@ final class FileImportTests: XCTestCase {
         case pdf, word, notes([String]), drive, image, zemax, codeV
     }
 
+    private enum NoteEntry { case primary, confirmOnce, folderAfterCancels }
+
     @MainActor
     private func checkImport(_ filename: String, in destination: Destination = .pdf, selectDirectory: Bool = false,
-                             hosted: Bool = false, cancelBeforeSelection: Bool = false, confirmedNote: Bool = false) {
+                             hosted: Bool = false, cancelBeforeSelection: Bool = false, confirmedNote: Bool = false,
+                             noteEntry: NoteEntry = .primary) {
         continueAfterFailure = false
         let name: String, tool: String, importID: String
         switch destination {
@@ -172,12 +188,17 @@ final class FileImportTests: XCTestCase {
         if hosted { app.launchArguments.append("-itb-hosted-filter") }
         // Use the production preference through NSArgumentDomain, scoped to
         // this process. It must not change the default for a later launch.
-        if tapNote { app.launchArguments += ["-noteDocumentOpening", "tap"] }
+        if tapNote || noteEntry != .primary { app.launchArguments += ["-noteDocumentOpening", "tap"] }
         app.launch()
 
         func capture(_ stage: String) {
             let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            let screen = selectDirectory ? "Folder" : cancelBeforeSelection ? name + "-Reopen" : name
+            let screen: String
+            switch noteEntry {
+            case .primary: screen = selectDirectory ? "Folder" : cancelBeforeSelection ? name + "-Reopen" : name
+            case .confirmOnce: screen = "Notes-ConfirmOnce"
+            case .folderAfterCancels: screen = "HostedNotes-FolderAfterCancels"
+            }
             attachment.name = "iToolbox-Files-\(screen)-\(filename)-\(stage)"
             attachment.lifetime = .keepAlways
             add(attachment)
@@ -251,15 +272,17 @@ final class FileImportTests: XCTestCase {
             let predicate = NSPredicate(format: item === result && destination == .image
                 ? "exists == true" : "exists == true AND isEnabled == true AND isHittable == true")
             let expectation = XCTNSPredicateExpectation(predicate: predicate, object: item)
-            return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed && ContinuousClock.now < deadline
         }
 
         // Files cells can report an invalid activation point. Existence and a
         // visible frame are enough; the tap itself uses the thumbnail.
         func visible(_ item: XCUIElement, timeout: TimeInterval) -> Bool {
-            guard item.waitForExistence(timeout: timeout) else { return false }
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            guard item.waitForExistence(timeout: timeout), ContinuousClock.now < deadline else { return false }
             let frame = item.frame
-            return frame.width > 1 && frame.height > 1 && app.frame.intersects(frame)
+            return frame.width > 1 && frame.height > 1 && app.frame.intersects(frame) && ContinuousClock.now < deadline
         }
 
         @discardableResult
@@ -334,18 +357,22 @@ final class FileImportTests: XCTestCase {
             return enterSamples()
         }
 
-        func reopenPicker(_ reason: String) -> Bool {
-            print("Synthetic Files reopen: reason=\(reason)")
-            // Only restart a pending system sheet. Never clear an app error
-            // or substitute a folder grant, paste or a pre-authorized URL.
-            guard !error.exists, !result.exists, !(importer.exists && importer.isHittable) else { return false }
+        func dismissFiles() {
             if !choose(["取消", "Cancel", "关闭", "Close"], in: app.navigationBars.buttons) {
                 let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
                 let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
                 top.press(forDuration: 0.1, thenDragTo: bottom)
             }
+        }
+
+        func reopenPicker(_ reason: String) -> Bool {
+            print("Synthetic Files reopen: reason=\(reason)")
+            // Only restart a pending system sheet. Never clear an app error
+            // or substitute a folder grant, paste or a pre-authorized URL.
+            guard !error.exists, !result.exists, !(importer.exists && importer.isHittable) else { return false }
+            dismissFiles()
             guard ready(importer, timeout: 15), !file.exists, !error.exists, !result.exists else { return false }
-            if notesSelection && (reason == "cancel" || (reason == "retry" && !cancelBeforeSelection)) {
+            if notesSelection && reason == "cancel" {
                 let hint = element("notes-confirm-open")
                 guard hint.waitForExistence(timeout: 8), hint.label.contains("打开"),
                       !tapNote || hint.label.contains("选中后确认"),
@@ -353,43 +380,52 @@ final class FileImportTests: XCTestCase {
                     fail("取消后未显示下一次选取的打开步骤")
                     return false
                 }
-                capture(reason == "cancel" ? "OpenHint" : "RetryHint")
+                capture("OpenHint")
             }
             importer.tap()
-            return showFile()
+            guard showFile() else { return false }
+            capture("Reopened")
+            return true
         }
 
         // An icon cell includes its filename, size, time and empty margins.
         // Tap the visible thumbnail itself, not the system cell's default
         // activation point. A list row has its label beside the icon.
-        func tapDocument(_ item: XCUIElement, filenameOnly: Bool = false, directNoteTap: Bool = false) -> Bool {
+        var selections = 0
+        func tapDocument(_ item: XCUIElement, directNoteTap: Bool = false) -> Bool {
+            guard selections == 0 else { return false }
             guard visible(item, timeout: 8), currentFolder.exists else { return false }
             // The thumbnail can appear before Files will accept the tap.
             // Keep one tap, on the same thumbnail, once the cell stops moving.
             // Files cells can report an invalid activation point, so hittable
             // is not required.
-            let deadline = Date().addingTimeInterval(12)
+            let deadline = ContinuousClock.now + .seconds(12)
             var previous = CGRect.null
             var stableSamples = 0
             func unchanged(_ a: CGRect, _ b: CGRect) -> Bool {
                 !a.isNull && !b.isNull && abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1
                     && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
             }
-            while Date() < deadline, stableSamples < 2 {
+            let settled: CGRect? = observeUI(until: deadline) {
+                guard item.exists, item.isEnabled else {
+                    stableSamples = 0
+                    previous = .null
+                    return nil
+                }
                 let current = item.frame
                 let stable = unchanged(current, previous) && current.width > 1 && current.height > 1
-                stableSamples = stable && item.exists && item.isEnabled ? stableSamples + 1 : 0
+                stableSamples = stable ? stableSamples + 1 : 0
                 previous = current
-                if stableSamples < 2 { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2)) }
+                return stableSamples == 2 ? current : nil
             }
-            guard stableSamples == 2, currentFolder.exists, item.exists, item.isEnabled,
-                  !app.alerts.firstMatch.exists, !error.exists, !result.exists else { return false }
+            guard let settled, currentFolder.exists, item.exists, item.isEnabled,
+                  !app.alerts.firstMatch.exists, !error.exists, !result.exists,
+                  ContinuousClock.now < deadline else { return false }
             let frame = item.frame
             let viewport = app.frame
-            guard unchanged(frame, previous), viewport.intersects(frame) else { return false }
+            guard unchanged(frame, settled), viewport.intersects(frame), ContinuousClock.now < deadline else { return false }
             let listRow = frame.width > 2 * frame.height
-            let point = listRow ? CGVector(dx: 0.36, dy: 0.50)
-                                : CGVector(dx: 0.50, dy: filenameOnly ? 0.70 : 0.28)
+            let point = listRow ? CGVector(dx: 0.36, dy: 0.50) : CGVector(dx: 0.50, dy: 0.28)
             let target = CGPoint(x: frame.minX + frame.width * point.dx, y: frame.minY + frame.height * point.dy)
             guard frame.contains(target), viewport.contains(target) else { return false }
             let coordinate = app.coordinate(withNormalizedOffset: .zero).withOffset(
@@ -405,12 +441,16 @@ final class FileImportTests: XCTestCase {
                 guard abs(resolved.x - target.x) < 1, abs(resolved.y - target.y) < 1,
                       currentFolder.exists, item.exists, item.isEnabled, !item.isSelected,
                       unchanged(item.frame, frame) else { return false }
-                print("Files \(listRow ? "list" : "grid") tap \(resolved)")
+                guard ContinuousClock.now < deadline else { return false }
                 touch.tap()
+                selections += 1
+                print("Files \(listRow ? "list" : "grid") tap \(resolved)")
                 return true
             }
-            print("Files \(listRow ? "list" : "grid") tap \(target)")
+            guard ContinuousClock.now < deadline else { return false }
             coordinate.press(forDuration: 0.1)
+            selections += 1
+            print("Files \(listRow ? "list" : "grid") tap \(target)")
             return true
         }
 
@@ -471,7 +511,12 @@ final class FileImportTests: XCTestCase {
             XCTAssertFalse(app.buttons["直接选择文件"].exists)
             capture("Entry")
         }
-        if confirmedNote {
+        if noteEntry != .primary {
+            XCTAssertTrue(element("notes-tap-help").waitForExistence(timeout: 8))
+            XCTAssertFalse(element("notes-confirm-open").exists)
+            XCTAssertTrue(element("notes-confirm-once").exists)
+            capture("TapPreference")
+        } else if confirmedNote {
             let hint = element("notes-confirm-open")
             guard hint.waitForExistence(timeout: 8), hint.label.contains("打开"),
                   importer.label.contains("选择文档"), !importer.label.contains("重新") else {
@@ -484,7 +529,37 @@ final class FileImportTests: XCTestCase {
             let help = element("notes-tap-help")
             XCTAssertTrue(help.exists && help.label.contains("取消后重新选择") && help.label.contains("打开"))
         }
-        tap(importer)
+        if noteEntry == .folderAfterCancels {
+            let direct = element("notes-import")
+            // Cancel *before* touching any file, first in tap mode, then
+            // in the read-only retry. Only the folder action grants a folder.
+            for attempt in 1...2 {
+                tap(direct)
+                guard showFile(), currentFolder.exists, visible(file, timeout: 10) else {
+                    return fail("第 \(attempt) 次未打开系统样本目录")
+                }
+                capture("BeforeCancel\(attempt)")
+                dismissFiles()
+                guard ready(direct, timeout: 15), !currentFolder.exists, !file.exists,
+                      !error.exists, !result.exists else { return fail("取消后未回到空白笔记入口") }
+                let help = element("notes-import-alternatives")
+                XCTAssertTrue(help.waitForExistence(timeout: 5))
+                XCTAssertTrue(help.label.contains("按文件夹筛选") && help.label.contains("粘贴"))
+                XCTAssertTrue(help.label.contains("旧版容器可能复制整个目录"))
+                XCTAssertTrue(element("import-paste").exists)
+                if attempt == 1 {
+                    XCTAssertTrue(direct.label.contains("重新选择文档"))
+                    XCTAssertTrue(element("notes-confirm-open").label.contains("选中后确认"))
+                    XCTAssertFalse(element("notes-confirm-once").exists)
+                } else {
+                    XCTAssertTrue(element("notes-tap-help").exists)
+                    XCTAssertFalse(element("notes-confirm-open").exists)
+                    XCTAssertTrue(element("notes-confirm-once").exists)
+                }
+                capture("Alternatives\(attempt)")
+            }
+        }
+        tap(noteEntry == .confirmOnce ? element("notes-confirm-once") : importer)
         if optics || hosted {
             XCTAssertFalse(element("import-select-directory").exists)
             XCTAssertFalse(element("import-select-direct").exists)
@@ -518,6 +593,20 @@ final class FileImportTests: XCTestCase {
             if case .notes = destination { notes = true } else { notes = false }
             let document = row(filename + (notes ? ".txt" : ".pdf"))
             guard ready(document, timeout: 25) else { return fail("系统文件夹选择后未进入应用内筛选列表") }
+            if noteEntry == .folderAfterCancels {
+                XCTAssertTrue(element("import-change-folder").exists)
+                capture("FirstListing")
+                tap(app.navigationBars.buttons["取消"].firstMatch)
+                guard ready(importer, timeout: 12), !result.exists, !error.exists else {
+                    return fail("取消筛选后不应读取任何文档")
+                }
+                tap(importer)
+                guard ready(document, timeout: 15), !currentFolder.exists,
+                      element("import-change-folder").exists else {
+                    return fail("模拟宿主重新筛选时没有复用原目录授权")
+                }
+                capture("ReusedListing")
+            }
             XCTAssertTrue(row("01-Pages.pdf").exists)
             XCTAssertTrue(row("02-Scan.pdf").exists)
             XCTAssertEqual(row("03-Word.docx").exists, notes)
@@ -559,20 +648,28 @@ final class FileImportTests: XCTestCase {
         print("Synthetic Files selection \(filename), visible frame \(file.frame), viewport \(app.frame)")
         if !optics {
             guard tapDocument(file, directNoteTap: singleNote) else {
-                return fail("系统样本目录中的目标未就绪或触点偏移，未执行点按")
+                return fail("系统样本目录中的目标未就绪、超时或触点偏移，未执行点按")
             }
             // Record the initial selection. The editor must still show the decoded body.
             if singleNote || confirmedNote { capture("Tapped") }
         } else {
             file.tap()
+            selections += 1
         }
         let singleSelection = optics || singleNote
         var extraConfirmations = 0
         do {
             // A one-tap transfer may already have replaced Files with the
             // editor. Do not mistake the editor's Done button for Open.
-            if ready(open, timeout: singleSelection ? 3 : 20), currentFolder.exists, file.exists {
+            let timeout: TimeInterval = singleSelection ? 3 : 20
+            let deadline = ContinuousClock.now + .seconds(timeout)
+            if ready(open, timeout: timeout), currentFolder.exists, file.exists {
                 capture("Selected")
+                guard ContinuousClock.now < deadline, currentFolder.exists, file.exists,
+                      open.exists, open.isEnabled, open.isHittable,
+                      ContinuousClock.now < deadline else {
+                    return fail("确认打开前已超时或系统选择器发生变化，未发送点击")
+                }
                 if singleNote { extraConfirmations += 1 }
                 open.tap()
             } else if confirmedNote || (tapNote && cancelBeforeSelection) {
@@ -586,11 +683,9 @@ final class FileImportTests: XCTestCase {
             }
         }
 
-        // A visible document in the system sheet is never an import result.
-        // Retry the actual user action only if that sheet is still active.
-        var selections = 1
-        if !ready(result, timeout: 25) {
-            // Keep the actual stalled screen before any diagnostic reopen.
+        // Preserve the stalled picker. A later callback, a second Open or a
+        // new request cannot establish delivery of the first selection.
+        guard ready(result, timeout: 25) else {
             capture("WaitingForReturn")
             guard !error.exists else { return fail("应用报告 \(filename) 导入失败") }
             if notesSelection {
@@ -598,60 +693,11 @@ final class FileImportTests: XCTestCase {
                 let selected = file.exists && file.isSelected
                 let confirm = open.exists && open.isEnabled
                 print("Files after single tap: directory=\(currentFolder.exists), file=\(shown), selected=\(selected), confirm=\(confirm), alert=\(app.alerts.firstMatch.exists), importer=\(importer.exists && importer.isHittable)")
-                // Open can leave the sheet up when Files cannot resolve the
-                // bookmark. Select the same synthetic file once more. The
-                // editor and its decoded body are still required below.
-                if shown, currentFolder.exists {
-                    if confirm { extraConfirmations += 1; open.tap() }
-                    if !ready(result, timeout: 12), file.exists {
-                        selections += 1
-                        guard reopenPicker("retry"), tapDocument(file) else {
-                            return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
-                                        : "点选 \(filename) 后未收到系统直选的导入结果")
-                        }
-                        if ready(open, timeout: 15), currentFolder.exists, file.exists {
-                            extraConfirmations += 1
-                            open.tap()
-                        }
-                    }
-                }
-                guard ready(result, timeout: 20) else {
-                    return fail(cancelBeforeSelection ? "取消后重新直选未读到 \(filename)"
-                                : "点选 \(filename) 后未收到系统直选的导入结果")
-                }
+                if importer.exists, importer.isHittable, element("notes-confirm-open").exists { capture("RetryHint") }
             } else if file.exists && file.isHittable {
                 capture("Retry")
-                if !singleSelection {
-                    // A stale Files bookmark can survive another tap on Open.
-                    // Cancel this system picker and select the original item
-                    // again. Never grant directory access for a single file.
-                    guard reopenPicker("retry"), visible(file, timeout: 10) else {
-                        return fail("重新打开系统选取器后未能定位文档")
-                    }
-                    capture("Reopened")
-                    selections += 1
-                    guard tapDocument(file) else { return fail("重选时目标文件不在可点击范围内") }
-                    guard ready(open, timeout: 15) else { return fail("重新选择后无法确认打开") }
-                    open.tap()
-                } else if ready(open, timeout: 5) {
-                    extraConfirmations += 1
-                    open.tap()
-                } else {
-                    // In single-select Files a stalled icon can ignore both a
-                    // cell tap and a thumbnail tap. Start one fresh picker and
-                    // locate the same named document again before retrying.
-                    guard reopenPicker("retry") else { return fail("无法在系统选取器中重新定位 \(filename)") }
-                    capture("Reopened")
-                    selections += 1
-                    guard tapDocument(file, filenameOnly: true) else { return fail("无法在系统目录中选取 \(filename) 的文件名") }
-                    if ready(open, timeout: 5) { open.tap() }
-                }
-                guard ready(result, timeout: 25) else { return fail("重新选取 \(filename) 后仍未出现导入结果") }
-            } else if !ready(result, timeout: 15) {
-                // The picker may have closed while XCTest was taking its last
-                // remote snapshot. Require the app's result and verify it below.
-                return fail(importer.exists && importer.isHittable ? "已返回应用但没有导入结果" : "系统文件选取超时")
             }
+            return fail("首次选取 \(filename) 后未在 25 秒内收到导入结果，不重选或再次确认")
         }
         print("Synthetic Files result: selections=\(selections) extraConfirmations=\(extraConfirmations)")
         XCTAssertFalse(error.exists, "单文件导入不应报告错误")
@@ -678,13 +724,22 @@ final class FileImportTests: XCTestCase {
         } else {
             verifyDocument()
         }
-        // Always verify the recovered document first. Recovery is useful
-        // diagnostic evidence but cannot make a first-selection test pass.
+        // Verify both the contents and the number of actual selection gestures.
         XCTAssertEqual(selections, 1, "首次选取没有交付文件，重选不算首次成功")
         if singleNote {
             XCTAssertEqual(extraConfirmations, 0, "普通单选必须直接打开笔记，无需再次确认")
         } else if confirmedNote || tapNote {
             XCTAssertEqual(extraConfirmations, 0, "笔记打开后不应需要再次确认")
+        }
+        if noteEntry == .confirmOnce {
+            tap(app.buttons["新建"].firstMatch)
+            tap(app.alerts.buttons["清除并新建"].firstMatch)
+            XCTAssertTrue(element("notes-tap-help").waitForExistence(timeout: 10))
+            XCTAssertTrue(element("notes-confirm-once").exists)
+            XCTAssertFalse(element("notes-confirm-open").exists)
+            XCTAssertFalse(element("notes-import-alternatives").exists)
+            XCTAssertFalse(result.exists)
+            capture("TapRestored")
         }
     }
 }

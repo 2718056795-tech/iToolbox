@@ -12,6 +12,10 @@ NOTES = "NotesFromTextThroughFiles"
 CANCEL = "NotesFromTextThroughFilesAfterCancellingOpen"
 WITH_OPEN = "NotesFromPDFWithOpen"
 REOPEN = "NotesFromTextWithOpenAfterCancellingOpen"
+SINGLE_TAP = (NOTES, "NotesFromTextThroughHostedDirectButton",
+              "NotesFromWordThroughFiles", "NotesFromPDFThroughFiles")
+ALTERNATIVES = ("NotesFromTextWithOneTimeConfirmationKeepsTap",
+                "NotesHostedFolderAfterTwoCancelledFileRequests")
 CONFIRMED = {
     WITH_OPEN: ("ConfirmedNotes", "01-Pages"),
     "NotesFromWordWithOpen": ("ConfirmedNotes", "03-Word"),
@@ -88,6 +92,10 @@ class HandoffTests(unittest.TestCase):
                             "Files list tap (12, 7)" if "Hosted" in name else "Files grid tap (10, 5)",
                             capture("Tapped"), capture("Selected"), RESULT, capture("Imported")])
             self.bodies[name] = "\n".join(actions)
+
+    def add_strict_cases(self):
+        self.add_60_cases()
+        self.bodies.update(dict.fromkeys(ALTERNATIVES, ""))
 
     def test_45_to_47_keep_the_original_confirmed_transfer_modes(self):
         notes = [(name, filename) for name, filename in audit["DIRECT"].items() if name.startswith("Notes")]
@@ -305,6 +313,78 @@ class HandoffTests(unittest.TestCase):
                 log = self.log().replace(case(NOTES, body), case(NOTES, bad, "failed"))
                 report = self.report(log, False, "61")
                 self.assertIn("Retry cases 1, reached Imported 0 (XCTest passed 0, failed 0), unverified 1", report)
+
+    def test_strict_requires_one_ordered_tap_and_matching_screens_per_note(self):
+        self.add_strict_cases()
+        log = self.log()
+        report = self.report(log, True, "strict")
+        self.assertIn("Direct first selection 18/18, recovered 0, folder or paste 3/3", report)
+        self.assertIn("Independent note alternatives 2/2", report)
+        self.assertEqual(report.count(" FIRST\n"), 18)
+        for name in SINGLE_TAP:
+            body = self.bodies[name]
+            lines = body.splitlines()
+            self.assertEqual(len(lines), 6)
+            self.report(log.replace(body, body.replace("grid tap", "list tap")), True, "strict")
+            missing = log.replace(body, "\n".join(lines[:2] + lines[4:]))
+            self.report(missing, True, "61")  # Preserve the historical rule.
+            self.assertIn(name + " CHECK passed tap-order", self.report(missing, False, "strict"))
+            for i, line in enumerate(lines):
+                with self.subTest(name=name, line=line):
+                    self.report(log.replace(body, body.replace(line, "")), False, "strict")
+                    self.report(log.replace(body, body.replace(line, line + "\n" + line)), False, "strict")
+                    if i:
+                        swapped = lines.copy()
+                        swapped[i-1], swapped[i] = swapped[i], swapped[i-1]
+                        self.report(log.replace(body, "\n".join(swapped)), False, "strict")
+            for stage in ("Picker", "Tapped", "Imported"):
+                bad = body.replace("-" + stage, "-02-Scan-" + stage)
+                self.report(log.replace(body, bad), False, "strict")
+            self.report(log.replace(body, body.replace("Notes-", "ConfirmedNotes-")), False, "strict")
+
+    def test_strict_rejects_incomplete_tap_points(self):
+        self.add_strict_cases()
+        body = self.bodies[NOTES]
+        valid = ("(12.5, 47.0)", "CGPoint(x: 12.5, y: 47.0)")
+        for point in (*valid, "", "(10,", "???", "(10, 5)\nFiles list tap"):
+            with self.subTest(point=point):
+                changed = body.replace("(10, 5)", point)
+                self.report(self.log().replace(body, changed), point in valid, "strict")
+
+    def test_strict_never_credits_recovery_or_a_rerun_as_first(self):
+        self.add_strict_cases()
+        log = self.log()
+        body = self.bodies[NOTES]
+        for evidence in ('Tap "打开" Button', shot("Selected", "04-Windows", "Notes"),
+                         shot("RetryHint", "04-Windows", "Notes"),
+                         "Synthetic Files reopen: reason=retry", "Files list tap (10, 5)"):
+            changed = body.replace(RESULT, evidence + "\n" + RESULT)
+            report = self.report(log.replace(body, changed), False, "strict")
+            self.assertIn("Retry cases 1", report)
+            self.assertNotIn(NOTES + " FIRST", report)
+        retry = body.replace("selections=1", "selections=2").replace("extraConfirmations=0", "extraConfirmations=1")
+        failed = log.replace(case(NOTES, body), case(NOTES, retry, "failed"))
+        report = self.report(failed, False, "strict")
+        self.assertIn("17/18, recovered 0", report)
+        self.assertIn("reached Imported 1 (XCTest passed 0, failed 1)", report)
+        self.assertIn("Independent note alternatives 2/2", report)
+        self.assertNotIn(NOTES + " FIRST", self.report(failed + case(NOTES, body), False, "strict"))
+
+    def test_strict_keeps_confirmation_cancel_and_independent_xctest_requirements(self):
+        self.add_strict_cases()
+        log = self.log()
+        for name, stage in [(CANCEL, "OpenHint"), (REOPEN, "OpenHint"), (WITH_OPEN, "ConfirmHint")]:
+            body = self.bodies[name]
+            self.report(log.replace(body, body.replace(stage, "Tapped")), False, "strict")
+        missing = log.replace(shot("Selected", "04-Windows", "Notes-Reopen"), "")
+        self.report(missing, True, "61")
+        self.report(missing, False, "strict")
+        for name in (NOTES, *ALTERNATIVES):
+            block = case(name, self.bodies[name])
+            for change in ("", block + block, block.replace("passed", "failed"), block.replace("passed", "skipped"),
+                           block.split("20.000")[0], block.replace("passed", "failed") + block):
+                with self.subTest(name=name, change=change):
+                    self.report(log.replace(block, change), False, "strict")
 
     def test_cold_reopen_before_counters_is_not_first(self):
         for evidence in (shot("ColdStart"), shot("Reopened"), shot("Retry"),

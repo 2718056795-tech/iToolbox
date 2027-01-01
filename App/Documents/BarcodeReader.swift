@@ -54,6 +54,13 @@ enum BarcodeReader {
         return observations
     }
 
+    static func code(from observation: VNBarcodeObservation, liveText: String? = nil) -> BarcodeReport.Code? {
+        // Keep the original spelling, including leading zeros. A live item
+        // can lack text even when its underlying observation has a payload.
+        let text = liveText?.isEmpty == false ? liveText : observation.payloadStringValue
+        return BarcodeReport.Code(format: name(observation.symbology), text: text, data: observation.payloadData)
+    }
+
     static func detect(_ image: CGImage, progress: Progress,
                        perform: (CGImage, VNDetectBarcodesRequest) throws -> [VNBarcodeObservation] = vision) throws -> Detection {
         var result = Detection()
@@ -80,8 +87,7 @@ enum BarcodeReader {
                 return a.boundingBox.maxY > b.boundingBox.maxY
             }
             let readings = found.compactMap { item -> BarcodeReport.Reading? in
-                guard let code = BarcodeReport.Code(format: name(item.symbology), text: item.payloadStringValue,
-                                                    data: item.payloadData) else { return nil }
+                guard let code = Self.code(from: item) else { return nil }
                 let box = item.boundingBox
                 let w = CGFloat(image.width), h = CGFloat(image.height)
                 let bounds = CGRect(x: box.minX * w, y: (1 - box.maxY) * h,
@@ -296,10 +302,14 @@ enum BarcodeReader {
 
 struct BarcodeResults: View {
     let report: BarcodeReport
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var copied: String?
 
     var body: some View {
         List {
+            if report.count > 0 {
+                BarcodeWorkbookAction(report: report)
+            }
             ForEach(report.sheets.indices, id: \.self) { index in
                 let sheet = report.sheets[index]
                 Section(sheet.title) {
@@ -314,7 +324,7 @@ struct BarcodeResults: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(sheet.codes.indices, id: \.self) { offset in
-                        row(sheet.codes[offset], key: "\(index)-\(offset)")
+                        row(sheet.codes[offset], key: "\(index)-\(offset)", number: offset + 1)
                     }
                     if sheet.unreadable > 0 {
                         Label(tr("无法解码", "Unreadable") + " × \(sheet.unreadable)",
@@ -326,11 +336,13 @@ struct BarcodeResults: View {
         .accessibilityIdentifier("codes-results")
     }
 
-    private func row(_ code: BarcodeReport.Code, key: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+    private func row(_ code: BarcodeReport.Code, key: String, number: Int) -> some View {
+        let header = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
+        return VStack(alignment: .leading, spacing: 6) {
+            header {
                 Text(code.label).font(.subheadline).foregroundStyle(.secondary)
-                Spacer()
+                if !textSize.isAccessibilitySize { Spacer() }
                 Button {
                     // Codes may contain private links, passwords or identifiers.
                     UIPasteboard.general.setItems([["public.utf8-plain-text": code.payload]],
@@ -339,10 +351,16 @@ struct BarcodeResults: View {
                 } label: {
                     Label(copied == key ? tr("已复制", "Copied") : tr("复制", "Copy"),
                           systemImage: copied == key ? "checkmark" : "doc.on.doc")
-                        .frame(minHeight: 44)
-                }.buttonStyle(.borderless)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityValue(tr("本页第 \(number) 个码，\(code.label)", "Code \(number) on this page, \(code.label)"))
+                .accessibilityHint(tr("仅复制到本机，两分钟后过期。", "Copies to this device only for two minutes."))
             }
-            Text(verbatim: code.payload).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: code.payload)
+                .monospacedDigit().speechSpellsOutCharacters(code.isDigitsOnly)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .privacySensitive()
         }
     }
 }

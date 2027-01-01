@@ -4,7 +4,18 @@ import ZIPFoundation
 enum ArchiveEngine {
     static let rejected = DocumentIssue(
         "压缩包损坏、已加密，或包含不安全路径、链接或空文件。",
-        "Damaged or encrypted ZIP, unsafe path, link or empty file.")
+        "Damaged or encrypted archive, unsafe path, link or empty file.")
+    private static let limit = DocumentIssue(
+        "单批解压最多 1,000 个条目，解压后合计不超过 512 MiB。",
+        "Extract up to 1,000 entries and 512 MiB of output per batch.")
+
+    static func emptyFile(_ path: String, in archive: URL) -> DocumentIssue {
+        let source = DocumentFilename.sourceLabel(archive.lastPathComponent) ?? tr("当前压缩包", "Selected archive")
+        let leaf = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last
+        let name = leaf.flatMap { DocumentFilename.sourceLabel(String($0)) } ?? tr("未命名文件", "Unnamed file")
+        return DocumentIssue("「\(source)」中的「\(name)」是空文件，暂不支持解压。本批次未保存。",
+                             "“\(source)” contains an empty file, “\(name)”. This batch can’t be extracted.")
+    }
 
     // Split PDFs can have identical page names in different staging directories.
     private static func entryName(_ suggested: String, directory: Bool = false,
@@ -20,7 +31,7 @@ enum ArchiveEngine {
         while true {
             let suffix = " (\(number))" + (ext.isEmpty ? "" : "." + ext)
             // Leave room for the suffix within DocumentDisk.safe's UTF-8 limit.
-            while !stem.isEmpty && stem.utf8.count + suffix.utf8.count >= 220 { stem.removeLast() }
+            while !stem.isEmpty && stem.utf8.count + suffix.utf8.count > DocumentFilename.limit { stem.removeLast() }
             let candidate = try DocumentDisk.safe(stem + suffix)
             number += 1
             let candidateKey = candidate.lowercased()
@@ -102,7 +113,7 @@ enum ArchiveEngine {
         let url = folder.appending(path: "Archive.zip")
         var created = false
         var complete = false
-        var paths = [String]()
+        var expected = [(path: String, size: Int)]()
         defer { if created && !complete { DocumentDisk.clean(url) } }
         do {
             let archive = try Archive(url: url, accessMode: .create)
@@ -113,29 +124,48 @@ enum ArchiveEngine {
                 let name: String
                 if let tree {
                     name = try tree.name(at: index)
-                    paths.append(name)
+                    expected.append((name, tree.items[index].member.size))
                 } else {
-                    _ = try source.bytes()
+                    let size = try source.bytes()
                     name = try entryName(source.lastPathComponent, nextSuffix: &nextSuffix)
+                    expected.append((name, size))
                 }
-                try archive.addEntry(with: name, fileURL: source, compressionMethod: .deflate)
+                // Let ZIPFoundation observe cancellation between input chunks
+                // without changing the parent's one-unit-per-entry accounting.
+                let child = Progress(parent: nil, userInfo: nil)
+                progress.addChild(child, withPendingUnitCount: 0)
+                try archive.addEntry(with: name, fileURL: source, compressionMethod: .deflate, progress: child)
                 try PDFProcessor.check(progress)
                 progress.completedUnitCount += 1
             }
+        } catch Archive.ArchiveError.cancelledOperation {
+            throw CancellationError()
+        } catch {
+            try PDFProcessor.check(progress)
+            if outOfSpace(error) { throw DocumentIssue.write }
+            throw error
         }
-        let entries = try Array(Archive(url: url, accessMode: .read))
-        guard entries.count == sources.count else { throw DocumentIssue.write }
+        try PDFProcessor.check(progress)
+        let archive = try Archive(url: url, accessMode: .read)
+        var seen = 0
+        for entry in archive {
+            try PDFProcessor.check(progress)
+            guard seen < expected.count else { throw DocumentIssue.write }
+            let item = expected[seen]
+            guard entry.path(using: .utf8).utf8.elementsEqual(item.path.utf8),
+                  entry.type == (item.size == 0 ? .directory : .file),
+                  entry.uncompressedSize == UInt64(item.size) else { throw DocumentIssue.write }
+            seen += 1
+        }
+        guard seen == sources.count else { throw DocumentIssue.write }
         if let tree {
             // Check the CRC computed during compression, including on retry
             // where a damaged file can still have the original byte count.
             var directory = ArchiveDirectory()
             let written = try directory.inspect(url) { try PDFProcessor.check(progress) }
             guard written.count == tree.items.count else { throw rejected }
-            for (index, entry) in entries.enumerated() {
-                let expected = tree.items[index].member
-                guard entry.path(using: .utf8).utf8.elementsEqual(paths[index].utf8),
-                      entry.type == (expected.size == 0 ? .directory : .file),
-                      written[index].size == expected.size, written[index].checksum == expected.checksum
+            for (index, item) in tree.items.enumerated() {
+                guard written[index].size == item.member.size, written[index].checksum == item.member.checksum
                 else { throw rejected }
             }
         }
@@ -155,7 +185,8 @@ enum ArchiveEngine {
                              preserveFolders: Bool = true,
                              password: String? = nil) throws -> (product: DocumentProduct, tree: Tree) {
         try PDFProcessor.check(progress)
-        guard folder.isFileURL, !urls.isEmpty, urls.count <= ArchiveDirectory.entryLimit else { throw rejected }
+        guard folder.isFileURL, !urls.isEmpty else { throw rejected }
+        guard urls.count <= ArchiveDirectory.entryLimit else { throw limit }
         let info = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard info.isDirectory == true, info.isSymbolicLink != true else { throw rejected }
         progress.totalUnitCount = Int64(urls.count)
@@ -181,6 +212,9 @@ enum ArchiveEngine {
             for url in urls {
                 try PDFProcessor.check(progress)
                 guard url.isFileURL else { throw rejected }
+                // Every archive must contribute at least one nonempty file.
+                // Stop before entering another whole-buffer decoder.
+                guard directory.remainingEntries > 0, directory.remainingBytes > 0 else { throw limit }
                 _ = try url.bytes()
                 let format = try UniversalArchive.detect(url)
                 let target: Folder
@@ -218,7 +252,8 @@ enum ArchiveEngine {
                             for part in path { parent = try parent.child(part) }
                         }
                         if let leaf {
-                            guard member.size > 0, member.compressed > 0 else { throw rejected }
+                            guard member.size > 0 else { throw emptyFile(leaf, in: url) }
+                            guard member.compressed > 0 else { throw rejected }
                             let file = try parent.newFile(leaf)
                             try write(entry, from: archive, to: file, size: member.size, progress: progress)
                             output.append(file)
@@ -232,34 +267,33 @@ enum ArchiveEngine {
                     }
                     guard seen == members.count, output.count > start else { throw rejected }
                 } else {
-                    let items = try UniversalArchive.readEntries(
-                        from: url, format: format, password: password, progress: progress
-                    ) { count, bytes in
-                        try directory.reserve(entries: count, bytes: bytes)
-                    }
-                    for item in items {
+                    try UniversalArchive.readEntries(
+                        from: url, format: format, password: password, progress: progress,
+                        staging: stage.url, budget: &directory
+                    ) { name, contents in
                         try PDFProcessor.check(progress)
-                        var path = try components(item.path, directory: item.isDirectory)
-                        let leaf = item.isDirectory ? nil : path.removeLast()
+                        var path = try components(name, directory: contents.isDirectory)
+                        let leaf = contents.isDirectory ? nil : path.removeLast()
                         var parent = target
                         if preserveFolders && !path.isEmpty {
                             hasTree = true
                             for part in path { parent = try parent.child(part) }
                         }
-                        if let leaf {
+                        switch contents {
+                        case let .file(size, produce):
+                            guard let leaf else { throw rejected }
                             let file = try parent.newFile(leaf)
-                            if !item.data.isEmpty {
-                                let writer = try FileHandle(forWritingTo: file)
-                                defer { try? writer.close() }
-                                try writer.write(contentsOf: item.data)
-                                try writer.close()
-                            }
+                            let member = try write(size: size, to: file, progress: progress, produce: produce)
                             output.append(file)
-                            let member = ArchiveDirectory.Member(
-                                size: item.data.count, compressed: item.data.count, checksum: item.checksum
-                            )
                             tree.items.append((file, member))
-                        } else if preserveFolders, explicitDirectories.insert(parent.url).inserted {
+                        case let .staged(source, member):
+                            guard let leaf, member.size > 0 else { throw rejected }
+                            guard (try? source.bytes()) == member.size else { throw DocumentIssue.write }
+                            let file = try parent.newFile(leaf, moving: source)
+                            output.append(file)
+                            tree.items.append((file, member))
+                        case .directory:
+                            guard preserveFolders, explicitDirectories.insert(parent.url).inserted else { return }
                             let member = ArchiveDirectory.Member(size: 0, compressed: 0, checksum: 0)
                             tree.items.append((parent.url, member))
                         }
@@ -268,26 +302,32 @@ enum ArchiveEngine {
                 }
                 progress.completedUnitCount += 1
             }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch ArchiveDirectory.Failure.limit {
-            throw DocumentIssue("单批解压最多 1,000 个条目，解压后合计不超过 512 MiB。",
-                                "Extract up to 1,000 entries and 512 MiB of output per batch.")
-        } catch let issue as DocumentIssue {
-            try PDFProcessor.check(progress)
-            throw issue
         } catch {
             try PDFProcessor.check(progress)
-            if let error = error as? CocoaError, error.code == .fileWriteOutOfSpace {
-                throw DocumentIssue.write
+            switch error {
+            case is CancellationError: throw CancellationError()
+            case ArchiveDirectory.Failure.limit: throw limit
+            case ArchiveDirectory.Failure.encryptedZIP:
+                throw DocumentIssue("暂不支持加密 ZIP，请使用未加密的副本。",
+                                    "Encrypted ZIP archives are not supported. Use an unencrypted copy.")
+            case ArchiveDirectory.Failure.splitZIP:
+                throw DocumentIssue("暂不支持分卷 ZIP，请使用完整的单卷压缩包。",
+                                    "Split ZIP archives are not supported. Use a complete single-volume archive.")
+            case let issue as DocumentIssue: throw issue
+            default: throw outOfSpace(error) ? DocumentIssue.write : rejected
             }
-            throw rejected
         }
         try PDFProcessor.check(progress)
         var product = DocumentProduct(files: output)
         product.archiveFolder = hasTree ? root.url : nil
         complete = true
         return (product, tree)
+    }
+
+    private static func outOfSpace(_ error: Error) -> Bool {
+        if (error as? CocoaError)?.code == .fileWriteOutOfSpace { return true }
+        let issue = error as NSError
+        return issue.domain == NSPOSIXErrorDomain && issue.code == Int(POSIXErrorCode.ENOSPC.rawValue)
     }
 
     private static func components(_ name: String, directory: Bool) throws -> [String] {
@@ -299,6 +339,24 @@ enum ArchiveEngine {
             guard (try? DocumentDisk.safe(part)) == part else { throw rejected }
         }
         return parts
+    }
+
+    private static func write(size: Int, to file: URL, progress: Progress,
+                              produce: (ArchiveOutput) throws -> Void) throws -> ArchiveDirectory.Member {
+        let writer = try FileHandle(forWritingTo: file)
+        do {
+            let stream = try ArchiveOutput(size: size, check: { try PDFProcessor.check(progress) }) {
+                try writer.write(contentsOf: $0)
+            }
+            try produce(stream)
+            let member = try stream.finish()
+            try writer.close()
+            guard (try? file.bytes()) == size else { throw DocumentIssue.write }
+            return member
+        } catch {
+            try? writer.close()
+            throw error
+        }
     }
 
     private static func write(_ entry: Entry, from archive: Archive, to file: URL, size: Int,
@@ -317,7 +375,7 @@ enum ArchiveEngine {
         try PDFProcessor.check(progress)
         guard remaining == 0, crc == entry.checksum else { throw rejected }
         try writer.close()
-        guard try file.bytes() == size else { throw DocumentIssue.write }
+        guard (try? file.bytes()) == size else { throw DocumentIssue.write }
     }
 
     /// Build parents component by component, only reusing directories created
@@ -349,11 +407,17 @@ enum ArchiveEngine {
             return folder
         }
 
-        func newFile(_ name: String) throws -> URL {
+        func newFile(_ name: String, moving source: URL? = nil) throws -> URL {
             guard !directoryKeys.contains(name.lowercased()) else { throw rejected }
             let unique = try entryName(name, nextSuffix: &nextSuffix)
             let file = url.appending(component: unique, directoryHint: .notDirectory)
-            try Data().write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+            if let source {
+                // The GZ spool belongs to this stage. moveItem refuses an
+                // existing destination and keeps the original file protection.
+                try DocumentDisk.fm.moveItem(at: source, to: file)
+            } else {
+                try Data().write(to: file, options: [.withoutOverwriting, .completeFileProtection])
+            }
             return file
         }
     }

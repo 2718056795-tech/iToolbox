@@ -29,8 +29,34 @@ struct SignatureStore {
             throw error
         }
     }
+
+    struct Removal {
+        fileprivate let name: String
+        fileprivate let directory: LibraryStorage.Identity
+        fileprivate let version: LibraryStorage.Version
+    }
+
+    func prepareRemoval(_ file: URL) throws -> Removal {
+        guard let directory = try LibraryStorage.directory(at: folder),
+              let listed = try list().first(where: { $0 == file }),
+              let version = try LibraryStorage.version(at: listed),
+              try LibraryStorage.directory(at: folder) == directory
+        else { throw DocumentIssue.invalid }
+        return Removal(name: listed.lastPathComponent, directory: directory, version: version)
+    }
+
+    func confirmRemoval(_ removal: Removal) throws {
+        // Check only this entry. Another signature may have been saved while the alert was open.
+        let file = folder.appendingPathComponent(removal.name, isDirectory: false)
+        do {
+            try LibraryStorage.unlinkFile(file, in: removal.directory, matching: removal.version)
+        } catch {
+            throw DocumentIssue("无法核对或移除这份常用签名。请重新检查签名库。",
+                                "Couldn’t verify or remove this saved signature. Check your saved signatures again.")
+        }
+    }
+
     func remove(_ file: URL) throws {
-        guard try list().contains(file) else { throw DocumentIssue.invalid }
-        try FileManager.default.removeItem(at: file)
+        try confirmRemoval(prepareRemoval(file))
     }
 }

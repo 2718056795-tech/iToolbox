@@ -380,7 +380,16 @@ private struct LiveAdapter: View {
     @ObservedObject var history: ChargeHistory
 
     var body: some View {
-        AdapterView(reading: monitor.reading, note: $history.note, connected: monitor.connected == true,
+        let id = history.current?.id
+        let note = Binding(
+            get: { history.current?.id == id ? history.note : "" },
+            set: { value in
+                // A closing keyboard can deliver a final edit after a session change.
+                guard let id, history.current?.id == id else { return }
+                history.note = value
+            }
+        )
+        AdapterView(reading: monitor.reading, note: note, sessionID: id, connected: monitor.connected == true,
                     estimate: monitor.path.estimate, limitedRail: monitor.limitedRail)
     }
 }

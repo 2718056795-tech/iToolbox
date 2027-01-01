@@ -32,7 +32,7 @@ struct PDFWorkspace: View {
     private var dividerInset: CGFloat { min(40, rowIconEdge) + 12 }
 
     private var visibleGroups: [Tool.FileRow] {
-        let key = toolQuery.filter { !$0.isWhitespace }
+        let key = ToolSearchQuery.key(toolQuery)
         guard !key.isEmpty else { return Tool.pdfGroups }
         return Tool.pdfGroups.compactMap { section in
             if section.title.localizedCaseInsensitiveContains(key) { return section }
@@ -418,6 +418,9 @@ struct PDFWorkspace: View {
                             .accessibilityIdentifier("pdf-export-images")
                             Button { session.prepare(.word) } label: { Label("PDF 转 Word", systemImage: "doc.text") }
                                 .accessibilityIdentifier("pdf-export-word")
+                            Button(DocumentTool.slides.name, systemImage: DocumentTool.slides.symbol) {
+                                session.prepare(.slides)
+                            }.accessibilityIdentifier("pdf-export-slides")
                             Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
                         }
                         Section("识别与表格") {
@@ -552,10 +555,12 @@ private struct PDFOutputView: View {
                                 request = DocumentLaunch(tool: .png, files: export.files.map(\.url),
                                                          sourceFolder: export.folder)
                             }
-                            ForEach([DocumentTool.compress,.crop,.watermark,.sign,.store]) { tool in
-                                Button(tool.name, systemImage:tool.symbol) {
-                                    request = DocumentLaunch(tool:tool,files:export.files.map(\.url))
+                            ForEach(ComposerPDFResult.workspaceTools(single: export.files.count == 1)) { tool in
+                                Button(tool.name, systemImage: tool.symbol) {
+                                    request = DocumentLaunch(tool: tool, files: export.files.map(\.url),
+                                                             sourceFolder: export.folder)
                                 }
+                                .accessibilityIdentifier("pdf-next-" + tool.rawValue)
                             }
                         } label: { Label("继续处理或保存在本机", systemImage:"wand.and.stars") }
                     }
@@ -580,7 +585,7 @@ private struct PDFOutputView: View {
         }
         .presentationDetents([.medium, .large])
         .sheet(item: $request) { PDFContinuation(request: $0) }
-        .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url)) }
+        .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url), folder: export.folder) }
     }
 }
 

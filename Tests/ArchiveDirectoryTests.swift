@@ -45,6 +45,50 @@ final class ArchiveDirectoryTests: XCTestCase {
         }
     }
 
+    func testInterruptedInspectionDoesNotChargeForAPartialDirectory() throws {
+        let url = try fixture(count: 2)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var budget = ArchiveDirectory()
+        try budget.reserve(entries: 998, bytes: ArchiveDirectory.byteLimit - 6)
+        var checks = 0
+        XCTAssertThrowsError(try budget.inspect(url) {
+            checks += 1
+            if checks == 3 { throw CancellationError() }
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(budget.remainingEntries, 2)
+        XCTAssertEqual(budget.remainingBytes, 6)
+        XCTAssertEqual(try budget.inspect(url) {}.count, 2)
+        XCTAssertEqual(budget.remainingEntries, 0)
+        XCTAssertEqual(budget.remainingBytes, 0)
+    }
+
+    func testZIPReportsUnsupportedEncryptionAndVolumesSeparately() throws {
+        let url = try fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = try Data(contentsOf: url)
+        let header = try XCTUnwrap(original.range(of: little([0x02014b50]))?.lowerBound)
+        var budget = ArchiveDirectory()
+        // Model only the format markers. No password or encrypted content is needed.
+        var encrypted = original
+        encrypted[6] |= 1
+        encrypted[header + 8] |= 1
+        try encrypted.write(to: url)
+        XCTAssertThrowsError(try budget.inspect(url) {}) { error in
+            guard case ArchiveDirectory.Failure.encryptedZIP = error else { return XCTFail("\(error)") }
+        }
+        var split = original
+        split[split.count - 22 + 4] = 1
+        let firstVolume = little([0x08074b50]) + original.prefix(header)
+        for volume in [firstVolume, split] {
+            try volume.write(to: url)
+            XCTAssertThrowsError(try budget.inspect(url) {}) { error in
+                guard case ArchiveDirectory.Failure.splitZIP = error else { return XCTFail("\(error)") }
+            }
+        }
+        XCTAssertEqual(budget.remainingEntries, ArchiveDirectory.entryLimit)
+        XCTAssertEqual(budget.remainingBytes, ArchiveDirectory.byteLimit)
+    }
+
     func testExpandedByteBudgetIsSharedAcrossArchives() throws {
         let url = try fixture()
         defer { try? FileManager.default.removeItem(at: url) }

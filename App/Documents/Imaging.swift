@@ -57,6 +57,8 @@ struct DocumentProduct {
     // A workflow warning must never count as a miss on the current files.
     var earlierMiss = false
     var compressionFiles = [CompressionFile]()
+    /// Number of long image parts produced by each input, never inferred from a display name.
+    var longImageCounts: [Int] = []
     var tables: [ReviewTable] = []
     var book: PDFBook?
     var notice: String?

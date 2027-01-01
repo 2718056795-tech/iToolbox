@@ -3,6 +3,8 @@
 Additional check for first-try delivery of synthetic documents. This never
 retries Files or uses a document path. The XCTest itself checks body content.
 An incomplete trace is inconclusive and causes this check to exit nonzero.
+Use the strict rule for the draft. Numeric rules replay historical logs,
+independently of the app build number.
 """
 import argparse
 from datetime import datetime, time, timedelta
@@ -86,9 +88,13 @@ CONFIRMED_NOTES = {
 }
 DIRECT_60 = {**DIRECT_58, **CONFIRMED_NOTES}
 DIRECT_BY_VERSION = {"53": DIRECT, "57": DIRECT, "58": DIRECT_58, "59": DIRECT_58,
-                     "60": DIRECT_60, "61": DIRECT_60}
+                     "60": DIRECT_60, "61": DIRECT_60, "strict": DIRECT_60}
+RULES_61 = ("61", "strict")
 OTHERS = ("PDFThroughSystemFolderGrant", "NotesFromTextThroughSystemFolderGrant",
           "WirelessDrivePasteWithoutSystemPicker")
+# Separate XCTest paths. Neither can replace a failed primary import.
+ALTERNATIVES = ("NotesFromTextWithOneTimeConfirmationKeepsTap",
+                "NotesHostedFolderAfterTwoCancelledFileRequests")
 
 
 def picker_events(body, duration, events):
@@ -125,16 +131,18 @@ def note_sequence(name, body, actions, version):
         expected.extend(["BeforeCancel", "reopen"])
         # reopenPicker("cancel") checks the retry hint for both Notes modes.
         # Historical v60 logs allowed this attachment to be absent.
-        if version == "61" or any(step == "OpenHint" for _, step in steps):
+        if version in RULES_61 or any(step == "OpenHint" for _, step in steps):
             expected.append("OpenHint")
     expected.extend(["Picker", "selection", "tap"])
     if confirmed:
         expected.extend(["Tapped", "Selected"])
-    elif any(step == "Selected" for _, step in steps):
+    elif not planned:
+        expected.append("Tapped")
+    elif version == "strict" or any(step == "Selected" for _, step in steps):
         # The original tap-mode cancellation path does not capture Tapped.
         expected.append("Selected")
     # Some XCTest logs omit the localized system button label altogether.
-    if actions["open"]:
+    if actions["open"] and (confirmed or planned):
         expected.append("open")
     expected.extend(["result", "Imported"])
     return [step for _, step in sorted(steps)] == expected
@@ -145,12 +153,22 @@ def audit_direct(name, body, flow, version):
     direct = DIRECT_BY_VERSION[version]
     confirmed = name in CONFIRMED_NOTES
     planned = name.endswith("AfterCancellingOpen")
+    single_note = version != "53" and name.startswith("Notes") and not planned and not confirmed
     stages = list(re.finditer(
         r"iToolbox-Files-[^'\n]*?-(ColdStart|Retry|Reopened|Failure|BeforeCancel|Selected|Imported)\b", body))
     markers = [stage[1] for stage in stages]
     attempts = list(re.finditer(r"Synthetic Files reopen: reason=(\w+)", body))
     selections = list(re.finditer(r"Synthetic Files selection ([\w-]+),", body))
-    taps = list(re.finditer(r"Files (?:grid|list) tap ", body))
+    problems = []
+    if version == "strict" and single_note:
+        # Count even truncated tap lines. Only a complete point proves a tap.
+        taps = list(re.finditer(r"\bFiles (?:grid|list) tap\b([^\r\n]*)", body))
+        number = r"\d+(?:\.\d+)?"
+        point = rf" +(?:\({number}, *{number}\)|CGPoint\(x: {number}, y: {number}\)) *"
+        if any(not re.fullmatch(point, tap[1]) for tap in taps):
+            problems.append("tap-point")
+    else:
+        taps = list(re.finditer(r"Files (?:grid|list) tap ", body))
     results = list(re.finditer(
         r"Synthetic Files result: selections=([1-9]\d*) extraConfirmations=(0|[1-9]\d*)(?=\s|$)", body))
     # XCTest prints the identifier or a localized label. These are additional
@@ -158,7 +176,6 @@ def audit_direct(name, body, flow, version):
     opens = list(re.finditer(r'Tap "(?:打开|Open|选取|Choose|选择|Select|添加|Add|完成|Done)'
                              r'(?:\s*[（(]?[0-9]+[^"]*)?" Button', body))
     presents = re.findall(r'Tap "(?:pdf-import|notes-import|media-files|drive-import|optics-import|document-files)" Button', body)
-    problems = []
     retries = []
     # The counters start after cold-start recovery. A planned cancellation
     # must precede the first selection.
@@ -172,13 +189,12 @@ def audit_direct(name, body, flow, version):
             sum(e in ("present-copy", "present-open") for e in flow) > 1 + planned or
             flow.count("cancel") > planned):
         retries.append("reopen")
-    if "Retry" in markers:
+    if "Retry" in markers or (version == "strict" and re.search(r"iToolbox-Files-[^'\n]*-RetryHint\b", body)):
         retries.append("retry")
     if len(selections) > 1 or len(taps) > 1 or any(result[1] != "1" for result in results):
         retries.append("reselection")
     # Only the original single-tap path treats the first Open as extra.
     # The planned reopen and the v60 default each allow one confirmation.
-    single_note = version != "53" and name.startswith("Notes") and not planned and not confirmed
     if ((single_note and (opens or "Selected" in markers)) or len(opens) > 1
             or markers.count("Selected") > 1 or any(result[2] != "0" for result in results)):
         retries.append("extra-confirmation")
@@ -203,11 +219,13 @@ def audit_direct(name, body, flow, version):
         if (len(previews) != 1 or len(imported) != 1 or previews[0].start() <= imported[0].start()
                 or len(taps) != 1):
             problems.append("word-preview")
-    if confirmed or (version == "61" and planned and name.startswith("Notes")):
+    if (confirmed or (version in RULES_61 and planned and name.startswith("Notes"))
+            or (version == "strict" and single_note)):
         actions = {"reopen": attempts, "selection": selections, "tap": taps, "open": opens, "result": results}
         if not note_sequence(name, body, actions, version):
-            problems.append("confirmation-order")
-    elif version == "61" and re.search(r"iToolbox-Files-[^'\n]*-OpenHint\b", body):
+            problems.append("tap-order" if single_note else "confirmation-order")
+    if (version in RULES_61 and not confirmed and not (planned and name.startswith("Notes"))
+            and re.search(r"iToolbox-Files-[^'\n]*-OpenHint\b", body)):
         problems.append("unexpected-open-hint")
     # XCTest checks decoded content after Imported. Diagnostics are optional,
     # but a traced v60 confirmation must prove the mode as well as delivery.
@@ -247,19 +265,25 @@ def current(log, version):
     retry_imported = {"passed": 0, "failed": 0}
     counts = {}
     direct = DIRECT_BY_VERSION[version]
+    alternatives = ALTERNATIVES if version == "strict" else ()
+    alternative_passes = 0
     has_diagnostics = re.search(r"\bITB_PICKER [a-z-]+", log) is not None
-    for name in (*direct, *OTHERS):
+    for name in (*direct, *OTHERS, *alternatives):
         indexes = [i for i, match in enumerate(boundaries) if match[1] == name]
         if (len(indexes) != 2 or indexes[1] != indexes[0] + 1 or
-                boundaries[indexes[0]][2] != "started." or boundaries[indexes[1]][2] == "started."):
+                boundaries[indexes[0]][2] != "started." or boundaries[indexes[1]][2] == "started." or
+                (version == "strict" and not boundaries[indexes[1]][3])):
             print(name, "CHECK missing, repeated or incomplete test")
             failed += name in direct
             continue
         start, end = (boundaries[i] for i in indexes)
         status = end[2]
-        if name in OTHERS:
+        if name in OTHERS or name in alternatives:
             print(name, "PASS" if status == "passed" else "CHECK " + status)
-            other += status == "passed"
+            if name in alternatives:
+                alternative_passes += status == "passed"
+            else:
+                other += status == "passed"
             continue
         body = log[start.end():end.start()]
         flow = picker_events(body, end[3], events)
@@ -272,7 +296,7 @@ def current(log, version):
         # Imported follows the result counters but precedes content checks and
         # the first-selection assertion. Count the UI milestone once per case
         # independently of the XCTest verdict and never grant first-try credit.
-        if version == "61" and retries:
+        if version in RULES_61 and retries:
             retry_cases += 1
             if status in retry_imported and not {"selection", "result", "import"}.intersection(problems):
                 retry_imported[status] += 1
@@ -287,12 +311,14 @@ def current(log, version):
             print(name, "FIRST")
     print(f"Direct first selection {first}/{len(direct)}, recovered {recovered}, folder or paste {other}/{len(OTHERS)}")
     print("Direct failed or inconclusive", failed, "callback issues", callback_issues, "retry evidence by case", counts)
-    if version == "61":
+    if version in RULES_61:
         reached = sum(retry_imported.values())
         print(f"Retry cases {retry_cases}, reached Imported {reached} "
               f"(XCTest passed {retry_imported['passed']}, failed {retry_imported['failed']}), "
               f"unverified {retry_cases - reached}")
-    return first == len(direct) and other == len(OTHERS)
+    if alternatives:
+        print(f"Independent note alternatives {alternative_passes}/{len(alternatives)}")
+    return first == len(direct) and other == len(OTHERS) and alternative_passes == len(alternatives)
 
 
 if __name__ == "__main__":

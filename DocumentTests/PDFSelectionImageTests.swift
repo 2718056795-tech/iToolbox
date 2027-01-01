@@ -152,6 +152,37 @@ final class PDFSelectionImageTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(single.files.first?.url)), try Data(contentsOf: last))
     }
 
+    func testLongSplittingIsOptionalAndMapsEveryPartToItsOriginalPages() async throws {
+        let first = try document("报告.pdf", pages: 12)
+        let other = try document("小票.pdf", pages: 1)
+        let input = try Data(contentsOf: first)
+        let folder = try directory()
+        let progress = Progress(totalUnitCount: 1)
+        var step = DocumentStep(tool: .long)
+        XCTAssertNil(step.splitLong)
+        step.splitLong = true
+        let copy = try JSONDecoder().decode(DocumentStep.self, from: JSONEncoder().encode(step))
+        XCTAssertEqual(copy.splitLong, true)
+        var sources = PageSources()
+        let names = (1...12).map { folder.appendingPathComponent("input-\($0).png") }
+        sources.pages[first] = names.map { [$0] }
+        sources.pages[other] = [[other]]
+        let result = try await copy.run([first,other], in: folder, progress: progress, sources: sources)
+        XCTAssertEqual(result.longImageCounts, [2,1])
+        XCTAssertEqual(result.files.count, 3)
+        XCTAssertEqual(progress.completedUnitCount, 13)
+        let expected = [Set(names.prefix(11)),Set(names.suffix(1)),Set([other])]
+        for (i, file) in result.files.enumerated() {
+            try autoreleasepool {
+                let raster = try XCTUnwrap(UIImage(contentsOfFile: file.path)?.cgImage)
+                XCTAssertEqual(raster.width, 1200)
+                XCTAssertEqual(raster.height, i == 0 ? 19800 : 1800)
+                XCTAssertEqual(result.pageSources.page(file, 0), expected[i])
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: first), input)
+    }
+
     @MainActor
     func testSecondLongImageFailureIdentifiesSameNamedPDFAndRollsBackBatch() async throws {
         // At 1200 pixels wide each page is 1800 pixels high. The second
@@ -192,6 +223,26 @@ final class PDFSelectionImageTests: XCTestCase {
         XCTAssertEqual(batch.files.count, 13)
         XCTAssertEqual(batch.files.first?.url.lastPathComponent, "001-第001页.jpg")
         XCTAssertEqual(batch.files.last?.url.lastPathComponent, "002-第012页.jpg")
+    }
+
+    func testLongImageRejectsChangedPageRangesEvenWhenTheBatchTotalMatches() throws {
+        let first = try document("first.pdf", pages: 1)
+        let second = try document("second.pdf", pages: 1)
+        let third = try document("third.pdf", pages: 2)
+        let single = try Data(contentsOf: second)
+        let double = try Data(contentsOf: third)
+        let output = try directory()
+        let progress = Progress(totalUnitCount: 1)
+        XCTAssertThrowsError(try PDFImageExport.run([first, second, third], format: .long, in: output,
+                                                   progress: progress, splitLong: true) { index, _, _ in
+            guard index == 0 else { return }
+            XCTAssertNoThrow(try double.write(to: second, options: .atomic))
+            XCTAssertNoThrow(try single.write(to: third, options: .atomic))
+        }) {
+            XCTAssertEqual(($0 as? PDFImageExport.FileFailure)?.index, 1)
+        }
+        XCTAssertEqual(progress.completedUnitCount, 1)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
     }
 
     func testBatchPreflightAttributesUnreadablePDFAndPreservesCancellation() throws {

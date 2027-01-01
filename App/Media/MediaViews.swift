@@ -687,6 +687,7 @@ struct MediaWorkbench: View {
     @Environment(\.dismiss) private var dismiss
     @State private var layoutRequest: DocumentLaunch?
     @State private var pageImage = DocumentTool.png
+    @State private var splitLong = false
     @State private var loadedDownloads = false
     private let ownsBackdrop: Bool
     @StateObject private var session: MediaSession
@@ -935,7 +936,7 @@ struct MediaWorkbench: View {
             Composer(launch: request, onPublished: session.acceptLayout)
                 .environment(DocumentLibrary())
         }
-        .sheet(item: $share) { batch in MediaShare(files: batch.files.map(\.url)) }
+        .sheet(item: $share) { batch in MediaShare(files: batch.files.map(\.url), folder: batch.folder) }
         .onExitTool { session.cancel() }
     }
 
@@ -1001,6 +1002,7 @@ struct MediaWorkbench: View {
         editing = false
         let files = session.inputs
         let format = pageImage
+        let split = splitLong && format == .long
         let progress = mode == .fromPDF || mode == .toPDF ? Progress(totalUnitCount: 1) : nil
         let budget = bytes
         let name = safeName
@@ -1010,7 +1012,7 @@ struct MediaWorkbench: View {
                         background: job == .cutout ? fill : nil, progress: progress) { folder, item in
             let selection = item.map { [files[$0.index]] } ?? files
             return try await MediaProcessor.run(job, selection, budget, name, folder, background: fill,
-                                                progress: progress, pdfFormat: format)
+                                                progress: progress, pdfFormat: format, splitLong: split)
         }
     }
 
@@ -1054,6 +1056,13 @@ struct MediaWorkbench: View {
                     Text("JPG").tag(DocumentTool.jpg)
                     Text("长图").tag(DocumentTool.long)
                 }.pickerStyle(.segmented).accessibilityIdentifier("media-pdf-format")
+                if pageImage == .long {
+                    LongImageOption(enabled: Binding(get: { splitLong }, set: { next in
+                        guard !session.locked && splitLong != next else { return }
+                        splitLong = next
+                        session.resetResults()
+                    }))
+                }
             }
         } else if mode.compresses {
             Section {
@@ -1123,10 +1132,42 @@ struct MediaSuccessLabel: View {
     }
 }
 
+@MainActor
 struct MediaShare: UIViewControllerRepresentable {
-    let files: [URL]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: files, applicationActivities: nil)
+    // The activity may outlive the sheet. Release our reference on completion
+    // even if UIKit keeps the controller or its completion handler around.
+    @MainActor private final class Lifetime {
+        var owners: [AnyObject]
+        init(_ owners: [AnyObject]) { self.owners = owners }
     }
+
+    let files: [URL]
+    private let lifetime: Lifetime?
+
+    init(files: [URL], folder: MediaFolder?) {
+        self.init(files: files, retaining: folder.map { [$0] } ?? [])
+    }
+
+    // Some tools clean up in the file object's deinit, others own one
+    // directory per result. URL alone never retains any of these owners.
+    init(files: [URL], retaining owners: [AnyObject]) {
+        self.files = files
+        lifetime = owners.isEmpty ? nil : Lifetime(owners)
+    }
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        makeActivity()
+    }
+
+    func makeActivity() -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: files, applicationActivities: nil)
+        if let lifetime {
+            controller.completionWithItemsHandler = { _, _, _, _ in
+                Task { @MainActor in lifetime.owners.removeAll() }
+            }
+        }
+        return controller
+    }
+
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

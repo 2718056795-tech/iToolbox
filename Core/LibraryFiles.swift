@@ -6,6 +6,15 @@ struct LibraryFile: Identifiable, Sendable {
     struct ID: Hashable, Sendable {
         let batch: UUID
         let name: String
+        // Deletion receives just the ID. Carry the observed file with it, but
+        // keep the existing lookup key for labels, searches and SwiftUI rows.
+        var observed: LibraryStorage.Copy?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.batch == rhs.batch && lhs.name == rhs.name }
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(batch)
+            hasher.combine(name)
+        }
     }
 
     let id: ID
@@ -15,7 +24,8 @@ struct LibraryFile: Identifiable, Sendable {
     let labels: LibraryLabels
 
     static func validName(_ name: String) -> Bool {
-        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.utf8.contains(0)
+        // A combining mark can make a separator part of a larger Character.
+        !name.isEmpty && name.unicodeScalars.first != "." && !name.unicodeScalars.contains("/") && !name.utf8.contains(0)
     }
 
     enum Filter: Hashable {
@@ -73,9 +83,18 @@ struct LibrarySearchHistory: Codable, Equatable, Sendable {
     private(set) var terms: [String] = []
     static let limit = 12
 
+    // Apply the same limits to a decoded file before showing or editing it.
+    var isValid: Bool {
+        terms.count <= Self.limit && terms.allSatisfy(Self.accepts) && LibraryLabels.unique(terms) == terms
+    }
+
+    private static func accepts(_ term: String) -> Bool {
+        !term.isEmpty && term.utf8.count <= 512 && term.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     mutating func submit(_ query: String) {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty, term.utf8.count <= 512, term.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        guard Self.accepts(term) else { return }
         terms = Array(LibraryLabels.unique([term] + terms).prefix(Self.limit))
     }
 

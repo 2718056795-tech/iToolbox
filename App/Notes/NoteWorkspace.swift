@@ -8,7 +8,7 @@ struct NoteWorkspace: View {
     private enum Stage: Equatable { case source, recovery, editor }
 
     private enum ExportKind: String, CaseIterable {
-        case markdown = "Markdown", plainText = "纯文本 TXT", subtitles = "字幕 SRT"
+        case markdown = "Markdown", plainText = "纯文本 TXT", pdf = "PDF", subtitles = "字幕 SRT"
     }
 
     var movie: DownloadedFile? = nil
@@ -19,6 +19,7 @@ struct NoteWorkspace: View {
     @AppStorage(NoteDocumentOpening.preferenceKey) private var documentOpening = NoteDocumentOpening.initial
     @State private var mode = Mode.documents
     @State private var exportFormat = ExportKind.markdown
+    @State private var pdfSource = false
     @State private var focusWhisper = false
     @ObservedObject private var assets = WhisperAssets.shared
     @State private var link = ""
@@ -158,7 +159,7 @@ struct NoteWorkspace: View {
                 Button("收起") { editing = false }
             }
         }
-        .modifier(documentImport)
+        .modifier(session.documentImport(format: format, receive: receive))
         .sheet(isPresented: $showResources, onDismiss: { focusWhisper = false }) {
             NoteResourcesView(resources: resources, extract: offlineExtraction, resuming: session.unfinished != nil,
                               focusWhisper: focusWhisper, assets: assets)
@@ -175,7 +176,7 @@ struct NoteWorkspace: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(item: $session.share) { item in MediaShare(files: [item.url]) }
+        .sheet(item: $session.share) { item in MediaShare(files: [item.url], folder: item.folder) }
         .alert("无法完成操作", isPresented: Binding(get: { session.message != nil },
                                                set: { if !$0 { session.message = nil } })) {
             Button("好", role: .cancel) {}
@@ -215,6 +216,7 @@ struct NoteWorkspace: View {
         reference = ""
         link = ""
         exportFormat = .markdown
+        pdfSource = false
         copied = false
         originalDownloadDraft = nil
         session.clear()
@@ -223,18 +225,6 @@ struct NoteWorkspace: View {
     private var offlineExtraction: (() -> Void)? {
         guard session.unfinished == nil, !session.draft.isEmpty, session.beforeSummary == nil, !session.busy else { return nil }
         return { session.summarize(offlineOnly: true) }
-    }
-
-    private var documentImport: DocumentImport {
-        let request = session.importID
-        let route = mode == .documents ? session.documentRoute : session.picking
-        // An older delegate must not clear a replacement picker or report
-        // its error in the editor, even before SwiftUI updates the host.
-        return DocumentImport(route: Binding(get: { route }, set: {
-            if request == session.importID { session.picking = $0 }
-        }), format: format, multiple: false, issue: Binding(get: { session.importIssue }, set: {
-            if session.acceptsImport(request) { session.importIssue = $0 }
-        }), onCancel: { session.pickerCancelled(request) }, receive: { receive($0, request: request) })
     }
 
     private func receive(_ items: [ImportItem], request: UUID) {
@@ -338,23 +328,32 @@ struct NoteWorkspace: View {
                 Label("提取文档文字", systemImage: "doc.text").font(.headline)
                 Text("支持 PDF、DOCX、TXT、Markdown、JSON、CSV 和 TSV。")
                     .font(.subheadline).foregroundStyle(.secondary)
-                // Files can disappear without picking or cancelling. Keep the delegate
-                // alive until the user explicitly replaces that request.
-                let retry = session.retryNeedsOpen || session.picking?.isFolder == false
-                let opening = retry ? NoteDocumentOpening.confirm : documentOpening
+                let retry = session.retryingDocument
                 primary(retry ? "重新选择文档" : "选择文档", "doc") {
-                    session.picking = ImportRoute(isFolder: false, noteOpening: opening)
+                    session.pickDocument(documentOpening)
                 }
                 .accessibilityIdentifier("notes-import")
-                if opening == .confirm {
+                if retry || documentOpening == .confirm {
                     hint(documentOpening == .tap
-                         ? "重新选择一份文档，再点「打开」。也可在设置中切回「选中后确认」。"
+                         ? "这次用「选中后确认」。勾选一份文档，再点「打开」。原设置不变。"
                          : "选中一份文档，再点「打开」。")
                         .accessibilityIdentifier("notes-confirm-open")
                 } else {
                     hint("轻点文档即可打开。若仍停在「文件」，请取消后重新选择，再点「打开」。")
                         .accessibilityIdentifier("notes-tap-help")
+                    Button { session.pickDocument(.confirm) } label: {
+                        Label("仅本次选中后确认", systemImage: "checkmark.circle")
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("notes-confirm-once")
                 }
+                if retry || session.retriedDocument {
+                    hint(ImportAlternatives.noteRetryHelp)
+                        .accessibilityIdentifier("notes-import-alternatives")
+                }
+                importAlternatives
+                Divider()
                 Button {
                     session.startTextNote()
                     editing = true
@@ -405,13 +404,9 @@ struct NoteWorkspace: View {
                 .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 hint("哔哩哔哩只读公开字幕。其他支持的分享链接会下载首段视频到本机转写，可能消耗较多流量。X 帖子通过 FxTwitter 解析。仅处理你有权使用的内容。")
             }
-            if mode != .link {
+            if mode == .subtitles || mode == .video {
                 Divider()
-                ImportAlternatives(format: format, route: $session.picking) { [request = session.importID] items in
-                    guard session.acceptsImport(request) else { return }
-                    session.invalidateImport()
-                    receive(items, request: session.importID)
-                }
+                importAlternatives
             }
         }
         if mode == .subtitles { HardSubtitleView(session: session) }
@@ -444,6 +439,14 @@ struct NoteWorkspace: View {
             Text("本机文档和字幕可离线转换，无需 AI。链接解析、下载云端原件和安装模型时需要网络。")
         }
         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 6)
+    }
+
+    private var importAlternatives: some View {
+        ImportAlternatives(format: format, route: $session.picking) { [request = session.importID] items in
+            guard session.acceptsImport(request) else { return }
+            session.invalidateImport()
+            receive(items, request: session.importID)
+        }
     }
 
     private var languagePicker: some View {
@@ -600,6 +603,9 @@ struct NoteWorkspace: View {
             hint("保留编辑框中的标记和排版。返回文件列表前请先保存。")
         case .plainText:
             hint("保留正文和时间戳，移除常用排版标记。返回文件列表前请先保存。")
+        case .pdf:
+            hint(pdfSource ? "A4 原文会显示所有标记、链接和文件路径。分享前请检查是否含有隐私信息。"
+                 : "A4 文字版。保留基础标题和列表，表格按文本换行，不加载链接或图片。")
         case .subtitles:
             hint(session.partialCaptions
                  ? "仅导出已识别的片段，缺失时段会留空。字幕不含摘要和笔记修改。"
@@ -659,15 +665,28 @@ struct NoteWorkspace: View {
     }
 
     private var exportControls: some View {
-        let formats = session.captions.isEmpty ? [.markdown, .plainText] : ExportKind.allCases
+        let formats = session.captions.isEmpty ? [.markdown, .plainText, .pdf] : ExportKind.allCases
         return VStack(spacing: 12) {
-            GlassTabs("导出格式", selection: $exportFormat, options: formats, title: { $0.rawValue })
-                .accessibilityIdentifier("notes-export-format")
+            GlassTabs("导出格式", selection: $exportFormat, options: formats, title: {
+                if formats.count <= 3 { return $0.rawValue }
+                switch $0 {
+                case .markdown: return "MD"
+                case .plainText: return "TXT"
+                case .pdf: return "PDF"
+                case .subtitles: return "字幕 SRT"
+                }
+            })
+            .accessibilityIdentifier("notes-export-format")
+            if exportFormat == .pdf {
+                Toggle("保留 Markdown 原文", isOn: $pdfSource)
+                    .accessibilityIdentifier("notes-pdf-source")
+            }
             primary(exportTitle, "square.and.arrow.up") {
                 editing = false
                 switch exportFormat {
                 case .markdown: session.export(as: .markdown)
                 case .plainText: session.export(as: .plainText)
+                case .pdf: session.exportPDF(source: pdfSource)
                 case .subtitles: session.exportSubtitles()
                 }
             }
@@ -680,6 +699,7 @@ struct NoteWorkspace: View {
         switch exportFormat {
         case .markdown: return "导出 Markdown"
         case .plainText: return "导出 TXT"
+        case .pdf: return "导出 PDF"
         case .subtitles: return "导出 SRT"
         }
     }

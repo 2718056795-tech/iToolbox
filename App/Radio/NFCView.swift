@@ -7,6 +7,7 @@ struct NFCView: View {
     static var canRead: Bool {
         PermissionPurpose.has("NFCReaderUsageDescription") && NFCNDEFReaderSession.readingAvailable
     }
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var reader = TagReader()
     @State private var kind = TagContent.text
     @State private var input = ""
@@ -22,6 +23,9 @@ struct NFCView: View {
                     Label("当前环境无法读写 NFC", systemImage: "exclamationmark.triangle")
                         .font(.headline)
                     Text(reason).foregroundStyle(.secondary)
+                    if reader.status == TagReader.uncertain {
+                        Text(TagReader.uncertain)
+                    }
                 }
             } else {
                 Section {
@@ -112,6 +116,7 @@ struct NFCView: View {
         .sheet(item: $preview, onDismiss: {
             if let confirmed {
                 self.confirmed = nil
+                guard scenePhase == .active else { return }
                 reader.begin(write: confirmed.message)
             }
         }) { draft in
@@ -159,7 +164,16 @@ struct NFCView: View {
                 }
             }
         }
-        .onDisappear { reader.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { stopReading() }
+        }
+        .onDisappear { stopReading() }
+    }
+
+    private func stopReading() {
+        // The preview may still be dismissing before a reader session exists.
+        confirmed = nil
+        reader.stop()
     }
 }
 
@@ -221,6 +235,8 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
     @Published private(set) var records: [String] = []
     private var session: NFCNDEFReaderSession?
     private var pendingWrite: NFCNDEFMessage?
+    private var exchange: TagExchange = .idle
+    static let uncertain = "写入结果未知，请先重新读取标签核对，不要直接重复写入。"
 
     var unavailable: String? {
         if Self.rejectedSigning { return Self.signingIssue }
@@ -239,6 +255,7 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
         reader.alertMessage = message == nil ? "将 iPhone 顶部靠近标签以读取。" : "将 iPhone 顶部靠近目标标签以写入。"
         session = reader
         pendingWrite = message
+        exchange = .waiting
         busy = true
         records = []
         status = "等待标签…"
@@ -246,37 +263,48 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
     }
 
     func stop() {
-        session?.invalidate()
+        guard let active = session else { return }
+        status = exchange.uncertainIfInterrupted ? Self.uncertain : "已取消。"
         reset()
+        active.invalidate()
     }
 
     private func reset() {
+        exchange = .idle
         pendingWrite = nil
         session = nil
         busy = false
     }
 
     private func finish(_ result: String, failed: Bool = false) {
+        guard let active = session else { return }
         status = result
-        if failed {
-            session?.invalidate(errorMessage: result)
-        } else {
-            session?.alertMessage = result
-            session?.invalidate()
-        }
+        // Detach before invalidating so a cancellation callback from this
+        // session cannot replace an already confirmed result.
         reset()
+        if failed {
+            active.invalidate(errorMessage: result)
+        } else {
+            active.alertMessage = result
+            active.invalidate()
+        }
     }
 
     func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
         guard self.session === session else { return }
-        // Core NFC checks the actual entitlements after re-signing at session startup.
-        switch (error as? NFCReaderError)?.code {
+        // Preserve signing diagnostics even if the write was interrupted.
+        let code = (error as? NFCReaderError)?.code
+        if code == .readerErrorSecurityViolation { Self.rejectedSigning = true }
+        if exchange.uncertainIfInterrupted {
+            status = Self.uncertain
+            reset()
+            return
+        }
+        switch code {
         case .readerSessionInvalidationErrorUserCanceled: status = "已取消。"
         case .readerSessionInvalidationErrorSessionTimeout: status = "扫描超时，请重试。"
         case .readerSessionInvalidationErrorSystemIsBusy: status = "NFC 正忙，请稍后再试。"
-        case .readerErrorSecurityViolation:
-            Self.rejectedSigning = true
-            status = Self.signingIssue
+        case .readerErrorSecurityViolation: status = Self.signingIssue
         case .readerErrorRadioDisabled: status = "系统 NFC 功能暂不可用。"
         default:
             status = "NFC 会话中断，请检查设备和签名是否允许读取 NFC 标签。错误码 \((error as NSError).code)。"
@@ -286,7 +314,7 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
 
     // This protocol callback is required even when the tag callback below is implemented.
     func readerSession(_ session: NFCNDEFReaderSession, didDetectNDEFs messages: [NFCNDEFMessage]) {
-        guard self.session === session else { return }
+        guard self.session === session, exchange.claimTag() else { return }
         guard pendingWrite == nil, messages.count == 1, let message = messages.first else {
             finish("无法确认单个目标标签，未写入。", failed: true)
             return
@@ -296,19 +324,19 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
     }
 
     func readerSession(_ session: NFCNDEFReaderSession, didDetect tags: [NFCNDEFTag]) {
-        guard self.session === session else { return }
+        guard self.session === session, exchange.claimTag() else { return }
         guard tags.count == 1, let tag = tags.first else {
             finish("请只靠近一张标签，然后重试。", failed: true)
             return
         }
         session.connect(to: tag) { [weak self] error in
-            guard let self, self.session === session else { return }
+            guard let self, self.session === session, self.exchange == .connecting else { return }
             guard error == nil else {
                 self.finish("无法连接，请将手机顶部靠近标签后重试。", failed: true)
                 return
             }
             tag.queryNDEFStatus { [weak self] state, capacity, error in
-                guard let self, self.session === session else { return }
+                guard let self, self.session === session, self.exchange == .connecting else { return }
                 guard error == nil, state == .readOnly || state == .readWrite else {
                     self.finish("无法获取 NDEF 状态，请检查标签是否兼容。", failed: true)
                     return
@@ -346,12 +374,14 @@ private final class TagReader: NSObject, ObservableObject, NFCNDEFReaderSessionD
     }
 
     private func write(_ message: NFCNDEFMessage, to tag: NFCNDEFTag, in session: NFCNDEFReaderSession) {
+        guard exchange.submitWrite() else { return }
+        status = "正在写入，请保持贴近…"
         tag.writeNDEF(message) { [weak self] error in
             guard let self, self.session === session else { return }
             if error == nil {
                 self.finish("写入完成，共 \(message.length) 字节。")
             } else {
-                self.finish("写入未能完成。请先重新读取，确认标签内容。", failed: true)
+                self.finish(Self.uncertain, failed: true)
             }
         }
     }

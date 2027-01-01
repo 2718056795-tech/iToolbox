@@ -30,6 +30,10 @@ final class TableReviewIntegrationTests: XCTestCase {
         let literal = try part(XCTUnwrap(plain.first))
         XCTAssertTrue(literal.contains("¥1,234.50"))
         XCTAssertFalse(literal.contains("<v>"))
+        let defaultWorkflow = try await Composer.workbook([table], .excel, directory("default-flow"))
+        let defaultFile = try XCTUnwrap(defaultWorkflow.files.first)
+        XCTAssertEqual(defaultFile.pathExtension, "xlsx")
+        XCTAssertEqual(try part(defaultFile), literal, "工作流默认应与独立提取一样保留金额原文")
         let files = try await reader.export([table], as: .excel, into: directory("standalone"),
                                             calculateFormattedNumbers: true)
         let workflow = try await Composer.workbook([table], .excel, directory("flow"),

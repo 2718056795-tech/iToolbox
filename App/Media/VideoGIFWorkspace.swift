@@ -180,7 +180,7 @@ struct VideoGIFWorkspace: View {
                 session.load { try await MediaSources.photos(results, job: .videoGIF, in: $0) }
             }.ignoresSafeArea()
         }
-        .sheet(item: $share) { result in MediaShare(files: [result.file.url]) }
+        .sheet(item: $share) { result in MediaShare(files: [result.file.url], folder: result.folder) }
         .onChange(of: session.result?.id) { adjusting = false }
         .onAppear {
             guard !loadedDownload, let download else { return }

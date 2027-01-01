@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 extension DocumentTool {
     static let stepGroups: [(title: String, tools: [DocumentTool])] = [
-        ("PDF 格式转换", [.compose, .png, .jpg, .long, .word, .extractText, .searchable]),
+        ("PDF 格式转换", [.compose, .png, .jpg, .long, .word, .slides, .extractText, .searchable]),
         ("页面与压缩", [.merge, .split, .pages, .crop, .compress]),
         ("排版与打印", DocumentTool.pageLayoutTools),
         ("文字与表格", [.ocr, .table, .barcodes]),
@@ -21,17 +21,36 @@ extension DocumentTool {
         case .ocr, .extractText, .barcodes: return .plainText
         case .zip: return .zip
         case .word: return UTType(filenameExtension: "docx") ?? .data
+        case .slides: return UTType(filenameExtension: "pptx") ?? .data
         case .table: return .spreadsheet
         case .cards, .unzip, .store, .rename: return nil
         }
     }
     var terminal: Bool { [.pages, .table, .rename, .store, .cards].contains(self) }
+
+    func acceptsOutput(of previous: DocumentTool) -> Bool {
+        guard !previous.terminal else { return false }
+        // An extraction can yield arbitrary files. Office documents also
+        // use ZIP containers, but are not accepted archive input filenames.
+        if importFormat == .localFiles { return true }
+        if importFormat == .zipArchive { return previous == .zip }
+        guard let output = previous.output else { return false }
+        return types.contains { output.conforms(to: $0) }
+    }
 }
 
 extension DocumentStep {
+    var requiresSeparateSignature: Bool { tool == .sign || ink != nil }
+
     /// Only check parameters that are independent of the selected input.
     /// Page counts and the actual fit of each title are checked by the engine.
     var recipeIssue: String? {
+        // Legacy steps must neither replay saved ink nor fall back to a
+        // text watermark when the signature is absent. Extraction is separate.
+        if requiresSeparateSignature {
+            return tr("请移除此步骤，完成后在「PDF 工具」中单独确认签名。",
+                      "Remove this step and confirm your signature separately in PDF Tools after processing.")
+        }
         switch tool {
         case .compress:
             if target <= 0 { return tr("请设置压缩大小。", "Choose a positive target size.") }
@@ -49,8 +68,19 @@ extension DocumentStep {
             catch let problem as PrintLayout.Issue { return problem.message }
             catch { return error.localizedDescription }
         case .redact:
-            if !redactManual && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let phrases: [String]
+            do { phrases = try RedactionPlan.phrases(text) }
+            catch { return error.localizedDescription }
+            if !redactManual && phrases.isEmpty {
                 return tr("请输入要涂黑的文字，或选用手动框选。", "Enter text to redact or select a manual area.")
+            }
+            if redactManual {
+                guard (1...PDFBook.limit).contains(page),
+                      PDFRedaction.manualBox(x: redactX, y: redactY, width: redactW, height: redactH,
+                                             page: CGSize(width: 100, height: 100)) != nil else {
+                    return tr("请检查页码，框选区域须在页内且宽高至少各占 2%。",
+                              "Check the page number and keep the box on the page, at least 2% wide and tall.")
+                }
             }
         default: break
         }
@@ -76,23 +106,37 @@ struct Recipe: Identifiable, Codable {
         Recipe(name: "证件正反面", steps: [.init(tool: .cards, text: "仅供本次办理使用")]),
         Recipe(name: "图片识字转 Word", steps: [.init(tool: .compose, paper: .fit), .init(tool: .word, wordMode: .ocr)]),
     ]
-    var failure: String? {
-        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || steps.isEmpty { return "请命名并添加步骤。" }
+    var stepProblem: (id: UUID, message: String)? {
+        var seen = Set<UUID>()
         for (i, step) in steps.enumerated() {
+            guard seen.insert(step.id).inserted else {
+                return (step.id, tr("步骤标识重复，请重新添加该步骤。", "Duplicate step ID. Remove and add the step again."))
+            }
             if i > 0 {
                 let prior = steps[i - 1].tool
-                let accepts = step.tool.types
-                if prior.terminal
-                    || !(prior.output.map { type in accepts.contains { type.conforms(to: $0) } }
-                        ?? accepts.contains(.data))
-                {
-                    return "第 \(i+1) 步无法接收上一步的结果。"
+                if prior.terminal {
+                    return (steps[i - 1].id, tr("第 \(i) 步「\(prior.name)」只能放在最后。",
+                                                "Step \(i) (\(prior.name)) must come last."))
+                }
+                if !step.tool.acceptsOutput(of: prior) {
+                    return (step.id, tr("第 \(i + 1) 步「\(step.tool.name)」无法接收「\(prior.name)」的结果。",
+                                        "Step \(i + 1) (\(step.tool.name)) cannot use the output of \(prior.name)."))
                 }
             }
-            if let issue = step.recipeIssue { return issue }
+            if let issue = step.recipeIssue {
+                return (step.id, tr("第 \(i + 1) 步「\(step.tool.name)」", "Step \(i + 1) (\(step.tool.name)) ") + issue)
+            }
         }
         return nil
     }
+    var setupIssue: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return tr("请填写工作流名称。", "Enter a workflow name.")
+        }
+        if steps.isEmpty { return tr("请添加步骤。", "Add a step.") }
+        return nil
+    }
+    var failure: String? { setupIssue ?? stepProblem?.message }
     var summary: String { steps.map { $0.tool.name }.joined(separator: " → ") }
 
     /// Kept only in the presenting editor, never serialized in a recipe.
@@ -122,14 +166,29 @@ struct Recipe: Identifiable, Codable {
 
         var step: DocumentStep { recipe.steps[index] }
         var errorDescription: String? {
-            tr("第 \(index + 1) 步「\(step.tool.name)」未完成。", "Step \(index + 1) failed (\(step.tool.name)).")
+            guard recipe.steps.indices.contains(index) else { return DocumentIssue.invalid.localizedDescription }
+            return tr("第 \(index + 1) 步「\(step.tool.name)」未完成。", "Step \(index + 1) failed (\(step.tool.name)).")
                 + " " + reason
         }
 
-        func resume(_ replacement: DocumentStep, folder: URL, progress: Progress) async throws -> DocumentProduct {
-            guard step.id == replacement.id, step.tool == replacement.tool else { throw DocumentIssue.invalid }
+        private func replacingStep(_ replacement: DocumentStep) throws -> Recipe {
+            guard recipe.steps.indices.contains(index), step.id == replacement.id, step.tool == replacement.tool
+            else { throw DocumentIssue.invalid }
             var updated = recipe
             updated.steps[index] = replacement
+            return updated
+        }
+
+        func afterCancelledRetry(_ replacement: DocumentStep) -> Self {
+            guard let updated = try? replacingStep(replacement) else { return self }
+            return Self(recipe: updated, index: index, inputs: inputs, earlierMiss: earlierMiss,
+                        reason: tr("已取消本次重试，修改的参数已保留。", "Retry cancelled. Your edits are kept for this run."),
+                        archiveTree: archiveTree, pageSources: pageSources, jobs: jobs, borrowed: borrowed)
+        }
+
+        func resume(_ replacement: DocumentStep, folder: URL, progress: Progress) async throws -> DocumentProduct {
+            try PDFProcessor.check(progress)
+            let updated = try replacingStep(replacement)
             return try await updated.run(inputs, folder: folder, progress: progress, from: index,
                                          missed: earlierMiss, archiveTree: archiveTree,
                                          sources: pageSources, inputJobs: jobs)
@@ -143,19 +202,44 @@ struct Recipe: Identifiable, Codable {
     private func run(_ input: [URL], folder: URL, progress: Progress, from start: Int, missed: Bool,
                      archiveTree: ArchiveEngine.Tree? = nil, sources: PageSources? = nil,
                      inputJobs: [DocumentJob] = []) async throws -> DocumentProduct {
-        if let failure { throw DocumentIssue(failure, "Invalid workflow") }
-        guard !input.isEmpty, steps.indices.contains(start) else { throw DocumentIssue.invalid }
         try PDFProcessor.check(progress)
+        if let failure { throw DocumentIssue(failure, failure) }
+        guard !input.isEmpty, steps.indices.contains(start) else { throw DocumentIssue.invalid }
         var result = DocumentProduct(files: input, earlierMiss: missed,
                                      pageSources: sources ?? PageSources(originals: input))
         result.retainInputs(from: inputJobs)
         var stages = [URL]()
+        var keepStages = false
+        defer {
+            // A run can share its parent folder with a preview or a retry.
+            // Cancellation owns only the stages created by this invocation.
+            if !keepStages { stages.forEach(DocumentDisk.clean) }
+        }
         var tree = archiveTree
         progress.totalUnitCount = Int64(steps.count)
         progress.completedUnitCount = Int64(start)
         for i in start..<steps.count {
             try PDFProcessor.check(progress)
             let step = steps[i]
+            // A retry cannot change the selected URLs or their format.
+            // Return to selection before allocating any work for this step.
+            for (offset, file) in result.files.enumerated() {
+                try PDFProcessor.check(progress)
+                guard step.tool.accepts(file) else {
+                    throw DocumentIssue("第 \(i + 1) 步「\(step.tool.name)」不支持第 \(offset + 1) 个文件，请重新选择。",
+                                        "Step \(i + 1) (\(step.tool.name)) cannot use file \(offset + 1). Choose another file.")
+                }
+                if step.tool == .rename && i == start {
+                    // With no preceding stage the input has not been verified.
+                    do { try DocumentDisk.verify(file) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch {
+                        try PDFProcessor.check(progress)
+                        throw DocumentIssue("无法读取第 \(offset + 1) 个文件，请重新选择。",
+                                            "Cannot read file \(offset + 1). Choose another file.")
+                    }
+                }
+            }
             if step.tool == .rename || (step.tool == .compress && i > 0 && steps[i - 1].tool == .compose) {
                 // Naming happens on publish. A composer immediately followed by
                 // compression has already applied the requested byte limit.
@@ -166,7 +250,6 @@ struct Recipe: Identifiable, Codable {
             let previous = result
             let previousTree = tree
             do {
-                guard previous.files.allSatisfy({ step.tool.accepts($0) }) else { throw DocumentIssue.invalid }
                 let out = try DocumentDisk.directory(stage)
                 var configured = step
                 if step.tool == .compose, i + 1 < steps.count, steps[i + 1].tool == .compress {
@@ -190,7 +273,10 @@ struct Recipe: Identifiable, Codable {
                                                       sources: previous.pageSources)
                 }
                 if previous.missed { result.earlierMiss = true }
-                for file in result.files { try DocumentDisk.verify(file) }
+                for file in result.files {
+                    try PDFProcessor.check(progress)
+                    try DocumentDisk.verify(file)
+                }
                 try PDFProcessor.check(progress)
                 result.retainInputs(from: inputJobs)
                 // Only retire stages made by this invocation, and only after
@@ -214,11 +300,14 @@ struct Recipe: Identifiable, Codable {
                                            reason: error.localizedDescription, archiveTree: previousTree,
                                            pageSources: previous.pageSources)
                 failure.borrowed = previous.jobs.map(DocumentJobScope.Scope.init)
+                keepStages = true
                 throw failure
             }
         }
         try PDFProcessor.check(progress)
         progress.completedUnitCount = progress.totalUnitCount
+        try PDFProcessor.check(progress)
+        keepStages = true
         return result
     }
 }
@@ -230,6 +319,7 @@ struct WorkflowShelf: View {
     @State private var draft: Recipe?
     @State private var error: String?
     @State private var removing: Recipe?
+    @State private var pendingRun: WorkflowStore.RunCheck?
     var body: some View {
         @Bindable var library = library
         List {
@@ -243,18 +333,19 @@ struct WorkflowShelf: View {
             if !store.recipes.isEmpty {
                 Section("我的工作流") {
                     ForEach(store.recipes) { recipe in
-                        entry(recipe).swipeActions {
+                        entry(recipe, saved: true).swipeActions {
                             if store.canWrite { Button("删除", role: .destructive) { removing = recipe } }
                         }
                     }
                 }
             }
             Section("从模板开始") {
-                ForEach(Recipe.examples) { recipe in entry(recipe) }
+                ForEach(Recipe.examples) { recipe in entry(recipe, saved: false) }
             }
             Section { DocumentIntentsHelp() }
         }
         .toolboxList()
+        .disabled(pendingRun != nil)
         .navigationTitle("工作流")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $library.selection) { request in
@@ -265,10 +356,7 @@ struct WorkflowShelf: View {
                 .disabled(!store.canWrite)
         }
         .sheet(item: $draft) { recipe in
-            RecipeEditor(recipe: recipe) { changed in
-                try store.save(changed)
-                draft = nil
-            }
+            RecipeEditor(recipe: recipe, store: $store)
         }
         .alert(
             "删除这条工作流？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -279,17 +367,32 @@ struct WorkflowShelf: View {
                 catch { self.error = error.localizedDescription }
             }
             Button("取消", role: .cancel) {}
+        } message: { item in
+            Text(verbatim: item.name)
         }
         .onAppear { if draft == nil && removing == nil { store.reload() } }
+        .task(id: pendingRun?.id) {
+            guard let request = pendingRun else { return }
+            let matches = await request.matchesDisk()
+            guard !Task.isCancelled, request.id == pendingRun?.id else { return }
+            pendingRun = nil
+            guard draft == nil, removing == nil, library.selection == nil,
+                  let recipe = store.checkedRecipe(request, matches: matches),
+                  let lead = recipe.steps.first?.tool else { return }
+            library.selection = DocumentLaunch(tool: lead, recipe: recipe)
+        }
+        .onDisappear { pendingRun = nil }
         .problem($error)
     }
-    private func entry(_ item: Recipe) -> some View {
+    private func entry(_ item: Recipe, saved: Bool) -> some View {
         let lead = item.steps.first?.tool
         let owner = lead.map { Tool.owner(of: $0) }
+        let issue = item.failure
         return HStack(spacing: 14) {
             Button {
+                guard draft == nil, library.selection == nil else { return }
                 var copy = item
-                if !store.recipes.contains(where: { $0.id == item.id }) { copy.id = UUID() }
+                if !saved { copy.id = UUID() }
                 draft = copy
             } label: {
                 HStack(spacing: 14) {
@@ -299,9 +402,12 @@ struct WorkflowShelf: View {
                         Text(item.name)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text(item.summary)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.toolboxDetail)
+                        if let issue {
+                            Label(issue, systemImage: "exclamationmark.triangle")
+                                .font(.subheadline).foregroundStyle(Color.toolboxDanger)
+                        } else {
+                            Text(item.summary).font(.subheadline).foregroundStyle(Color.toolboxDetail)
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -309,37 +415,98 @@ struct WorkflowShelf: View {
                 .contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(!store.canWrite)
             Button {
-                if let tool = item.steps.first?.tool { library.selection = DocumentLaunch(tool: tool, recipe: item) }
+                guard pendingRun == nil, draft == nil, removing == nil, library.selection == nil,
+                      issue == nil, let lead else { return }
+                if saved {
+                    pendingRun = store.checkBeforeRunning(item.id)
+                } else {
+                    library.selection = DocumentLaunch(tool: lead, recipe: item)
+                }
             } label: {
-                Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Color.toolboxTint)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                Group {
+                    if saved && pendingRun?.recipeID == item.id {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "play.circle.fill").font(.title2).foregroundStyle(Color.toolboxTint)
+                    }
+                }
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.borderless).accessibilityLabel("运行" + item.name)
+            .buttonStyle(.borderless).disabled(issue != nil || (saved && !store.canWrite))
+            .accessibilityLabel("运行" + item.name)
         }
         .padding(.vertical, 2)
     }
 }
 struct RecipeEditor: View {
     @State var recipe: Recipe
-    let save: (Recipe) throws -> Void
+    @Binding var store: WorkflowStore
+    @State private var edited = false
+    @State private var confirmDiscard = false
+    @State private var saved = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
+
+    // Track nested option edits as well as changes to the step list, without
+    // serializing a recipe on each keystroke or slider movement.
+    private var edits: Binding<Recipe> {
+        Binding(get: { recipe }, set: { recipe = $0; edited = true })
+    }
+
+    private func save() {
+        guard !saved else { return }
+        do {
+            if store.canWrite { try store.save(recipe) }
+            else { try store.saveCopyAfterReload(recipe) }
+            saved = true
+            dismiss()
+        } catch {
+            edited = true
+            if (error as? CocoaError)?.code == .fileWriteOutOfSpace {
+                self.error = tr("可用空间不足，草稿仍在。请腾出空间后重试。",
+                                "Your draft is still open. Free up some storage and try again.")
+            } else {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ step: Binding<DocumentStep>, problem: (id: UUID, message: String)?) -> some View {
+        let value = step.wrappedValue
+        let label = VStack(alignment: .leading, spacing: 4) {
+            Label(value.tool.name, systemImage: value.tool.symbol)
+            if let problem, problem.id == value.id {
+                Text(problem.message).font(.footnote).foregroundStyle(Color.toolboxDanger)
+            }
+        }
+        if value.requiresSeparateSignature {
+            // Keep deletion available without opening the signature editor.
+            label
+        } else {
+            NavigationLink {
+                Form { RecipeStepOptions(step: step) }.navigationTitle(value.tool.name)
+            } label: { label }
+        }
+    }
+
     var body: some View {
+        let problem = recipe.stepProblem
+        let setupIssue = recipe.setupIssue
         NavigationStack {
             Form {
-                TextField("工作流名称", text: $recipe.name)
+                if !store.canWrite {
+                    Label(tr("草稿仍在。另存副本会重新读取列表，保留已有工作流。",
+                             "Your draft is still here. Save a Copy reloads the list and keeps existing workflows."),
+                          systemImage: "exclamationmark.triangle").font(.footnote)
+                }
+                TextField("工作流名称", text: edits.name)
                 Section {
-                    ForEach($recipe.steps) { $step in
-                        NavigationLink {
-                            Form {
-                                RecipeStepOptions(step: $step)
-                            }.navigationTitle(step.tool.name)
-                        } label: {
-                            Label(step.tool.name, systemImage: step.tool.symbol)
-                        }
+                    ForEach(edits.steps) { $step in
+                        row($step, problem: problem)
                     }
-                    .onMove { recipe.steps.move(fromOffsets: $0, toOffset: $1) }
-                    .onDelete { recipe.steps.remove(atOffsets: $0) }
+                    .onMove { edits.steps.wrappedValue.move(fromOffsets: $0, toOffset: $1) }
+                    .onDelete { edits.steps.wrappedValue.remove(atOffsets: $0) }
                 } header: {
                     HStack {
                         Text("处理步骤")
@@ -352,7 +519,7 @@ struct RecipeEditor: View {
                         Section(group.title) {
                             ForEach(group.tools) { tool in
                                 Button(tool.name, systemImage: tool.symbol) {
-                                    recipe.steps.append(
+                                    edits.steps.wrappedValue.append(
                                         DocumentStep(
                                             tool: tool, target: tool == .compress ? 2_000_000 : 0,
                                             style: tool == .filter ? .enhance : .original,
@@ -364,24 +531,32 @@ struct RecipeEditor: View {
                 } label: {
                     Label("添加步骤", systemImage: "plus.circle")
                 }
-                if let message = recipe.failure {
-                    Text(message).foregroundStyle(.secondary)
-                } else {
+                if let setupIssue {
+                    Text(setupIssue).foregroundStyle(.secondary)
+                } else if problem == nil {
                     Label("完成后预览、命名与分享", systemImage: "square.and.arrow.up").font(.footnote)
                 }
             }
             .navigationTitle("编辑工作流")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        do { try save(recipe) }
-                        catch { self.error = error.localizedDescription }
-                    }.disabled(recipe.failure != nil)
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        if edited { confirmDiscard = true } else { dismiss() }
+                    }
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(store.canWrite ? tr("保存", "Save") : tr("另存副本", "Save a Copy"), action: save)
+                        .disabled(setupIssue != nil || problem != nil || saved)
+                }
+            }
+            .confirmationDialog(tr("放弃未保存的更改？", "Discard unsaved changes?"),
+                                isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button(tr("放弃更改", "Discard Changes"), role: .destructive) { dismiss() }
+                Button(tr("继续编辑", "Keep Editing"), role: .cancel) {}
             }
             .problem($error)
         }
+        .interactiveDismissDisabled(edited)
     }
 }
 
@@ -411,6 +586,7 @@ struct RecipeStepOptions: View {
 struct WorkflowRecovery: View {
     let failure: Recipe.Interruption
     @State private var step: DocumentStep
+    @State private var resuming = false
     let resume: (DocumentStep) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -421,17 +597,20 @@ struct WorkflowRecovery: View {
     }
 
     var body: some View {
+        let issue = step.recipeIssue
         NavigationStack {
             Form {
                 Section {
                     Text(verbatim: failure.reason)
-                    Label(tr("已完成 \(failure.index) 步，本次重试沿用这些结果。",
-                             "\(failure.index) steps complete. Retry reuses their outputs."),
-                          systemImage: "arrow.clockwise")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    if failure.index > 0 {
+                        Label(tr("已完成 \(failure.index) 步。重试会沿用结果，返回则放弃这些临时结果。",
+                                 "\(failure.index) of \(failure.recipe.steps.count) complete. Retry reuses those results. Back discards them."),
+                              systemImage: "arrow.clockwise")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 RecipeStepOptions(step: $step, files: failure.inputs)
-                if let issue = step.recipeIssue {
+                if let issue {
                     Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                 }
                 Text(tr("调整仅用于本次运行。需要换文件时，请返回重新选择。",
@@ -443,10 +622,15 @@ struct WorkflowRecovery: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("返回", "Back")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(tr("重试", "Retry")) { resume(step) }.disabled(step.recipeIssue != nil)
+                    Button(tr("重试", "Retry")) {
+                        guard !resuming else { return }
+                        resuming = true
+                        resume(step)
+                    }.disabled(resuming || issue != nil)
                         .accessibilityIdentifier("workflow-retry")
                 }
             }
         }
+        .interactiveDismissDisabled(failure.index > 0)
     }
 }

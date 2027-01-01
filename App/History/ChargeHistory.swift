@@ -8,6 +8,7 @@ final class ChargeHistory: ObservableObject {
     private var storage: HistoryStorage?
     private let writer = DispatchQueue(label: "iToolbox.history", qos: .utility)
     private var lastCheckpoint: Date?
+    private var saveOrder = HistorySaveOrder()
     private var pendingNote: Task<Void, Never>?
 
     init() {
@@ -80,12 +81,13 @@ final class ChargeHistory: ObservableObject {
         pendingNote = nil
         guard let storage else { return }
         let snapshot = book.snapshot
+        let id = saveOrder.submit()
         if immediately {
             do {
                 try writer.sync { try storage.save(snapshot) }
-                storageWarning = nil
+                publish(nil, for: id)
             } catch {
-                storageWarning = "保存失败，请确认剩余空间。关闭应用后可能丢失本次记录。"
+                publish("保存失败，请确认剩余空间。关闭应用后可能丢失本次记录。", for: id)
             }
         } else {
             writer.async { [weak self] in
@@ -97,9 +99,14 @@ final class ChargeHistory: ObservableObject {
                     failed = true
                 }
                 DispatchQueue.main.async { [weak self] in
-                    self?.storageWarning = failed ? "保存失败，请确认剩余空间。下次记录时会重试。" : nil
+                    self?.publish(failed ? "保存失败，请确认剩余空间。下次记录时会重试。" : nil, for: id)
                 }
             }
         }
+    }
+
+    private func publish(_ message: String?, for id: UUID) {
+        guard saveOrder.accept(id) else { return }
+        storageWarning = message
     }
 }

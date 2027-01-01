@@ -33,25 +33,60 @@ extension XCTestCase {
             return failInteraction(in: app, name: name, reason: "点按「\(label)」前已有操作结果或进度",
                                    file: file, line: line)
         }
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true"),
-            object: item)
-        if XCTWaiter.wait(for: [ready], timeout: 8) == .completed {
-            item.tap()
-            if acknowledgement.waitForExistence(timeout: 4) { return }
+        let deadline = ContinuousClock.now + .seconds(8)
+        guard let target = settledPoint(item, in: app, until: deadline, name: name,
+                                        file: file, line: line) else { return }
+        let point = target.screenPoint
+        guard rowIsVisible(), item.isHittable, item.frame.contains(point), !acknowledgement.exists,
+              ContinuousClock.now < deadline else {
+            return failInteraction(in: app, name: name, reason: "「\(label)」点位或初始状态变化，或已超时，未发送点击",
+                                   file: file, line: line)
         }
-        if acknowledgement.exists { return }
-        // The native popup may expose a stale hit point. Use the row's current
-        // center once, while the same enabled row is still on screen.
-        if rowIsVisible(), !acknowledgement.exists {
-            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
-        guard acknowledgement.waitForExistence(timeout: 6) else {
+        target.tap()
+        let response = ContinuousClock.now + .seconds(4)
+        guard acknowledgement.waitForExistence(timeout: 4), ContinuousClock.now < response else {
             let reason = rowIsVisible()
-                ? "「\(label)」仍在菜单中，未出现操作进度或结果"
-                : "「\(label)」的菜单项已不可见，未出现操作进度或结果"
+                ? "单击「\(label)」后仍在菜单中，未在时限内出现操作进度或结果"
+                : "单击「\(label)」后菜单项已不可见，未在时限内出现操作进度或结果"
             return failInteraction(in: app, name: name, reason: reason, file: file, line: line)
         }
+    }
+
+    // Use the same single input and three-way selection check on both PDF entry paths.
+    @MainActor
+    func selectPDFImageFormat(_ title: String, from previous: String, picker: XCUIElement, in app: XCUIApplication,
+                              until deadline: ContinuousClock.Instant, timeout: TimeInterval,
+                              name: String = "iToolbox-PDF", file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let formats = ["PNG", "JPG", "长图"]
+        let segment = picker.buttons[title].firstMatch
+        guard let target = settledPoint(segment, in: app, until: deadline, file: file, line: line) else { return false }
+        let point = target.screenPoint
+        guard previous != title, let before = try? picker.snapshot(), ContinuousClock.now < deadline,
+              before.hasSelectedFormat(previous, among: formats), before.frame.contains(point),
+              let button = before.formatDescendants.first(where: { $0.elementType == .button && $0.formatTitle == title }),
+              button.isEnabled, button.frame.insetBy(dx: 2, dy: 2).contains(point),
+              segment.exists, segment.isEnabled, segment.isHittable, segment.frame.insetBy(dx: 2, dy: 2).contains(point),
+              point.y > app.navigationBars.firstMatch.frame.maxY, ContinuousClock.now < deadline else {
+            failInteraction(in: app, name: "\(name)-FormatBefore-\(title)",
+                            reason: "时限内应仅选中 \(previous)，且 \(title) 中心可点按。未发送点击，目标 \(point)",
+                            file: file, line: line)
+            return false
+        }
+        target.tap()
+        var last: (any XCUIElementSnapshot)?
+        let selected = observeUI(until: .now + .seconds(timeout)) { () -> (any XCUIElementSnapshot)? in
+            guard let after = try? picker.snapshot() else { return nil }
+            last = after
+            return after.hasSelectedFormat(title, among: formats) ? after : nil
+        }
+        guard selected != nil else {
+            let active = last.map { String(describing: $0.selectedFormats) } ?? "未取得格式控件快照"
+            failInteraction(in: app, name: "\(name)-FormatAfter-\(title)",
+                            reason: "从 \(previous) 单击 \(title) \(point) 后未在时限内确认唯一选中，末次选中 \(active)",
+                            file: file, line: line)
+            return false
+        }
+        return true
     }
 
     @MainActor
@@ -103,16 +138,22 @@ final class PDFTests: XCTestCase {
     /// Wait for the native popup to settle, then send exactly one input.
     /// An export after a second menu tap would mask a failed transition.
     @MainActor
-    private func openImageExporter(in app: XCUIApplication) -> XCUIElement {
+    private func openImageExporter(in app: XCUIApplication) -> XCUIElement? {
         let picker = app.segmentedControls["media-pdf-format"].firstMatch
         XCTAssertFalse(picker.exists)
         let item = menuItem(in: app, identifier: "pdf-export-images", label: "PDF 转图片")
-        guard let point = settledPoint(item, in: app) else { return picker }
+        let deadline = ContinuousClock.now + .seconds(15)
+        guard let point = settledPoint(item, in: app, until: deadline) else { return nil }
+        guard !picker.exists, ContinuousClock.now < deadline else {
+            failInteraction(in: app, name: "iToolbox-Menu-PDF 转图片", reason: "点按前页面已切换或超时，未发送点击")
+            return nil
+        }
         point.tap()
-        guard picker.waitForExistence(timeout: 15) else {
+        let response = ContinuousClock.now + .seconds(15)
+        guard picker.waitForExistence(timeout: 15), ContinuousClock.now < response else {
             failInteraction(in: app, name: "iToolbox-Menu-PDF 转图片",
                             reason: item.exists ? "单击后图片转换菜单未关闭" : "单击后未进入图片转换页")
-            return picker
+            return nil
         }
         return picker
     }
@@ -124,14 +165,11 @@ final class PDFTests: XCTestCase {
         XCTAssertTrue(options.waitForExistence(timeout: 15))
         revealDocumentItem(options, in: app)
         options.tap()
-        let picker = openImageExporter(in: app)
+        guard let picker = openImageExporter(in: app) else { return }
         assertCurrentPDF("山海手记.pdf", in: app)
-        let jpg = picker.buttons["JPG"].firstMatch
+        guard selectPDFImageFormat("JPG", from: "PNG", picker: picker, in: app,
+                                   until: .now + .seconds(15), timeout: 10) else { return }
         let ready = NSPredicate(format: "exists == true AND isEnabled == true AND isHittable == true")
-        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: jpg)], timeout: 15)
-        jpg.tap()
-        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: jpg)],
-             timeout: 10)
         let make = app.buttons["media-generate"].firstMatch
         revealDocumentItem(make, in: app)
         XCTAssertTrue(make.isEnabled)
@@ -189,7 +227,7 @@ final class PDFTests: XCTestCase {
         capture("iToolbox-PDF")
         // No previous PDF export or output sheet may prime this handoff.
         tap(find("pdf-export-options"))
-        let picker = openImageExporter(in: app)
+        guard let picker = openImageExporter(in: app) else { return }
         XCTAssertTrue(picker.waitForExistence(timeout: 15))
         XCTAssertTrue(picker.buttons["PNG"].isSelected)
         assertCurrentPDF("选页-山海手记.pdf", in: app)
@@ -205,17 +243,16 @@ final class PDFTests: XCTestCase {
         capture("iToolbox-PDF-PNG")
         for (format, filename, previous) in [("JPG", "第001页.jpg", "第001页.png"), ("长图", "长图.png", "第001页.jpg")] {
             let option = picker.buttons[format].firstMatch
+            let deadline = ContinuousClock.now + .seconds(12)
             revealDocumentItem(option, in: app, towardTop: true)
-            tap(option)
-            let chosen = NSPredicate(format: "selected == true")
-            // A segmented tap can land while the form is still settling.
-            // The later checks still require the new format and a cleared result.
-            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: option)],
-                              timeout: 4) != .completed {
-                revealDocumentItem(option, in: app, towardTop: true)
-                tap(option)
+            guard selectPDFImageFormat(format, from: format == "JPG" ? "PNG" : "JPG", picker: picker, in: app,
+                                       until: deadline, timeout: 4) else { return }
+            let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: option)
+            let confirmation = ContinuousClock.now + .seconds(12)
+            guard XCTWaiter.wait(for: [chosen], timeout: 12) == .completed, ContinuousClock.now < confirmation else {
+                return failInteraction(in: app, name: "iToolbox-PDF-FormatLost-\(format)",
+                                       reason: "单击后未能再次确认 \(format) 选中")
             }
-            wait(for: [XCTNSPredicateExpectation(predicate: chosen, object: option)], timeout: 12)
             // Check the output end of the Form. Scrolling up to the picker
             // alone can remove offscreen rows from the accessibility tree.
             revealDocumentItem(make, in: app, towardTop: true)
