@@ -34,23 +34,34 @@ final class OfflineDocuments: XCTestCase {
     }
     @MainActor func testFilesRoutesAndLegacyPins() {
         let files = Tool.files
+        let utilities = Tool.utilities
+        let all = Tool.allEntries
         XCTAssertEqual(Set(files).count, files.count)
-        XCTAssertEqual(files.filter { $0.matches("合并 PDF") }, [.pdf])
-        XCTAssertEqual(files.filter { $0.matches("PDF 转 JPG") }, [.pdf])
-        XCTAssertEqual(files.filter { $0.matches("图片转PDF") }, [.pdf])
-        XCTAssertEqual(files.filter { $0.matches("表格转 Excel") }, [.table])
-        XCTAssertEqual(files.filter { $0.matches("表格转 Word") }, [.table])
-        XCTAssertEqual(files.filter { $0.matches("图片识字") }, [.imageText])
+        XCTAssertEqual(Set(utilities).count, utilities.count)
+        XCTAssertTrue(Set(files).isDisjoint(with: Set(utilities)))
+        XCTAssertEqual(all.filter { $0.matches("合并 PDF") }, [.pdf])
+        XCTAssertEqual(all.filter { $0.matches("PDF 转 JPG") }, [.pdf])
+        XCTAssertEqual(all.filter { $0.matches("图片转PDF") }, [.pdf])
+        XCTAssertEqual(all.filter { $0.matches("表格转 Excel") }, [.table])
+        XCTAssertEqual(all.filter { $0.matches("表格转 Word") }, [.table])
+        XCTAssertEqual(all.filter { $0.matches("图片识字") }, [.imageText])
         for action in DocumentTool.allCases {
-            XCTAssertEqual(files.filter { $0 == Tool.owner(of: action) }.count, 1)
+            XCTAssertEqual(all.filter { $0 == Tool.owner(of: action) }.count, 1)
         }
         XCTAssertEqual(Tool.favorites("compose,png,jpg,long,ocr,merge,split,crop,zip,unzip"),
-                       [.pdf, .imageText, .copies])
+                       [.pdf, .imageText, .copyZip, .copyUnzip])
+        XCTAssertEqual(Tool.favorites("unzip,copyUnzip,rename,store,zip,copyZip,copies"),
+                       [.copyUnzip, .copies, .copyZip])
+        XCTAssertEqual(Tool.favorites("compress,pdfCompress,compression,compress"),
+                       [.pdf, .pdfCompress, .compression])
         XCTAssertEqual(Tool.favorites("fromPDF,pdf,toPDF,png,word,notes"), [.pdf, .notes])
-        for key in ["PDF 转图片", "多图转 PDF", "PDF 转长图", "PDF 转 Word", "PDF 转 TXT", "压缩 PDF", "页面排序"] {
-            XCTAssertEqual(files.filter { $0.matches(key) }, [.pdf], key)
+        for key in ["PDF 转图片", "多图转 PDF", "PDF 转长图", "PDF 转 Word", "PDF 转 TXT", "压缩 PDF", "页面排序",
+                    "图文混排", "DOCX", "页码", "编号", "page number",
+                    "印章", "盖章", "签章", "stamp"] {
+            XCTAssertEqual(all.filter { $0.matches(key) }, [.pdf], key)
         }
-        XCTAssertEqual(files.filter { $0.matches("PDF 转 Excel") }, [.table])
+        XCTAssertEqual(all.filter { $0.matches("文档识字") }, [.notes])
+        XCTAssertEqual(all.filter { $0.matches("PDF 转 Excel") }, [.table])
         let steps = DocumentTool.stepGroups.flatMap { $0.tools }
         XCTAssertEqual(Set(steps).count, steps.count)
         XCTAssertEqual(Set(steps), Set(DocumentTool.allCases).subtracting([.sign, .store]))
@@ -74,6 +85,32 @@ final class OfflineDocuments: XCTestCase {
         XCTAssertTrue(tiny.missed)
         XCTAssertEqual(try Data(contentsOf: a), original)
     }
+    func testBatchFailureAndPrecancelledJobLeaveNoFirstFile() async throws {
+        let original = try await run(.compose, [image("scan")]).files[0]
+        let bytes = try Data(contentsOf: original)
+        let damaged = folder.appending(path: "broken.pdf")
+        try Data("invalid".utf8).write(to: damaged)
+        for tool in [DocumentTool.compress, .split] {
+            for cancel in [false, true] {
+                let destination = try stage()
+                let old = destination.appending(path: "Output-1.pdf")
+                try bytes.write(to: old)
+                let progress = Progress(totalUnitCount: 1)
+                if cancel { progress.cancel() }
+                do {
+                    _ = try await DocumentStep(tool: tool, target: bytes.count)
+                        .run([original, damaged], in: destination, progress: progress)
+                    XCTFail("Incomplete batch was accepted")
+                } catch {
+                    XCTAssertEqual(error is CancellationError, cancel)
+                }
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), ["Output-1.pdf"])
+                XCTAssertEqual(try Data(contentsOf: old), bytes)
+                XCTAssertEqual(try Data(contentsOf: original), bytes)
+            }
+        }
+    }
+
     func testPDFConversionsAndVisualMarks() async throws {
         let pdf = try await run(.compose, [image("p1"), image("p2")])
         let original = try Data(contentsOf: pdf.files[0])

@@ -5,7 +5,7 @@ mkdir -p dist
 exec > >(tee dist/navigation.log) 2>&1
 suite=${1:-all}
 case "$suite" in
-    imports|layout|navigation|media|all) ;;
+    imports|layout|navigation|documents|media|all) ;;
     *) echo "Unknown simulator suite" >&2; exit 2 ;;
 esac
 # Only the sample publisher exposes its synthetic Documents folder.
@@ -16,8 +16,31 @@ for file in 01-Pages.pdf 02-Scan.pdf 03-Word.docx 04-Windows.txt; do
 done
 unzip -p Docs/Check0312.zip 02-Coast.zmx > build/ImportSamples/05-Zemax.zmx
 unzip -p Docs/Check0312.zip 03-Coast.seq > build/ImportSamples/06-CodeV.seq
+unzip -p Docs/WorkshopCheck.zip 05-transparent.png > build/ImportSamples/07-Transparent.png
+test -s build/ImportSamples/07-Transparent.png
 test -s build/ImportSamples/05-Zemax.zmx
 test -s build/ImportSamples/06-CodeV.seq
+sample_creation=${ITB_SAMPLE_CREATION:-individual}
+case "$sample_creation" in
+    individual|folder|files-unzip) ;;
+    *) echo "Unsupported Files sample mode" >&2; exit 2 ;;
+esac
+if [[ "$sample_creation" == files-unzip && ( "$suite" == imports || "$suite" == all ) ]]; then
+    # No extra entries, Finder metadata or parent directory. The zip and the
+    # individual samples are test-only resources of the independent provider.
+    python3 - <<'PYTHON'
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+root = Path("build/ImportSamples")
+names = ("01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
+         "05-Zemax.zmx", "06-CodeV.seq", "07-Transparent.png")
+with ZipFile(root / "ImportCheck.zip", "w", compression=ZIP_DEFLATED) as z:
+    for name in names:
+        z.writestr(name, (root / name).read_bytes())
+with ZipFile(root / "ImportCheck.zip") as z:
+    assert tuple(z.namelist()) == names and z.testzip() is None
+PYTHON
+fi
 cp Config/App.plist build/FilesSource.plist
 # Only the app under test should register the optical file types.
 plutil -remove UTImportedTypeDeclarations build/FilesSource.plist
@@ -30,16 +53,9 @@ xcodegen generate --spec ui-tests.yml
 
 # A dedicated phone avoids stale Files locations, existing documents and other
 # apps with the same display name. Delete only the simulator created here.
-runtime=$(xcrun simctl list runtimes -j | python3 -c '
-import json,sys
-available = [r for r in json.load(sys.stdin)["runtimes"]
-             if r.get("isAvailable") and ".iOS-" in r["identifier"]]
-if not available: sys.exit("No available iOS simulator runtime")
-def priority(runtime):
-    version = tuple(int(n) for n in runtime["version"].split("."))
-    return version[0] == 26, version
-print(max(available, key=priority)["identifier"])
-')
+xcodebuild -version
+runtime=$(xcrun simctl list runtimes -j | python3 -B scripts/ci_xcode.py runtime)
+echo "Simulator runtime: $runtime"
 phone=$(xcrun simctl create "iPhone 15 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max "$runtime")
 trap 'xcrun simctl delete "$phone" || true' EXIT
 xcrun simctl list devices | grep "$phone"
@@ -50,6 +66,7 @@ test_args=(-project iToolbox.xcodeproj -scheme Navigation -configuration Debug
 xcodebuild "${test_args[@]}" build-for-testing
 python3 - <<'PYTHON'
 import plistlib
+from pathlib import Path
 with open("build/navigation/Build/Products/Debug-iphonesimulator/iToolbox.app/Info.plist", "rb") as source:
     app = plistlib.load(source)
 assert app["CFBundleIdentifier"].endswith(".picker"), "Expected a separate test container"
@@ -59,6 +76,10 @@ with open("build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app/In
 assert publisher["CFBundleIdentifier"].endswith(".fixtures")
 assert publisher["UIFileSharingEnabled"] and publisher["LSSupportsOpeningDocumentsInPlace"]
 assert app["UTImportedTypeDeclarations"] and not publisher.get("UTImportedTypeDeclarations")
+bundled = Path("build/navigation/Build/Products/Debug-iphonesimulator/ITBFiles.app/ImportSamples")
+for sample in Path("build/ImportSamples").iterdir():
+    if not sample.name.startswith("."):
+        assert (bundled / sample.name).read_bytes() == sample.read_bytes(), "Publisher bundle sample mismatch"
 PYTHON
 xcrun simctl bootstatus "$phone" -b
 # Grant add-only Photos access solely to this test bundle on the fresh phone.
@@ -74,7 +95,28 @@ if [[ "$suite" == imports || "$suite" == all ]]; then
     providerID=$(plutil -extract CFBundleIdentifier raw -o - "$provider/Info.plist")
     [[ "$providerID" == *.fixtures ]]
     xcrun simctl install "$phone" "$provider"
-    if [[ "${ITB_SAMPLE_CREATION:-}" == individual ]]; then
+    if [[ "$sample_creation" == files-unzip ]]; then
+        echo 'System Files creates the directory and items by extracting a verified ZIP'
+        xcrun simctl launch "$phone" "$providerID" -publish-zip
+        container=$(xcrun simctl get_app_container "$phone" "$providerID" data)
+        python3 - "$container" <<'PYTHON'
+from pathlib import Path
+import sys, time
+root = Path(sys.argv[1])
+for attempt in range(120):
+    if (root / "tmp/unpack-ready").is_file():
+        break
+    time.sleep(.5)
+else:
+    raise SystemExit("The ZIP publisher did not confirm publication")
+archive = root / "Documents/ImportCheck.zip"
+assert archive.read_bytes() == Path("build/ImportSamples/ImportCheck.zip").read_bytes()
+assert not (root / "Documents/ImportCheck").exists()
+PYTHON
+        xcrun simctl terminate "$phone" "$providerID"
+        xcodebuild "${test_args[@]}" test-without-building -only-testing:NavigationTests/FilesSetupTests/testUnpackSamples
+        xcrun simctl launch "$phone" "$providerID" -finish-unzip
+    elif [[ "$sample_creation" == individual ]]; then
         echo 'Independent provider writes each file at its final URL'
         xcrun simctl launch "$phone" "$providerID" -publish-at-destination
     else
@@ -89,19 +131,21 @@ import sys, time
 container = Path(sys.argv[1])
 directory = container / "Documents" / "ImportCheck"
 ready = container / "tmp" / "import-ready"
-files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir() if not file.name.startswith(".")}
+files = {file.name: file.read_bytes() for file in Path("build/ImportSamples").iterdir()
+         if not file.name.startswith(".") and file.name != "ImportCheck.zip"}
 assert set(files) == {"01-Pages.pdf", "02-Scan.pdf", "03-Word.docx", "04-Windows.txt",
-                      "05-Zemax.zmx", "06-CodeV.seq"}
+                      "05-Zemax.zmx", "06-CodeV.seq", "07-Transparent.png"}
 for attempt in range(120):
     try:
         if ready.read_bytes() == b"ready" and all((directory / key).read_bytes() == data for key, data in files.items()):
-            print("Independent Files provider published six verified documents")
+            assert not (directory.parent / "ImportCheck.zip").exists()
+            print("Independent Files provider published seven verified documents")
             break
     except FileNotFoundError:
         pass
     time.sleep(.5)
 else:
-    raise SystemExit("The sample publisher did not confirm all six documents")
+    raise SystemExit("The sample publisher did not confirm all seven documents")
 PYTHON
     # System Files vends these documents independently of the source app.
     xcrun simctl terminate "$phone" "$providerID" || true
@@ -113,9 +157,13 @@ PYTHON
 fi
 # Keep the seeded Whisper model and the Photos writes on a dedicated device.
 # The navigation suite still runs every test not explicitly assigned here.
-imports=(FileImportTests DeviceSummaryTests)
+imports=(FileImportTests)
 media=(DownloadActionsTests MediaOperationTests PhotoWriteTests VideoGIFTests WhisperTests)
-layout=(AdaptiveLayoutTests CADAndOpticsTests NavigationTests ReportTests)
+layout=(AdaptiveLayoutTests CADAndOpticsTests NavigationTests ReportTests DeviceSummaryTests PDFTests SearchablePDFTests)
+# Leave the slow Files and workshop flows on their own phones. The native
+# PDF viewer belongs with layout, and TableExtractorTests runs alongside the
+# notes and gallery UI in navigation. No XCTest deadline or case is dropped.
+documents=(DocumentWorkshopTests FilteredImportTests)
 if [[ "$suite" == media || "$suite" == all ]]; then
     whisper_sample=0
     bash scripts/seed-whisper-test.sh "$phone" "$bid" || whisper_sample=$?
@@ -143,6 +191,11 @@ select_suite() {
 select_suite imports "${imports[@]}"
 select_suite media "${media[@]}"
 select_suite layout "${layout[@]}"
+select_suite documents "${documents[@]}"
+if [[ "$suite" == navigation || "$suite" == all ]]; then
+    # The setup test is only valid on a fresh device containing one ZIP.
+    filter_args+=(-skip-testing:NavigationTests/FilesSetupTests)
+fi
 started=$(date '+%Y-%m-%d %H:%M:%S')
 test_status=0
 run_suite() {

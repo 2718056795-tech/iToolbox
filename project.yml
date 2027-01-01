@@ -6,8 +6,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     PRODUCT_NAME: "$(TARGET_NAME)"
-    MARKETING_VERSION: "0.3.31"
-    CURRENT_PROJECT_VERSION: "51"
+    MARKETING_VERSION: "0.3.54"
+    CURRENT_PROJECT_VERSION: "74"
     TARGETED_DEVICE_FAMILY: "1"
     BASE_ID: tech.itoolbox.dev
     SUPPORTS_MACCATALYST: NO
@@ -16,11 +16,23 @@ packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     revision: e7048f0569f0ba37df26f8357f560b9d25e9a284
+  SevenZip:
+    url: https://github.com/mtgto/SevenZip.swift.git
+    revision: 0cd5222205c685f300d817bcedfc879e4083deaa
+  Unrar:
+    url: https://github.com/mtgto/Unrar.swift.git
+    revision: ad291067a05079da4f15aa223fc7bb21e883d40c
+  SWCompression:
+    url: https://github.com/tsolomko/SWCompression.git
+    revision: 4896ffae1c1803cd89869b1c9f8b68bfa18a2119
 targets:
   iToolbox:
     type: application
     dependencies:
       - package: ZIPFoundation
+      - package: SevenZip
+      - package: Unrar
+      - package: SWCompression
     platform: iOS
     sources:
       - App

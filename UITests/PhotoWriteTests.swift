@@ -11,7 +11,7 @@ final class PhotoWriteTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-itb-pin-fixture"]
         app.launch()
         func item(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
-        let tab = app.tabBars.buttons["文件"].firstMatch
+        let tab = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 20))
         tab.tap()
         for id in ["tool-链接下载", "link-resolve", "link-photos"] {
@@ -58,7 +58,7 @@ final class PhotoWriteTests: XCTestCase {
             }
         }
 
-        let filesTab = app.tabBars.buttons["文件"].firstMatch
+        let filesTab = app.tabBars.buttons["工具"].firstMatch
         XCTAssertTrue(filesTab.waitForExistence(timeout: 20))
         filesTab.tap()
         tap("tool-链接下载")

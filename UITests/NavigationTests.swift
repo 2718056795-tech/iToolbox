@@ -45,8 +45,23 @@ final class NavigationTests: XCTestCase {
             if !item.isHittable { app.swipeUp() }
             item.tap()
         }
-        func goBack(_ title: String) {
-            app.navigationBars[title].buttons.firstMatch.tap()
+        func goBack(_ title: String, to parent: String) {
+            func failBack(_ stage: String, _ reason: String) {
+                #if targetEnvironment(simulator)
+                failInteraction(in: app, name: "iToolbox-Back-\(title)-\(parent)-\(stage)", reason: reason)
+                #else
+                XCTFail(reason)
+                #endif
+            }
+            let back = app.navigationBars[title].buttons.firstMatch
+            guard back.exists, back.isEnabled, back.isHittable, !back.frame.isEmpty,
+                  app.frame.contains(back.frame) else {
+                return failBack("BeforeTap", "「\(title)」的返回按钮不可点按")
+            }
+            back.tap()
+            guard app.navigationBars[parent].waitForExistence(timeout: 12) else {
+                return failBack("AfterTap", "点按「\(title)」返回按钮后未出现「\(parent)」页面")
+            }
         }
         checkPage("充电")
         let tabs = app.tabBars.buttons
@@ -73,8 +88,7 @@ final class NavigationTests: XCTestCase {
         tap("open-adapter")
         checkPage("充电头")
         capture("Adapter")
-        goBack("充电头")
-        checkPage("充电")
+        goBack("充电头", to: "充电")
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         tap("toggle-adapter")
         assertCollapsed(adapter, details)
@@ -96,7 +110,7 @@ final class NavigationTests: XCTestCase {
                 XCTAssertTrue(adapter.waitForExistence(timeout: 5))
                 XCTAssertEqual(adapter.frame.minY, start, accuracy: 1.0, "切换标签后页面发生纵向偏移")
             } else {
-                let id = title == "文件" ? "tool-链接下载" : "tool-按大小压缩"
+                let id = title == "文件" ? "tool-本地副本" : "tool-链接下载"
                 let top = app.descendants(matching: .any)[id].firstMatch
                 XCTAssertTrue(top.waitForExistence(timeout: 6))
                 if let previous = positions[title] {
@@ -106,16 +120,21 @@ final class NavigationTests: XCTestCase {
             }
         }
         capture("FileTools")
+        XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tool-按大小压缩"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["tool-媒体转换"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tool-批量识字"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["tool-识别二维码与条码"].firstMatch.exists)
         var parent = "文件"
-        for title in ["链接下载", "PDF 工具", "笔记与转写", "无线 U 盘", "多图转 PDF", "PDF 转图片",
-                      "按大小压缩", "媒体转换", "3D 文件", "光学文件"] {
-            if title == "按大小压缩" {
+        for title in ["PDF 工具", "笔记与转写", "无线 U 盘", "多图转 PDF", "PDF 转图片",
+                      "链接下载", "按大小压缩", "媒体转换", "3D 文件", "光学文件"] {
+            if title == "链接下载" {
                 parent = "工具"
                 tabs[parent].firstMatch.tap()
                 checkPage(parent)
-                XCTAssertFalse(app.descendants(matching: .any)["tool-链接下载"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-本地副本"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-无线 U 盘"].firstMatch.exists)
+                XCTAssertFalse(app.descendants(matching: .any)["tool-PDF 工具"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-PDF 转图片"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-多图转 PDF"].firstMatch.exists)
                 XCTAssertFalse(app.descendants(matching: .any)["tool-NFC 标签"].firstMatch.exists)
@@ -184,20 +203,19 @@ final class NavigationTests: XCTestCase {
                         XCTAssertFalse(app.descendants(matching: .any)["media-generate"].firstMatch.isEnabled)
                         capture("Cutout")
                     }
-                    goBack(job)
-                    checkPage(title)
+                    goBack(job, to: title)
                 }
             }
             if title == "笔记与转写" {
                 XCTAssertTrue(app.buttons["notes-import"].firstMatch.waitForExistence(timeout: 4))
                 capture("Notes")
             }
-            goBack(title)
             if title == "多图转 PDF" || title == "PDF 转图片" {
-                checkPage("PDF 工具")
-                goBack("PDF 工具")
+                goBack(title, to: "PDF 工具")
+                goBack("PDF 工具", to: parent)
+            } else {
+                goBack(title, to: parent)
             }
-            checkPage(parent)
         }
         tabs["充电"].firstMatch.tap()
         checkPage("充电")

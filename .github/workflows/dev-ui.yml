@@ -8,68 +8,103 @@ on:
       - document-tests.yml
       - scripts/test-workshop.sh
       - .github/workflows/documents.yml
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
+    inputs:
+      imports_only:
+        description: Run the system Files suite alone on a new device
+        type: boolean
+        default: false
+      publish_folder:
+        description: Move the entire sample directory into place for comparison
+        type: boolean
+        default: false
+      files_unzip:
+        description: Have the system Files app unpack the seven samples in a separate setup test
+        type: boolean
+        default: false
+      newer_runtime:
+        description: Use the standard macOS 26 image for every selected suite
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   navigation:
     name: ${{ matrix.suite }}
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
     # Keep the cold Files session on its own fresh simulator and report its
     # result independently of gallery, conversion, sharing and layout tests.
     strategy:
+      # Leave capacity for packaging and the document export simulator.
+      max-parallel: 3
       fail-fast: false
       matrix:
         # An appearance-only check covers dark and light pages, large type,
-        # PDF sheets, segmented controls and media selections. Normal dev pushes run all four.
+        # PDF sheets, segmented controls and media selections. Normal dev pushes run all five.
         suite: >-
           ${{ fromJSON(
+            inputs.imports_only && '["imports"]' ||
             contains(github.event.head_commit.message, '[ui-appearance]') && '["layout","navigation","media"]' ||
             contains(github.event.head_commit.message, '[ui-media]') && '["media"]' ||
             contains(github.event.head_commit.message, '[ui-imports]') && '["imports"]' ||
-            '["layout","navigation","imports","media"]') }}
+            '["imports","documents","navigation","layout","media"]') }}
     concurrency:
       group: itoolbox-${{ matrix.suite == 'navigation' && 'workspaces' || matrix.suite }}-macos-15-${{ github.ref }}
-      cancel-in-progress: false
-    # The explicit Intel fallback also covers the PDF and appearance suites.
-    # Use the alternate standard pool for appearance checks without waiting
-    # for unrelated jobs to finish when the macos-15 queue is at capacity.
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # Split the first wave across standard macOS images. Navigation and
+    # documents previously timed out before a macos-15 runner was assigned.
+    # A manual cross-check can run the same tests on the newer image.
+    # If the second attempt never gets a macOS 15 runner, switch pools.
     runs-on: >-
       ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') &&
         (matrix.suite == 'imports' || contains(github.event.head_commit.message, '[ui-appearance]')) &&
         'macos-15-intel' ||
-        (github.run_attempt == 2 || github.run_attempt == 4 ||
-        (github.run_attempt == 1 && contains(github.event.head_commit.message, '[ui-appearance]'))) &&
+        (inputs.newer_runtime ||
+        (github.run_attempt == 2 && matrix.suite != 'navigation' && matrix.suite != 'documents') ||
+        github.run_attempt == 3 || github.run_attempt == 4 ||
+        (github.run_attempt == 1 && (matrix.suite == 'navigation' || matrix.suite == 'documents' ||
+        contains(github.event.head_commit.message, '[ui-appearance]')))) &&
         'macos-26' || 'macos-15' }}
-    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || 60 }}
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 80 || matrix.suite == 'documents' && 70 || 60 }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
-      ITB_SAMPLE_CREATION: ${{ contains(github.event.head_commit.message, '[individual-files]') && 'individual' || 'folder' }}
+      # Publish each item at its final URL through NSFileCoordinator. Retain
+      # directory moves as a separate stress case on the same source bytes.
+      ITB_SAMPLE_CREATION: ${{ inputs.files_unzip && 'files-unzip' || inputs.publish_folder && 'folder' || 'individual' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Select Xcode and install XcodeGen
         run: |
-          if [[ -d /Applications/Xcode_26.3.app ]]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
-          fi
+          python3 -B scripts/ci_xcode.py iphonesimulator
           ./scripts/install-xcodegen.sh
       - name: Test navigation on iPhone Simulator
         # Includes cold boot, the Files picker and both document workspaces.
-        timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || 50 }}
+        timeout-minutes: ${{ contains(github.event.head_commit.message, '[intel-sim]') && 70 || matrix.suite == 'documents' && 60 || 50 }}
         run: ./scripts/navigation.sh "${{ matrix.suite }}"
+      - name: Inspect first selection and recovery separately
+        if: ${{ !cancelled() && matrix.suite == 'imports' }}
+        run: |
+          status=0
+          python3 -B scripts/test_check_note_handoff.py
+          python3 scripts/check-note-handoff.py dist/navigation.log 61 > "$RUNNER_TEMP/selection.txt" || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/selection.txt"
+          exit "$status"
       - name: Export simulator screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           if ! compgen -G 'build/navigation/Logs/Test/*.xcresult' >/dev/null; then exit 0; fi
           result=$(ls -dt build/navigation/Logs/Test/*.xcresult | head -1)
           xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
       - name: Upload simulator screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.suite == 'navigation' && 'simulator' || matrix.suite }}-screens
+          retention-days: 7
           path: |
             ${{ runner.temp }}/screens/*.png
             ${{ runner.temp }}/screens/*.jpg
@@ -77,7 +112,7 @@ jobs:
             ${{ runner.temp }}/screens/manifest.json
           if-no-files-found: warn
       - name: Upload navigation log
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.suite }}-log

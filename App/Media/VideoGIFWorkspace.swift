@@ -46,6 +46,14 @@ private final class GIFSession: ObservableObject {
         progress?.cancel()
     }
 
+    func clear() {
+        guard !busy else { return }
+        input = nil
+        result = nil
+        savedResultID = nil
+        issue = nil
+    }
+
     func load(existing: MediaFolder? = nil, _ copy: @escaping (URL) async throws -> [URL]) {
         // Publish only once the replacement has an actual decodable frame.
         // A failed iCloud transfer must not erase the previous selection.
@@ -137,7 +145,22 @@ struct VideoGIFWorkspace: View {
         .background(ToolboxBackdrop())
         .tint(.toolboxTint)
         .navigationBarTitleDisplayMode(.inline)
+        .loadedWorkspace(active: session.input != nil && download == nil, trashTitle: "清除当前视频",
+                         trashIdentifier: "gif-trash",
+                         back: { session.clear() },
+                         trash: { session.clear() })
         .toolbar {
+            if download != nil && session.input != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { session.clear() } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .disabled(session.busy)
+                    .accessibilityLabel("清除当前视频")
+                    .accessibilityIdentifier("gif-trash")
+                }
+            }
             if session.input != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("更换视频") {
@@ -157,7 +180,7 @@ struct VideoGIFWorkspace: View {
                 session.load { try await MediaSources.photos(results, job: .videoGIF, in: $0) }
             }.ignoresSafeArea()
         }
-        .sheet(item: $share) { result in MediaShare(files: [result.file.url]) }
+        .sheet(item: $share) { result in MediaShare(files: [result.file.url], folder: result.folder) }
         .onChange(of: session.result?.id) { adjusting = false }
         .onAppear {
             guard !loadedDownload, let download else { return }

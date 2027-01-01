@@ -3,32 +3,45 @@ import Foundation
 import UniformTypeIdentifiers
 #endif
 
+/// Only affects the document source in Notes. Selecting an item and
+/// confirming in Files gives the user visible feedback before transfer.
+enum NoteDocumentOpening: String, CaseIterable, Sendable {
+    case confirm, tap
+
+    static let preferenceKey = "noteDocumentOpening"
+    static let initial: Self = .confirm
+}
+
 /// Hosts can widen a system picker's allowed types. Keep the same rules for
 /// the in-app list, file picker, drop and paste, before invoking any decoder.
 enum ImportFormat: Sendable, Equatable {
     case pdf, documents, subtitles, audiovisual, images, movies, drive, whisperModel, cad, zemax, codeV
-    case localFiles, tableSources, zipArchive
+    case localFiles, tableSources, zipArchive, spreadsheetFiles
 
-    // Let Files prepare a temporary copy for a document. ImportItem also
-    // handles the scoped URLs returned by hosts that ignore the request.
-    var requestDocumentCopy: Bool {
+    // ImportItem can handle either a temporary copy or a scoped URL.
+    // A host may override the mode in either direction.
+    var supportsDocumentCopy: Bool {
         switch self {
-        case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive: return true
+        case .pdf, .documents, .subtitles, .cad, .zemax, .codeV, .drive, .spreadsheetFiles: return true
         case .audiovisual, .images, .movies, .whisperModel, .localFiles, .tableSources, .zipArchive: return false
         }
     }
 
-    // A single tap may leave Files visible with no delegate callback.
-    // Offer explicit confirmation in both transfer modes. Notes still accepts one file.
-    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool) -> Bool {
-        !folder && !singleTap && (multiple || self == .documents)
+    // The toggle changes the first provider-copy request only. If a single
+    // tap didn't deliver a URL, the explicit scoped retry always uses Open.
+    func showsOpenButton(folder: Bool, multiple: Bool, singleTap: Bool, copying: Bool,
+                         noteOpening: NoteDocumentOpening = .initial) -> Bool {
+        guard !folder, !singleTap else { return false }
+        if multiple || self == .pdf { return true }
+        return self == .documents && (noteOpening == .confirm || !copying)
     }
 
     var label: String {
         switch self {
         case .localFiles: return "文件"
-        case .zipArchive: return "ZIP"
+        case .zipArchive: return "压缩包"
         case .tableSources: return "PDF 或图片"
+        case .spreadsheetFiles: return "CSV / Excel"
         case .pdf: return "PDF"
         case .documents: return "文档"
         case .subtitles: return "字幕"
@@ -45,8 +58,9 @@ enum ImportFormat: Sendable, Equatable {
 
     private var extensions: [String] {
         switch self {
-        case .zipArchive: return ["zip"]
+        case .zipArchive: return ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "lz4"]
         case .pdf: return ["pdf"]
+        case .spreadsheetFiles: return ["csv", "tsv", "xlsx"]
         case .documents: return ["pdf", "docx", "txt", "md", "markdown", "csv", "tsv", "json"]
         case .subtitles: return ["srt", "vtt"]
         case .whisperModel: return ["bin"]
@@ -61,10 +75,25 @@ enum ImportFormat: Sendable, Equatable {
     var contentTypes: [UTType] {
         switch self {
         case .tableSources: return [.pdf, .image]
-        case .zipArchive: return [.zip]
+        case .zipArchive:
+            var seen = Set<String>()
+            var matches: [UTType] = []
+            for base in [UTType.archive, .zip, .gzip, .bz2] {
+                if seen.insert(base.identifier).inserted { matches.append(base) }
+            }
+            for ext in extensions {
+                var candidates = UTType.types(tag: ext, tagClass: .filenameExtension, conformingTo: nil)
+                if let preferred = UTType(filenameExtension: ext) { candidates.append(preferred) }
+                for type in candidates {
+                    guard ![UTType.item, .data, .content, .text, .directory, .folder].contains(type),
+                          seen.insert(type.identifier).inserted else { continue }
+                    matches.append(type)
+                }
+            }
+            return matches
         case .localFiles: return [.data]
         case .pdf: return [.pdf]
-        case .documents, .subtitles, .whisperModel, .cad, .zemax, .codeV:
+        case .documents, .subtitles, .whisperModel, .cad, .zemax, .codeV, .spreadsheetFiles:
             // More than one installed app can declare a type for a suffix.
             // Include those aliases and the dynamic type for unregistered files.
             var seen = Set<String>()
@@ -99,6 +128,10 @@ enum ImportFormat: Sendable, Equatable {
         let ext = url.pathExtension.lowercased()
         guard !ext.isEmpty else { return false }
         if !extensions.isEmpty { return extensions.contains(ext) }
+        // These standard photo and PDF suffixes do not need a registry
+        // round trip for every row. The decoder still checks the actual data.
+        if self == .tableSources && ext == "pdf" { return true }
+        if (self == .tableSources || self == .images) && ["png", "jpg", "jpeg"].contains(ext) { return true }
         #if canImport(UniformTypeIdentifiers)
         guard let type = UTType(filenameExtension: ext) else { return false }
         return contentTypes.contains { type.conforms(to: $0) }
@@ -111,6 +144,8 @@ enum ImportFormat: Sendable, Equatable {
         guard !url.hasDirectoryPath else { throw ImportFailure.directory }
         guard !accepts(url) else { return }
         switch self {
+        case .spreadsheetFiles:
+            throw ImportFailure.message("请选择 CSV、TSV 或 XLSX 文件。旧版 XLS 请先另存为 XLSX。")
         case .documents where url.pathExtension.lowercased() == "doc":
             throw ImportFailure.message("旧版 Word 文件请先在 Word 中另存为 DOCX。")
         case .documents:
@@ -122,7 +157,8 @@ enum ImportFormat: Sendable, Equatable {
         case .codeV:
             throw ImportFailure.message("请选择 .seq 文件。读取 .zmx 文件请切换到 Zemax。")
         case .drive:
-            throw DriveFileError.unsupported
+            guard url.isFileURL else { throw DriveFileError.unsupported }
+            try DriveFile.validateName(url.lastPathComponent)
         default:
             throw ImportFailure.message("这里只能导入\(label)文件。")
         }
@@ -135,15 +171,16 @@ enum ImportFormat: Sendable, Equatable {
         // A host may return a temporary copy even for an in-place request.
         // Recovery is about the returned name, independent of asCopy. Generic
         // file transfers must preserve a literal .tmp or .temp suffix.
-        let recover = requestDocumentCopy || self == .images || self == .tableSources || self == .zipArchive
+        let recover = supportsDocumentCopy || self == .images || self == .tableSources || self == .zipArchive
         if recover, self != .drive, !url.hasDirectoryPath {
             let temporary = ["tmp", "temp"].contains(url.pathExtension.lowercased())
             let candidate = temporary ? url.deletingPathExtension() : url
             if temporary, accepts(candidate) { return candidate }
-            if candidate.pathExtension.isEmpty, self == .pdf || self == .documents {
-                // OpenedImport checks the actual header before writing even
-                // one byte. PDFKit must still validate the complete document.
-                return candidate.appendingPathExtension("pdf")
+            if candidate.pathExtension.isEmpty {
+                // Defer content checks to the worker holding the selected
+                // handle. A missing suffix alone never identifies a note.
+                if self == .documents { return candidate }
+                if self == .pdf { return candidate.appendingPathExtension("pdf") }
             }
         }
         try validate(url)
@@ -154,6 +191,7 @@ enum ImportFormat: Sendable, Equatable {
     /// and media processing have their own page / duration limits.
     func megabyteLimit(for file: URL) -> Int? {
         switch self {
+        case .spreadsheetFiles: return file.pathExtension.lowercased() == "xlsx" ? 16 : 4
         case .subtitles: return 4
         case .whisperModel: return 182
         case .zemax, .codeV: return 8
@@ -161,37 +199,69 @@ enum ImportFormat: Sendable, Equatable {
         case .drive: return DriveRequest.fileLimit / 1_048_576
         case .documents:
             switch file.pathExtension.lowercased() {
-            case "pdf": return 128
+            // Until an anonymous selection is identified, cap it at the
+            // largest supported type. Recheck before copying a DOCX.
+            case "", "pdf": return 128
             case "docx": return 32
             default: return 4
             }
         default: return nil
         }
     }
+
+    func checkSize(_ bytes: Int64, for file: URL) throws {
+        if let limit = megabyteLimit(for: file), bytes > Int64(limit) * 1_048_576 {
+            throw ImportFailure.message("此类文件最多支持 \(limit) MB，请先拆分文件。")
+        }
+    }
 }
 
-/// Prefer a copy. If the provider never handed off a URL, allow the user
-/// to reopen explicitly and try scoped access instead. Never retry in secret.
+/// Start with a provider copy for eligible tools. This avoids asking Files
+/// for a persistent in-place URL first. Change modes only on explicit reopen
+/// after an unanswered request or an unreadable source, never retry in
+/// the background.
 struct PickerTransfer {
-    private var unanswered: ImportFormat?
+    /// Shared only by the files of one picker response. A worker can report
+    /// a lost read after the delegate returned. Keep no URL or grant here.
+    final class ReadStatus: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lost = false
+
+        var failed: Bool { lock.withLock { lost } }
+        func markFailed() { lock.withLock { lost = true } }
+    }
+
+    private var primary: ImportFormat?
+    private var read: ReadStatus?
+
+    /// An explicit retry depends on delivery, never on the display preference.
+    func needsAlternateRead(for format: ImportFormat) -> Bool {
+        primary == format && (read?.failed ?? true)
+    }
 
     mutating func begin(_ format: ImportFormat, folder: Bool) -> Bool {
-        guard !folder && format.requestDocumentCopy else {
-            unanswered = nil
+        // No response, or a URL that failed on the worker. Detach the old
+        // status before presenting so late failures cannot affect this pick.
+        let retry = needsAlternateRead(for: format)
+        read = nil
+        guard !folder && format.supportsDocumentCopy else {
+            primary = nil
             return false
         }
-        let retry = unanswered == format
-        unanswered = retry ? nil : format
+        primary = retry ? nil : format
         return !retry
     }
 
-    // Opening Notes and cancelling before choosing anything is routine. Don't
-    // silently change its next selection to a bookmark request after a cancel.
-    mutating func cancelled() {
-        if unanswered == .documents { unanswered = nil }
+    // Files reports the same cancellation when a user dismisses an empty
+    // picker or a stuck copy. On their next explicit selection, try the
+    // other transfer, including in Notes. Both paths create a private copy.
+    @discardableResult
+    mutating func finish(receivedURL: Bool) -> ReadStatus? {
+        guard receivedURL, primary != nil else { return nil }
+        let status = ReadStatus()
+        read = status
+        return status
     }
-
-    mutating func receivedFile() { unanswered = nil }
 }
 
 enum ImportFailure: LocalizedError {

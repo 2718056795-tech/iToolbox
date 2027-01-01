@@ -2,52 +2,39 @@ name: iToolbox document tests
 on:
   push:
     branches: [dev]
-    paths:
-      - App/Documents/**
-      - App/PDF/**
-      - Core/PDF*.swift
-      - Core/ExcelWorkbook.swift
-      - Core/WordDocument.swift
-      - Core/OfficeArchive.swift
-      - Core/Import*.swift
-      - Core/OpenedImport.swift
-      - Tests/DocumentIntakeRegressionTests.swift
-      - Core/ExtractedTable.swift
-      - DocumentTests/**
-      - UITests/DocumentWorkshopTests.swift
-      - UITests/TableExtractorTests.swift
-      - UITests/FilteredImportTests.swift
-      - document-tests.yml
-      - scripts/test-workshop.sh
-      - .github/workflows/documents.yml
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   documents:
-    if: github.ref == 'refs/heads/dev'
-    # An explicit test-only push can use the standard Intel pool if Arm is at capacity.
-    # A rerun of that push returns to Apple Silicon. Never change the IPA target.
-    runs-on: ${{ github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]') && 'macos-15-intel' || github.run_attempt == 2 && 'macos-15' || 'macos-26' }}
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
+    # Use the same simulator SDK across standard hosts. Reruns after a
+    # capacity cancellation can use the other Arm pool, then Intel.
+    runs-on: >-
+      ${{ ((github.run_attempt == 1 && contains(github.event.head_commit.message, '[intel-sim]')) ||
+         github.run_attempt == 3) && 'macos-15-intel' ||
+         (github.run_attempt == 2 || github.run_attempt == 5) && 'macos-26' || 'macos-15' }}
     # Allow time for the Intel simulator to boot and capture both appearances.
     timeout-minutes: 60
     concurrency:
       group: itoolbox-documents-${{ github.ref }}
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: |
-          if [[ "$(uname -m)" == x86_64 && -d /Applications/Xcode_26.3.app ]]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
-          fi
+      - name: Select simulator SDK and install XcodeGen
+        run: |
+          python3 -B scripts/ci_xcode.py iphonesimulator
           bash scripts/install-xcodegen.sh
       - run: bash scripts/test-workshop.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: workshop-results
+          if-no-files-found: warn
           path: |
             dist/workshop.log
             dist/screens
@@ -55,4 +42,48 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: workshop-xcresult
+          if-no-files-found: warn
           path: dist/Documents.xcresult
+
+  output-checks:
+    needs: documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: workshop-results
+          path: dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install offline readers for synthetic documents
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc fonts-noto-cjk fonts-liberation tesseract-ocr tesseract-ocr-eng
+          python3 -m venv "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks/bin/pip" install python-docx==1.2.0 Pillow==11.3.0 PyMuPDF==1.26.5 numpy==2.2.6 openpyxl==3.1.5
+          echo "$RUNNER_TEMP/checks/bin" >> "$GITHUB_PATH"
+      - name: Verify the printed Swift fixtures
+        run: |
+          command -v soffice
+          swiftc --version
+          bash scripts/check-word.sh
+      - name: Read back numeric cells, merged ranges and formula-safe CSV
+        if: always()
+        run: CHECK_WORKBOOK_CALC=1 bash scripts/check-workbook.sh
+      - name: Print simulator DOCX before and after editing
+        if: always()
+        run: python3 scripts/check-rendered-word.py dist/screens/proof dist/printed
+      - name: Inspect simulator exports using independent readers
+        if: always()
+        run: python3 scripts/verify-workshop-output.py dist/screens/proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: printed-word
+          path: dist/printed
+          if-no-files-found: warn

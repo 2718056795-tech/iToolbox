@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>iToolbox</string>
+	<string>Bench</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -29,7 +29,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>将你选择的音视频在本机转成带时间戳的笔记。仅使用设备端识别，不录音。</string>
 	<key>NSCameraUsageDescription</key>
-	<string>仅在你选择扫描时，用相机在本机拍摄并校正文稿或证件。</string>
+	<string>仅在你选择扫描时，用相机在本机识别二维码与条码，或拍摄并校正文稿、证件。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>仅在你选择存入相册时添加下载或转换的照片与视频。</string>
 	<key>UIApplicationSceneManifest</key>

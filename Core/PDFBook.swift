@@ -33,6 +33,18 @@ struct PDFBook: Sendable {
     private(set) var selected: Set<UUID> = []
     private var history: [(pages: [PDFLeaf], selected: Set<UUID>)] = []
 
+    /// A source can become unreachable only when a snapshot is popped or
+    /// evicted. Avoid walking all 20 snapshots on every selection gesture.
+    private(set) var retentionGeneration: UInt64 = 0
+
+    var retainedFiles: Set<URL> {
+        var files = Set(pages.map(\.file))
+        for state in history {
+            files.formUnion(state.pages.lazy.map(\.file))
+        }
+        return files
+    }
+
     var canUndo: Bool { !history.isEmpty }
     var selectedPages: [PDFLeaf] { pages.filter { selected.contains($0.id) } }
 
@@ -151,12 +163,16 @@ struct PDFBook: Sendable {
     }
 
     private mutating func remember() {
-        if history.count == 20 { history.removeFirst() }
+        if history.count == 20 {
+            history.removeFirst()
+            retentionGeneration &+= 1
+        }
         history.append((pages, selected))
     }
 
     mutating func undo() {
         guard let previous = history.popLast() else { return }
+        retentionGeneration &+= 1
         pages = previous.pages
         selected = previous.selected
     }

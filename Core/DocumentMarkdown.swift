@@ -1,5 +1,8 @@
 import CoreFoundation
 import Foundation
+#if os(Linux)
+import Glibc
+#endif
 #if canImport(PDFKit)
 import PDFKit
 #endif
@@ -32,9 +35,12 @@ enum DocumentMarkdown {
         case "txt", "md", "markdown", "json", "tsv", "csv": megabytes = 4
         default: throw Failure("请选择 PDF、DOCX、TXT、Markdown、JSON、CSV 或 TSV 文件。")
         }
-        guard url.isFileURL,
-              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              info.isRegularFile == true, let size = info.fileSize else { throw Failure("无法读取本地文件。") }
+        guard url.isFileURL else { throw Failure("无法读取本地文件。") }
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        guard let info = try? fresh.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize
+        else { throw Failure("无法读取本地文件。") }
         guard size <= megabytes * 1024 * 1024 else {
             throw Failure("此类文件最多支持 \(megabytes) MB，请先拆分文件。")
         }
@@ -75,7 +81,7 @@ enum DocumentMarkdown {
         return writer.text
     }
 
-    private static func decode(_ data: Data, allowWindowsChinese: Bool) throws -> String {
+    private static func decode(_ data: Data, allowWindowsChinese: Bool, tableLimit: Int? = nil) throws -> String {
         let encoding: String.Encoding
         let skip: Int
         if data.starts(with: [0xFF, 0xFE]) { encoding = .utf16LittleEndian; skip = 2 }
@@ -94,19 +100,19 @@ enum DocumentMarkdown {
                           ? "无法识别文本。请使用 UTF-8、带 BOM 的 UTF-16 或 GB18030／GBK 中文文本。"
                           : "请使用 UTF-8 或带 BOM 的 UTF-16 文本文件。")
         }
-        guard text.utf8.count <= outputLimit else { throw tooLarge }
+        guard text.utf8.count <= (tableLimit ?? outputLimit) else {
+            if tableLimit != nil { throw Failure("解码后的表格超过 8 MB，请先拆分。") }
+            throw tooLarge
+        }
         guard text.contains(where: { !$0.isWhitespace }) else { throw Failure("文件中没有可转换的文字。") }
         return text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
     private static func windowsChinese(_ data: Data) -> String? {
         // GB18030 includes GBK. Reject binary-looking input and any lossy or ambiguous mapping.
-        let code = CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
-        guard CFStringIsEncodingAvailable(code) else { return nil }
-        let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(code))
-        guard let text = String(data: data, encoding: encoding),
-              text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
-        for scalar in text.unicodeScalars {
+        guard let decoded = decodeWindowsChinese(data),
+              decoded.text.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return nil }
+        for scalar in decoded.text.unicodeScalars {
             if scalar == "\n" || scalar == "\r" || scalar == "\t" { continue }
             if scalar == "\u{FFFD}" { return nil }
             switch scalar.properties.generalCategory {
@@ -114,9 +120,51 @@ enum DocumentMarkdown {
             default: break
             }
         }
-        guard text.data(using: encoding, allowLossyConversion: false) == data else { return nil }
-        return text
+        guard decoded.roundtrip == data else { return nil }
+        return decoded.text
     }
+
+    private static func decodeWindowsChinese(_ data: Data) -> (text: String, roundtrip: Data)? {
+        let code = CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+        if CFStringIsEncodingAvailable(code) {
+            let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(code))
+            if let text = String(data: data, encoding: encoding),
+               let roundtrip = text.data(using: encoding, allowLossyConversion: false) {
+                return (text, roundtrip)
+            }
+        }
+        #if os(Linux)
+        // Swift Foundation on Linux reports GB18030 as available, then fails
+        // String decoding. iconv keeps the same lossless round-trip check.
+        guard let utf8 = iconvConvert(data, from: "GB18030", to: "UTF-8"),
+              let text = String(data: utf8, encoding: .utf8),
+              let roundtrip = iconvConvert(Data(text.utf8), from: "UTF-8", to: "GB18030")
+        else { return nil }
+        return (text, roundtrip)
+        #else
+        return nil
+        #endif
+    }
+
+    #if os(Linux)
+    private static func iconvConvert(_ data: Data, from: String, to: String) -> Data? {
+        guard let converter = iconv_open(to, from) else { return nil }
+        defer { iconv_close(converter) }
+        var input = Array(data)
+        var output = [UInt8](repeating: 0, count: max(16, data.count * 4 + 8))
+        var inLeft = input.count
+        var outLeft = output.count
+        let status: Int = input.withUnsafeMutableBytes { inBuf in
+            output.withUnsafeMutableBytes { outBuf in
+                var inPtr = inBuf.baseAddress?.assumingMemoryBound(to: CChar.self)
+                var outPtr = outBuf.baseAddress?.assumingMemoryBound(to: CChar.self)
+                return iconv(converter, &inPtr, &inLeft, &outPtr, &outLeft)
+            }
+        }
+        guard status != -1, inLeft == 0 else { return nil }
+        return Data(output.prefix(output.count - outLeft))
+    }
+    #endif
 
     private static func pdf(_ url: URL, into writer: inout Writer, progress: Progress?) throws {
         #if canImport(PDFKit)
@@ -125,7 +173,7 @@ enum DocumentMarkdown {
         try PDFProcessor.forEachTextPage(url, progress: progress) { index, page in
             guard page.numberOfCharacters <= outputLimit else { throw tooLarge }
             try writer.append("## 第 \(index + 1) 页\n\n")
-            switch try PDFPageText.read(page) {
+            switch try PDFPageText.read(page, pageNumber: index + 1) {
             case let .text(text, recognized):
                 if recognized { try writer.append("> \(PDFPageText.notice)\n\n") }
                 try writer.append(escape(text.trimmingCharacters(in: .whitespacesAndNewlines)))
@@ -166,7 +214,7 @@ enum DocumentMarkdown {
     }
 
     struct Table {
-        private var rows = [[String]]()
+        private(set) var rows = [[String]]()
         private var width = 0
 
         mutating func add(_ row: [String]) throws {
@@ -191,8 +239,15 @@ enum DocumentMarkdown {
         }
     }
 
+    /// Share strict decoding and quoting with Notes. For round-trip table
+    /// imports keep empty physical records, including sparse leading rows.
+    static func delimitedRows(_ data: Data, tab: Bool) throws -> [[String]] {
+        let text = try decode(data, allowWindowsChinese: true, tableLimit: 8 * 1024 * 1024)
+        return try parse(text, delimiter: tab ? 9 : 44, preserveBlankRows: true).rows
+    }
+
     /// Byte-wise parsing keeps delimiters, doubled quotes and quoted newlines unambiguous in UTF-8.
-    private static func parse(_ text: String, delimiter: UInt8) throws -> Table {
+    private static func parse(_ text: String, delimiter: UInt8, preserveBlankRows: Bool = false) throws -> Table {
         enum Field { case start, plain, quoted, closed }
         var table = Table()
         var row = [String]()
@@ -218,7 +273,11 @@ enum DocumentMarkdown {
             } else if byte == delimiter {
                 try finishField()
             } else if byte == 10 {
-                try finishRow()
+                if preserveBlankRows && row.isEmpty && state == .start {
+                    try table.add([""])
+                } else {
+                    try finishRow()
+                }
             } else if byte == 34 {
                 guard state == .start || state == .closed else { throw malformed }
                 if state == .closed { bytes.append(byte) }

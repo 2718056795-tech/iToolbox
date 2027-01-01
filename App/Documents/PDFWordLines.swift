@@ -14,12 +14,15 @@ enum PDFWordLines {
         guard !text.isEmpty else { return [] }
         guard let layout = Layout(page, points: points) else { return nil }
         let styled = page.attributedString
-        if let styled {
-            guard styled.length == count, styled.string.utf16.elementsEqual(text.utf16) else { return nil }
+        // PDFKit can return style runs that do not line up with the page
+        // string. Keep the readable characters and drop only the mismatched styles.
+        let styles = styled.flatMap { value -> NSAttributedString? in
+            value.length == count && value.string.utf16.elementsEqual(text.utf16) ? value : nil
         }
         try Task.checkCancellation()
 
         var lines = [WordLine]()
+        var unmapped = [CGRect]()
         var run = ""
         var spaces = ""
         var bounds = CGRect.null
@@ -27,6 +30,14 @@ enum PDFWordLines {
         var style = Style()
         var effective = NSRange(location: 0, length: 0)
         var offset = 0
+        var glyphOffset = 0
+        let indexing = WordGlyphBox.indexing(text, rotated: layout.rotation % 180 != 0, fontSize: { index in
+            guard let styles, index >= 0, index < styles.length else { return nil }
+            return Style(styles.attributes(at: index, effectiveRange: nil)).size
+        }) {
+            page.characterBounds(at: $0)
+        }
+        guard indexing != .ambiguous else { return nil }
         var repeated = 0
         var stacked = 0
 
@@ -34,7 +45,7 @@ enum PDFWordLines {
             if !run.isEmpty {
                 lines.append(WordLine(text: run, rect: bounds,
                                       fontSize: style.size ?? bounds.height * 0.85,
-                                      bold: style.bold, color: style.color))
+                                      bold: style.bold, italic: style.italic, color: style.color))
             }
             run = ""
             spaces = ""
@@ -48,7 +59,10 @@ enum PDFWordLines {
         for character in text {
             try Task.checkCancellation()
             let length = character.utf16.count
-            defer { offset += length }
+            defer {
+                offset += length
+                if indexing == .indexed || !character.isNewline { glyphOffset += length }
+            }
             if character.isWhitespace {
                 stacked = 0
                 if character.isNewline || character == "\t" || spaces.count >= 2 {
@@ -58,13 +72,65 @@ enum PDFWordLines {
                 }
                 continue
             }
-            guard length <= 64, character.unicodeScalars.allSatisfy(readable),
-                  let box = layout.bounds(page, range: offset..<(offset + length)) else { return nil }
+            guard length <= 64 else { return nil }
+            guard character.unicodeScalars.allSatisfy(readable) else {
+                // Keep the printed glyph and its number together. If we
+                // cannot locate the glyph, do not guess at a safe amount.
+                guard unmapped.count < 256, let box = layout.bounds(
+                    page, range: glyphOffset..<(glyphOffset + length)
+                ) else { return nil }
+                unmapped.append(box)
+                finish()
+                continue
+            }
+            if let styles, offset >= NSMaxRange(effective) {
+                let next = Style(styles.attributes(at: offset, effectiveRange: &effective))
+                if next != style {
+                    // A decimal point can pick up a slightly different font
+                    // run. Keep it inside the amount instead of opening a new line.
+                    if !run.isEmpty, WordAmount.continues(run, character) {
+                        // Keep the digits' style. The point is the same amount.
+                    } else {
+                        run += spaces
+                        finish()
+                        style = next
+                    }
+                }
+            }
+            let fontSize = style.size ?? 12
+            let measured = layout.bounds(page, range: glyphOffset..<(glyphOffset + length))
+            // Never "repair" an off-crop character by appending it to the
+            // visible word. A cropped PDF can still contain the complete run.
+            if measured == nil && layout.cropped { return nil }
+            let box: CGRect
+            let onBaseline = previous.isNull || measured.map {
+                abs($0.midY - previous.midY) <= max(previous.height, fontSize) * 0.6
+            } ?? false
+            // A space already marks a column break. Inside a word, a box that
+            // jumps across the page is a bad glyph, as A001's last digit was.
+            let beside = previous.isNull || !spaces.isEmpty || measured.map {
+                let gap = max($0.minX - previous.maxX, previous.minX - $0.maxX)
+                return gap <= fontSize * 2
+            } ?? false
+            if let measured, WordGlyphBox.usable(measured, fontSize: fontSize), onBaseline, beside {
+                box = measured
+            } else if !previous.isNull, spaces.isEmpty, measured == nil || onBaseline {
+                // PDFKit can return an empty box for a trailing digit, or a
+                // box as wide as the rest of the line. Never move a measured
+                // glyph from another baseline or bridge a column separator.
+                box = WordGlyphBox.following(previous, fontSize: fontSize)
+            } else {
+                return nil
+            }
 
             if !previous.isNull {
                 // Measure between ink boxes, never the PDF's synthetic spaces.
                 // A space inserted by PDFKit can span an entire table gutter.
-                let height = min(previous.height, box.height)
+                let glyphHeight = min(previous.height, box.height)
+                // The dot in 17.25 is short and sits on the baseline. Comparing
+                // its midpoint with the digit midpoint against the dot's own
+                // height splits the amount into separate runs.
+                let height = WordAmount.continues(run, character) ? max(glyphHeight, fontSize * 0.8) : glyphHeight
                 let gap = max(box.minX - previous.maxX, previous.minX - box.maxX)
                 let newRow = abs(box.midY - bounds.midY) > height * 0.5
                 // Ligatures can share a box. A whole word at one point, or
@@ -78,14 +144,6 @@ enum PDFWordLines {
                     finish()
                 }
             }
-            if let styled, offset >= NSMaxRange(effective) {
-                let next = Style(styled.attributes(at: offset, effectiveRange: &effective))
-                if next != style {
-                    run += spaces
-                    finish()
-                    style = next
-                }
-            }
             guard lines.count < 1_024 else { return nil }
             run += spaces
             spaces = ""
@@ -95,19 +153,28 @@ enum PDFWordLines {
         }
         finish()
         try Task.checkCancellation()
-        return ordered(lines)
+        guard let rows = ordered(lines) else { return nil }
+        return try WordAmount.protectingNumbers(rows, near: unmapped)
     }
 
     private struct Style: Equatable {
         let size: CGFloat?
         let bold: Bool
+        let italic: Bool
         let color: UInt32
 
         init(_ attributes: [NSAttributedString.Key: Any] = [:]) {
             let font = attributes[.font] as? UIFont
             let points = font?.pointSize ?? 0
             size = points > 0 && points < 30_000 ? points : nil
-            bold = font?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            let name = font?.fontName ?? ""
+            // Subset fonts often drop the symbolic trait and keep the style
+            // only in the PostScript name, including the blue header labels.
+            bold = traits.contains(.traitBold) || name.localizedCaseInsensitiveContains("Bold")
+            italic = traits.contains(.traitItalic)
+                || name.localizedCaseInsensitiveContains("Italic")
+                || name.localizedCaseInsensitiveContains("Oblique")
             color = rgb(attributes[.foregroundColor] as? UIColor)
         }
     }
@@ -121,7 +188,12 @@ enum PDFWordLines {
 
     private static func rgb(_ color: UIColor?) -> UInt32 {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+        guard let color else { return 0 }
+        if !color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            var white: CGFloat = 0
+            guard color.getWhite(&white, alpha: &a) else { return 0 }
+            r = white; g = white; b = white
+        }
         func byte(_ value: CGFloat) -> UInt32 {
             guard value.isFinite else { return 0 }
             return UInt32((min(1, max(0, value)) * 255).rounded())
@@ -138,9 +210,7 @@ enum PDFWordLines {
             let anchor = result[first]
             var end = first + 1
             while end < result.count {
-                let next = result[end]
-                let tolerance = min(anchor.rect.height, next.rect.height, anchor.fontSize, next.fontSize) * 0.55
-                guard next.rect.midY - anchor.rect.midY <= tolerance else { break }
+                guard anchor.sharesBand(with: result[end]) else { break }
                 end += 1
             }
             result[first..<end].sort { $0.rect.minX < $1.rect.minX }
@@ -156,6 +226,7 @@ enum PDFWordLines {
     private struct Layout {
         let crop: CGRect
         let rotation: Int
+        let cropped: Bool
 
         init?(_ page: PDFPage, points: CGSize) {
             let angle = (page.rotation % 360 + 360) % 360
@@ -165,10 +236,11 @@ enum PDFWordLines {
                                                      cropBox: ref.getBoxRect(.cropBox),
                                                      sourceRotation: angle, rotation: 0) else { return nil }
             crop = layout.crop
+            cropped = layout.crop != ref.getBoxRect(.mediaBox)
             rotation = angle
             let size = angle % 180 == 0 ? crop.size : CGSize(width: crop.height, height: crop.width)
             guard min(points.width, points.height) > 0, max(points.width, points.height) < 30_000,
-                  abs(points.width - size.width) < 0.0001, abs(points.height - size.height) < 0.0001
+                  abs(points.width - size.width) < 1, abs(points.height - size.height) < 1
             else { return nil }
         }
 
@@ -183,7 +255,8 @@ enum PDFWordLines {
                 rect = rect.union(box)
             }
             // Avoid exposing cropped text or silently losing a visible letter.
-            guard !rect.isNull, crop.insetBy(dx: -1, dy: -1).contains(rect) else { return nil }
+            let allowed = cropped ? crop : crop.insetBy(dx: -1, dy: -1)
+            guard !rect.isNull, allowed.contains(rect) else { return nil }
             let box = rect.intersection(crop)
             guard !box.isEmpty else { return nil }
             // PDF page space is bottom-left, unrotated. Rotate clockwise

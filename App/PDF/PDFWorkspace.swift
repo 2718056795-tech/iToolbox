@@ -2,6 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PDFWorkspace: View {
+    private let pagesOnly: Bool
+
+    init(pagesOnly: Bool = false) {
+        self.pagesOnly = pagesOnly
+    }
+
     @StateObject private var session = PDFSession()
     @State private var importing: ImportRoute?
     @State private var confirmingReset = false
@@ -10,6 +16,10 @@ struct PDFWorkspace: View {
     @State private var preview: PDFLeaf?
     @State private var extractingTable = false
     @State private var dropTarget: UUID?
+    @State private var appendBelowViewport = false
+    @State private var appendStart: Int?
+    @State private var toolQuery = ""
+    @ScaledMetric(relativeTo: .body) private var rowIconEdge: CGFloat = 29
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -19,6 +29,23 @@ struct PDFWorkspace: View {
     private var selected: Bool { !book.selected.isEmpty }
     private var pageToPreview: PDFLeaf? { book.selected.count == 1 ? book.selectedPages.first : nil }
     private var inlineNotice: Bool { typeSize.isAccessibilitySize || verticalSizeClass == .compact }
+    private var dividerInset: CGFloat { min(40, rowIconEdge) + 12 }
+
+    private var visibleGroups: [Tool.FileRow] {
+        let key = ToolSearchQuery.key(toolQuery)
+        guard !key.isEmpty else { return Tool.pdfGroups }
+        return Tool.pdfGroups.compactMap { section in
+            if section.title.localizedCaseInsensitiveContains(key) { return section }
+            let matched = section.tools.filter { $0.matches(key) }
+            return matched.isEmpty ? nil : Tool.FileRow(section.title, tools: matched)
+        }
+    }
+
+    private func receive(_ items: [ImportItem]) {
+        guard !session.busy else { return }
+        appendStart = empty || items.isEmpty ? nil : book.pages.count
+        session.add(items)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -26,14 +53,26 @@ struct PDFWorkspace: View {
                 VStack(spacing: 16) {
                     if inlineNotice { ImportNotice(message: $session.importIssue) }
                     if empty {
-                        group("整理页面") { welcome }
-                        documentActions
+                        if pagesOnly {
+                            welcome
+                        } else if visibleGroups.isEmpty {
+                            ContentUnavailableView.search(text: toolQuery)
+                        } else {
+                            ForEach(visibleGroups) { section in
+                                group(section.title) { actions(in: section) }
+                            }
+                        }
                     } else {
                         pageControls
                         pages
                         if book.pages.count < PDFBook.limit {
-                            ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                            ImportAlternatives(format: .pdf, route: $importing, receive: receive)
                                 .padding(.horizontal, 4)
+                                .id("pdf-append-controls")
+                                .onGeometryChange(for: Bool.self) { geometry in
+                                    guard let viewport = geometry.bounds(of: .scrollView) else { return false }
+                                    return viewport.maxY < geometry.size.height - 1
+                                } action: { appendBelowViewport = $0 }
                         }
                     }
                     Label("文件仅在本机处理。导出会创建副本，原文件保持不变。", systemImage: "lock")
@@ -45,10 +84,33 @@ struct PDFWorkspace: View {
                 .id("pdf-workspace-start")
                 .disabled(session.busy)
             }
+            .scrollBounceBehavior(.always, axes: .vertical)
             .onChange(of: empty) { proxy.scrollTo("pdf-workspace-start", anchor: .top) }
+            .onChange(of: session.busy) { _, busy in
+                guard !busy, let index = appendStart else { return }
+                appendStart = nil
+                // Keep selection and undo intact. Show the first appended page
+                // unless an inline warning needs to stay in view.
+                if book.pages.indices.contains(index), !inlineNotice || session.importIssue == nil {
+                    proxy.scrollTo(book.pages[index].id, anchor: .center)
+                }
+            }
             .onChange(of: session.importIssue) {
                 if inlineNotice && session.importIssue != nil {
                     proxy.scrollTo("pdf-workspace-start", anchor: .top)
+                }
+            }
+            .toolbar {
+                if !empty && book.pages.count < PDFBook.limit && appendBelowViewport {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            proxy.scrollTo("pdf-append-controls", anchor: .bottom)
+                        } label: {
+                            Label(tr("前往页尾添加 PDF", "Go to the end to add a PDF"), systemImage: "arrow.down.to.line")
+                        }
+                        .accessibilityIdentifier("pdf-jump-to-add")
+                        .disabled(session.busy)
+                    }
                 }
             }
         }
@@ -61,9 +123,17 @@ struct PDFWorkspace: View {
         }
         .toolboxBottomBar(visible: session.busy || !empty) { actionBar }
         .background(ToolboxBackdrop())
-        .navigationTitle("PDF 工具")
+        .navigationTitle(pagesOnly ? Tool.pdfPages.info.name : Tool.pdf.info.name)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(PDFToolSearch(enabled: !pagesOnly, query: $toolQuery))
         .tint(Color.toolboxTint)
+        .loadedWorkspace(active: !empty, trashTitle: selected ? "删除所选页面" : "清空工作区",
+                         trashIdentifier: "pdf-trash",
+                         back: { confirmingReset = true },
+                         trash: {
+                             if selected { session.edit { $0.remove() } }
+                             else { confirmingReset = true }
+                         })
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if session.book.canUndo || !empty {
@@ -73,26 +143,22 @@ struct PDFWorkspace: View {
                     .disabled(!book.canUndo || session.busy)
                     .accessibilityIdentifier("pdf-undo")
                     Menu {
-                        Button { importing = .files } label: { Label("添加 PDF", systemImage: "doc.badge.plus") }
-                            .disabled(book.pages.count >= PDFBook.limit)
-                        Button { importing = .folder } label: { Label("按文件夹筛选", systemImage: "folder") }
-                            .disabled(book.pages.count >= PDFBook.limit)
+                        Button { session.edit { $0.undo() } } label: {
+                            Label("撤销", systemImage: "arrow.uturn.backward")
+                        }
+                        .disabled(!book.canUndo || session.busy)
+                        .accessibilityIdentifier("pdf-undo")
                         Button { session.edit { $0.reverse() } } label: {
                             Label("全部倒序", systemImage: "arrow.up.arrow.down")
                         }.disabled(book.pages.count < 2)
-                        Divider()
-                        Button(role: .destructive) { confirmingReset = true } label: {
-                            Label("清空工作区", systemImage: "trash")
-                        }
                     } label: { Label("更多", systemImage: "ellipsis.circle") }
                     .disabled(session.busy)
                 }
             }
         }
         .modifier(DocumentImport(route: $importing, format: .pdf, multiple: true,
-                                 issue: $session.importIssue, receive: session.add))
-        .confirmationDialog("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset,
-                            titleVisibility: .visible) {
+                                 issue: $session.importIssue, receive: receive))
+        .alert("清空所有页面和撤销记录？原始文件会保留。", isPresented: $confirmingReset) {
             Button("清空工作区", role: .destructive) { session.reset() }
             Button("取消", role: .cancel) {}
         }
@@ -111,7 +177,18 @@ struct PDFWorkspace: View {
         }
         .sheet(item: $session.output) { PDFOutputView(export: $0) }
         .sheet(item: $session.action) { request in
-            Composer(launch: request).environment(DocumentLibrary())
+            PDFContinuation(request: request)
+        }
+        .sheet(item: $session.toolLaunch) { launch in
+            NavigationStack {
+                launch.destination
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(tr("关闭", "Close")) { session.toolLaunch = nil }
+                                .accessibilityIdentifier("pdf-tool-close")
+                        }
+                    }
+            }
         }
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
@@ -124,7 +201,10 @@ struct PDFWorkspace: View {
 
     private var welcome: some View {
         Panel {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
+                if !pagesOnly {
+                    Text(Tool.pdfPages.info.name).font(.headline)
+                }
                 Button { importing = .files } label: {
                     Label("选择 PDF", systemImage: "doc.badge.plus")
                         .font(.body.weight(.semibold))
@@ -133,98 +213,65 @@ struct PDFWorkspace: View {
                 .toolboxProminent().buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .accessibilityIdentifier("pdf-import")
-                ImportAlternatives(format: .pdf, route: $importing, receive: session.add)
+                ImportAlternatives(format: .pdf, route: $importing, receive: receive)
                 Divider()
-                Text("合并、排序、旋转、删除或提取页面。最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件。")
+                Text("可排序、旋转、删除或提取页面。最多 \(PDFBook.limit) 页，仅支持可编辑的未加密文件。")
                     .font(.footnote).foregroundStyle(Color.toolboxDetail)
                     .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
         }
     }
 
-    @ViewBuilder private var documentActions: some View {
-        group("格式转换") {
-            rows {
-                NavigationLink { MediaJob.fromPDF.destination } label: {
-                    actionLabel(MediaJob.fromPDF.rawValue, symbol: "photo", detail: "PNG、JPG、长图")
-                }.accessibilityIdentifier("pdf-fromPDF")
-                rule
-                action(.word, detail: "DOCX")
-                rule
-                NavigationLink { MediaJob.toPDF.destination } label: {
-                    actionLabel(MediaJob.toPDF.rawValue, symbol: "photo.stack", detail: "排序、纸张、大小")
-                }.accessibilityIdentifier("pdf-toPDF")
-                rule
-                action(.extractText, detail: "TXT")
-                rule
-                NavigationLink { TableExtractorView() } label: {
-                    actionLabel("提取表格", symbol: "tablecells", detail: "Excel、CSV、Word")
-                }.accessibilityIdentifier("pdf-table-source")
-                rule
-                action(.searchable, detail: "扫描件识字")
+    @ViewBuilder private func actions(in section: Tool.FileRow) -> some View {
+        // The organizer already has the import controls here. Search opens that same panel directly.
+        if section.tools.contains(.pdfPages) { welcome }
+        let links = section.tools.filter { $0 != .pdfPages }
+        if !links.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(links, id: \.self) { tool in
+                    if tool != links.first {
+                        Divider().padding(.leading, dividerInset)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    ToolLink(tool: tool, launch: $session.action, rowStyle: true) {
+                        actionLabel(tool)
+                    }
+                    .accessibilityIdentifier(tool.pdfIdentifier)
+                }
             }
-        }
-        group("页面与压缩") {
-            rows {
-                action(.compress)
-                rule
-                action(.split)
-                rule
-                action(.crop)
-            }
-        }
-        group("水印与签名") {
-            rows {
-                action(.watermark)
-                rule
-                action(.sign)
-                rule
-                action(.ink, detail: "从图片提取")
-            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .panelSurface()
         }
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.toolboxDetail)
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.toolboxDetail)
                 .padding(.leading, 16).accessibilityAddTraits(.isHeader)
             content()
         }
     }
 
-    private func rows<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0, content: content)
-            .buttonStyle(PanelButtonStyle())
-            .padding(.horizontal, 16).padding(.vertical, 4)
-            .panelSurface()
-    }
-
-    private var rule: some View { Divider().padding(.leading, 40) }
-
-    private func action(_ tool: DocumentTool, detail: String = "") -> some View {
-        Button { session.action = DocumentLaunch(tool: tool) } label: {
-            actionLabel(tool.name, symbol: tool.symbol, detail: detail)
-        }.accessibilityIdentifier("pdf-action-" + tool.rawValue)
-    }
-
-    private func actionLabel(_ title: String, symbol: String, detail: String = "") -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 28).foregroundStyle(Color.toolboxTint)
-                .accessibilityHidden(true)
+    private func actionLabel(_ tool: Tool) -> some View {
+        let info = tool.info
+        return HStack(spacing: 12) {
+            ToolIcon(tool: tool)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    Text(title).fixedSize()
+                    Text(info.name).font(.body.weight(.medium)).fixedSize()
                     Spacer(minLength: 0)
-                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.toolboxDetail).fixedSize() }
+                    Text(info.detail).font(.subheadline).foregroundStyle(Color.toolboxDetail).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.toolboxDetail) }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                    Text(info.name).font(.body.weight(.medium))
+                    Text(info.detail).font(.subheadline).foregroundStyle(Color.toolboxDetail)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .multilineTextAlignment(.leading).foregroundStyle(.primary)
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }.frame(minHeight: 50).padding(.vertical, 2).contentShape(Rectangle())
     }
@@ -275,6 +322,9 @@ struct PDFWorkspace: View {
                     .background(Color.toolboxWell, in: RoundedRectangle(cornerRadius: 16))
                 }
                 .accessibilityIdentifier("pdf-add")
+                .accessibilityHint(selected
+                    ? tr("追加到末尾，保留当前选页。", "Append at the end and keep the current selection.")
+                    : tr("追加到末尾", "Append at the end"))
             }
         }
     }
@@ -351,8 +401,9 @@ struct PDFWorkspace: View {
                     .toolboxProminent().buttonBorderShape(.capsule)
                     .accessibilityIdentifier("pdf-export")
                     Menu {
-                        Section("按当前顺序导出 \(count) 页") {
+                        Section("页面与压缩 · 按当前顺序导出 \(count) 页") {
                             Button { session.export(.split) } label: { Label("逐页拆分", systemImage: "scissors") }
+                            Button(DocumentTool.crop.name, systemImage: DocumentTool.crop.symbol) { session.prepare(.crop) }
                             Menu {
                                 Button("自动优化") { session.export(.compressed) }
                                 Button("指定大小压缩") { session.prepare(.compress) }
@@ -361,17 +412,25 @@ struct PDFWorkspace: View {
                             }
                         }
                         Section("格式转换") {
-                            Button { session.export(.images) } label: {
-                                Label(PDFOutput.images.rawValue, systemImage: "photo.stack")
+                            Button { session.prepare(.png) } label: {
+                                Label(tr("PDF 转图片", "PDF to Images"), systemImage: "photo.stack")
                             }
                             .accessibilityIdentifier("pdf-export-images")
+                            Button { session.prepare(.word) } label: { Label("PDF 转 Word", systemImage: "doc.text") }
+                                .accessibilityIdentifier("pdf-export-word")
+                            Button(DocumentTool.slides.name, systemImage: DocumentTool.slides.symbol) {
+                                session.prepare(.slides)
+                            }.accessibilityIdentifier("pdf-export-slides")
+                            Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
+                        }
+                        Section("识别与表格") {
                             Button { session.export(.searchable) } label: {
                                 Label(PDFOutput.searchable.rawValue, systemImage: "doc.text.magnifyingglass")
                             }
                             .accessibilityIdentifier("pdf-export-searchable")
-                            Button { session.prepare(.word) } label: { Label("PDF 转 Word", systemImage: "doc.text") }
-                                .accessibilityIdentifier("pdf-export-word")
-                            Button { session.export(.text) } label: { Label("提取文字", systemImage: "text.alignleft") }
+                            Button(DocumentTool.barcodes.name, systemImage: DocumentTool.barcodes.symbol) {
+                                session.prepare(.barcodes)
+                            }.accessibilityIdentifier("pdf-read-codes")
                             Button {
                                 if count > TableReader.limit {
                                     session.failure = "一次最多提取 \(TableReader.limit) 页。请先勾选需要的页面，或点「按页码」选择范围。"
@@ -381,10 +440,36 @@ struct PDFWorkspace: View {
                             } label: { Label("提取表格", systemImage: "tablecells") }
                                 .accessibilityIdentifier("pdf-table")
                         }
-                        Section("裁剪、水印与签名") {
-                            ForEach([DocumentTool.crop, .watermark, .sign]) { tool in
+                        Menu {
+                            ForEach(DocumentTool.pageLayoutTools) { tool in
+                                Button(tool.name, systemImage: tool.symbol) { session.prepare(tool) }
+                                    .accessibilityIdentifier("pdf-layout-" + tool.rawValue)
+                            }
+                        } label: { Label("排版与打印", systemImage: "printer") }
+                        Section("标注与签署") {
+                            Button(tr("PDF 专业页码", "PDF page numbers"), systemImage: Tool.pdfNumber.info.symbol) {
+                                session.prepare(.number)
+                            }.accessibilityIdentifier("pdf-export-number")
+                            Button(tr("PDF 矢量印章", "PDF stamp"), systemImage: Tool.pdfStamp.info.symbol) {
+                                session.prepare(.stamp)
+                            }.accessibilityIdentifier("pdf-export-stamp")
+                            ForEach([DocumentTool.watermark, .sign]) { tool in
                                 Button(tool.name, systemImage: tool.symbol) { session.prepare(tool) }
                             }
+                        }
+                        Section("核对与隐私") {
+                            Button(tr("差异对比 · 用作原版", "Compare · Use as Original"), systemImage: Tool.pdfDiff.info.symbol) {
+                                session.prepare(.diff)
+                            }.accessibilityIdentifier("pdf-export-diff")
+                            Button(session.canInspectOriginal
+                                   ? tr("隐私体检 · 完整原件", "Privacy Check · Full Original")
+                                   : tr("隐私体检需要单份未调整的完整原件", "Privacy Check Requires One Unedited Original"),
+                                   systemImage: Tool.pdfPrivacy.info.symbol) {
+                                session.prepare(.privacy)
+                            }
+                            .disabled(!session.canInspectOriginal)
+                            .accessibilityIdentifier("pdf-export-privacy")
+                            Button(DocumentTool.redact.name, systemImage: DocumentTool.redact.symbol) { session.prepare(.redact) }
                         }
                     } label: {
                         if typeSize.isAccessibilitySize {
@@ -416,6 +501,21 @@ struct PDFWorkspace: View {
     }
 }
 
+private extension Tool {
+    var pdfIdentifier: String {
+        switch self {
+        case .pdfImages: return "pdf-fromPDF"
+        case .imagesPDF: return "pdf-toPDF"
+        case .pdfDiff: return "pdf-diff"
+        case .pdfPrivacy: return "pdf-privacy"
+        case .pdfNumber: return "pdf-number"
+        case .pdfStamp: return "pdf-stamp"
+        case .table: return "pdf-table-source"
+        default: return "pdf-action-" + (info.editor?.rawValue ?? rawValue)
+        }
+    }
+}
+
 private struct PDFOutputView: View {
     let export: PDFExport
     @Environment(\.dismiss) private var dismiss
@@ -428,7 +528,7 @@ private struct PDFOutputView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(Color.toolboxSuccess)
                     Text("已生成 \(export.files.count) 个文件").font(.title3.bold())
                     Text(export.files.count == 1 ? export.files[0].url.lastPathComponent
                          : (export.mode == .images ? "每页一张 PNG 图片" : "每页一个 PDF"))
@@ -446,12 +546,21 @@ private struct PDFOutputView: View {
                     }
                     .toolboxProminent().controlSize(.large)
                     .buttonBorderShape(.capsule).accessibilityIdentifier("pdf-share")
+                    if export.files.count == 1, let file = export.files.first, file.url.isPDF {
+                        PrintAction(url: file.url)
+                    }
                     if !export.files.isEmpty && export.files.allSatisfy({ $0.url.isPDF }) {
                         Menu {
-                            ForEach([DocumentTool.compress,.crop,.watermark,.sign,.long,.jpg,.store]) { tool in
-                                Button(tool.name, systemImage:tool.symbol) {
-                                    request = DocumentLaunch(tool:tool,files:export.files.map(\.url))
+                            Button(tr("PDF 转图片", "PDF to Images"), systemImage: "photo.stack") {
+                                request = DocumentLaunch(tool: .png, files: export.files.map(\.url),
+                                                         sourceFolder: export.folder)
+                            }
+                            ForEach(ComposerPDFResult.workspaceTools(single: export.files.count == 1)) { tool in
+                                Button(tool.name, systemImage: tool.symbol) {
+                                    request = DocumentLaunch(tool: tool, files: export.files.map(\.url),
+                                                             sourceFolder: export.folder)
                                 }
+                                .accessibilityIdentifier("pdf-next-" + tool.rawValue)
                             }
                         } label: { Label("继续处理或保存在本机", systemImage:"wand.and.stars") }
                     }
@@ -475,7 +584,37 @@ private struct PDFOutputView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.accessibilityIdentifier("pdf-output-close") } }
         }
         .presentationDetents([.medium, .large])
-        .sheet(item:$request) { launch in Composer(launch:launch).environment(DocumentLibrary()) }
-        .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url)) }
+        .sheet(item: $request) { PDFContinuation(request: $0) }
+        .sheet(isPresented: $share) { MediaShare(files: export.files.map(\.url), folder: export.folder) }
+    }
+}
+
+/// Share the same format selector, previews and save actions as the
+/// standalone PDF-to-images tool, retaining the exact page snapshot.
+private struct PDFContinuation: View {
+    let request: DocumentLaunch
+
+    var body: some View {
+        if [.png, .jpg, .long].contains(request.tool) {
+            NavigationStack {
+                MediaWorkbench(pdfSelection: request)
+                    .navigationTitle(tr("PDF 转图片", "PDF to Images"))
+            }
+        } else {
+            Composer(launch: request).environment(DocumentLibrary())
+        }
+    }
+}
+
+private struct PDFToolSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $query, prompt: tr("搜索 PDF 工具", "Search PDF tools"))
+        } else {
+            content
+        }
     }
 }

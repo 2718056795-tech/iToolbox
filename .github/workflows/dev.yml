@@ -13,12 +13,14 @@ on:
       - document-tests.yml
       - scripts/test-workshop.sh
       - .github/workflows/documents.yml
+  pull_request:
+    branches: [dev]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test-build:
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
     concurrency:
       group: itoolbox-build-${{ github.ref }}
       cancel-in-progress: true
@@ -27,27 +29,32 @@ jobs:
     # Keep device packaging independent of the busy Arm simulator pool.
     # Xcode still targets a generic arm64 iPhone on an Intel build host.
     runs-on: ${{ (github.run_attempt == 2 || github.run_attempt == 5) && 'macos-15' || (github.run_attempt == 3 || github.run_attempt == 6) && 'macos-26' || 'macos-15-intel' }}
-    timeout-minutes: 30
+    # The two device builds, package checks and loopback reached 29m29 on
+    # a cold Intel runner. Allow a slow compile to finish on the same host.
+    timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select Xcode and test core
+      - name: Select iPhone SDK
+        run: |
+          python3 -B scripts/test_ci_xcode.py
+          python3 -B scripts/ci_xcode.py iphoneos
+      - name: Test core
         run: |
           set -eo pipefail
           mkdir -p dist
-          if [[ -d /Applications/Xcode_26.3.app ]]; then
-            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
-            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-          fi
           (xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version && swift test) 2>&1 | tee dist/test.log
       - name: Install XcodeGen
         run: ./scripts/install-xcodegen.sh
       - name: Build compatibility IPA
         run: ./scripts/build.sh compatible
+      - name: Verify compatibility IPA
+        run: python3 scripts/verify-ipa.py dist/iToolbox-compatible.ipa compatible
       - name: Upload LiveContainer build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-compatible
@@ -56,7 +63,10 @@ jobs:
           if-no-files-found: error
       - name: Build standalone IPA
         run: ./scripts/build.sh standalone
+      - name: Verify standalone IPA
+        run: python3 scripts/verify-ipa.py dist/iToolbox-standalone.ipa standalone
       - name: Upload standalone build
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: iToolbox-standalone
@@ -69,8 +79,57 @@ jobs:
           set -eo pipefail
           bash scripts/test-drive.sh 2>&1 | tee dist/drive.log
       - name: Upload logs
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: build-logs
           path: dist/*.log
+
+  release-checks:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: test-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require same-commit document, output and UI checks before publishing
+        run: python3 scripts/require-release-checks.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    # Pre-releases are created only after a push lands on dev. A pull request
+    # keeps contents: read and never uploads an IPA.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [test-build, release-checks]
+    concurrency:
+      group: itoolbox-dev-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: iToolbox-compatible
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: iToolbox-standalone
+          path: dist
+      - name: Publish dev pre-releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: bash scripts/publish-dev-release.sh dist/iToolbox-compatible.ipa dist/iToolbox-standalone.ipa

@@ -50,7 +50,9 @@ struct ImageTextPanel: View {
             }
             .ignoresSafeArea()
         }
-        Label("最多 \(ImageTextBatch.limit) 张，动图只读第一帧。文字在本机识别，请核对结果。下载 iCloud 原件需要网络。", systemImage: "lock")
+        Label(tr("最多选 \(ImageTextBatch.limit) 个文件，每份 TIFF 最多 \(ImageTextBatch.limit) 页。动图请先转为静态图。文字在本机识别，请核对结果。下载 iCloud 原件需要网络。",
+                 "Up to \(ImageTextBatch.limit) files and \(ImageTextBatch.limit) pages per TIFF. Convert animations to stills first. Check on-device OCR results. iCloud downloads require a connection."),
+              systemImage: "lock")
             .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8)
     }
 

@@ -81,6 +81,20 @@ struct OpticsView: View {
         .navigationTitle("光学文件")
         .navigationBarTitleDisplayMode(.inline)
         .tint(Color.toolboxTint)
+        .loadedWorkspace(active: prescription != nil && !changingFile,
+                         trashTitle: "清除当前镜头", trashIdentifier: "optics-trash",
+                         back: {
+                             prescription = nil
+                             changingFile = false
+                             selected = nil
+                             chartSelection = nil
+                         },
+                         trash: {
+                             prescription = nil
+                             changingFile = false
+                             selected = nil
+                             chartSelection = nil
+                         })
         .toolbar {
             if prescription != nil {
                 ToolbarItem(placement: .topBarTrailing) {

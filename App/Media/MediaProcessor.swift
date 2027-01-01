@@ -4,7 +4,8 @@ import ImageIO
 enum MediaProcessor {
     static func run(_ job: MediaJob, _ inputs: [MediaFile], _ limit: Int64?,
                     _ name: String, _ folder: URL, background: SubjectBackground = .clear,
-                    clip: VideoGIF? = nil, progress: Progress? = nil) async throws -> [URL] {
+                    clip: VideoGIF? = nil, progress: Progress? = nil, pdfFormat: DocumentTool = .png,
+                    splitLong: Bool = false) async throws -> [URL] {
         guard let input = inputs.first else { throw MediaFailure("请选择原件。") }
         try Task.checkCancellation()
         let source = input.url
@@ -48,11 +49,12 @@ enum MediaProcessor {
             try data.write(to: url, options: .atomic)
             return [url]
         case .toPDF:
-            let url = folder.appendingPathComponent("图片合集.pdf")
-            try createPDF(inputs, at: url)
+            let url = try DocumentDisk.available(folder, "图片合集", "pdf")
+            try createPDF(inputs, at: url, progress: progress ?? Progress(totalUnitCount: 1))
             return [url]
         case .fromPDF:
-            return try pages(source, in: folder)
+            return try PDFImageExport.run(inputs.map(\.url), format: pdfFormat, in: folder,
+                                          progress: progress ?? Progress(totalUnitCount: 1), splitLong: splitLong)
         case .rename:
             guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else {
                 throw MediaFailure("请输入有效的文件名前缀。")
@@ -94,8 +96,11 @@ enum MediaProcessor {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: edge
         ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        guard let source = ImageFileSource.open(url) else { throw MediaFailure("图片损坏，或系统无法解码此格式。") }
+        if ImageFileSource.isTIFF(source), CGImageSourceGetCount(source) > 1 {
+            throw MediaFailure("请选择单页图片。多页 TIFF 可通过「多图转 PDF」保留全部页面。")
+        }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             throw MediaFailure("图片损坏，或系统无法解码此格式。")
         }
         return UIImage(cgImage: cg)
@@ -147,22 +152,29 @@ enum MediaProcessor {
         throw MediaFailure("已尝试降低画质和尺寸，仍无法满足上限。请增大目标大小。")
     }
 
-    private static func createPDF(_ inputs: [MediaFile], at url: URL) throws {
+    private static func createPDF(_ inputs: [MediaFile], at url: URL, progress: Progress) throws {
+        try PDFProcessor.check(progress)
+        let pages = try ImageFileSource.documentPages(inputs.map(\.url), limit: PDFBook.limit)
+        progress.totalUnitCount = Int64(pages.count)
+        progress.completedUnitCount = 0
+        var verified = false
+        defer { if !verified { DocumentDisk.clean(url) } }
         let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
         let renderer = UIGraphicsPDFRenderer(bounds: bounds)
         var failure: Error?
         try renderer.writePDF(to: url) { context in
-            for file in inputs {
+            for page in pages {
                 do {
-                    try Task.checkCancellation()
+                    try PDFProcessor.check(progress)
                     try autoreleasepool {
-                        let image = try decode(file.url, edge: 3072)
+                        let image = try Imaging.decode(page, edge: 3072)
                         let size = image.size
                         let scale = min(bounds.width / size.width, bounds.height / size.height)
                         let width = size.width * scale, height = size.height * scale
                         context.beginPage()
                         image.draw(in: CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
                                               width: width, height: height))
+                        progress.completedUnitCount += 1
                     }
                 } catch {
                     failure = error
@@ -171,29 +183,8 @@ enum MediaProcessor {
             }
         }
         if let failure { throw failure }
-    }
-
-    private static func pages(_ source: URL, in folder: URL) throws -> [URL] {
-        guard let pdf = CGPDFDocument(source as CFURL), pdf.isUnlocked, pdf.numberOfPages > 0 else {
-            throw MediaFailure("无法读取 PDF，请检查是否有密码、空白文档或损坏。")
-        }
-        guard pdf.allowsCopying else { throw MediaFailure("此 PDF 禁止复制内容。") }
-        return try (1...pdf.numberOfPages).map { number in
-            try Task.checkCancellation()
-            return try autoreleasepool {
-                guard let page = pdf.page(at: number) else { throw MediaFailure("无法读取第 \(number) 页。") }
-                try Task.checkCancellation()
-                guard let image = PDFRaster.png.render(page) else {
-                    throw MediaFailure("无法渲染第 \(number) 页，请检查页面尺寸。")
-                }
-                try Task.checkCancellation()
-                let url = folder.appendingPathComponent(String(format: "第%03d页.png", number))
-                guard PDFRaster.writePNG(image, to: url) else {
-                    throw MediaFailure("无法导出第 \(number) 页，请检查可用空间。")
-                }
-                try Task.checkCancellation()
-                return url
-            }
-        }
+        try PDFProcessor.check(progress)
+        try DocumentDisk.verify(url, pages: pages.count)
+        verified = true
     }
 }

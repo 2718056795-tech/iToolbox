@@ -4,7 +4,7 @@ import PDFKit
 import Vision
 
 /// The caller must first check the document's copy permission. Rendering is
-/// local, at most one page at a time. Leave embedded text entirely alone.
+/// local, at most one page at a time. Never export a hidden OCR layer verbatim.
 enum PDFPageText {
     case text(String, recognized: Bool)
     case blank
@@ -19,9 +19,12 @@ enum PDFPageText {
         var confidence: Float? = nil
     }
 
-    static func read(_ page: PDFPage, rotation: Int = 0) throws -> Self {
+    static func read(_ page: PDFPage, rotation: Int = 0, pageNumber: Int = 1) throws -> Self {
         try Task.checkCancellation()
-        if let text = page.string, text.contains(where: { !$0.isWhitespace }) {
+        guard try PDFTextVisibility.isUncovered(page) else { throw PDFProcessor.Failure.covered(pageNumber) }
+        if page.bounds(for: .cropBox) == page.bounds(for: .mediaBox),
+           try PDFTextVisibility.useNativeText(page, checkingPaint: true),
+           let text = page.string, text.contains(where: { !$0.isWhitespace }) {
             return .text(text, recognized: false)
         }
         guard let ref = page.pageRef, let lines = try recognize(ref, rotation: rotation) else { return .unavailable }

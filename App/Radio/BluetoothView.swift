@@ -45,9 +45,12 @@ struct BluetoothView: View {
                     } label: {
                         Label(scanner.requested ? "停止扫描" : "开始扫描",
                               systemImage: scanner.requested ? "stop.circle.fill" : "antenna.radiowaves.left.and.right")
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 24)
                     }
                     .toolboxProminent()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                 case .restricted:
                     EmptyView()
                 @unknown default:
@@ -56,13 +59,17 @@ struct BluetoothView: View {
             } footer: {
                 Text("只接收附近低功耗蓝牙设备的广播，不建立连接。每次扫描最多 60 秒，保留最先发现的 200 台设备。离开此页即清空。")
             }
-            if !scanner.devices.isEmpty {
+            if !scanner.results.devices.isEmpty {
                 Section {
-                    ForEach(scanner.devices) { device in
+                    ForEach(scanner.results.devices) { device in
                         DeviceSignalView(device: device)
                     }
                 } header: {
-                    Text("本次发现 \(scanner.devices.count) 台")
+                    if scanner.results.isTruncated {
+                        Text("已显示前 200 台")
+                    } else {
+                        Text("本次发现 \(scanner.results.devices.count) 台")
+                    }
                 } footer: {
                     Text("曲线按秒保留最后一次有效广播的信号强度（RSSI）。数值越大通常信号越强，受遮挡和发射功率等影响，无法准确换算距离。")
                 }
@@ -70,6 +77,18 @@ struct BluetoothView: View {
         }
         .toolboxList()
         .navigationTitle("蓝牙扫描")
+        .toolbar {
+            if !scanner.results.devices.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive) { scanner.clear() } label: {
+                        Image(systemName: "trash")
+                    }
+                    .tint(.red)
+                    .accessibilityLabel("清除本次扫描")
+                    .accessibilityIdentifier("bluetooth-trash")
+                }
+            }
+        }
         .onAppear { refreshAuthorization() }
         .onChange(of: phase) { _, value in
             if value == .background { scanner.stop() }
@@ -107,7 +126,7 @@ struct BluetoothView: View {
 }
 
 private struct DeviceSignalView: View {
-    let device: BLEDevice
+    let device: BLEScanBuffer.Device
     @ScaledMetric(relativeTo: .footnote) private var chartHeight: CGFloat = 72
 
     var body: some View {
@@ -151,7 +170,7 @@ private struct DeviceSignalView: View {
         .padding(.vertical, 4)
     }
 
-    private func strength(_ latest: SignalReading) -> some View {
+    private func strength(_ latest: BLEScanBuffer.Reading) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("\(latest.rssi)").font(.title3.bold())
             Text("dBm").font(.caption).foregroundStyle(.secondary)
@@ -161,47 +180,20 @@ private struct DeviceSignalView: View {
         .accessibilityValue("\(latest.rssi) 分贝毫瓦")
     }
 
-    private func timestamp(_ latest: SignalReading) -> some View {
+    private func timestamp(_ latest: BLEScanBuffer.Reading) -> some View {
         Text("最后采样 \(latest.time.formatted(date: .omitted, time: .standard))")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
 }
 
-private struct SignalReading: Identifiable {
-    let time: Date
-    let rssi: Int
-    let segment: Int
-    var id: Int { Int(time.timeIntervalSince1970) }
-}
-
-private struct BLEDevice: Identifiable {
-    let id: UUID
-    let number: Int
-    var name = "未命名设备"
-    var samples: [SignalReading] = []
-
-    mutating func receive(name newName: String?, rssi: Int, at time: Date) {
-        if let newName, !newName.isEmpty { name = newName }
-        // Core Bluetooth returns 127 when signal strength is unavailable.
-        guard (-127...20).contains(rssi) else { return }
-        let previous = samples.last
-        let gap = previous.map { time.timeIntervalSince($0.time) > 5 } ?? false
-        let segment = (previous?.segment ?? 0) + (gap ? 1 : 0)
-        let point = SignalReading(time: time, rssi: rssi, segment: segment)
-        if previous?.id == point.id { samples.removeLast() }
-        samples.append(point)
-        if samples.count > 60 { samples.removeFirst() }
-    }
-}
-
 // The manager and its delegate, including the UI publication timer, use the main queue.
 private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDelegate {
-    @Published private(set) var devices: [BLEDevice] = []
+    @Published private(set) var results = BLEScanBuffer.Snapshot()
     @Published private(set) var requested = false
     @Published private(set) var status: String?
     private var central: CBCentralManager?
-    private var buffer: [UUID: BLEDevice] = [:]
+    private var buffer = BLEScanBuffer()
     private var timer: Timer?
 
     func start() {
@@ -216,8 +208,8 @@ private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDele
             return
         default: break
         }
-        buffer.removeAll()
-        devices = []
+        buffer.reset()
+        publish()
         status = "等待蓝牙就绪…"
         requested = true
         // A manager that never leaves .unknown must also be stoppable by
@@ -260,17 +252,13 @@ private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDele
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard self.central === central, requested else { return }
-        let id = peripheral.identifier
-        if buffer[id] == nil {
-            guard buffer.count < 200 else { return }
-            buffer[id] = BLEDevice(id: id, number: buffer.count + 1)
-        }
-        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
-        buffer[id]?.receive(name: name, rssi: RSSI.intValue, at: Date())
+        buffer.receive(id: peripheral.identifier,
+                       name: advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name,
+                       rssi: RSSI.intValue, at: Date())
     }
 
     private func publish() {
-        devices = buffer.values.sorted { $0.number < $1.number }
+        if let snapshot = buffer.takeSnapshot() { results = snapshot }
     }
 
     func stop(_ reason: String? = nil) {
@@ -282,13 +270,13 @@ private final class BLEScanner: NSObject, ObservableObject, CBCentralManagerDele
         central?.delegate = nil
         central = nil
         publish()
-        status = reason ?? (devices.isEmpty ? "扫描结束，未发现设备。" : "扫描结束，显示本次记录。")
+        status = reason ?? (results.devices.isEmpty ? "扫描结束，未发现设备。" : "扫描结束，显示本次记录。")
     }
 
     func clear() {
         stop()
-        buffer.removeAll()
-        devices = []
+        buffer.reset()
+        publish()
         clearStatus()
     }
 

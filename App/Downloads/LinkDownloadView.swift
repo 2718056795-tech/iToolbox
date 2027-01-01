@@ -10,6 +10,7 @@ struct LinkDownloadView: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.scenePhase) private var phase
     @State private var photoAccess = PhotoExport.access
+    @State private var showingActions = true
 
     private enum Replacement { case clear, resolve }
     private static var initialText: String {
@@ -62,6 +63,10 @@ struct LinkDownloadView: View {
         .navigationTitle("链接下载")
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.immediately)
+        .loadedWorkspace(active: !session.items.isEmpty, trashTitle: "清除下载结果",
+                         trashIdentifier: "link-trash", actionsDisabled: session.busy,
+                         back: { request(.clear) },
+                         trash: { request(.clear) })
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -71,11 +76,13 @@ struct LinkDownloadView: View {
         .sheet(item: $preview) { selected in
             DownloadPreview(session: session, initial: selected.id)
         }
-        .sheet(item: $session.export) { MediaShare(files: $0.urls) }
+        .sheet(item: $session.export) { batch in
+            MediaShare(files: batch.urls, retaining: batch.files.map { $0.folder as AnyObject })
+        }
         .navigationDestination(item: $session.destination) { $0.view }
-        .confirmationDialog("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
-                            isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
-                            titleVisibility: .visible, presenting: replacement) { next in
+        .alert("替换后会移除本页的临时文件。已经存到相册和“文件”的副本会保留。",
+               isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
+               presenting: replacement) { next in
             Button(next == .clear ? "清空" : "重新解析", role: .destructive) { perform(next) }
             Button("取消", role: .cancel) {}
         }
@@ -89,12 +96,16 @@ struct LinkDownloadView: View {
     }
 
     private func request(_ next: Replacement) {
+        guard !session.busy else { return }
         editing = false
         if session.hasTemporaryFiles { replacement = next }
         else { perform(next) }
     }
 
     private func perform(_ next: Replacement) {
+        // An alert can outlive the state in which the replacement was requested.
+        guard !session.busy else { return }
+        showingActions = true
         switch next {
         case .clear:
             text = ""
@@ -119,7 +130,7 @@ struct LinkDownloadView: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
-                .controlSize(.large)
+                .controlSize(.regular)
                 .accessibilityIdentifier("link-paste")
             }
             HStack(alignment: .top, spacing: 0) {
@@ -152,7 +163,7 @@ struct LinkDownloadView: View {
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 22)
             }
-            .buttonStyle(.bordered)
+            .toolboxProminent(active: enabled)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .disabled(!enabled)
@@ -317,24 +328,42 @@ struct LinkDownloadView: View {
     @ViewBuilder private var moreActions: some View {
         let choices = session.actions
         if !choices.isEmpty {
-            Menu {
-                ForEach(choices, id: \.self) { action in
-                    Button { session.open(action) } label: {
-                        Label(action.rawValue, systemImage: action.icon)
+            // A system menu reports a frame whose activation point is often
+            // invalid near the bottom bar. Keep the same entry identifier and
+            // reveal full-width buttons with a real 44 pt hit target.
+            VStack(spacing: 8) {
+                Button {
+                    showingActions.toggle()
+                } label: {
+                    HStack {
+                        Label("继续处理所选", systemImage: "square.stack.3d.up")
+                        Spacer()
+                        Image(systemName: showingActions ? "chevron.up" : "chevron.down")
+                            .font(.caption.bold()).accessibilityHidden(true)
                     }
-                    .accessibilityIdentifier("link-open-" + action.rawValue)
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack {
-                    Label("继续处理所选", systemImage: "square.stack.3d.up")
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("link-continue")
+                .accessibilityValue(showingActions ? "已展开" : "已收起")
+                .disabled(session.busy)
+                if showingActions {
+                    ForEach(choices, id: \.self) { action in
+                        Button {
+                            showingActions = false
+                            session.open(action)
+                        } label: {
+                            Label(action.rawValue, systemImage: action.icon)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("link-open-" + action.rawValue)
+                    }
                 }
-                .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .accessibilityIdentifier("link-continue")
-            .disabled(session.busy)
         }
     }
 

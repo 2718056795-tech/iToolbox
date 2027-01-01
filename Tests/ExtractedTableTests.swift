@@ -76,3 +76,24 @@ extension ExtractedTableTests {
         XCTAssertEqual(table.rows.first, ["咖啡", "9.8"])
     }
 }
+
+extension ExtractedTableTests {
+    func testRepeatedVisionSpanCannotEraseOrSilentlyReplaceTheFirstAmount() throws {
+        let samples = ["-17.25", "", "-71.25", "-17.25"].map {
+            ExtractedTable.Cell(rows: 1...1, columns: 0...1, text: $0)
+        }
+        let table = try XCTUnwrap(ExtractedTable.structured(samples, page: 1, number: 1))
+        XCTAssertEqual(table.rows[1], ["-17.25", ""])
+        XCTAssertEqual(table.merged.count, 1)
+        XCTAssertEqual(table.flagged, [.init(row: 1, column: 0)])
+    }
+
+    func testVerticalHeadingOnFirstSheetBlocksAutomaticJoinAndEstimatesSurvive() throws {
+        var first = ExtractedTable(page: 1, number: 1, estimated: false, rows: [["Item", "Rate"], ["", "12%"]])
+        let next = ExtractedTable(page: 2, number: 1, estimated: true, rows: [["Item", "Rate"], ["T", "1.2E-7"]])
+        XCTAssertTrue(try XCTUnwrap(ExtractedTable.joined([first, next])).estimated)
+        first.merged = [.init(rows: 0...1, columns: 0...0, text: "Item")]
+        XCTAssertNil(ExtractedTable.joined([first, next]))
+        XCTAssertNil(ExtractedTable.joined([next, first]))
+    }
+}

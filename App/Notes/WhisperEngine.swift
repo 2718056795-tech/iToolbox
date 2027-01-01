@@ -24,6 +24,17 @@ actor WhisperEngine {
         self.modelURL = modelURL
     }
 
+    /// Load the verified model before the user starts a recording, so the
+    /// first transcription is not also waiting on a cold model read.
+    func prepare() throws {
+        if model == nil { model = Model(url: modelURL) }
+        guard model != nil else {
+            ImportTrace.mark("whisper-load-failed")
+            throw SpeechPartFailure("无法载入 Whisper 模型，请检查模型文件和可用内存。", stop: true)
+        }
+        ImportTrace.mark("whisper-loaded")
+    }
+
     func transcribe(_ buffer: AVAudioPCMBuffer, part: SpeechBatch.Part, locale: Locale,
                     progress: Progress) async throws -> [NoteCue] {
         try await withTaskCancellationHandler {

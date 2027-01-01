@@ -82,7 +82,11 @@ enum LocalTranscription {
             }
             #endif
             if route.mode == .whisper, let whisper {
-                let buffer = try exportedAudio(file, part: part)
+                let source = file
+                let span = part
+                let buffer = try await Task.detached(priority: .userInitiated) {
+                    try exportedAudio(source, part: span)
+                }.value
                 return try await whisper.transcribe(buffer, part: part, locale: locale, progress: child)
             }
             return try await transcribePart(file, asset: asset, part: part, range: range, locale: locale, progress: child,

@@ -75,7 +75,7 @@ private struct PairDetail: View {
             if sameUnit || mode == .charger {
                 if !match.differences.isEmpty {
                     Label(match.differences.joined(separator: "、"), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.toolboxWarning)
                 }
                 Section("记录条件") { comparisonTable(conditions) }
                 Section {

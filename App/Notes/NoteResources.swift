@@ -306,7 +306,7 @@ struct NoteResourcesView: View {
                         }
                         if let failure = resources.failure {
                             Label(failure, systemImage: "exclamationmark.circle")
-                                .font(.subheadline).foregroundStyle(.orange)
+                                .font(.subheadline).foregroundStyle(Color.toolboxWarning)
                         }
                     }
                     if !focusWhisper {

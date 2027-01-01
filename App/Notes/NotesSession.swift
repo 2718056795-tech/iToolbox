@@ -72,6 +72,56 @@ final class NotesSession: ObservableObject {
     @Published var title = ""
     @Published var message: String?
     @Published var importIssue: String?
+    private(set) var documentPicks = ImportRoute.History()
+    var documentRoute: ImportRoute? {
+        var route = picking
+        route?.history = documentPicks
+        return route
+    }
+
+    // The provider can lose a read on the worker after returning its URL.
+    // Derive the hint from the exact state the next picker will consume.
+    var retryNeedsOpen: Bool {
+        picking == nil && !busy && documentPicks.transfer.needsAlternateRead(for: .documents)
+    }
+
+    // A silent dismissal leaves the request live. Only another user action
+    // can replace it. A one-off confirmation never writes the preference.
+    var retryingDocument: Bool {
+        // A second tap before the first presentation must not consume the
+        // alternate read. Only an actually started transfer changes the hint.
+        !busy && picking?.isFolder != true && documentPicks.transfer.needsAlternateRead(for: .documents)
+    }
+
+    // The alternate read is single-use. Keep the other ways in view even
+    // when a second cancellation restores the original opening mode.
+    private(set) var retriedDocument = false
+
+    func pickDocument(_ opening: NoteDocumentOpening) {
+        guard acceptsImport(importID) else { return }
+        if picking?.isFolder == false { ImportTrace.mark("note-replaced-pending") }
+        importIssue = nil
+        retriedDocument = retryingDocument
+        let route = ImportRoute(isFolder: false, noteOpening: retriedDocument ? .confirm : opening)
+        let request = route.id
+        documentPicks.onDocumentStart = { [weak self] in
+            guard let self, self.picking?.id == request else { return }
+            self.objectWillChange.send()
+        }
+        picking = route
+    }
+
+    // DocumentImport clears the route before delivery, including when it
+    // hands off to the folder browser. Keep the request valid until consumed.
+    @Published var picking: ImportRoute? {
+        didSet {
+            guard let picking else { return }
+            importID = picking.id
+            // Reusing a hosted folder skips PickerTransfer.begin entirely.
+            if picking.isFolder { documentPicks = ImportRoute.History() }
+        }
+    }
+    private(set) var importID = UUID()
     @Published var share: NoteExport?
     @Published private(set) var status = ""
     @Published private(set) var progress: Progress?
@@ -80,8 +130,60 @@ final class NotesSession: ObservableObject {
     private var task: Task<Void, Never>?
     var busy: Bool { !status.isEmpty }
 
+    func invalidateImport() {
+        // A new source or note must not inherit a retry from the old one.
+        documentPicks = ImportRoute.History()
+        retriedDocument = false
+        retireRequest()
+    }
+
+    private func retireRequest() {
+        importID = UUID()
+        picking = nil
+    }
+
+    /// Clearing the route alone does not cancel a file or folder handoff.
+    func pickerCancelled(_ request: UUID) {
+        guard acceptsImport(request) else { return }
+        retireRequest()
+    }
+
+    func acceptsImport(_ id: UUID) -> Bool {
+        id == importID && !busy && title.isEmpty && draft.isEmpty && unfinished == nil
+    }
+
+    func documentImport(format: ImportFormat, receive: @escaping ([ImportItem], UUID) -> Void) -> DocumentImport {
+        // Keep the destination fixed but read its route live. The old host
+        // can still get a callback before SwiftUI installs its replacement.
+        let request = importID
+        return DocumentImport(route: Binding(get: {
+            guard self.picking?.id == request else { return nil }
+            return format == .documents ? self.documentRoute : self.picking
+        }, set: { route in
+            if self.importID == request { self.picking = route }
+        }), format: format, multiple: false, issue: Binding(get: { self.importIssue }, set: { reason in
+            guard self.acceptsImport(request) else { return }
+            if reason != nil { self.retireRequest() }
+            self.importIssue = reason
+        }), onCancel: { self.pickerCancelled(request) }, receive: { items in
+            guard self.acceptsImport(request) else {
+                ImportTrace.mark("stale-delivery")
+                return
+            }
+            receive(items, request)
+        })
+    }
+
+    func startTextNote() {
+        guard !busy else { return }
+        invalidateImport()
+        importIssue = nil
+        title = "文字笔记"
+    }
+
     func clear() {
         guard !busy else { return }
+        invalidateImport()
         voiceSource = nil
         unfinished = nil
         title = ""
@@ -105,6 +207,7 @@ final class NotesSession: ObservableObject {
 
     func run(_ label: String, action: @escaping @MainActor (Progress) async throws -> Void) {
         guard !busy else { return }
+        retireRequest()
         let tracker = Progress(totalUnitCount: -1)
         status = label
         progress = tracker
@@ -121,13 +224,15 @@ final class NotesSession: ObservableObject {
         }
     }
 
-    func importFile(_ item: ImportItem, reference: URL?, locale: Locale) {
+    func importFile(_ item: ImportItem, request: UUID, reference: URL?, locale: Locale) {
+        guard acceptsImport(request) else { return }
         run("正在处理文件…") { [self] tracker in
             do {
                 let folder = try MediaFolder()
                 defer { withExtendedLifetime(folder) {} }
                 ImportTrace.mark("note-copy")
                 let copy = try await item.copy(into: folder.url)
+                try Task.checkCancellation()
                 ImportTrace.mark("note-convert")
                 let name = (copy.name as NSString).deletingPathExtension
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,6 +391,18 @@ final class NotesSession: ObservableObject {
         }
     }
 
+    func exportPDF(source: Bool) {
+        guard unfinished == nil else { return }
+        let text = draft
+        let name = title
+        run("正在排版 PDF…") { [self] tracker in
+            let folder = try MediaFolder()
+            let url = try await NotePDFExport.write(text, title: name, source: source, in: folder.url, progress: tracker)
+            try Task.checkCancellation()
+            share = NoteExport(folder: folder, url: url)
+        }
+    }
+
     func export(as format: MarkdownExport.Format) {
         guard unfinished == nil else { return }
         let text = draft
@@ -299,7 +416,10 @@ final class NotesSession: ObservableObject {
     }
 
     func cancel() {
+        // A full-screen picker can also hide the workspace. Its host owns
+        // pending requests until a new source is chosen or it is dismantled.
         guard let task, !isCancelling else { return }
+        ImportTrace.mark("note-cancel-request")
         isCancelling = true
         task.cancel()
         progress?.cancel()

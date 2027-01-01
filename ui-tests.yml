@@ -37,6 +37,7 @@ targets:
       base:
         SUPPORTED_PLATFORMS: iphonesimulator
         SKIP_INSTALL: YES
+        COMPRESS_PNG_FILES: NO
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASE_ID).fixtures"
         INFOPLIST_FILE: build/FilesSource.plist
   NavigationTests:

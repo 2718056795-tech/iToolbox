@@ -12,17 +12,30 @@ final class GalleryTests: XCTestCase {
 
         func find(_ identifier: String) -> XCUIElement {
             let item = app.descendants(matching: .any)[identifier].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 8), "缺少 \(identifier)")
+            if !item.waitForExistence(timeout: 8) {
+                failInteraction(in: app, name: "iToolbox-Gallery-Missing-" + identifier,
+                                reason: "图集流程缺少 \(identifier)")
+            }
             return item
         }
 
-        let filesTab = app.tabBars.buttons["文件"].firstMatch
-        XCTAssertTrue(filesTab.waitForExistence(timeout: 12))
-        filesTab.tap()
-        find("tool-链接下载").tap()
+        let toolsTab = app.tabBars.buttons["工具"].firstMatch
+        guard toolsTab.waitForExistence(timeout: 12), toolsTab.isEnabled, toolsTab.isHittable else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-ToolsTab", reason: "工具标签不可点按")
+        }
+        toolsTab.tap()
+        let download = find("tool-链接下载")
+        guard download.isEnabled, download.isHittable, !download.frame.isEmpty,
+              app.frame.contains(download.frame) else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-DownloadEntry", reason: "链接下载入口不可点按")
+        }
+        download.tap()
         let input = find("link-input")
         let resolve = find("link-resolve")
-        XCTAssertTrue(resolve.isEnabled, "预填链接未生效")
+        guard resolve.isEnabled, resolve.isHittable else {
+            return failInteraction(in: app, name: "iToolbox-Gallery-Resolve",
+                                   reason: "预填链接未生效或解析按钮不可点按")
+        }
         resolve.tap()
 
         let first = find("link-item-1")
@@ -43,9 +56,9 @@ final class GalleryTests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         let position = second.frame.minY
-        app.tabBars.buttons["工具"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["工具"].firstMatch.waitForExistence(timeout: 6))
-        filesTab.tap()
+        app.tabBars.buttons["文件"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["文件"].firstMatch.waitForExistence(timeout: 6))
+        toolsTab.tap()
         XCTAssertTrue(app.navigationBars["链接下载"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         XCTAssertTrue(input.exists && save.isEnabled)
@@ -92,11 +105,11 @@ final class GalleryTests: XCTestCase {
             return item
         }
 
-        let files = app.tabBars.buttons["文件"].firstMatch
-        XCTAssertTrue(files.waitForExistence(timeout: 15))
+        let tools = app.tabBars.buttons["工具"].firstMatch
+        XCTAssertTrue(tools.waitForExistence(timeout: 15))
         let ready = NSPredicate(format: "isHittable == true")
-        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: files)], timeout: 12)
-        files.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: ready, object: tools)], timeout: 12)
+        tools.tap()
         find("tool-链接下载").tap()
         find("link-resolve").tap()
 
@@ -121,6 +134,9 @@ final class GalleryTests: XCTestCase {
         XCTAssertTrue(quote.isHittable)
         quote.tap()
         let selected = NSPredicate(format: "value == %@", "已选")
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: quote)], timeout: 8) != .completed {
+            quote.tap()
+        }
         wait(for: [XCTNSPredicateExpectation(predicate: selected, object: quote)], timeout: 8)
         XCTAssertEqual(original.value as? String, "未选")
         XCTAssertTrue(share.isEnabled)

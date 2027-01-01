@@ -1,5 +1,8 @@
 import Foundation
 import XCTest
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
 #if canImport(iToolbox)
 @testable import iToolbox
 #else
@@ -18,6 +21,13 @@ final class DocumentIntakeRegressionTests: XCTestCase {
     // LiveContainer links <bundle>-Inbox to the guest's Inbox. The link is
     // a parent, not a selectable file. Redirect it before the worker starts.
     func testInboxAliasRetargetedBetweenTwoSelectionsOfTheSameName() async throws {
+        // The fixture below lives under tmp. Also exercise the lexical
+        // classifier on a path outside all of our own temporary roots.
+        let alias = URL(fileURLWithPath: "/host/tech.itoolbox.dev-Inbox/folder/report.txt", isDirectory: false)
+        XCTAssertTrue(ImportItem.hasInboxComponent(alias))
+        for path in ["/host/OtherInbox/a.txt", "/host/foo-Inbox-old/a.txt", "/host/file-Inbox"] {
+            XCTAssertFalse(ImportItem.hasInboxComponent(URL(fileURLWithPath: path, isDirectory: false)))
+        }
         let root = try directory()
         let output = try directory()
         let inbox = root.appendingPathComponent("tech.itoolbox.dev-Inbox", isDirectory: true)
@@ -28,11 +38,7 @@ final class DocumentIntakeRegressionTests: XCTestCase {
             let guest = try directory()
             try manager.createSymbolicLink(at: inbox, withDestinationURL: guest)
             try Data("项目\t数量\n\(row)\t02".utf8).write(to: source)
-            #if canImport(UniformTypeIdentifiers)
             items.append(ImportItem.document(source, format: .documents))
-            #else
-            items.append(ImportItem.picked(source, format: .documents))
-            #endif
             try manager.removeItem(at: inbox)
         }
 
@@ -44,6 +50,77 @@ final class DocumentIntakeRegressionTests: XCTestCase {
             XCTAssertEqual(copy.url.pathExtension, "tsv")
             XCTAssertTrue(try DocumentMarkdown.convert(copy.url, title: "").contains("| \(row) | 02 |"))
         }
+    }
+
+    func testTemporarySelectionsKeepEveryHandleThroughTheLastPage() async throws {
+        // The soft limit differs on macOS and in the simulator. Leave a few
+        // additional slots on constrained runners for XCTest's own logging.
+        let capacity = ImportItem.captureCapacity(upTo: 500)
+        let maximum = capacity == 500 ? 500 : capacity - 8
+        guard maximum >= 65 else { throw XCTSkip("Fewer than 65 free file handles") }
+        for count in Set([65, min(100, maximum), maximum]).sorted() {
+            let folder = try directory()
+            let output = try directory()
+            let urls = try (1...count).map { number in
+                let file = folder.appendingPathComponent("page-\(number).txt")
+                try Data("\(number)".utf8).write(to: file)
+                return file
+            }
+            let grant = count == 65 ? nil : FilteredFolder(url: folder)
+            let items = ImportItem.documents(urls, format: .localFiles, in: grant)
+            XCTAssertEqual(items.count, count)
+            for url in urls { try FileManager.default.removeItem(at: url) }
+            // The former overflow path must neither fail on unlink nor
+            // substitute new bytes if the same name reappears.
+            try Data("replacement".utf8).write(to: urls[64])
+            for (index, item) in items.enumerated() {
+                let copy = try await item.copy(into: output)
+                XCTAssertEqual(copy.name, urls[index].lastPathComponent)
+                XCTAssertEqual(try Data(contentsOf: copy.url), Data("\(index + 1)".utf8))
+            }
+        }
+    }
+
+    func testOverBudgetFailsBeforeAnyCopiesAndReleasesTheBatch() async throws {
+        let source = try directory().appendingPathComponent("selected.txt")
+        try Data([1]).write(to: source)
+        let output = try directory()
+        let urls = Array(repeating: source, count: 501)
+        let batch = ImportItem.documents(urls, format: .localFiles)
+        XCTAssertEqual(batch.count, urls.count)
+        for item in [try XCTUnwrap(batch.first), try XCTUnwrap(batch.last)] {
+            do {
+                _ = try await item.copy(into: output)
+                XCTFail("A partial batch was accepted")
+            } catch let error as ImportFailure {
+                XCTAssertTrue(error.localizedDescription.contains("501"))
+                XCTAssertTrue(error.localizedDescription.contains("分批"))
+            }
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+        let retry = try XCTUnwrap(ImportItem.documents([source], format: .localFiles).first)
+        let copy = try await retry.copy(into: output)
+        XCTAssertEqual(try Data(contentsOf: copy.url), Data([1]))
+    }
+
+    func testDriveRetainsFirstFailureAndDoesNotImportLaterOccupant() async throws {
+        let folder = try directory()
+        let missing = folder.appendingPathComponent("same.txt")
+        let large = folder.appendingPathComponent("large.bin")
+        try Data().write(to: large)
+        let handle = try FileHandle(forWritingTo: large)
+        try handle.truncate(atOffset: UInt64(DriveRequest.fileLimit + 1))
+        try handle.close()
+        let original = ImportItem.documents([missing, large], format: .drive)
+        try FileManager.default.removeItem(at: large)
+        for url in [missing, large] { try Data("replacement".utf8).write(to: url) }
+        let result = await DriveImportBatch.prepare(original, existing: []) { _, _ in }
+        XCTAssertTrue(result.files.isEmpty)
+        XCTAssertEqual(result.failures.count, 2)
+        XCTAssertTrue(result.failures.first?.contains(ImportFailure.unavailable.localizedDescription) == true)
+        XCTAssertTrue(result.failures.last?.contains("64 MB") == true)
+        let retry = try await DriveFile.selected(.document(missing, format: .drive))
+        XCTAssertEqual(try Data(contentsOf: retry.url), Data("replacement".utf8))
     }
 
     func testFailedCaptureNeverFallsThroughToLaterFileWithSameName() async throws {
@@ -120,17 +197,9 @@ final class DocumentIntakeRegressionTests: XCTestCase {
         try Data("甲".utf8).write(to: source)
         let date = Date(timeIntervalSince1970: 1_600_000_000)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: source.path)
-        #if canImport(UniformTypeIdentifiers)
-        let prefix = try (0..<64).map { index in
-            let file = root.appendingPathComponent("\(index).txt")
-            try Data([1]).write(to: file)
-            return file
-        }
-        let item = ImportItem.documents(prefix + [source], format: .localFiles)[64]
-        #else
-        // The picker defers opening temporary files from index 64 onwards.
+        // The explicit deferred-read API still needs an identity check.
+        // Temporary picker batches are tested separately with pinned handles.
         let item = ImportItem.picked(source, format: .localFiles, captureNow: false)
-        #endif
         // Keep the old inode alive and preserve length and modification time.
         let old = root.appendingPathComponent("old")
         try FileManager.default.moveItem(at: source, to: old)
@@ -165,6 +234,63 @@ final class DocumentIntakeRegressionTests: XCTestCase {
     }
 
     #if canImport(UniformTypeIdentifiers)
+    func testPastePrefersExactSuffixThenConformingSubtypeOverPreview() throws {
+        let name = URL(fileURLWithPath: "report.txt", isDirectory: false)
+        let exact = try XCTUnwrap(UTType(filenameExtension: "txt"))
+        for format in [ImportFormat.documents, .drive] {
+            XCTAssertEqual(ImportItem.pasteRepresentation([.pdf, .utf8PlainText, exact], named: name, format: format), exact)
+            XCTAssertEqual(ImportItem.pasteRepresentation([.pdf, .utf8PlainText], named: name, format: format), .utf8PlainText)
+            XCTAssertNil(ImportItem.pasteRepresentation([.pdf], named: name, format: format))
+        }
+    }
+
+    func testProviderOrderDoesNotChangeDriveBytesOrNotesDecoder() async throws {
+        let root = try directory()
+        let text = root.appendingPathComponent("body.txt")
+        let preview = root.appendingPathComponent("preview.pdf")
+        let data = Data("保留 UTF-8 原文".utf8)
+        try data.write(to: text)
+        try Data("%PDF-1.7\npreview".utf8).write(to: preview)
+        for previewFirst in [true, false] {
+            for format in [ImportFormat.documents, .drive] {
+                let provider = NSItemProvider()
+                provider.suggestedName = "报告.TXT"
+                let types: [UTType] = previewFirst ? [.pdf, .utf8PlainText] : [.utf8PlainText, .pdf]
+                for type in types {
+                    let file = type == .pdf ? preview : text
+                    provider.registerFileRepresentation(forTypeIdentifier: type.identifier, fileOptions: [],
+                                                        visibility: .all) { send in
+                        send(file, false, nil)
+                        return nil
+                    }
+                }
+                let item = ImportItem.pasted(provider, format: format)
+                if format == .drive {
+                    let selected = try await DriveFile.selected(item)
+                    XCTAssertEqual(selected.name, "报告.TXT")
+                    XCTAssertEqual(try Data(contentsOf: selected.url), data)
+                } else {
+                    let copy = try await item.copy(into: directory())
+                    XCTAssertEqual(copy.name, "报告.TXT")
+                    XCTAssertEqual(copy.url.pathExtension, "txt")
+                    XCTAssertEqual(try DocumentMarkdown.convert(copy.url, title: ""), "保留 UTF-8 原文")
+                }
+            }
+        }
+    }
+
+    func testDriveRefusesUnrelatedRepresentationInsteadOfRelabelingIt() async throws {
+        let provider = NSItemProvider()
+        provider.suggestedName = "Original.pdf"
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier, visibility: .all) { send in
+            send(Data("preview only".utf8), nil)
+            return nil
+        }
+        let result = await DriveImportBatch.prepare([.pasted(provider, format: .drive)], existing: []) { _, _ in }
+        XCTAssertTrue(result.files.isEmpty)
+        XCTAssertTrue(result.issue?.contains("扩展名不符") == true)
+    }
+
     func testForcedCopyKeepsWorkshopTypeChecks() throws {
         let root = try directory()
         for (format, ext) in [(ImportFormat.images, "PNG"), (.tableSources, "JPG"), (.tableSources, "PDF")] {

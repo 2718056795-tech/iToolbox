@@ -65,6 +65,10 @@ enum WhisperModelFile {
             hash.update(data: block)
             size += Int64(block.count)
             progress?.completedUnitCount = size
+            // Hashing a 190 MB model is synchronous. Yield so a caller on the
+            // main actor can still refresh the transcript screen and answer
+            // accessibility queries while verification continues.
+            await Task.yield()
         }
         try Task.checkCancellation()
         let extra = try input.read(upToCount: 1)

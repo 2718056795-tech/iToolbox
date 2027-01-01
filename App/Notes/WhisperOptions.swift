@@ -47,13 +47,31 @@ struct SpeechRoute: Sendable {
         guard mode != .apple, let model else { return nil }
         do {
             // Never hand externally supplied or unverified model bytes to C++.
-            try await WhisperModelFile.check(model)
-            return WhisperEngine(modelURL: model)
+            try await WhisperModelVerification.confirm(model)
+            let engine = WhisperEngine(modelURL: model)
+            if mode == .whisper { try await engine.prepare() }
+            return engine
         } catch {
             try Task.checkCancellation()
             if mode == .automatic { return nil }
             throw MediaFailure("Whisper 模型校验失败，请在「摘要与语音包」中重新导入。")
         }
+    }
+}
+
+/// Re-hash only when the installed file's size or modification time changes.
+/// The first check in a process still reads every byte before C++ sees the model.
+private enum WhisperModelVerification {
+    private static let lock = NSLock()
+    private static var confirmed: (path: String, size: Int, modified: Date)?
+
+    static func confirm(_ file: URL) async throws {
+        let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let stamp = (file.path, values.fileSize ?? -1, values.contentModificationDate ?? .distantPast)
+        let cached = lock.withLock { confirmed }
+        if let cached, cached.path == stamp.0, cached.size == stamp.1, cached.modified == stamp.2 { return }
+        try await WhisperModelFile.check(file)
+        lock.withLock { confirmed = stamp }
     }
 }
 
@@ -243,20 +261,20 @@ struct WhisperOptions: View {
             }
             if let error = importIssue ?? assets.issue {
                 Label(error, systemImage: "exclamationmark.circle")
-                    .font(.subheadline).foregroundStyle(.orange)
+                    .font(.subheadline).foregroundStyle(Color.toolboxWarning)
                     .accessibilityIdentifier("whisper-issue")
             }
         }
-        .modifier(DocumentImport(route: $route, format: .whisperModel, multiple: false, issue: $importIssue) { items in
+        .modifier(DocumentImport(route: $route, format: .whisperModel, multiple: false, issue: $importIssue, receive: { items in
             guard let file = items.first, items.count == 1 else {
                 importIssue = "请只选一份模型文件。"
                 return
             }
             importIssue = nil
             assets.install(from: file)
-        })
+        }))
         .onChange(of: assets.working) { _, active in if active { importIssue = nil } }
-        .confirmationDialog("删除本机的 Whisper 模型文件？不会删除笔记或系统语音包。", isPresented: $deleting, titleVisibility: .visible) {
+        .alert("删除本机的 Whisper 模型文件？不会删除笔记或系统语音包。", isPresented: $deleting) {
             Button("删除 Whisper 模型", role: .destructive) { assets.remove() }
             Button("取消", role: .cancel) {}
         }

@@ -16,7 +16,7 @@ import PDFKit
 enum PDFProcessor {
     enum Failure: LocalizedError {
         case invalid, locked, copyRestricted, encrypted, assemblyRestricted, changesRestricted
-        case empty, limit, missingPage(Int), render(Int), noText, recognition, textLayer(Int), write
+        case empty, limit, covered(Int), missingPage(Int), render(Int), noText, recognition, textLayer(Int), write
 
         var errorDescription: String? {
             switch self {
@@ -28,6 +28,7 @@ enum PDFProcessor {
             case .changesRestricted: return "此 PDF 不允许修改文档内容，无法编辑。"
             case .empty: return "请至少选择一页 PDF。"
             case .limit: return "一次最多整理 \(PDFBook.limit) 页。"
+            case .covered(let page): return "第 \(page) 页含批注、表单、图层或动态内容。为避免露出被遮挡的内容，请使用已扁平化并核对过的副本。"
             case .missingPage(let page): return "无法读取第 \(page) 页，请检查原文件。"
             case .render(let page): return "无法将第 \(page) 页转为图片，请检查页面尺寸或可用内存。"
             case .noText: return "所选页面没有可提取的文字层，本机文字识别也没有找到清晰的文字。"
@@ -38,7 +39,7 @@ enum PDFProcessor {
         }
     }
 
-    private static func openForCopying(_ file: URL) throws -> PDFDocument {
+    static func openForCopying(_ file: URL) throws -> PDFDocument {
         try Task.checkCancellation()
         guard file.isFileURL, let document = PDFDocument(url: file) else { throw Failure.invalid }
         guard !document.isLocked else { throw Failure.locked }
@@ -47,7 +48,7 @@ enum PDFProcessor {
         return document
     }
 
-    private static func openForEditing(_ file: URL) throws -> PDFDocument {
+    static func openForEditing(_ file: URL) throws -> PDFDocument {
         let document = try openForCopying(file)
         guard !document.isEncrypted else { throw Failure.encrypted }
         guard document.allowsDocumentAssembly else { throw Failure.assemblyRestricted }
@@ -82,7 +83,8 @@ enum PDFProcessor {
         }
     }
 
-    static func export(_ pages: [PDFLeaf], as mode: PDFOutput, to folder: URL, progress: Progress) throws -> [URL] {
+    static func export(_ pages: [PDFLeaf], as mode: PDFOutput, to folder: URL, progress: Progress,
+                       compressionTarget: Int = 0) throws -> [URL] {
         guard !pages.isEmpty else { throw Failure.empty }
         guard pages.count <= PDFBook.limit else { throw Failure.limit }
         guard folder.isFileURL else { throw Failure.write }
@@ -98,7 +100,7 @@ enum PDFProcessor {
         }
         do {
             try files.createDirectory(at: staging, withIntermediateDirectories: true)
-            let outputs = try build(pages, mode: mode, in: staging, progress: progress)
+            let outputs = try build(pages, mode: mode, in: staging, progress: progress, compressionTarget: compressionTarget)
             for file in outputs {
                 try check(progress)
                 let target = folder.appendingPathComponent(file.lastPathComponent)
@@ -118,9 +120,12 @@ enum PDFProcessor {
         }
     }
 
-    private static func build(_ pages: [PDFLeaf], mode: PDFOutput, in folder: URL, progress: Progress) throws -> [URL] {
+    private static func build(_ pages: [PDFLeaf], mode: PDFOutput, in folder: URL, progress: Progress,
+                              compressionTarget: Int) throws -> [URL] {
         var sources = [URL: PDFDocument]()
         let combined = PDFDocument()
+        var compressionSource: URL?
+        var preserveOriginal = false
         var results: [URL] = []
         var text = ""
         var foundText = false
@@ -140,6 +145,7 @@ enum PDFProcessor {
                 throw Failure.missingPage(position + 1)
             }
             if mode == .images {
+                guard try PDFTextVisibility.isUncovered(source) else { throw Failure.covered(position + 1) }
                 let file = folder.appendingPathComponent(String(format: "第%03d页.png", position + 1))
                 try autoreleasepool {
                     guard let ref = source.pageRef,
@@ -153,7 +159,7 @@ enum PDFProcessor {
                 results.append(file)
             } else if mode == .text {
                 if position > 0 { text += "\n\n" }
-                switch try PDFPageText.read(source, rotation: leaf.rotation) {
+                switch try PDFPageText.read(source, rotation: leaf.rotation, pageNumber: position + 1) {
                 case let .text(body, recognized):
                     if recognized { text += "（第 \(position + 1) 页，\(PDFPageText.notice)）\n" }
                     text += body
@@ -173,6 +179,25 @@ enum PDFProcessor {
                 combined.insert(page, at: combined.pageCount)
                 searchSamples.append(sample)
             } else {
+                if position == 0, mode == .compressed, document.pageCount == pages.count,
+                   pages.enumerated().allSatisfy({
+                       $0.element.file == leaf.file && $0.element.index == $0.offset && $0.element.rotation == 0
+                   }) {
+                    compressionSource = leaf.file
+                }
+                // A PDFPage copy or a PDFKit rewrite can lose an annotation's appearance.
+                // Check the source before either operation, including for staged workflow inputs.
+                if try !PDFTextVisibility.isUncovered(source) {
+                    guard compressionSource != nil else { throw Failure.covered(position + 1) }
+                    preserveOriginal = true
+                }
+                // A whole-file compression can write the source document to
+                // staging directly. Avoid a second 500-page object graph and
+                // compare the result with the actual input text.
+                if compressionSource != nil {
+                    progress.completedUnitCount = Int64(position + 1)
+                    continue
+                }
                 // A new page per occurrence keeps independently rotated duplicates independent.
                 guard let page = source.copy() as? PDFPage else { throw Failure.missingPage(position + 1) }
                 page.rotation = ((source.rotation % 360) + leaf.rotation + 360) % 360
@@ -213,35 +238,45 @@ enum PDFProcessor {
             try PDFSearch.verify(file, samples: searchSamples, progress: progress)
             return [file]
         case .compressed:
-            let original = pages[0].file
-            let intact = sources[original]?.pageCount == pages.count && pages.enumerated().allSatisfy {
-                $0.element.file == original && $0.element.index == $0.offset && $0.element.rotation == 0
+            if preserveOriginal, let original = compressionSource {
+                let file = folder.appendingPathComponent("优化.pdf")
+                try FileManager.default.copyItem(at: original, to: file)
+                return [file]
             }
-            return [try compress(combined, original: intact ? original : nil, in: folder, progress: progress)]
+            let input = compressionSource.flatMap { sources[$0] } ?? combined
+            return [try compress(input, original: compressionSource, in: folder, progress: progress, target: compressionTarget)]
         }
     }
 
-    private static func compress(_ document: PDFDocument, original: URL?, in folder: URL, progress: Progress) throws -> URL {
+    private static func compress(_ document: PDFDocument, original: URL?, in folder: URL, progress: Progress,
+                                 target: Int) throws -> URL {
         func size(_ file: URL) throws -> Int {
             guard let value = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, value > 0 else { throw Failure.write }
             return value
         }
         let regular = folder.appendingPathComponent("整理.pdf")
-        guard try write(document, to: regular, progress: progress) else { throw Failure.write }
-        var best = regular
-        if #available(iOS 16.4, macOS 13.4, *) {
-            let optimized = folder.appendingPathComponent("图像优化.pdf")
-            let options: [PDFDocumentWriteOption: Any] = [
+        // Retain the input as a candidate only for a whole, unedited file.
+        // PDFKit can write a valid PDF with a partially lost text layer.
+        var best = original
+        func consider(_ url: URL, options: [PDFDocumentWriteOption: Any]? = nil) throws {
+            guard try write(document, to: url, options: options, progress: progress, preserveText: true) else { return }
+            if let current = best, try size(current) <= size(url) { return }
+            best = url
+        }
+        try consider(regular)
+        // Screen optimization can shrink even a tiny diagram on a text
+        // page. For a byte target only PageEngine's checked scan pass may
+        // reduce resolution. Leave automatic optimization independent.
+        if #available(iOS 16.4, macOS 13.4, *), target == 0 {
+            try consider(folder.appendingPathComponent("图像优化.pdf"), options: [
                 .optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true
-            ]
-            if try write(document, to: optimized, options: options, progress: progress),
-               try size(optimized) < size(best) { best = optimized }
+            ])
         }
         try check(progress)
+        guard let best else { throw Failure.write }
         let output = folder.appendingPathComponent("优化.pdf")
-        // Only an unedited whole document can fall back to its source without dropping edits.
-        if let original, try size(original) <= size(best) {
-            try FileManager.default.copyItem(at: original, to: output)
+        if best == original {
+            try FileManager.default.copyItem(at: best, to: output)
         } else {
             try FileManager.default.moveItem(at: best, to: output)
         }
@@ -249,14 +284,23 @@ enum PDFProcessor {
     }
 
     private static func write(_ document: PDFDocument, to file: URL, options: [PDFDocumentWriteOption: Any]? = nil,
-                              progress: Progress) throws -> Bool {
+                              progress: Progress, preserveText: Bool = false) throws -> Bool {
         try check(progress)
         guard document.write(to: file, withOptions: options),
               let result = PDFDocument(url: file), result.pageCount == document.pageCount else { return false }
         for index in 0..<result.pageCount {
             try check(progress)
-            guard let before = document.page(at: index), let after = result.page(at: index),
-                  before.numberOfCharacters == 0 || after.numberOfCharacters > 0 else { return false }
+            let intact = try autoreleasepool {
+                guard let before = document.page(at: index), let after = result.page(at: index) else { return false }
+                if preserveText {
+                    let source = before.string, saved = after.string
+                    guard before.numberOfCharacters == 0 || (source != nil && after.numberOfCharacters > 0),
+                          after.numberOfCharacters == 0 || saved != nil else { return false }
+                    return try CompressionPolicy.sameWords(source ?? "", saved ?? "", progress: progress)
+                }
+                return before.numberOfCharacters == 0 || after.numberOfCharacters > 0
+            }
+            guard intact else { return false }
         }
         return true
     }

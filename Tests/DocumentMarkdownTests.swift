@@ -14,6 +14,22 @@ final class DocumentMarkdownTests: XCTestCase {
         return try DocumentMarkdown.convert(url, title: "示例")
     }
 
+    func testPreviouslyReadURLHasNewLengthButLimitIsStillEnforced() throws {
+        var url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        for length in [64, 1, 1_024] {
+            let contents = String(repeating: "x", count: length)
+            try Data(contents.utf8).write(to: url)
+            url.setTemporaryResourceValue(NSNumber(value: length+100), forKey: .fileSizeKey)
+            XCTAssertEqual(try DocumentMarkdown.convert(url, title: ""), contents)
+        }
+        try Data(repeating: 65, count: 4 * 1024 * 1024 + 1).write(to: url, options: .atomic)
+        url.setTemporaryResourceValue(NSNumber(value: 1), forKey: .fileSizeKey)
+        XCTAssertThrowsError(try DocumentMarkdown.convert(url, title: "")) { error in
+            XCTAssertTrue(error.localizedDescription.contains("4 MB"))
+        }
+    }
+
     func testCSVQuotedCellsAndLineBreaks() throws {
         let csv = "\u{feff}编号,备注,日期\r\n001,\"甲,乙\"\"丙\"\"\r\n丁|戊\",\r\n002,\\<表>\r\n"
         let output = try convert(Data(csv.utf8), "CSV")

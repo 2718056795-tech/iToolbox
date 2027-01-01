@@ -7,7 +7,7 @@
 	<key>SharedGroup</key>
 	<string>group.$(BASE_ID)</string>
 	<key>CFBundleDisplayName</key>
-	<string>iToolbox</string>
+	<string>Bench</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

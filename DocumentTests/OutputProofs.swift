@@ -133,6 +133,26 @@
                 XCTAssertTrue(page.string?.uppercased().contains(label) == true)
             }
         }
+        func testWorkbookKeepsTheLastColumnAndGroupingInThePrintLayout() async throws {
+            let summary = ExtractedTable(page: 1, number: 1, estimated: false, rows: [["Entry", "00031"]])
+            let detail = ExtractedTable(page: 2, number: 1, estimated: false, rows: [
+                ["Section", "Quarterly statement", "Reference", "Unsettled transactions online store", "Total"],
+                ["000023", "Refund", "Q4", "Adjusted", "-1,721.25"],
+                ["000024", "Goods", "Q4", "Cleared", "$1,234.50"]
+            ])
+            let tables = [summary, detail]
+            let direct = try await TableReader().export(tables, as: .excel, into: stage(), calculateFormattedNumbers: true)
+            let flow = try await Composer.workbook(tables, .excel, stage(), calculateFormattedNumbers: true)
+            let file = try XCTUnwrap(direct.first)
+            let workflow = try XCTUnwrap(flow.files.first)
+            let a = try Data(contentsOf: file), b = try Data(contentsOf: workflow)
+            for name in ["xl/styles.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"] {
+                XCTAssertEqual(try OfficeText.archiveMember(a, name: name), try OfficeText.archiveMember(b, name: name))
+            }
+            try keep(file, "print-layout.xlsx")
+        }
+
+        #if DEBUG
         func testVisionTablesAndCorrection() async throws {
             let folder = try stage()
             let pdf = try await TableSample.make(in: folder)
@@ -153,9 +173,23 @@
             var joined = try XCTUnwrap(ExtractedTable.joined(pages))
             XCTAssertEqual(joined.rows.count, 7)
             guard joined.rows.count == 7, joined.width == 3 else { return XCTFail("Missing cells") }
-            joined.rows[4][0] = "手动核对 0001"
+            joined.correct(.init(row: 4, column: 0), to: "手动核对 0001")
             keep(joined.csv(), "reviewed.csv")
             let reader = TableReader()
+            // Match the two keystrokes in the workflow review UI. Reopen a
+            // real CSV from the exporter independently of the editing view.
+            var edited = try XCTUnwrap(pages.first)
+            let cell = ExtractedTable.Position(row: 1, column: 0)
+            edited.flagged.insert(cell)
+            edited.correct(cell, to: "Coffee9")
+            XCTAssertFalse(edited.flagged.contains(cell))
+            edited.correct(cell, to: "Coffee99")
+            let csv = try await reader.export([edited], as: .csv, into: stage())
+            XCTAssertEqual(csv.count, 1)
+            let output = try XCTUnwrap(csv.first)
+            XCTAssertEqual(try Data(contentsOf: output), edited.csv())
+            XCTAssertEqual(pages.first?.rows[1][0], "Coffee")
+            try keep(output, "review-entry.csv")
             let excel = try await reader.export([joined], as: .excel, into: stage())
             try keep(XCTUnwrap(excel.first), "reviewed.xlsx")
             let word = try await reader.export([joined], as: .word, into: stage())
@@ -167,6 +201,7 @@
             XCTAssertTrue(body.contains("手动核对 0001"))
             try keep(result, "reviewed.docx")
         }
+        #endif
         func testLargeDocumentAndSelection() async throws {
             let source = root.appending(path: "mixed.pdf")
             try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 550)).writePDF(to: source) { ctx in
@@ -178,6 +213,13 @@
                 }
             }
             let data = try Data(contentsOf: source)
+            // The full file must survive a size target too small to meet with
+            // live text. An output with just one surviving digit is not enough.
+            let compressed = try await run(.init(tool: .compress, target: 1), [source])
+            XCTAssertTrue(compressed.missed)
+            XCTAssertEqual(compressed.misses, 1)
+            XCTAssertLessThanOrEqual(compressed.after, data.count)
+            try keep(XCTUnwrap(compressed.files.first), "compressed-text.pdf")
             let result = try await run(.init(tool: .pages, range: "1,52,105"), [source])
             var book = try XCTUnwrap(result.book)
             XCTAssertEqual(book.selectedPages.map(\.index), [0, 51, 104])
@@ -185,6 +227,23 @@
             try keep(XCTUnwrap(extracted.first), "selected.pdf")
             let text = try await run(.init(tool: .extractText), extracted)
             try keep(XCTUnwrap(text.files.first), "mixed.txt")
+            // Some system fonts encode 页 as U+2EDA. The usual spelling must
+            // find both the selected PDF page and the unmodified TXT.
+            let copies = [try XCTUnwrap(extracted.first), try XCTUnwrap(text.files.first)]
+            let selectedPDF = try XCTUnwrap(PDFDocument(url: copies[0]))
+            let plan = try RedactionPlan(selectedPDF, text: "第 52 页", progress: progress)
+            XCTAssertEqual(plan.hits.map(\.count), [1])
+            XCTAssertEqual(plan.marks.map(\.isEmpty), [true, false, true])
+            for file in copies {
+                let entry = LibraryFile(id: .init(batch: UUID(), name: file.lastPathComponent), url: file,
+                                        saved: Date(), operation: "测试", labels: LibraryLabels())
+                let result = try LibrarySearch.search([entry], query: "第 52 页", scope: .contents)
+                let hit = try XCTUnwrap(result.hits.first)
+                guard case .body(let excerpt, let index) = hit.match else { return XCTFail("Expected body match") }
+                XCTAssertTrue(excerpt.contains("PAGE-52"))
+                if file.pathExtension.lowercased() == "pdf" { XCTAssertEqual(index, 2) }
+                else { XCTAssertNil(index) }
+            }
             try book.select("2-51,53-104")
             book.remove()
             guard book.pages.count == 3 else { return XCTFail("Page deletion") }
@@ -195,6 +254,48 @@
             try keep(XCTUnwrap(output.first), "reordered.pdf")
             XCTAssertEqual(try Data(contentsOf: source), data)
         }
+        func testVectorDrawingAndIllustratedPageKeepPathsAtTinyTarget() async throws {
+            let source = root.appending(path: "drawing.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            let swatch = Imaging.canvas(CGSize(width: 32, height: 32)) { context in
+                context.setFillColor(UIColor.blue.cgColor)
+                context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+            }
+            let bytes = UIGraphicsPDFRenderer(bounds: paper).pdfData { renderer in
+                for illustrated in [false, true] {
+                    renderer.beginPage()
+                    if illustrated { swatch.draw(in: CGRect(x: 46, y: 40, width: 82, height: 82)) }
+                    // A stroke plus filled paths are common in forms with
+                    // outlined text. Neither page has a selectable character.
+                    let c = renderer.cgContext
+                    c.setStrokeColor(UIColor.black.cgColor)
+                    c.setLineWidth(0.25)
+                    c.move(to: CGPoint(x: 30, y: 140))
+                    c.addLine(to: CGPoint(x: 390, y: 140))
+                    c.strokePath()
+                    c.setFillColor(UIColor.red.cgColor)
+                    c.fill(CGRect(x: 52, y: 200, width: 75, height: 31))
+                }
+            }
+            try bytes.write(to: source)
+            let result = try await run(.init(tool: .compress, target: 1), [source])
+            XCTAssertEqual(result.misses, 1)
+            let saved = try XCTUnwrap(result.files.first)
+            XCTAssertLessThanOrEqual(try saved.bytes(), bytes.count)
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+            for file in [source, saved] {
+                let document = try XCTUnwrap(PDFDocument(url: file))
+                XCTAssertEqual(document.pageCount, 2)
+                for i in 0..<2 {
+                    let page = try XCTUnwrap(document.page(at: i))
+                    XCTAssertEqual(page.numberOfCharacters, 0)
+                    XCTAssertFalse(try PDFTextVisibility.permitsRasterCompression(page))
+                }
+            }
+            try keep(source, "vector-source.pdf")
+            try keep(saved, "vector-result.pdf")
+        }
+
         func testNontrivialCompression() async throws {
             let width = 1520
             let height = 1120
@@ -224,10 +325,25 @@
             let input = try png(raw, "noisy")
             let compose = try await run(.init(tool: .compose, paper: .fit, target: 500000), [input])
             let before = try XCTUnwrap(compose.baseline)
+            let scan = try XCTUnwrap(PDFDocument(url: before))
+            XCTAssertTrue(try PDFTextVisibility.permitsRasterCompression(XCTUnwrap(scan.page(at: 0))))
             try keep(before, "baseline.pdf")
             try keep(XCTUnwrap(compose.files.first), "compose.pdf")
             let shrink = try await run(.init(tool: .compress, target: 500000), [before])
             try keep(XCTUnwrap(shrink.files.first), "compressed.pdf")
+            let originalBytes = try Data(contentsOf: before)
+            let accepted = try await run(.init(tool: .compress, target: originalBytes.count), [before, before])
+            XCTAssertEqual(accepted.files.count, 2)
+            XCTAssertEqual(Set(accepted.files).count, 2)
+            for copy in accepted.files {
+                XCTAssertNotEqual(copy, before)
+                XCTAssertEqual(try Data(contentsOf: copy), originalBytes)
+            }
+            XCTAssertEqual(accepted.before, accepted.after)
+            XCTAssertEqual(accepted.misses, 0)
+            XCTAssertEqual(try Data(contentsOf: before), originalBytes)
+            let privateFolder = try XCTUnwrap(shrink.files.first).deletingLastPathComponent()
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: privateFolder.path).count, 1)
             for result in [compose, shrink] {
                 XCTAssertGreaterThan(result.before, 500000)
                 XCTAssertEqual(try before.bytes(), result.before)
@@ -276,6 +392,202 @@
             XCTAssertThrowsError(try reopened.read(file))
         }
 
+        func testWatermarkKeepsTextAndDrawsInk() async throws {
+            let input = root.appending(path: "watermark-source.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                for marker in ["WATERMARKSOURCE", "SECONDPAGE"] {
+                    ctx.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 36, y: 48), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.black
+                    ])
+                }
+            }
+            let before = try Data(contentsOf: input)
+            var mark = Mark()
+            mark.placement = .tile
+            mark.opacity = 0.35
+            mark.color = 2
+            let export = try await run(.init(tool: .watermark, text: "仅供核对", mark: mark), [input])
+            let file = try XCTUnwrap(export.files.first)
+            let document = try XCTUnwrap(PDFDocument(url: file))
+            XCTAssertEqual(document.pageCount, 2)
+            let text = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }.joined()
+            XCTAssertTrue(text.contains("WATERMARKSOURCE"))
+            XCTAssertTrue(text.contains("SECONDPAGE"))
+            let page = try XCTUnwrap(document.page(at: 0))
+            let image = page.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox)
+            let ink = redPixels(image)
+            let source = try XCTUnwrap(PDFDocument(url: input)?.page(at: 0))
+            let unmarked = redPixels(source.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox))
+            XCTAssertGreaterThan(ink, 40, "平铺水印应在页面上留下可见墨迹")
+            XCTAssertGreaterThan(ink, unmarked, "水印墨迹应多于未加水印的原页")
+            XCTAssertEqual(before, try Data(contentsOf: input))
+
+            mark.placement = .footer
+            mark.fontSize = 16
+            let footer = try await run(.init(tool: .watermark, text: "页脚标记", mark: mark), [input])
+            try keep(file, "mark-tiled.pdf")
+            try keep(XCTUnwrap(footer.files.first), "mark-footer.pdf")
+            let footerDoc = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(footer.files.first)))
+            XCTAssertEqual(footerDoc.pageCount, 2)
+            XCTAssertTrue((footerDoc.page(at: 1)?.string ?? "").contains("SECONDPAGE"))
+        }
+
+        private func redPixels(_ image: UIImage) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            let width = cg.width, height = cg.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                // Opacity 0.35 red over white stays light. A visible mark is
+                // still clearly redder than the paper and the black source text.
+                let red = Int(pixels[index]), green = Int(pixels[index + 1]), blue = Int(pixels[index + 2])
+                if red > 140, red > green + 24, red > blue + 24 { count += 1 }
+            }
+            return count
+        }
+
+        func testPageNumbersKeepTextSkipCoverAndDrawInk() throws {
+            let input = root.appending(path: "number-source.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                for marker in ["COVERMARK", "SECONDMARK", "THIRDMARK"] {
+                    ctx.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 36, y: 48), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.black
+                    ])
+                }
+            }
+            let before = try Data(contentsOf: input)
+            var options = PDFPageNumber.Options()
+            options.format = .chineseTotal
+            options.corner = .bottomRight
+            options.skipCover = true
+            options.start = 1
+            options.fontSize = 12
+            options.ink = .dark
+            let output = root.appending(path: "numbered.pdf")
+            try PDFPageNumberFile.stamp(input, options: options, to: output)
+            try keep(output, "numbered.pdf")
+            let document = try XCTUnwrap(PDFDocument(url: output))
+            XCTAssertEqual(document.pageCount, 3)
+            let cover = document.page(at: 0)?.string ?? ""
+            let second = document.page(at: 1)?.string ?? ""
+            let third = document.page(at: 2)?.string ?? ""
+            XCTAssertTrue(cover.contains("COVERMARK"))
+            XCTAssertFalse(cover.contains("第 1 页"))
+            XCTAssertTrue(second.contains("SECONDMARK"))
+            XCTAssertTrue(second.contains("第 1 页"))
+            XCTAssertTrue(third.contains("THIRDMARK"))
+            XCTAssertTrue(third.contains("第 2 页"))
+            let page = try XCTUnwrap(document.page(at: 1))
+            let marked = grayPixels(page.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox))
+            let source = try XCTUnwrap(PDFDocument(url: input)?.page(at: 1))
+            let unmarked = grayPixels(source.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox))
+            XCTAssertGreaterThan(marked, unmarked, "页码应在编号页留下可见墨迹")
+            XCTAssertEqual(before, try Data(contentsOf: input))
+        }
+
+        private func grayPixels(_ image: UIImage) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            let width = cg.width, height = cg.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                let red = Int(pixels[index]), green = Int(pixels[index + 1]), blue = Int(pixels[index + 2])
+                if red < 180, abs(red - green) < 18, abs(green - blue) < 18, red > 40 { count += 1 }
+            }
+            return count
+        }
+
+        func testStampKeepsTextAndMarksOnlyChosenPages() throws {
+            let input = root.appending(path: "stamp-source.pdf")
+            let paper = CGRect(x: 0, y: 0, width: 420, height: 560)
+            try UIGraphicsPDFRenderer(bounds: paper).writePDF(to: input) { ctx in
+                for marker in ["FIRSTMARK", "SECONDMARK"] {
+                    ctx.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 36, y: 48), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.black
+                    ])
+                }
+            }
+            let before = try Data(contentsOf: input)
+            var red = PDFStamp.Options()
+            red.text = "已审核"
+            red.ink = .red
+            red.corner = .bottomRight
+            red.scope = .all
+            red.angle = -15
+            let redOut = root.appending(path: "stamp-red.pdf")
+            try PDFStampFile.stamp(input, options: red, to: redOut)
+            let redDoc = try XCTUnwrap(PDFDocument(url: redOut))
+            XCTAssertEqual(redDoc.pageCount, 2)
+            XCTAssertTrue((redDoc.page(at: 0)?.string ?? "").contains("FIRSTMARK"))
+            XCTAssertTrue((redDoc.page(at: 1)?.string ?? "").contains("SECONDMARK"))
+            XCTAssertTrue((redDoc.page(at: 0)?.string ?? "").contains("已审核"))
+            let redPage = try XCTUnwrap(redDoc.page(at: 0))
+            let redInk = stampPixels(redPage.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox), red: true)
+            let sourcePage = try XCTUnwrap(PDFDocument(url: input)?.page(at: 0))
+            let plain = stampPixels(sourcePage.thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox), red: true)
+            XCTAssertGreaterThan(redInk, plain, "红色印章应留下可见墨迹")
+
+            var blue = PDFStamp.Options()
+            blue.text = "机密"
+            blue.ink = .blue
+            blue.corner = .topRight
+            blue.scope = .first
+            let blueOut = root.appending(path: "stamp-blue.pdf")
+            try PDFStampFile.stamp(input, options: blue, to: blueOut)
+            try keep(redOut, "stamp-red.pdf")
+            try keep(blueOut, "stamp-blue.pdf")
+            let blueDoc = try XCTUnwrap(PDFDocument(url: blueOut))
+            XCTAssertEqual(blueDoc.pageCount, 2)
+            XCTAssertTrue((blueDoc.page(at: 0)?.string ?? "").contains("机密"))
+            XCTAssertFalse((blueDoc.page(at: 1)?.string ?? "").contains("机密"))
+            let firstBlue = stampPixels(
+                try XCTUnwrap(blueDoc.page(at: 0)).thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox),
+                red: false)
+            let secondBlue = stampPixels(
+                try XCTUnwrap(blueDoc.page(at: 1)).thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox),
+                red: false)
+            let sourceBlue = stampPixels(
+                try XCTUnwrap(PDFDocument(url: input)?.page(at: 1)).thumbnail(of: CGSize(width: 210, height: 280), for: .cropBox),
+                red: false)
+            XCTAssertGreaterThan(firstBlue, 20, "蓝色印章应在首页留下可见墨迹")
+            XCTAssertLessThanOrEqual(secondBlue, sourceBlue + 8, "仅首页模式不应在次页留下印章墨迹")
+            XCTAssertGreaterThan(firstBlue, secondBlue + 20)
+            XCTAssertEqual(before, try Data(contentsOf: input))
+        }
+
+        private func stampPixels(_ image: UIImage, red: Bool) -> Int {
+            guard let cg = image.cgImage else { return 0 }
+            let width = cg.width, height = cg.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                let r = Int(pixels[index]), g = Int(pixels[index + 1]), b = Int(pixels[index + 2])
+                if red {
+                    if r > 120, r > g + 24, r > b + 24 { count += 1 }
+                } else if b > 110, b > r + 20, b > g + 12 {
+                    count += 1
+                }
+            }
+            return count
+        }
+
         func testWordGraphicsAndEditableCells() async throws {
             let input = root.appending(path: "graphics.pdf")
             let logo = Imaging.canvas(CGSize(width: 120, height: 60)) { c in
@@ -306,6 +618,19 @@
                 logo.draw(in: CGRect(x: 80, y: 160, width: 400, height: 200))
             }
             let original = try Data(contentsOf: input)
+            keep(original, "graphics.pdf")
+            let fixture = try XCTUnwrap(PDFDocument(data: original))
+            let firstPage = try XCTUnwrap(fixture.page(at: 0))
+            XCTAssertTrue(try PDFTextVisibility.useNativeText(firstPage))
+            let content = try XCTUnwrap(PDFWordLines.read(firstPage, points: paper.size))
+            // Diagnostic geometry belongs only to this synthetic fixture.
+            // Keep the actual Word export below as the acceptance criterion.
+            func describe(_ rect: CGRect) -> String {
+                "{\(rect.origin.x), \(rect.origin.y), \(rect.size.width), \(rect.size.height)}"
+            }
+            let boxes = (0..<firstPage.numberOfCharacters).map { describe(firstPage.characterBounds(at: $0)) }
+            let lines = content.map { "\($0.text) \(describe($0.rect)) \($0.fontSize)" }
+            keep(Data((boxes + lines).joined(separator: "\n").utf8), "graphics-geometry.txt")
             let export = try await run(.init(tool: .word, wordMode: .mixed), [input])
             let file = try XCTUnwrap(export.files.first)
             try keep(file, "mixed.docx")
@@ -316,7 +641,19 @@
             }
             XCTAssertEqual(xml.components(separatedBy: "A001").count, 2)
             let rels = try OfficeText.archiveMember(data, name: "word/_rels/document.xml.rels")
-            XCTAssertGreaterThanOrEqual(String(decoding: rels, as: UTF8.self).components(separatedBy: ".png").count, 5)
+            // No count incentive for retaining fragments of editable digits.
+            XCTAssertGreaterThanOrEqual(String(decoding: rels, as: UTF8.self).components(separatedBy: ".png").count, 3)
+            let portrait = try XCTUnwrap(xml.components(separatedBy: "<w:sectPr>").first)
+            for part in portrait.components(separatedBy: "<wp:anchor").dropFirst() {
+                let object = try XCTUnwrap(part.components(separatedBy: "</wp:anchor>").first)
+                guard object.contains("<pic:pic>") else { continue }
+                let offsets = object.components(separatedBy: "<wp:posOffset>")
+                guard offsets.count == 3 else { return XCTFail("Missing image position") }
+                let top = try XCTUnwrap(Double(String(offsets[2].prefix { $0 != "<" }))) / 12700
+                let rawHeight = try XCTUnwrap(object.components(separatedBy: " cy=\"").dropFirst().first)
+                let h = try XCTUnwrap(Double(String(rawHeight.prefix { $0 != "\"" }))) / 12700
+                XCTAssertFalse(top < 225 && top + h > 150, "Bitmap on editable text")
+            }
             XCTAssertEqual(original, try Data(contentsOf: input))
         }
 

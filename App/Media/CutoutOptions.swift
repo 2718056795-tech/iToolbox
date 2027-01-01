@@ -93,7 +93,7 @@ struct CutoutIssues: View {
             Text(verbatim: message).font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true).privacySensitive()
         } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.toolboxWarning)
         }
         .accessibilityIdentifier("cutout-error")
     }
@@ -146,7 +146,7 @@ private actor CutoutPreviews {
 
     func thumbnail(_ file: URL) -> CGImage? {
         autoreleasepool {
-            guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+            guard !Task.isCancelled, let source = ImageFileSource.open(file),
                   CGImageSourceGetCount(source) > 0 else { return nil }
             let index = CGImageSourceGetPrimaryImageIndex(source)
             guard let info = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],

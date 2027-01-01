@@ -89,6 +89,27 @@ final class MediaOperationTests: XCTestCase {
         generateRetainedFile(targetValue: "1", resultName: "原件副本.png")
         switchMode(to: "视频")
         generateRetainedFile(targetValue: "2", resultName: "原件副本.mp4")
+
+        let trash = app.buttons["media-trash"].firstMatch
+        let alert = app.alerts.firstMatch
+        let discard = alert.buttons["清除选择和结果"].firstMatch
+        let output = elements.matching(NSPredicate(format: "label CONTAINS %@", "原件副本.mp4")).firstMatch
+        let share = app.buttons["media-share"].firstMatch
+        tap(trash)
+        XCTAssertTrue(discard.waitForExistence(timeout: 8))
+        alert.buttons["取消"].firstMatch.tap()
+        let gone = NSPredicate(format: "exists == false")
+        wait(for: [XCTNSPredicateExpectation(predicate: gone, object: alert)], timeout: 8)
+        XCTAssertTrue(output.exists)
+        XCTAssertTrue(share.waitForExistence(timeout: 8) && share.isEnabled)
+        XCTAssertTrue(trash.isEnabled)
+        tap(trash)
+        XCTAssertTrue(discard.waitForExistence(timeout: 8))
+        discard.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: gone, object: alert),
+                   XCTNSPredicateExpectation(predicate: gone, object: trash)], timeout: 8)
+        XCTAssertFalse(selected.exists || output.exists || share.exists)
+        XCTAssertTrue(generate.waitForExistence(timeout: 8) && !generate.isEnabled)
     }
 
     @MainActor

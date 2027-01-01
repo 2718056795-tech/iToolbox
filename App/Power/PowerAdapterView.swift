@@ -6,6 +6,7 @@ import SwiftUI
 struct AdapterView: View {
     let reading: PowerReading
     @Binding var note: String
+    let sessionID: UUID?
     let connected: Bool
     let estimate: PathEstimate?
     let limitedRail: Bool
@@ -33,18 +34,12 @@ struct AdapterView: View {
                     .padding(.vertical, 20)
                 }
                 if reading.externalConnected != nil { Panel { rails } }
-                if connected {
-                    Panel { connection }
+                if connected { Panel { connection } }
+                if connected, let sessionID {
                     Panel {
                         heading("本次充电备注")
-                        TextField("输入便于区分的名称", text: $note)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .frame(minHeight: 48)
-                            .background(Color.toolboxWell, in: Capsule())
-                            .submitLabel(.done)
-                            .autocorrectionDisabled()
+                        LiveNoteField(note: $note)
+                            .id(sessionID)
                         hint("备注随本次监测记录更新。可在充电历史核对保存状态。")
                     }
                 }
@@ -268,6 +263,32 @@ struct AdapterView: View {
 
     private func pair(_ profile: PowerProfile) -> String {
         "\(number(profile.volts, 3)) V × \(number(profile.amps, 3)) A"
+    }
+}
+
+private struct LiveNoteField: View {
+    @Binding var note: String
+    @State private var overflow: ChargeAnnotationInput?
+
+    var body: some View {
+        // Keep the full edit in the field even when the model keeps only its prefix.
+        let text = Binding(
+            get: { overflow?.text ?? note },
+            set: { value in
+                let input = ChargeAnnotationInput(value, for: .liveNote)
+                overflow = input.exceedsLimit ? input : nil
+                note = value
+            }
+        )
+        AnnotationLimitView(input: overflow ?? ChargeAnnotationInput(note, for: .liveNote))
+        TextField("输入便于区分的名称", text: text)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 48)
+            .background(Color.toolboxWell, in: Capsule())
+            .submitLabel(.done)
+            .autocorrectionDisabled()
     }
 }
 

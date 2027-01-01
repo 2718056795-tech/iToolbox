@@ -2,7 +2,7 @@
 
 **0.3.23（40）** · [打包代码 8dd3852](https://github.com/2718056795-tech/iToolbox/tree/8dd3852c11daf760e8619b6682c06488e0bef3b4) · [开发和安装指南](../README.md) · [测试与限制](../FEATURES.md)
 
-本清单记录第 40 版的设计参考。第 48 版起的颜色和材质以[现行规范](Design.md#颜色和材质)为准。
+本清单记录第 40 版的设计参考。第 61/62 版完整的 125 个 GitHub 项目来源总目见[GitHub 项目来源与参考总目](GitHubReferences.md)，现行配色与分类规范见[界面规范](Design.md#颜色和材质)。
 
 ## 开发和验收范围
 

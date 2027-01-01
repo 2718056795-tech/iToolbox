@@ -9,7 +9,8 @@ final class Receiver: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        status.text = zh ? "存入 iToolbox，打开应用后处理" : "Save to iToolbox for processing in the app"
+        status.text = zh ? "存储图片、PDF 或 ZIP 的副本。打开 Bench 的「本地副本」接收并核对。"
+            : "Save copies of images, PDFs or ZIPs. Open Local Copies in Bench to receive and review them."
         status.numberOfLines = 0
         status.textAlignment = .center
         save.configuration = .filled()
@@ -42,29 +43,31 @@ final class Receiver: UIViewController {
                     (1...50).contains(items.count)
                 else { throw CocoaError(.fileReadNoPermission) }
                 let folder = shared.appending(path: ".stage-" + UUID().uuidString)
-                defer { try? fm.removeItem(at: folder) }
                 try fm.createDirectory(
                     at: folder, withIntermediateDirectories: false,
                     attributes: [.protectionKey: FileProtectionType.complete])
+                defer { try? fm.removeItem(at: folder) }
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
                 var protected = folder
                 try protected.setResourceValues(values)
                 for (i, p) in items.enumerated() {
-                    guard
-                        let type = p.registeredTypeIdentifiers.compactMap({ UTType($0) }).first(where: {
-                            $0.conforms(to: .image) || $0 == .pdf || $0 == .zip
-                        }),
-                        let ext = type.preferredFilenameExtension
+                    // A provider can also advertise a thumbnail or an abstract
+                    // public.image before the actual file representation.
+                    let types = p.registeredTypeIdentifiers.compactMap { UTType($0) }
+                    guard let type = types.first(where: { $0 == .pdf || $0 == .zip })
+                        ?? types.first(where: { $0.conforms(to: .image) && $0.preferredFilenameExtension != nil }),
+                        let ext = type.preferredFilenameExtension, !ext.isEmpty, !ext.contains("/")
                     else { throw CocoaError(.fileReadUnsupportedScheme) }
                     let destination = folder.appending(path: String(format: "Shared-%03d.", i + 1) + ext)
                     try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                         p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
                             do {
-                                guard let url,
-                                    try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-                                else { throw CocoaError(.fileReadCorruptFile) }
+                                if let error { throw error }
+                                guard let url else { throw CocoaError(.fileReadCorruptFile) }
+                                let size = try Self.size(of: url)
                                 try FileManager.default.copyItem(at: url, to: destination)
+                                guard try Self.size(of: destination) == size else { throw CocoaError(.fileReadCorruptFile) }
                                 try FileManager.default.setAttributes(
                                     [.protectionKey: FileProtectionType.complete], ofItemAtPath: destination.path)
                                 c.resume()
@@ -75,10 +78,19 @@ final class Receiver: UIViewController {
                 try fm.moveItem(at: folder, to: shared.appending(path: "Inbox-" + UUID().uuidString))
                 context.completeRequest(returningItems: nil)
             } catch {
-                status.text = zh ? "请检查文件格式、可用空间与共享权限。" : "Check format, space and App Group access."
+                status.text = zh ? "本批未存储。请确认没有空文件，检查格式、可用空间与共享权限后重试。"
+                    : "No copies saved. Check for empty files, unsupported formats, low storage or missing App Group access and retry."
                 save.isEnabled = true
                 close.isEnabled = true
             }
         }
+    }
+
+    private nonisolated static func size(of url: URL) throws -> Int {
+        guard url.isFileURL else { throw CocoaError(.fileReadCorruptFile) }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return size
     }
 }

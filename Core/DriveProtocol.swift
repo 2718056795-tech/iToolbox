@@ -19,6 +19,7 @@ struct DriveSubnet {
 
 enum DriveRequest: Equatable {
     static let headerLimit = 16 * 1024
+    static let nameByteLimit = 220
     static let fileLimit = 64 * 1024 * 1024
     static let countLimit = 32
     static let totalLimit = 256 * 1024 * 1024
@@ -34,7 +35,7 @@ enum DriveRequest: Equatable {
 
     static func validName(_ name: String) -> Bool {
         let excluded = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
-        return !name.isEmpty && name.utf8.count <= 220 && !name.hasPrefix(".") && !name.hasSuffix(".")
+        return !name.isEmpty && name.utf8.count <= nameByteLimit && !name.hasPrefix(".") && !name.hasSuffix(".")
             && name.rangeOfCharacter(from: excluded) == nil
             && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
     }

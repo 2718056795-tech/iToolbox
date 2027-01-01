@@ -29,11 +29,11 @@ final class PaletteTests: XCTestCase {
         for appearance in [UIUserInterfaceStyle.light, .dark] {
             for level in [UIUserInterfaceLevel.base, .elevated] {
                 for contrast in [UIAccessibilityContrast.normal, .high] {
-                    let traits = UITraitCollection(traitsFrom: [
-                        UITraitCollection(userInterfaceStyle: appearance),
-                        UITraitCollection(userInterfaceLevel: level),
-                        UITraitCollection(accessibilityContrast: contrast)
-                    ])
+                    let traits = UITraitCollection { traits in
+                        traits.userInterfaceStyle = appearance
+                        traits.userInterfaceLevel = level
+                        traits.accessibilityContrast = contrast
+                    }
                     func check(_ role: String, _ foreground: UIColor, _ background: UIColor, _ minimum: Double) {
                         let bg = RGB(background, traits)
                         XCTAssertEqual(bg.a, 1)
@@ -49,6 +49,12 @@ final class PaletteTests: XCTestCase {
                     }
                     check("button", .white, ToolboxPalette.action, 4.5)
                     check("plot", ToolboxPalette.power, ToolboxPalette.surface, 3)
+                    for category in ToolboxCategory.allCases {
+                        check("category-solid-\(category)", .white, category.solidFill, contrast == .high ? 4.5 : 3.0)
+                        for surface in [ToolboxPalette.canvas, ToolboxPalette.surface, ToolboxPalette.well] {
+                            check("category-fg-\(category)", category.badgeForeground, surface, 4.5)
+                        }
+                    }
                 }
             }
         }
@@ -57,8 +63,43 @@ final class PaletteTests: XCTestCase {
 
     @MainActor
     func testToolSymbolsAreAvailable() {
-        for tool in Tool.files + [.compression, .conversion, .bluetooth, .cad, .optics] {
+        for tool in Tool.allEntries + Tool.copyTools + Tool.pdfGroups.flatMap(\.tools) {
             XCTAssertNotNil(UIImage(systemName: tool.info.symbol), tool.info.name)
         }
+        for tabSymbol in ["bolt.fill", "folder.fill", "wrench.and.screwdriver.fill"] {
+            XCTAssertNotNil(UIImage(systemName: tabSymbol), tabSymbol)
+        }
+    }
+
+    @MainActor
+    func testAppearanceApplyResetsWindowAndControllerBackToSystem() {
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 0), .unspecified)
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 1), .light)
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 2), .dark)
+        XCTAssertEqual(AppAppearance.interfaceStyle(for: 99), .unspecified)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        let child = UIViewController()
+        root.addChild(child)
+        root.overrideUserInterfaceStyle = .light
+        child.overrideUserInterfaceStyle = .dark
+        window.rootViewController = root
+
+        AppAppearance.apply(1, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(root.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(child.overrideUserInterfaceStyle, .unspecified)
+
+        AppAppearance.apply(0, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(root.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(child.overrideUserInterfaceStyle, .unspecified)
+
+        AppAppearance.apply(2, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+
+        AppAppearance.apply(0, to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
     }
 }

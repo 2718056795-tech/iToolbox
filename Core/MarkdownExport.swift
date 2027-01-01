@@ -53,6 +53,12 @@ enum NoteExportFile {
         }
     }
 
+    static func pdfFilename(_ title: String) -> String {
+        var stem = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stem.lowercased().hasSuffix(".pdf") { stem.removeLast(4) }
+        return String(filename(stem, format: .txt).dropLast(4)) + ".pdf"
+    }
+
     private static func filename(_ title: String, format: Format) -> String {
         let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
         let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))

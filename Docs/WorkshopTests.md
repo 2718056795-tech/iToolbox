@@ -1,5 +1,9 @@
 # 文件页文档工具 · 分版本验证
 
+## 第 53 版复核入口
+
+见[第 53 版](Build53.md)及同一提交的 Actions 任务。第 52 版的结果对应 `e3c6d69`，详见[双 IPA](https://github.com/2718056795-tech/iToolbox/actions/runs/52051945276)、[模拟器与独立读回](https://github.com/2718056795-tech/iToolbox/actions/runs/52047743882)、[分组界面测试](https://github.com/2718056795-tech/iToolbox/actions/runs/52047743860)。
+
 [实际操作](Workshop.md) · [30 项复测步骤](WorkshopCases.md) · [合成检查包](WorkshopCheck.zip) · [功能清单](DocumentMatrix.md)
 
 ## 第 47 版 · 0.3.27

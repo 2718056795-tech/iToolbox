@@ -7,6 +7,30 @@ final class PDFBookTests: XCTestCase {
         return (0..<count).map { PDFLeaf(file: url, name: file, index: $0) }
     }
 
+    func testRetainOnlySourcesReachableFromPagesOrUndo() throws {
+        let a = leaves(2), b = leaves(2, file: "B.pdf")
+        var book = PDFBook()
+        for _ in 0..<24 {
+            try book.append(a)
+            let previous = book.retentionGeneration
+            book.undo()
+            XCTAssertNotEqual(previous, book.retentionGeneration)
+            XCTAssertTrue(book.retainedFiles.isEmpty)
+            XCTAssertFalse(book.canUndo)
+        }
+        try book.append(a + b)
+        try book.select("1-2")
+        book.remove()
+        book.selectAll()
+        for _ in 0..<19 { book.rotate() }
+        XCTAssertEqual(book.retainedFiles, [a[0].file, b[0].file])
+        book.rotate()
+        XCTAssertEqual(book.retainedFiles, [b[0].file])
+        for _ in 0..<20 { book.undo() }
+        XCTAssertFalse(book.canUndo)
+        XCTAssertEqual(book.retainedFiles, [b[0].file])
+    }
+
     func testTableExportKeepsDisplayedPageNumbersAcrossSelectionAndCopies() throws {
         var book = PDFBook()
         try book.append(leaves(5))
